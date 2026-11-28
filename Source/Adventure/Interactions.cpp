@@ -10,8 +10,6 @@ namespace schuimm::adventure {
 
 namespace {
 
-constexpr std::string_view ineligibleTarget = "target is hidden or non-interactive";
-
 void failInteraction(script::CompletionToken& completion, const Error& error)
 {
     script::ScriptError scriptError;
@@ -21,12 +19,6 @@ void failInteraction(script::CompletionToken& completion, const Error& error)
 }
 
 } // namespace
-
-bool AdventureContext::eligibleInteractionTarget(const Entity& target) noexcept
-{
-    if (target.actor != nullptr) return target.actor->visible() && target.actor->interactive();
-    return target.object->visible() && target.object->interactive();
-}
 
 script::NativeResult AdventureContext::interact(script::NativeContext& context, const script::Value& character,
                                                 const script::Value& target, std::string_view event)
@@ -38,15 +30,11 @@ script::NativeResult AdventureContext::interact(script::NativeContext& context, 
     if (entity->actor == actor->actor) return script::NativeResult::error("an actor cannot approach itself");
     if (context.scheduler == nullptr) return script::NativeResult::error("starting an interaction requires a scheduler");
 
-    auto completion = script::CompletionToken::create();
-    if (!eligibleInteractionTarget(*entity)) {
-        completion->cancel(std::string(ineligibleTarget));
-        return script::NativeResult::await(std::move(completion), true);
-    }
     const auto pose = approachTarget(*entity);
     auto approach = startApproach(*actor->actor, target, *entity, true);
     if (!approach) return script::NativeResult::error(approach.error().message);
 
+    auto completion = script::CompletionToken::create();
     const auto actorHandle = actor->actor->handle();
     cancelInteractions(actorHandle, InteractionSelection::PendingForActor, "replaced");
     completion->setAbandonHandler([this, identity = completion.get()] { cancelInteraction(identity, "cancelled"); });
@@ -69,13 +57,11 @@ bool AdventureContext::interactionActive(script::ObjectRef actor, bool executing
     });
 }
 
-void AdventureContext::cancelInteractions(script::ObjectRef entity, InteractionSelection selection, std::string_view reason)
+void AdventureContext::cancelInteractions(script::ObjectRef actor, InteractionSelection selection, std::string_view reason)
 {
     std::vector<script::CompletionRef> selected;
     for (const Interaction& interaction : interactions_) {
-        const auto handle = selection == InteractionSelection::PendingForTarget ? interaction.target.asReference()
-                                                                                : interaction.actor;
-        if (handle == entity && interaction.completion->isPending() &&
+        if (interaction.actor == actor && interaction.completion->isPending() &&
             (selection == InteractionSelection::AllForActor || !interaction.handler.isValid())) {
             selected.push_back(interaction.completion);
         }
@@ -134,10 +120,6 @@ void AdventureContext::dispatchInteraction(const script::CompletionRef& completi
     const auto target = resolve(interaction.target);
     if (actor == nullptr || !target) {
         completion->cancel("destroyed");
-        return;
-    }
-    if (!eligibleInteractionTarget(*target)) {
-        completion->cancel(std::string(ineligibleTarget));
         return;
     }
     if (actor->movement().request != interaction.arrivalRequest ||

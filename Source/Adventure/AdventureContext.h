@@ -130,7 +130,7 @@ private:
         script::CoroutineHandle handler; // Valid once the event invocation is dispatched.
         bool dispatchQueued = false;
     };
-    enum class InteractionSelection { PendingForActor, AllForActor, PendingForTarget };
+    enum class InteractionSelection { PendingForActor, AllForActor };
     struct Playback {
         script::ObjectRef entity;
         bool actor = false;
@@ -145,9 +145,8 @@ private:
     script::NativeResult triggerEvent(script::NativeContext& context, const script::Value& target, std::string_view event);
     script::NativeResult interact(script::NativeContext& context, const script::Value& actor,
                                   const script::Value& target, std::string_view event);
-    [[nodiscard]] static bool eligibleInteractionTarget(const Entity& target) noexcept;
     [[nodiscard]] bool interactionActive(script::ObjectRef actor, bool executing) const noexcept;
-    void cancelInteractions(script::ObjectRef entity, InteractionSelection selection, std::string_view reason);
+    void cancelInteractions(script::ObjectRef actor, InteractionSelection selection, std::string_view reason);
     void cancelInteraction(const script::CompletionToken* identity, std::string_view reason);
     void interactionArrived(const script::CompletionToken* approach, const ApproachTarget& pose,
                             const room::ActorInstance& actor);

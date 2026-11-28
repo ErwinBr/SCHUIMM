@@ -1755,20 +1755,17 @@ func stop_interactions():
     CHECK_EQ(g.runtime->sessionCoroutineCount(), std::size_t{0});
 }
 
-SCHUIMM_TEST(Runtime_PendingInteractionsArePerActorAndCancelledWhenTargetsBecomeIneligible)
+SCHUIMM_TEST(Runtime_InteractionsContinueWhenTheirTargetsBecomeHiddenOrNoninteractive)
 {
     Game g(R"(func first():
-	interact(get_actor("cook"), get_object("oven"), "look_at")
-	print("first returned")
+	print(interact(get_actor("cook"), get_object("oven"), "look_at"))
 
 func second():
 	if not interact(get_actor("cook_2"), get_object("waypoint"), "missing"):
 		print("second returned")
 
-func hide_and_show():
-	var target: object = get_object("oven")
-	set_visible(target, False)
-	set_visible(target, True)
+func hide():
+	set_visible(get_object("oven"), False)
 
 func disable():
 	set_interactive(get_object("oven"), False)
@@ -1783,18 +1780,33 @@ func disable():
     g.frames(1, 0.0);
     CHECK(first->isWalking());
     CHECK(second->isWalking());
-    REQUIRE(g.runtime->start("hide_and_show").has_value());
-    g.frames(1, 0.0);
-    CHECK(!first->isWalking());
+    REQUIRE(g.runtime->start("disable").has_value());
+    g.frames(1, 0.1);
+    CHECK(first->isWalking());
     CHECK(second->isWalking());
+    CHECK(g.output.empty());
+
+    // Hide the oven after the approach reaches it, before event dispatch for this frame.
+    REQUIRE(g.runtime->start("hide").has_value());
+    g.frames(1, 4.0);
+    CHECK(first->position() == (Vec2{400, 80}));
+    CHECK(second->position() == (Vec2{300, 100}));
+    CHECK(g.output.empty());
+    g.frames(2, 0.0);
+    const auto output = g.joined();
+    CHECK(output.contains("oven inspected 1\n"));
+    CHECK(output.contains("True\n"));
+    CHECK(output.contains("second returned\n"));
+
+    // Start another approach while the oven is already hidden and noninteractive.
+    REQUIRE(first->setPosition({100, 100}).has_value());
     REQUIRE(g.runtime->start("first").has_value());
     g.frames(1, 0.0);
-    REQUIRE(g.runtime->start("disable").has_value());
-    g.frames(1, 0.0);
-    CHECK(!first->isWalking());
-    CHECK(second->isWalking());
-    g.frames(2, 4.0);
-    CHECK_EQ(g.joined(), std::string("second returned\n"));
+    CHECK(first->isWalking());
+    g.frames(1, 4.0);
+    g.frames(2, 0.0);
+    CHECK(first->position() == (Vec2{400, 80}));
+    CHECK_EQ(g.joined(), std::string("oven inspected 2\nTrue\n"));
 }
 
 SCHUIMM_TEST(Runtime_InteractChecksTargetPoseAgainBeforeDispatch)

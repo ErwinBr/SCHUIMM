@@ -775,7 +775,8 @@ The adventure interface exposes [dynamic entity events](../Architecture/Adventur
 indicating whether it ran successfully. `has_event(target, event)` checks the name immediately.
 `walk_to_entity(character, target)` waits for movement to the target's authored interaction
 position and applies the optional final facing. `interact(character, target, event)` combines
-this approach with event execution. See [Combined interactions](../Architecture/Adventure.md#combined-interactions)
+this approach with event execution. All three calls accept live entities regardless of visibility
+or interactivity. See [Combined interactions](../Architecture/Adventure.md#combined-interactions)
 for state queries and cancellation.
 
 ## 9. Coroutines

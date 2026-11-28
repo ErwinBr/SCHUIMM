@@ -425,6 +425,10 @@ A missing handler returns `False` after the optional approach, including if the 
 had to be projected onto the nearest reachable location. Use `has_event()` first when the
 designer wants to skip the approach for a missing event.
 
+Like `walk_to_entity()` and `trigger_event()`, `interact()` accepts any live target regardless
+of visibility or interactivity. Changes to either flag during the approach leave the
+interaction running. Both flags still affect picking.
+
 ```python
 func mouse_pressed(button: MouseButton, position: vec2):
 	var hero: actor = get_actor("hero")
@@ -440,8 +444,7 @@ func mouse_pressed(button: MouseButton, position: vec2):
 
 An actor's pending interaction is replaceable. An accepted `interact()` for that actor
 cancels the previous pending call and its route. Stopping or replacing the route also
-ends its pending interaction. A target becoming hidden or non-interactive cancels a
-pending interaction. Different actors can have their own pending interactions.
+ends its pending interaction. Different actors can have their own pending interactions.
 
 A ready interaction remains pending until dispatch, including when the route has just
 arrived or the target only has a final direction. At the end of the scheduler update, after

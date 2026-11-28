@@ -345,12 +345,6 @@ void AdventureContext::refreshApproaches(bool confirmArrivals)
             continue;
         }
 
-        if (walk.playerInteraction && !eligibleInteractionTarget(*target)) {
-            auto token = takeApproach(i, actor);
-            token->recordCancelled("target is hidden or non-interactive");
-            recorded_.push_back(std::move(token));
-            continue;
-        }
         const auto pose = approachTarget(*target);
         Status status;
         if (pose.position) {
@@ -533,17 +527,13 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         if (!e) return failure(e.error());
         return NativeResult::returnValue(Value::fromBool(e->actor != nullptr ? e->actor->visible() : e->object->visible()));
     };
-    natives["set_visible"] = [this, entityOrFail](NativeContext&, Arguments a) {
+    natives["set_visible"] = [entityOrFail](NativeContext&, Arguments a) {
         auto e = entityOrFail(a[0]);
         if (!e) return failure(e.error());
         if (e->actor != nullptr) {
             e->actor->setVisible(a[1].asBool());
         } else {
             e->object->setVisible(a[1].asBool());
-        }
-        if (!a[1].asBool()) {
-            cancelInteractions(a[0].asReference(), InteractionSelection::PendingForTarget,
-                               "target is hidden or non-interactive");
         }
         return NativeResult::returnValue();
     };
@@ -554,17 +544,13 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         return NativeResult::returnValue(
             Value::fromBool(e->actor != nullptr ? e->actor->interactive() : e->object->interactive()));
     };
-    natives["set_interactive"] = [this, entityOrFail](NativeContext&, Arguments a) {
+    natives["set_interactive"] = [entityOrFail](NativeContext&, Arguments a) {
         auto e = entityOrFail(a[0]);
         if (!e) return failure(e.error());
         if (e->actor != nullptr) {
             e->actor->setInteractive(a[1].asBool());
         } else {
             e->object->setInteractive(a[1].asBool());
-        }
-        if (!a[1].asBool()) {
-            cancelInteractions(a[0].asReference(), InteractionSelection::PendingForTarget,
-                               "target is hidden or non-interactive");
         }
         return NativeResult::returnValue();
     };
