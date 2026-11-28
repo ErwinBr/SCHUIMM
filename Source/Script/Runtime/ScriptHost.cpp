@@ -62,10 +62,10 @@ Result<CoroutineHandle> ScriptHost::start(std::shared_ptr<const Program> program
 }
 
 Result<CoroutineHandle> ScriptHost::start(std::shared_ptr<GlobalState> globals, std::string_view function,
-                                          std::vector<Value> arguments, ExecutionOwner owner)
+                                          std::vector<Value> arguments, ExecutionOwner owner, Suspension suspension)
 {
     const std::string name = globals && globals->program() ? globals->program()->name() : std::string("<none>");
-    auto handle = scheduler_.start(std::move(globals), function, std::move(arguments), owner);
+    auto handle = scheduler_.start(std::move(globals), function, std::move(arguments), owner, suspension);
     if (!handle) {
         logger_.error(category, concat("Cannot start '", function, "' of script '", name, "': ", handle.error().message));
         return handle;
@@ -76,7 +76,7 @@ Result<CoroutineHandle> ScriptHost::start(std::shared_ptr<GlobalState> globals, 
 }
 
 Result<DispatchResult> ScriptHost::dispatch(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
-                                            std::vector<Value> arguments, ExecutionOwner owner)
+                                            std::vector<Value> arguments, ExecutionOwner owner, CompletionRef completion)
 {
     std::string name = "<none>";
     std::string target = "?";
@@ -87,7 +87,7 @@ Result<DispatchResult> ScriptHost::dispatch(std::shared_ptr<BehaviourInstance> i
         target = behaviour.kind == BehaviourKind::Object ? program.module().string(behaviour.nameIndex)
                                                          : std::string(toString(behaviour.kind));
     }
-    auto result = scheduler_.dispatch(std::move(instance), event, std::move(arguments), owner);
+    auto result = scheduler_.dispatch(std::move(instance), event, std::move(arguments), owner, std::move(completion));
     if (!result) {
         logger_.error(category, concat("Cannot dispatch '", target, ".", event, "' of script '", name, "': ",
                                        result.error().message));

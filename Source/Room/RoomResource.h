@@ -12,6 +12,8 @@
 #include "Core/Common/Geometry.h"
 #include "Resource/AssetPath.h"
 #include "Room/Facing.h"
+#include "Room/HitArea.h"
+#include "Room/InteractionPoint.h"
 
 #include <functional>
 #include <map>
@@ -34,11 +36,11 @@ struct RoomProp {
     Vec2 position;
     Vec2 pivot;
 
+    bool blocksPicking = true;
+
     friend bool operator==(const RoomProp&, const RoomProp&) = default;
 };
 
-// An interactive object: what a script's "object <id>:" declaration refers to. Without a sprite
-// it is an invisible object (a hotspot; its interaction area is a later milestone).
 // A logical animation of a room object: one clip of one of its animation resources. Objects
 // have no facings, so there are no directional variants.
 struct ObjectClipMapping {
@@ -61,7 +63,7 @@ struct ObjectAnimationConfig {
 // A room object's visual is one of three, chosen by the resource:
 //   * a static sprite (`sprite`, placed with `pivot`);
 //   * an animation configuration (`animation`; each frame carries its own pivot);
-//   * nothing: an invisible hotspot.
+//   * no artwork (an optional hit area can still make the object selectable).
 // A definition never has both a sprite and an animation configuration; the loader rejects it.
 // This constrains the definition, not what scripts may show at run time.
 struct RoomObjectDefinition {
@@ -70,6 +72,10 @@ struct RoomObjectDefinition {
     std::optional<ObjectAnimationConfig> animation;
     Vec2 position;
     Vec2 pivot;
+
+    bool interactive = true;
+    std::optional<HitArea> hitArea = std::nullopt;
+    InteractionPoint interaction{};
 
     friend bool operator==(const RoomObjectDefinition&, const RoomObjectDefinition&) = default;
 };
@@ -128,6 +134,9 @@ struct ActorPlacement {
     std::optional<float> scale;     // Base scale.
     std::optional<bool> visible;
     std::optional<float> walkSpeed; // Overrides the actor resource's movement speed.
+
+    std::optional<bool> interactive = std::nullopt;
+    std::optional<HitArea> hitArea = std::nullopt;
 
     friend bool operator==(const ActorPlacement&, const ActorPlacement&) = default;
 };

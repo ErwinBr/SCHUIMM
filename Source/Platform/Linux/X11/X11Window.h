@@ -30,6 +30,8 @@ public:
     [[nodiscard]] bool isFullscreen() const override { return fullscreen_; }
     [[nodiscard]] bool isFocused() const override { return focused_; }
     [[nodiscard]] bool isMinimized() const override { return minimized_; }
+    [[nodiscard]] std::optional<Vec2> pointerPosition() const override;
+    void setNativeCursorHidden(bool hidden) override;
     void drainEvents(std::vector<WindowEvent>& out) override;
     void setLiveResizeCallback(std::function<void()> callback) override;
     [[nodiscard]] Result<std::unique_ptr<OpenGLSurface>> createOpenGLSurface(
@@ -48,12 +50,14 @@ private:
     Logger& logger_;
     ::Window handle_ = 0;
     Colormap colormap_ = 0;
+    ::Cursor transparentCursor_ = 0;
     Extent2D size_;
     bool resizable_ = true;
     bool fullscreen_ = false;
     bool focused_ = false;
     bool minimized_ = false;
     bool hasSurface_ = false;
+    bool nativeCursorHidden_ = false;
     std::bitset<256> keysDown_; // For marking auto-repeat KeyPress events.
     WindowEventQueue events_;
 };

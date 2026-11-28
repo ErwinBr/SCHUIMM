@@ -74,6 +74,7 @@ public:
     int flushes = 0;
     int maxTextureSize = 4096;
     std::vector<Sprite> sprites;
+    Transform2D lastSpriteView;
     Transform2D currentView;
     std::vector<const RenderTarget*> targetStack;
 
@@ -81,7 +82,11 @@ public:
     Extent2D targetSize() const override { return targetStack.empty() ? virtualResolution() : targetStack.back()->size(); }
     int textureSlots() const override { return 16; }
     void clear(Color) override { ++clears; }
-    void drawSprite(const Sprite& sprite) override { sprites.push_back(sprite); }
+    void drawSprite(const Sprite& sprite) override
+    {
+        sprites.push_back(sprite);
+        lastSpriteView = currentView;
+    }
     void drawTriangle(const std::array<ColoredVertex, 3>&, int) override {}
     void flush() override { ++flushes; }
     void setView(const Transform2D& view) override { currentView = view; }

@@ -88,11 +88,12 @@ property may be left out or set to `null` (the two mean the same).
 | `regions` | array of regions | named geometry (see below) |
 | `actors` | array of actor placements | where and how actors appear ([Actors.md](Actors.md#placements)) |
 
-**Props** (`props[]`): `{ "id", "sprite", "position", "pivot" }`.
+**Props** (`props[]`): `{ "id", "sprite", "position", "pivot", "blocks_picking" }`.
 - `id`: identifier, required.
 - `sprite`: asset path, required.
 - `position`: point, required.
 - `pivot`: point, default `[0, 0]`.
+- `blocks_picking`: boolean, defaults to `true`. Set it to `false` for click-through artwork.
 
 **Objects** (`objects[]`): `{ "id", "position", ... }` with one of three visuals:
 - a **static sprite**: `sprite` (asset path) and `pivot`, as for props;
@@ -104,11 +105,14 @@ property may be left out or set to `null` (the two mean the same).
   All three are required together, and every frame carries its own pivot, so `pivot` is not
   allowed. Clips are resolved when the room is loaded (`LoadedRoom::objectAnimations`), through
   the same animation and image caches as actors;
-- **nothing**: an invisible object, such as a hotspot on the background.
+- **no artwork**: a movable interactive area such as a feature painted into the room background.
 
 Rules:
 - `id`: identifier, required. This is the name a room script declares as `object <id>:`.
 - `position`: point, required.
+- `interactive`: optional boolean, defaults to `true`.
+- `hit_area`: optional rectangle or polygon in object-local coordinates (see [Picking entities](#picking-entities)).
+- `interaction`: optional local offset and final direction (see [Object interaction positions](#object-interaction-positions)).
 - `sprite` together with an animation configuration is an error. This constrains the resource,
   not what the object may show during play.
 
@@ -119,6 +123,59 @@ current frame. `RoomObject` offers validated `setPosition` and `setVisible`, and
 `playAnimation`, `pause`, `resume`, `stop` and `restart`, with the player's same-clip rules. On a
 static object or a hotspot the animation controls fail with `InvalidState`.
 - An object declares **no** events, handler names or capabilities. Which events an object reacts to is decided by the room script alone (see [Script association](#script-association)).
+
+### Object interaction positions
+
+A room object can author the following fields in its `interaction` object:
+
+```json
+"interaction": { "offset": [-50, 20], "direction": "north_east" }
+```
+
+The optional `offset` is a point in local room pixels. Its room position is the object's
+current origin plus this offset. The optional `direction` uses the eight actor facing names
+and sets the approaching actor's final facing. A direction alone turns the actor without a
+walk. An empty definition leaves both position and facing alone. The same fields apply to
+static, animated and artwork-free objects.
+
+`walk_to_entity(character, target)` uses this definition. [Approaching an entity](Adventure.md#approaching-an-entity)
+describes how movement and nearest-reachable navigation apply.
+
+### Picking entities
+
+`get_entity_at(room_position)` returns the foremost visible, interactive actor or object at
+that room position. Hit tests follow drawing order. Greater ground y is in front. At equal
+depth, props draw first, then objects, then actors. Later placements of the same kind are in
+front. If the query encounters a blocking prop's nonzero alpha before it finds an eligible
+entity, it returns a null entity. Transparent prop pixels and props with
+`"blocks_picking": false` let picks pass through. Props are decorative and have no entity
+reference or script handlers. The room background lets picks pass through.
+
+Sprites use the current frame and source rectangle, translated by the sprite pivot, scaled
+as drawn and flipped when the frame is mirrored. A source pixel with any nonzero alpha is
+hittable. The sprite's right and bottom edges are excluded. The room holds one CPU-side bit
+per source pixel. Props, objects and animation frames share the same mask when they use the
+same image. Masks use decoded image alpha and need no graphics device.
+
+A custom area replaces the sprite test. An object without artwork is selectable only if it
+has a custom area. For example, add one of the following to an object or actor:
+
+```json
+"hit_area": { "type": "rectangle", "position": [-40, -60], "size": [80, 60] }
+```
+
+```json
+"hit_area": { "type": "polygon", "points": [[-30, 0], [-30, -40], [0, -25], [30, -40], [30, 0]] }
+```
+
+Coordinates are finite and within the engine's resource coordinate limits. Rectangles require
+positive dimensions. Polygons must be simple and may be concave. Rectangle edges and polygon
+boundaries are included. Polygons use the engine's standard local geometry tolerance. The area
+moves with the origin and scales with the actor's effective scale. Facing, sprite mirroring
+and animation frames leave a custom area unchanged. Moving or hiding an object without artwork
+affects its pickable area. Artwork painted into the room background stays in place.
+
+### Room geometry
 
 **Scale map** (`scale_map`): `{ "type": "linear", "points": [{ "y", "scale" }, ...] }`.
 - `linear` is the only type.
@@ -226,7 +283,11 @@ The steps are separate functions, so each can be used and tested on its own:
 
    - the actor resources of the placements in its `ActorLibrary`, together with their animation resources and image headers (`RoomLibrary::actors()`).
 
-   It returns a `LoadedRoom { resource, script, actors }`, which is validated and cheap to copy (`script` is the game program when the room or one of its actors has a script).
+   It also prepares alpha masks for sprite-based picking and releases decoded pixels after
+   packing the masks. Concurrently loaded rooms share masks by image path. A room retains its
+   masks even if the library clears its cache.
+
+   It returns a `LoadedRoom`, which is validated and cheap to copy (`script` is the game program when the room or one of its actors has a script).
 6. **`RoomInstance::create(loadedRoom, host, globals)`** creates a live instance that uses the session's global variables.
 
 A game does all of this through its game session ([Adventure.md](Adventure.md#game-sessions-adventureruntime)):
@@ -296,7 +357,8 @@ its own `BehaviourInstance` (`objectScript(id)`), created with the instance, so 
 variables start afresh in every instance of the room and are expired when the instance is
 destroyed ([Runtime.md](../Scripting/Runtime.md#script-state-global-and-instance-variables)).
 
-**Dispatch.** `dispatch(objectId, event, arguments)` is the integration point for the future interaction system:
+**Dispatch.** C++ and [scripted dynamic events](Adventure.md#dynamic-entity-events) use
+`dispatch(objectId, event, arguments)`:
 - it looks up the object, then calls `ScriptHost::dispatch` with the object's behaviour instance (its `self` is the object's handle) and the event name;
 - an unknown object id returns `NotFound`;
 - a room without a script, or a script without that handler, returns `{handled = false}`, which is not an error.

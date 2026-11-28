@@ -10,6 +10,7 @@
 #include "Resource/ResourceCache.h"
 #include "Room/ActorLibrary.h"
 #include "Room/ActorResource.h"
+#include "Room/AlphaMask.h"
 #include "Room/ObjectAnimation.h"
 #include "Room/RoomResource.h"
 #include "Script/Runtime/Program.h"
@@ -39,6 +40,7 @@ struct LoadedRoom {
     // Per object (objectAnimations[i] for resource->objects[i]): its resolved animations, or
     // null for a static or invisible object.
     std::vector<std::shared_ptr<const ObjectAnimationSet>> objectAnimations;
+    std::map<AssetPath, std::shared_ptr<const AlphaMask>> alphaMasks = {};
 };
 
 // Checks that `room.actors` matches the placements and that each placement's configuration is
@@ -69,12 +71,16 @@ public:
     [[nodiscard]] const ActorLibrary& actors() const noexcept { return actors_; }
 
 private:
+    Status loadAlphaMasks(const AssetPath& room, LoadedRoom& loaded);
     Status loadActors(const AssetPath& room, LoadedRoom& loaded);
     Status loadImageSizes(const AssetPath& room, LoadedRoom& loaded);
     Status loadObjectAnimations(const AssetPath& room, LoadedRoom& loaded);
     Result<std::shared_ptr<const navigation::NavigationMap>> navigationFor(const AssetPath& room,
                                                                           const RoomResource& resource);
 
+    const AssetLocator& locator_;
+    // Rooms keep masks alive. Weak entries allow sharing without retaining unused masks.
+    std::map<AssetPath, std::weak_ptr<const AlphaMask>> alphaMasks_;
     std::shared_ptr<const script::Program> program_;
     ResourceCache<RoomResource> resources_;
     std::map<AssetPath, std::shared_ptr<const navigation::NavigationMap>> navigation_;

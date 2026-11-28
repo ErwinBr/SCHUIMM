@@ -106,6 +106,8 @@ public:
     [[nodiscard]] Status setPosition(Vec2 position);
     [[nodiscard]] bool visible() const noexcept { return visible_; }
     void setVisible(bool visible) noexcept { visible_ = visible; }
+    [[nodiscard]] bool interactive() const noexcept { return interactive_; }
+    void setInteractive(bool interactive) noexcept { interactive_ = interactive; }
 
     // Free-form state for the game (not used by the engine).
     std::map<std::string, bool, std::less<>> flags;
@@ -138,6 +140,7 @@ private:
     script::ObjectRef handle_;
     Vec2 position_;
     bool visible_ = true;
+    bool interactive_;
     std::shared_ptr<const ObjectAnimationSet> animations_;
     std::string animation_;
     animation::AnimationPlayer player_;
@@ -256,10 +259,15 @@ public:
     [[nodiscard]] Result<MovementRequest> walkTo(ActorInstance& actor, Vec2 destination,
                                                  navigation::DestinationPolicy policy =
                                                      navigation::DestinationPolicy::NearestReachable);
+    // Replaces the path of an in-progress nearest-reachable request under the same request ID.
+    [[nodiscard]] Result<MovementRequest> replanWalk(ActorInstance& actor, MovementRequestId request, Vec2 destination);
     // The room's navigation (null if it has no walkable areas).
     [[nodiscard]] const navigation::NavigationMap* navigation() const noexcept { return room_.navigation.get(); }
     // The background, props, visible objects and visible actors, in drawing order (RoomDrawList.h).
     [[nodiscard]] RoomDrawList drawList() const;
+    // The foremost eligible entity at a room-space point. A prop can occlude the point,
+    // in which case this returns the same null entity reference as a miss.
+    [[nodiscard]] script::Value entityAt(Vec2 position) const;
 
     // The integration point for event dispatch: invokes the handler `event` of the object with
     // identifier `objectId`, with that object's handle as self (ScriptHost::dispatch).
@@ -267,7 +275,8 @@ public:
     //   * {handled = false}: the room has no script, or the script has no such handler;
     //   * otherwise the started coroutine.
     [[nodiscard]] Result<script::DispatchResult> dispatch(std::string_view objectId, std::string_view event,
-                                                          std::vector<script::Value> arguments = {});
+                                                          std::vector<script::Value> arguments = {},
+                                                          script::CompletionRef completion = {});
     // Invokes the handler `event` of the script's "room:" declaration, running for this room's
     // behaviour instance (its room variables). {handled = false} without a script, a room
     // declaration or that handler. Room handlers are dispatched by the engine (the game decides
@@ -280,7 +289,8 @@ public:
     // NotFound: no such actor; {handled = false}: its script has no actor declaration or no such
     // handler.
     [[nodiscard]] Result<script::DispatchResult> dispatchActor(std::string_view actorId, std::string_view event,
-                                                               std::vector<script::Value> arguments = {});
+                                                               std::vector<script::Value> arguments = {},
+                                                               script::CompletionRef completion = {});
     // Starts a global function of the script (e.g. "enter"). NotFound without a script.
     [[nodiscard]] Result<script::CoroutineHandle> start(std::string_view function,
                                                         std::vector<script::Value> arguments = {});
@@ -308,6 +318,21 @@ public:
     [[nodiscard]] RoomEventListener* eventListener() const noexcept { return events_.listener; }
 
 private:
+    [[nodiscard]] Result<MovementRequest> planWalk(ActorInstance& actor, Vec2 destination,
+                                                   navigation::DestinationPolicy policy, MovementRequestId request);
+
+    struct ScenePlacement {
+        RoomDrawKind kind;
+        float depth;
+        std::size_t sequence;
+        std::size_t index;
+    };
+
+    [[nodiscard]] std::vector<ScenePlacement> sceneOrder() const;
+    [[nodiscard]] std::optional<RoomSprite> spriteFor(const ScenePlacement& item) const;
+    [[nodiscard]] std::optional<RoomSprite> sizedSprite(const AssetPath& image, Vec2 position, Vec2 pivot) const;
+    [[nodiscard]] bool spriteCovers(const RoomSprite& sprite, Vec2 position) const;
+
     RoomInstance(LoadedRoom room, script::ScriptHost& host, std::shared_ptr<script::GlobalState> globals,
                  std::vector<std::unique_ptr<ActorInstance>> actors);
 

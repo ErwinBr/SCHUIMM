@@ -32,6 +32,8 @@ public:
     [[nodiscard]] bool isFullscreen() const override;
     [[nodiscard]] bool isFocused() const override;
     [[nodiscard]] bool isMinimized() const override;
+    [[nodiscard]] std::optional<Vec2> pointerPosition() const override;
+    void setNativeCursorHidden(bool hidden) override;
     void drainEvents(std::vector<WindowEvent>& out) override;
     void setLiveResizeCallback(std::function<void()> callback) override;
     [[nodiscard]] Result<std::unique_ptr<OpenGLSurface>> createOpenGLSurface(
@@ -61,6 +63,7 @@ private:
     std::function<void()> liveResizeCallback_;
     bool hasSurface_ = false;
     bool reportedHidden_ = false;
+    bool nativeCursorHidden_ = false;
 };
 
 } // namespace schuimm::cocoa

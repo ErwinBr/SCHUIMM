@@ -327,5 +327,20 @@ arguments. Example:
 Build/macos-clang/bin/Debug/schuimmc Documentation/Scripting/Examples/counter.sch -o counter.schb --ir-opt --disasm
 ```
 
+Game builds validate the conventional global adventure input handlers if they are defined.
+This check uses the linked signatures and the shared adventure interface for engine enums.
+
+The compiler uses the shared native signatures for `has_event` and `trigger_event`. The
+runtime resolves the event name against the target's behaviour. `walk_to_entity(actor, entity)`
+and `interact(actor, entity, string)` use shared native signatures. Spawned native invocations
+use the same wrapper generation as other native calls.
+The cursor API uses the shared adventure interface with ordinary immediate string and
+boolean signatures. The game build checks string literals passed to the resolved
+`set_cursor` native against the game resource's cursor IDs. The check also sees calls
+that the optimizer removes.
+
+The shared native interface can declare an `entity` result. A caller can store it in
+an `entity` variable or pass it to a function that accepts either actor or object references.
+
 The runner `schuimm-run` executes bytecode headlessly; see
 [Runtime.md](Runtime.md#running-scripts-headlessly-schuimm-run).

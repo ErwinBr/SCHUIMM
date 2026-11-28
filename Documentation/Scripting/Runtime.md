@@ -208,7 +208,9 @@ extern func play_sound(name: string, volume: float)   # in the script
 * `ScriptType::Actor` and `ScriptType::Object` parameters and results carry `ObjectRef` handles
   (`arguments[0].asReference()`, `Value::fromActor(ref)`, `Value::fromObject(ref)`). An `Entity`
   parameter accepts either; `value.type()` tells which. This is how scripts reach entity state:
-  the engine resolves the handle to its own entity. A native cannot return `entity` or `any`.
+  the engine resolves the handle to its own entity. A native declared to return `entity`
+  can return either concrete reference type, including a null reference. `any` is valid only
+  as a native parameter.
 * An implementation returns `NativeResult::returnValue(v)`, `waitFor(nanoseconds)`,
   `yieldNow()`, `await(token, abandonCancels)` or `error(message)`. `waitFor`, `yieldNow` and
   `await` suspend the coroutine. This is how `wait` and `yield` are implemented, and how natives
@@ -222,11 +224,10 @@ extern func play_sound(name: string, volume: float)   # in the script
   - `Suspending`: suspends the caller until the action it started completes (`walk_to`, `wait`);
   - `Background`: starts an operation and returns at once, possibly with an `operation`
     reference (`play_animation`).
-* **Only natives returning None may suspend.** The coroutine resumes *after* the call, so a
-  native with a result would leave its destination register without a value; `waitFor` or
-  `yieldNow` from such a native is a `Native` runtime error ("a native function with a result
-  cannot suspend"). A native that waits and then produces a value (e.g. a dialogue choice) needs
-  a "resume with result" mechanism, which does not exist yet.
+* **Suspending native results.** `waitFor` and `yieldNow` require a None return type.
+  `await` supports None and `bool`. On successful completion, the interpreter or scheduler
+  writes the token's boolean to the destination register before continuing. A failed token
+  propagates the original script error and appends the waiting caller's stack.
 * An exception thrown by an implementation is caught at the call and fails the calling coroutine
   with a `Native` error ("threw an exception: …"); other coroutines are unaffected.
 * `NativeContext` tells the implementation which coroutine and program call it and the current
@@ -424,13 +425,14 @@ A `RoomInstance` owns the coroutines it starts and cancels its owner when it is 
 A `CompletionToken` (`Runtime/Completion.h`) represents **one** accepted engine operation, such
 as a walk request or an animation playback. It is never "whatever the actor is doing now".
 - **Resolution, in two steps** that an engine system may separate:
-  - `recordCompleted()` / `recordCancelled(reason)` fix the outcome the moment the operation
-    ends. The first record wins, and reasons are such as "stopped", "replaced" or "destroyed".
+  - `recordCompleted(result)`, `recordFailed(error)` or `recordCancelled(reason)` fix the
+    outcome the moment the operation ends. The first record wins. A completion defaults to
+    `true`. Cancellation reasons include "stopped", "replaced" or "destroyed".
     `state()` reports the outcome at once, and a new wait sees it, but nobody is notified.
   - `deliver()` notifies the waiters, once, at a safe point; the adventure layer does it in
     `publish()`.
 
-  `complete()` and `cancel(reason)` do both.
+  `complete(result)`, `fail(error)` and `cancel(reason)` record and deliver the outcome.
 - **Lifetime.** It is reference-counted (non-atomic; game thread only). It is held by the engine,
   by `operation` values in scripts and by waiting coroutines, and freed with its last reference.
   There is no history and no registry.
@@ -441,9 +443,10 @@ as a walk request or an animation playback. It is never "whatever the actor is d
   Delivering notifies each subscribed coroutine exactly once:
   - completed makes it Ready, and it runs from the scheduler loop. Delivering never runs script
     code, so a native or engine system may deliver at any time without recursion;
+  - failed makes the coroutine eligible to report the propagated error on its scheduler turn;
   - cancelled cancels it.
-- **Before the wait.** A token recorded before the wait, delivered or not, is not lost: completed
-  returns at once, cancelled cancels the caller.
+- **Before the wait.** A new waiter sees the recorded outcome immediately, even if delivery
+  to earlier waiters is pending.
 - **Not awaitable.** `setNotAwaitable(message)` marks an operation that never ends by itself;
   waiting for it is a Native error with that message.
 - **Abandoning.** `setAbandonHandler` lets the engine stop an operation whose waiter gave up
@@ -513,6 +516,54 @@ precompiled bytecode; the compiler is not linked into the game.
 Lifetime: the `ScriptHost` must outlive the `Application`; game code whose objects natives
 capture calls `stopAll()` in `onShutdown()` (as the demo does). Destroying the host cancels all
 coroutines and releases everything.
+
+## Moving-target approaches
+
+`walk_to_entity` starts a nearest-reachable walk when the target has a current position.
+An in-progress route can be replanned under the same movement request. A route that already
+arrived has published its physical outcome, so a necessary follow-up route receives a new
+movement request ID. The caller keeps the same completion token through both paths, and
+cancelling it stops only the current route of that approach. The adventure context confirms
+arrival after all actors move and applies the optional final facing before recording success.
+
+## Linked entity event invocations
+
+A dynamic entity event starts a behaviour coroutine with the target's owner and attaches one
+completion token to that invocation. The token's abandon callback cancels the invocation by
+its generation-checked handle. The scheduler resolves the token when the invocation ends.
+Cancellation walks linked chains without recursively running the VM. Finishing or cancelling
+a link releases its subscriptions and the scheduler reclaims terminal coroutine slots in
+its normal update. Ordinary spawned work follows the existing execution owner rules.
+
+## Interaction handoff
+
+The adventure context keeps one result token for each combined interaction. Pending
+movement uses the approach operation's token. When that movement finishes, an end-of-update
+scheduler callback checks that the interaction is still current and that its pose still
+applies. Input for that update can replace the pending interaction before the callback.
+Dispatch associates the result token with the target-owned handler. Until the handler
+terminates, subsequent interactions leave its record active. Completion and cancellation
+are tracked per invocation, so an older result cannot retire a newer interaction.
+
+The scheduler runs its queued callbacks after the current runnable coroutines have had
+their turns. Dispatch from a callback schedules the handler for the next update within
+the same scheduler. A room that is destroyed before a pending callback resolves its
+token, which prevents the callback from accessing its room state.
+
+## Non-suspending handler invocations
+
+The scheduler can start a game-session global in non-suspending mode. The VM rejects
+suspending natives before calling them. It also rejects a custom native that returns a
+wait, yield or pending await. If the wait owns its operation, the VM invokes the token's
+abandon callback before reporting the error. Instruction-budget exhaustion fails this
+invocation. This is an invocation rule, so the same function called from another
+context can use that context's suspension rules. Spawned work uses the ordinary
+scheduler rules.
+
+The adventure runtime applies this mode to `mouse_moved` and `mouse_over_changed`.
+Either handler can select or show a software cursor through immediate natives. The draw
+step after the scheduler reads the final cursor selection and the current virtual-screen
+pointer from the game session.
 
 ## Running scripts headlessly: `schuimm-run`
 

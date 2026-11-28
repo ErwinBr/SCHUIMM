@@ -28,6 +28,7 @@ struct RunResult {
     ScriptError error;              // Failed, and the location for BudgetExhausted.
     CompletionRef token;            // Awaiting.
     bool abandonCancels = false;    // Awaiting.
+    std::uint32_t awaitResultRegister = noReturnRegister; // Absolute register for a boolean result.
 };
 
 // Called before each instruction when tracing is enabled (debugging only).

@@ -36,7 +36,7 @@ inline void appendPngChunk(std::vector<std::byte>& bytes, const char (&type)[5],
     appendBigEndian(bytes, pngCrc32(std::span(bytes).subspan(typeStart)));
 }
 
-inline std::vector<std::byte> pngHeader(std::uint32_t width, std::uint32_t height)
+inline std::vector<std::byte> pngSignatureAndHeader(std::uint32_t width, std::uint32_t height)
 {
     std::vector<std::byte> bytes;
     for (const int b : {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}) bytes.push_back(static_cast<std::byte>(b));
@@ -45,6 +45,12 @@ inline std::vector<std::byte> pngHeader(std::uint32_t width, std::uint32_t heigh
     appendBigEndian(ihdr, height);
     for (const int b : {8, 6, 0, 0, 0}) ihdr.push_back(static_cast<std::byte>(b));
     appendPngChunk(bytes, "IHDR", ihdr);
+    return bytes;
+}
+
+inline std::vector<std::byte> pngHeader(std::uint32_t width, std::uint32_t height)
+{
+    auto bytes = pngSignatureAndHeader(width, height);
     const std::array<std::byte, 4> garbage = {std::byte{0xDE}, std::byte{0xAD}, std::byte{0xBE}, std::byte{0xEF}};
     appendPngChunk(bytes, "IDAT", garbage);
     return bytes;

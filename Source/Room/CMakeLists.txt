@@ -4,6 +4,7 @@
 # script compiler or a graphics API (RoomGraphics draws rooms). JSON decoding (Schuimm::ResourceJson,
 # nlohmann/json) is private: no public header includes it.
 add_library(schuimm_room STATIC
+    AlphaMask.cpp
     ActorInstance.cpp
     ActorLibrary.cpp
     ActorMovement.cpp
@@ -12,6 +13,8 @@ add_library(schuimm_room STATIC
     ActorResource.cpp
     ActorResourceLoader.cpp
     Facing.cpp
+    HitAreaLoader.cpp
+    InteractionPointLoader.cpp
     ObjectHandles.cpp
     Perspective.cpp
     RoomEvents.cpp

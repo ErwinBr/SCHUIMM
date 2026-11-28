@@ -32,6 +32,8 @@ public:
     [[nodiscard]] bool isFullscreen() const override { return fullscreen_; }
     [[nodiscard]] bool isFocused() const override { return focused_; }
     [[nodiscard]] bool isMinimized() const override { return minimized_; }
+    [[nodiscard]] std::optional<Vec2> pointerPosition() const override;
+    void setNativeCursorHidden(bool hidden) override;
     void drainEvents(std::vector<WindowEvent>& out) override;
     void setLiveResizeCallback(std::function<void()> callback) override;
     [[nodiscard]] Result<std::unique_ptr<OpenGLSurface>> createOpenGLSurface(
@@ -50,6 +52,7 @@ private:
     void handleMouseButton(MouseButton button, bool down, LPARAM lParam);
     void updateClientSize();
     void updateDpiScale();
+    void trackMouseLeave();
     [[nodiscard]] Vec2 logicalPosition(LPARAM lParam) const noexcept;
     [[nodiscard]] DWORD windowedStyle() const noexcept;
 
@@ -62,6 +65,8 @@ private:
     bool resizable_ = true;
     bool fullscreen_ = false;
     bool focused_ = false;
+    bool trackingMouseLeave_ = false;
+    bool nativeCursorHidden_ = false;
     bool minimized_ = false;
     bool inSizeMove_ = false;
     bool hasSurface_ = false;

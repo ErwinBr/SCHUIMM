@@ -939,3 +939,56 @@ SCHUIMM_TEST(Room_DocumentedExampleIsValid)
     REQUIRE(fixture.said.size() == 1);
     CHECK_EQ(fixture.said[0], std::string("An old blender."));
 }
+
+SCHUIMM_TEST(RoomLoader_ValidatesObjectHitAreasAndInteractivity)
+{
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["interactive"] = "yes"; }), "objects[0].interactive:");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["objects"][0]["hit_area"] = {{"type", "rectangle"}, {"position", {0, 0}}, {"size", {0, 1}}};
+                }), "objects[0].hit_area.size: width and height must be positive");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["objects"][0]["hit_area"] = {{"type", "rectangle"}, {"position", {1e9, 0}}, {"size", {1, 1}}};
+                }), "objects[0].hit_area.position[0]:");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["objects"][0]["hit_area"] = {{"type", "polygon"},
+                                                 {"points", {{0, 0}, {4, 4}, {0, 5}, {5, 0}}}};
+                }), "intersect");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["objects"][0]["hit_area"] = {{"type", "polygon"}, {"points", {{0, 0}, {3, 0}, {4, 0}}}};
+                }), "area");
+    CHECK_ERROR(mutated([](Json& j) { j["props"][0]["interactive"] = true; }), "props[0].interactive:");
+}
+
+
+SCHUIMM_TEST(RoomLoader_ValidatesPropPickingOcclusion)
+{
+    const auto defaults = decode(fullRoom);
+    REQUIRE(defaults.has_value());
+    CHECK(defaults->props.front().blocksPicking);
+
+    const auto clickThrough = decode(mutated([](Json& j) { j["props"][0]["blocks_picking"] = false; }));
+    REQUIRE(clickThrough.has_value());
+    CHECK(!clickThrough->props.front().blocksPicking);
+
+    CHECK_ERROR(mutated([](Json& j) { j["props"][0]["blocks_picking"] = "false"; }),
+                "props[0].blocks_picking:");
+}
+
+SCHUIMM_TEST(RoomLoader_ValidatesObjectInteractionPositionsAndDirections)
+{
+    const auto decoded = decode(mutated([](Json& j) {
+        j["objects"][0]["interaction"] = {{"offset", {-25, 50}}, {"direction", "north_east"}};
+        j["objects"][1]["interaction"] = {{"direction", "west"}};
+    }));
+    REQUIRE(decoded.has_value());
+    CHECK(decoded->objects[0].interaction.offset == (Vec2{-25, 50}));
+    CHECK(decoded->objects[0].interaction.direction == Facing::NorthEast);
+    CHECK(!decoded->objects[1].interaction.offset);
+    CHECK(decoded->objects[1].interaction.direction == Facing::West);
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["interaction"] = {{"offset", {1, 2, 3}}}; }),
+                "objects[0].interaction.offset: expected a point");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["interaction"] = {{"direction", "left"}}; }),
+                "objects[0].interaction.direction: unknown facing 'left'");
+    CHECK_ERROR(mutated([](Json& j) { j["props"][0]["interaction"] = Json::object(); }),
+                "props[0].interaction: unknown property");
+}

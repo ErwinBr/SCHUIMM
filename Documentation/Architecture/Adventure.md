@@ -10,7 +10,7 @@ mechanics. The VM, the compiler and the scheduler stay generic. They see natives
 | `schuimm_adventure_api` | script bytecode | `adventureInterface()`: the declarations of every adventure function and of `enum Direction` |
 | `schuimm_game_resource` | resource | `GameResource`: the game resource (`*.game.json`) |
 | `schuimm_game_build` | compiler, room, game_resource, adventure_api | the game build: source discovery and project compilation (tools only) |
-| `schuimm_adventure` | room, graphics (`Camera2D`, no graphics API), script runtime, adventure_api, game_resource | `AdventureContext`: the implementations, entity resolution, operation tokens; `AdventureNatives` and `AdventureRuntime`: the game session |
+| `schuimm_adventure` | room, graphics interfaces, texture cache, window interface, script runtime, adventure_api, game_resource | `AdventureContext`: the implementations, entity resolution, operation tokens; `AdventureNatives` and `AdventureRuntime`: the game session |
 
 ## The interface and the build
 
@@ -107,8 +107,14 @@ game->dispatchObject("oven", "use"); // an object's handler
 game->dispatchActor("cook", "talk_to");
 game->start("intro");                // a global function, owned by the session
 
-// Every frame, in onUpdate (then the Application updates the ScriptHost):
-game->update(deltaSeconds);          // room update, then publish
+// At startup, provide the window, texture cache and viewport settings.
+game->attachCursorDisplay(window, textures, graphics.presentation());
+// In ApplicationListener::onWindowEvent, forward each drained event.
+game->collectInput(event);
+// In onUpdate, ahead of the Application's ScriptHost update.
+game->update(deltaSeconds);
+// In onRender, after all other scene drawing.
+game->drawCursor(renderer);
 ```
 
 | Part | Owned by | Lives |
@@ -191,6 +197,9 @@ Rooms/Courtyard/Courtyard.sch:98:8: error: Room 'courtyard' (Rooms/Courtyard.roo
 | the game build | relationships between resources and scripts |
 | the runtime (`RoomLibrary`, `RoomInstance`) | the same relationships again, defensively, for what it loads |
 
+The game build validates [conventional input handler signatures](#global-input-handlers).
+The runtime also checks those signatures when loading a compiled game.
+
 The build and the runtime share one implementation of the object check
 (`room::undefinedScriptObjects`, `Room/RoomScript.h`). The build reads only resource files and
 image headers: no textures, decoded images or navigation graphs.
@@ -205,7 +214,7 @@ files.
 a null reference if there is no such entity (or no active room). References are the room's
 handles (`ObjectRef`).
 
-Every other function resolves its reference against the active room:
+Functions that take an entity reference resolve it against the active room:
 
 | Reference | Result |
 |---|---|
@@ -223,13 +232,22 @@ and fail for an entity that lacks the capability, such as `play_animation` on a 
 |---|---|---|
 | `get_actor(id: string) -> actor`, `get_object(id: string) -> object` | immediate | null reference if missing |
 | `is_valid(target: entity) -> bool` | immediate | |
+| `has_event(target: entity, event: string) -> bool` | immediate | whether the target's behaviour has the named handler |
+| `trigger_event(target: entity, event: string) -> bool` | suspending | runs the named handler directly and waits for it to finish. Returns `False` if the handler is absent |
+| `interact(character: actor, target: entity, event: string) -> bool` | suspending | approaches the target and invokes its handler, then waits for the result |
+| `is_approaching(character: actor) -> bool` | immediate | whether the actor has a pending interaction |
+| `is_interacting(character: actor) -> bool` | immediate | whether an interaction handler is executing for the actor |
+| `cancel_interaction(character: actor)` | immediate | cancels the actor's pending and executing interactions |
 | `get_position(target: entity) -> vec2` / `set_position(target, p)` | immediate | an actor's ground point, an object's anchor; validated (finite, within 2²⁰ px). Moving an actor stops its walk |
-| `is_visible` / `set_visible(target: entity, v: bool)` | immediate | drawing only: movement, animation and scripts go on |
+| `is_visible` / `set_visible(target: entity, v: bool)` | immediate | drawing and picking. Movement, animation and scripts continue |
+| `is_interactive(target: entity) -> bool` / `set_interactive(target: entity, interactive: bool)` | immediate | controls picking independently of drawing |
+| `get_entity_at(position: vec2) -> entity` | immediate | foremost eligible entity at this room-space point. Returns a null entity on a miss, when a foreground prop blocks the pick, or without an active room |
 | `get_direction(target: actor) -> Direction` / `set_direction(target, d)` | immediate | the current animation must have a clip for the direction; turning stops a walk |
 | `get_animation(target: entity) -> string` | immediate | the logical animation |
 | `play_animation(target: entity, name: string) -> operation` | background | see [Animation operations](#animation-operations) |
 | `stop_animation`, `pause_animation`, `resume_animation(target: entity)` | immediate | playback controls; they never affect walking |
 | `walk_to(target: actor, destination: vec2)` | suspending | see [walk_to](#walk_to) |
+| `walk_to_entity(character: actor, target: entity)` | suspending | walks to the target's authored position and applies its optional facing |
 | `stop_walking(target: actor)` / `is_walking(target: actor) -> bool` | immediate | |
 | `get_scale` / `set_scale(target: actor, s: float)` | immediate | the base scale (0.001 to 1000) |
 | `get_effective_scale(target: actor) -> float` | immediate | base × perspective |
@@ -243,6 +261,234 @@ actor that cannot walk. They change nothing.
 
 `Direction` maps to the engine's `Facing` through an explicit table (`facingFromDirection`,
 `directionFromFacing`), never by ordinal.
+
+For example, a script can pick an entity at a known room position before making it
+temporarily unselectable:
+
+```python
+func disable_target(position: vec2):
+	var target: entity = get_entity_at(position)
+	if is_valid(target):
+		set_interactive(target, False)
+```
+
+## Global input handlers
+
+Declare any of these optional functions in the game-wide script environment. Each has
+no return value. A function with a conventional name must match the parameter types shown.
+
+```python
+func mouse_pressed(button: MouseButton, position: vec2):
+	pass
+
+func mouse_released(button: MouseButton, position: vec2):
+	pass
+
+func mouse_moved(position: vec2):
+	pass
+
+func mouse_scrolled(delta: vec2):
+	pass
+
+func key_pressed(key: Key):
+	pass
+
+func key_released(key: Key):
+	pass
+
+func mouse_over_changed(target: entity):
+	pass
+```
+
+`MouseButton` exposes `LEFT`, `RIGHT`, `MIDDLE`, `EXTRA_1` and `EXTRA_2`. `Key`
+uses [physical key positions](Input.md#keys-are-physical), including `A` through `Z`,
+`DIGIT_0` through `DIGIT_9`, `F1` through `F12`, `SPACE`, `LEFT_SHIFT` and the
+four arrow keys. The interface uses upper snake case for multiword key names, such
+as `PAGE_UP`. Wheel deltas use lines, with positive y away from the player.
+
+Mouse event positions are room coordinates. The script can use them directly for walking
+or picking. For example:
+
+```python
+func mouse_pressed(button: MouseButton, position: vec2):
+	if button == MouseButton.LEFT:
+		var target: entity = get_entity_at(position)
+		if is_valid(target):
+			print("There is something here.")
+		else:
+			walk_to(get_actor("hero"), position)
+```
+
+| Immediate function | Result |
+|---|---|
+| `get_mouse_position() -> vec2` | current room position, or `vec2(0, 0)` if the pointer is outside the active viewport or there is no active room |
+| `get_mouse_screen_position() -> vec2` | current virtual screen position, or `vec2(0, 0)` outside the active viewport |
+| `screen_to_room(position: vec2) -> vec2` | virtual screen to room |
+| `room_to_screen(position: vec2) -> vec2` | room to virtual screen |
+| `get_mouse_over() -> entity` | current pick at the pointer, or a null entity |
+| `is_mouse_down(button: MouseButton) -> bool` | current gameplay mouse-button state |
+| `is_key_down(key: Key) -> bool` | current physical key state |
+
+Coordinate conversions use the camera's current transform, including zoom and pixel
+snapping. Without a camera or active room, explicit conversions return the supplied
+position. With an active room and no camera, mouse events use the virtual coordinates
+as room coordinates. See [input handling](Input.md#adventure-games) for focus and viewport
+behaviour.
+
+Each button, key and scroll handler is a session-owned coroutine and can suspend
+independently. A suspended click handler keeps its captured position while later events
+run. The scheduler runs `mouse_moved` and `mouse_over_changed` to completion within their
+instruction budget. Calling a suspending function from either produces a script error,
+including when called through a helper. Work explicitly started with `spawn` has its
+usual separate coroutine.
+
+The application drains native events in window order, updates input state and forwards them
+to the runtime, which records event-time coordinates. The game applies any deferred room
+replacement before the runtime's update. The runtime refreshes moving-target routes, updates room movement
+and animation, then checks approach arrival against the new scene. It publishes engine operation
+outcomes before queuing input handlers and sampling the mouse-over entity. The application
+runs the scheduler once. At the end of that update, the adventure context hands off any
+ready interactions after processing the frame's input. The application draws the room and
+overlays, then draws the software cursor using the current virtual-screen mouse position and
+the selection after that frame's scripts. The runtime samples hover every
+update even when the mouse is stationary. A notification is queued when the picked
+entity identity changes, including switching to a null entity when the pick is blocked
+by a prop or leaves the viewport. The script query recalculates immediately, including
+after a scripted mutation. Changes made by scripts during the scheduler step are
+sampled for notifications on the following update.
+
+## Software cursors
+
+[Static cursor resources](ResourceFormats.md#the-game-resource) belong to the session and
+remain available across room changes. The renderer places the artwork at the virtual-screen
+pointer position minus the authored hotspot. It uses the standard texture cache and
+premultiplied-alpha drawing, independent of the room camera and hit testing.
+`"pixel_perfect": true` rounds the cursor's drawn position and the camera's screen translation
+to whole virtual pixels. The pointer position used by input and picking retains its precision.
+
+| Script call | Result |
+|---|---|
+| `set_cursor(id: string)` | selects a declared cursor. Pass `""` to select the operating-system cursor |
+| `get_cursor() -> string` | returns the selected ID, or `""` when using the operating-system cursor |
+| `set_cursor_visible(visible: bool)` | shows or hides whichever cursor is selected in the focused viewport |
+| `is_cursor_visible() -> bool` | returns the designer's visibility setting, initially `True` |
+
+The game build checks literal IDs in `set_cursor` calls against the cursor declarations.
+An unknown ID computed by a script raises an error when passed to `set_cursor`.
+Scripts can hide the pointer even in a game with no custom cursor resources. A selection
+change preserves the visibility setting. The native cursor resumes its usual behavior
+in the letterbox bars, outside the window, without focus, and after the session ends.
+The cursor can be drawn with no active room. Headless sessions can use the script calls
+and skip attaching a cursor display.
+
+## Dynamic entity events
+
+Actors take their handlers from their actor script's `actor:` block. Room objects take theirs
+from the corresponding named `object` block in the room script. The engine resolves the name
+at run time and runs the handler with the target as typed `self`, with access to its private
+instance variables.
+
+```python
+func inspect(target: entity):
+	if is_valid(target):
+		if not trigger_event(target, "look_at"):
+			print("Nothing interesting.")
+```
+
+`has_event()` checks availability without executing the handler. It also finds handlers with
+explicit parameters. `trigger_event()` accepts handlers with zero explicit parameters and
+reports a script error if the selected handler needs arguments. The engine supplies `self`.
+A successful handler yields `True` regardless of the handler's own return value. A missing
+handler yields `False` immediately. C++ dispatch can still supply typed arguments.
+
+Direct invocation uses a live entity reference regardless of visibility or interactivity.
+The caller chooses the event name and any movement separately. A caller can ignore the
+boolean result or use `spawn trigger_event(target, "look_at")` to start an independent
+invocation.
+
+The scheduler runs each selected handler for the target's owner (the room for objects and
+the actor for actors). Called global helpers run with that same owner. The caller waits for
+the handler's completion token. Cancelling the caller cancels this invocation. Cancelling
+the handler, including during room destruction, cancels the waiting caller. A handler error
+fails the caller and retains both the target and caller stack frames. Work separately started
+by `spawn` follows its normal ownership rules.
+
+## Approaching an entity
+
+`walk_to_entity(character, target)` waits for the character to reach the target's authored
+interaction position, then applies the optional final facing. The target can be an actor
+or a room object. An offset without a direction keeps the arrival facing. A direction
+without an offset turns the character immediately. Omitting both leaves the character
+where they are. An actor's active definition comes from its current facing. An unauthored
+facing gives it neither a position nor a final direction.
+
+```python
+func approach_then_use(character: actor, target: entity):
+	walk_to_entity(character, target)
+	if not trigger_event(target, "use"):
+		print("I don't know how to use that.")
+```
+
+[Object offsets](Rooms.md#object-interaction-positions) follow the object's origin.
+[Actor offsets](Actors.md#actor-interaction-positions) follow the target actor's position,
+facing and effective perspective scale. If an offset places the destination outside the
+walkable area, the actor approaches the nearest reachable point.
+
+Each approach uses one completion token. During a walk, the runtime replans when the
+interaction position has moved more than four room pixels from the last requested point.
+At the route endpoint, it uses the tighter navigation tolerance to check the updated
+destination before completing the approach. If
+needed, it starts a fresh route under the same token. If the target loses its interaction
+position, the walk ends and the current optional direction is applied.
+
+This operation uses live targets regardless of visibility or interactivity. A character
+approaching itself is a script error. A replacement walk, explicit stop, caller cancellation
+or room destruction cancels the affected approach. Navigation or animation errors fail the
+waiting script with its call-site location.
+
+## Combined interactions
+
+`interact(character, target, event)` uses the target's authored approach point and final facing,
+then dispatches the named event on the target. It returns `True` after a successful handler.
+A missing handler returns `False` after the optional approach, including if the target point
+had to be projected onto the nearest reachable location. Use `has_event()` first when the
+designer wants to skip the approach for a missing event.
+
+Like `walk_to_entity()` and `trigger_event()`, `interact()` accepts any live target regardless
+of visibility or interactivity. Changes to either flag during the approach leave the
+interaction running. Both flags still affect picking.
+
+```python
+func mouse_pressed(button: MouseButton, position: vec2):
+	var hero: actor = get_actor("hero")
+	if button == MouseButton.LEFT and not is_interacting(hero):
+		var target: entity = get_entity_at(position)
+		if is_valid(target):
+			if not interact(hero, target, "use"):
+				print("I don't know how to use that.")
+		else:
+			cancel_interaction(hero)
+			walk_to(hero, position)
+```
+
+An actor's pending interaction is replaceable. An accepted `interact()` for that actor
+cancels the previous pending call and its route. Stopping or replacing the route also
+ends its pending interaction. Different actors can have their own pending interactions.
+
+A ready interaction remains pending until dispatch, including when the route has just
+arrived or the target only has a final direction. At the end of the scheduler update, after
+input handlers have had their turns, the runtime checks the actor, target, and current
+interaction pose. A changed target pose may require a further approach. At dispatch
+the pending phase and executing phase change together. The target handler runs on its next
+scheduler turn. A cancellation before dispatch prevents the named event from running.
+
+An executing interaction continues through subsequent input and through other interactions
+started for the same actor. Designers can use `is_interacting()` to decide whether to accept
+such input. The query stays true while any linked handler for that actor is executing.
+`cancel_interaction()` terminates all pending and executing interactions for the actor.
+Their waiting invocations are cancelled. Ordinary walks, standalone `walk_to_entity()`
+calls, direct `trigger_event()` calls and independently spawned work retain their own
+lifetimes. Room destruction cancels both phases.
 
 ## walk_to
 
@@ -315,61 +561,43 @@ How the playback ended, as the room reports it:
 These are the actor contract of [Actors.md](Actors.md#movement), unchanged. The adventure layer
 only reports the outcomes.
 
-## Example
+## Authoring the ActorDemo interface
 
-The ActorDemo courtyard's room script,
-[`Courtyard.sch`](../../Applications/ActorDemo/Assets/Rooms/Courtyard/Courtyard.sch), in short:
+ActorDemo forwards window events to the runtime, dispatches room lifecycle handlers
+and renders the scene. The game's [global interface script](../../Applications/ActorDemo/Assets/Scripts/Interface.sch)
+chooses its verb, resolves the target at the click's captured room position, and calls
+`interact`. It updates the cursor on hover or on a verb change and uses `is_interacting`
+to decide when to accept another click. With Walk selected, a click calls `walk_to`.
+During an approach, a new interaction for the same hero replaces the pending one.
+
+The [courtyard resource](../../Applications/ActorDemo/Assets/Rooms/Courtyard.room.json)
+places the fan and authors where the hero should stand and face. Its
+[room script](../../Applications/ActorDemo/Assets/Rooms/Courtyard/Courtyard.sch)
+can focus on the response:
 
 ```python
-func patrol(gardener: actor):
-	while True:
-		walk_to(gardener, vec2(820, 300))     # waits until the gardener arrives
-		set_direction(gardener, Direction.SOUTH)
-		wait(1.5)
-		walk_to(gardener, vec2(120, 260))
-
-room:
-	func ready():
-		spawn patrol(get_actor("gardener"))   # owned by the room: ends when it is left
-
-	func demonstrate():
-		var hero: actor = get_actor("hero")
-		var gardener: actor = get_actor("gardener")
-		var fan: object = get_object("fan")
-		var patrol_task: coroutine = spawn patrol(gardener)   # runs alongside
-		walk_to(hero, vec2(800, 150))          # the balcony: walks to the nearest reachable point
-		walk_to(hero, get_position(fan) + vec2(-36, 24))
-		set_direction(hero, Direction.EAST)
-		wait(play_animation(hero, "press_button"))   # a non-looping animation
-		play_animation(fan, "spinning")              # loops on its own; never waited for
-		spawn walk_to(hero, vec2(320, 480))          # a native, spawned directly
-		cancel(patrol_task)                          # the gardener stops where it is
-		set_position(gardener, get_position(hero) + vec2(70, 0))
-
 object fan:
 	func use():
 		if get_animation(self) == "spinning":
 			play_animation(self, "idle")
+			print("fan: off")
 		else:
 			play_animation(self, "spinning")
+			print("fan: on")
 ```
 
-ActorDemo runs it through its game session (`AdventureRuntime`) and dispatches from C++:
-- `dispatchRoom("ready")` when a room is entered (rooms without that handler ignore it);
-- `dispatchRoom("demonstrate")` on P;
-- `dispatchObject("fan", "use")` on F.
+The game script calls `interact(hero, fan, "use")` for an ordinary click. Its F shortcut
+calls `trigger_event(fan, "use")` and stays put. The rectangular plate uses `set_position`
+to move its hit area between two painted spots. The moving gardener's event and its
+directional approach offsets come from the actor script and resource.
 
-The walker actors of the hall and garden run their actor script, `walker.sch`.
-
-There is no mouse-driven interaction dispatch yet. A headless test runs this script to the end
-on the demo's own assets (`Adventure_TheDemoGameRunsThroughItsRooms`).
+See the [game resource](../../Applications/ActorDemo/Assets/ActorDemo.game.json) for the
+two cursor images and their hotspots, and the [play checklist](ManualTesting.md#actordemo)
+for the courtyard and walker scenes.
 
 ## Not in this milestone
 
-The automatic room lifecycle and room transitions, joining coroutines, dialogue, inventory and
-inventory scripts, verbs and mouse interaction, calling another entity's handlers from a script,
-saving games, forced (direct) movement and smooth camera movement are planned. None of them
-exist yet.
+Inventory and persistent interface scenes are planned for Part II.
 
 ## Tests
 
@@ -405,7 +633,7 @@ interface) covers:
 - destroying the active room, or the context, without detaching first;
 - 20 000 spawned coroutines reclaimed, with bounded scheduler storage;
 - the ActorDemo game, compiled by the game build and run by an `AdventureRuntime`: the courtyard
-  script to its end, then the hall's walkers running their actor script.
+  walkthrough, real game input scripts, repeated room replacement and the garden walkers.
 
 `Tests/Adventure/RuntimeTests.cpp` (headless, a game of global, room and actor scripts compiled
 by the game build) covers the game session:

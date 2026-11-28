@@ -151,6 +151,8 @@ public:
     [[nodiscard]] const std::vector<BehaviourSemantics>& behaviours() const noexcept { return behaviours_; }
     // Interface functions (core first) followed by extern declarations.
     [[nodiscard]] const std::vector<NativeSignature>& natives() const noexcept { return natives_; }
+    // Resolved native calls in semantic analysis order, including calls inside spawn expressions.
+    [[nodiscard]] const std::vector<const Expr*>& nativeCalls() const noexcept { return nativeCalls_; }
     // Natives the script spawns ("spawn walk_to(...)"), as indices into natives(). Each gets a
     // compiler-generated wrapper function "spawn:<name>" that calls it; the wrapper of
     // spawnWrappers()[i] is function functions().size() + i.
@@ -170,6 +172,7 @@ private:
     std::vector<BehaviourSemantics> behaviours_;
     std::vector<PersistentVariable> globals_;
     std::vector<NativeSignature> natives_;
+    std::vector<const Expr*> nativeCalls_;
     std::vector<EnumInfo> enums_;
     std::vector<std::uint32_t> spawnWrappers_;
 };

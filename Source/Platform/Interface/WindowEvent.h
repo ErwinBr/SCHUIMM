@@ -3,6 +3,7 @@
 #include "Core/Common/Geometry.h"
 #include "Core/Input/InputTypes.h"
 
+#include <optional>
 #include <variant>
 
 namespace schuimm {
@@ -48,8 +49,11 @@ struct MouseMovedEvent {
     Vec2 position; // Window coordinates, origin top-left.
 };
 
+struct MouseExitedEvent {};
+
 struct MouseWheelEvent {
     Vec2 delta; // In lines; +y scrolls away from the user.
+    std::optional<Vec2> position = std::nullopt; // Window coordinates.
 };
 
 using WindowEvent = std::variant<
@@ -61,6 +65,7 @@ using WindowEvent = std::variant<
     KeyEvent,
     MouseButtonEvent,
     MouseMovedEvent,
+    MouseExitedEvent,
     MouseWheelEvent>;
 
 } // namespace schuimm

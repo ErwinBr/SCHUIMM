@@ -5,7 +5,7 @@
 #include "ScriptTestSupport.h"
 #include "TestAssets.h"
 #include "TestFramework.h"
-#include "TestPng.h"
+#include "TestImage.h"
 
 #include "Adventure/AdventureInterface.h"
 #include "Adventure/GameBuild.h"
@@ -648,8 +648,8 @@ struct ActorRoomFixture {
     ActorRoomFixture()
     {
         setProgram({});
-        writeBytes("Actors/Hero/hero.png", test::pngHeader(256, 128));
-        writeBytes("Actors/Hero/glow.png", test::pngHeader(16, 16));
+        writeBytes("Actors/Hero/hero.png", test::opaquePng(256, 128));
+        writeBytes("Actors/Hero/glow.png", test::opaquePng(16, 16));
         writeText("Actors/Hero/hero.anim.json", heroAnimation);
         writeText("Actors/Hero/hero.actor.json", heroWithScript);
         writeText("Rooms/Hall.room.json", hallRoom);
@@ -1115,4 +1115,37 @@ SCHUIMM_TEST(RoomActors_DemoRoomsAreValid)
     ActorInstance& hero = *garden->actor("hero");
     for (const Facing facing : allFacings) CHECK(hero.setFacing(facing).has_value());
     CHECK(hero.playAnimation("wave").has_value());
+}
+
+SCHUIMM_TEST(ActorLoader_InteractionPointsAreIndependentForAllEightFacings)
+{
+    const auto decoded = decodeActor(actorWith(R"("interaction": {
+        "north": {"offset": [1, -1]}, "north_east": {"offset": [2, -2]},
+        "east": {"offset": [3, -3]}, "south_east": {"offset": [4, -4]},
+        "south": {"offset": [5, -5]}, "south_west": {"offset": [6, -6]},
+        "west": {"offset": [7, -7]}, "north_west": {"offset": [8, -8], "direction": "south_east"}
+    })"));
+    REQUIRE(decoded.has_value());
+    for (const Facing facing : allFacings) {
+        const auto index = facingIndex(facing);
+        const auto x = static_cast<float>(index + 1);
+        CHECK(decoded->interaction[index].offset == (Vec2{x, -x}));
+    }
+    CHECK(decoded->interaction[facingIndex(Facing::NorthWest)].direction == Facing::SouthEast);
+
+    const auto partial = decodeActor(actorWith(R"("interaction": {"north": {"direction": "south"}, "west": {}})"));
+    REQUIRE(partial.has_value());
+    CHECK(!partial->interaction[facingIndex(Facing::North)].offset);
+    CHECK(partial->interaction[facingIndex(Facing::North)].direction == Facing::South);
+    CHECK(partial->interaction[facingIndex(Facing::West)] == InteractionPoint{});
+    CHECK(partial->interaction[facingIndex(Facing::East)] == InteractionPoint{});
+
+    CHECK_ACTOR_ERROR(actorWith(R"("interaction": {"any": {"offset": [1, 2]}})"),
+                      ErrorCode::InvalidData, "interaction.any: unknown facing 'any'");
+    CHECK_ACTOR_ERROR(actorWith(R"("interaction": {"west": {"direction": "up"}})"),
+                      ErrorCode::InvalidData, "interaction.west.direction: unknown facing 'up'");
+    CHECK_ACTOR_ERROR(actorWith(R"("interaction": {"west": {"offset": [1e9, 0]}})"),
+                      ErrorCode::InvalidData, "interaction.west.offset[0]:");
+    CHECK_ACTOR_ERROR(actorWith(R"("interaction": {"west": {"event": "use"}})"),
+                      ErrorCode::InvalidData, "interaction.west.event: unknown property");
 }

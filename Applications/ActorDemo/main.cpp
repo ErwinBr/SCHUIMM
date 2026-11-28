@@ -24,7 +24,7 @@ namespace {
 constexpr const char* usage =
     "Usage: ActorDemo [options]\n"
     "  --frames N      quit after N frames\n"
-    "  --auto          run a timed sequence of the interactive actions\n"
+    "  --auto          run scripted smoke callbacks and cycle rooms\n"
     "  --assets PATH   asset root (default: next to the executable)\n"
     "  --screenshot F  with --frames: save the last frame as a PPM image\n"
     "  --help          show this text\n";

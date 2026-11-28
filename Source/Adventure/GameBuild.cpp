@@ -26,8 +26,8 @@ const char* roleName(script::ScriptRole role)
     return "script";
 }
 
-// Step 3: every object a room script declares is an object of each room using the script.
-void validateRelationships(GameBuild& build)
+// Validate conventions that require a linked game and its authored resources.
+void validateGameProgram(GameBuild& build)
 {
     script::CompileResult& result = build.result;
     const script::SemanticModel& semantics = result.semantics;
@@ -53,6 +53,27 @@ void validateRelationships(GameBuild& build)
                 {objects.empty() ? concat("The room defines no objects.") : concat("The room's objects are ", objects, "."),
                  "An object declaration names an object of the room resource, by its id."});
         }
+    }
+    for (std::size_t i = 0; i < semantics.functions().size(); ++i) {
+        const auto& function = semantics.functions()[i];
+        if (function.isHandler()) continue;
+        for (const auto& signature : inputHandlers()) {
+            if (function.declaration->name == signature.name &&
+                !matchesInputHandler(result.module, result.module.functions[i], signature)) {
+                result.diagnostics.error(script::DiagnosticPhase::Semantic, function.declaration->nameRange,
+                                         inputHandlerSignatureError(signature));
+            }
+        }
+    }
+    for (const script::Expr* call : semantics.nativeCalls()) {
+        const auto& signature = semantics.natives()[semantics.expression(*call).callee];
+        if (signature.name != "set_cursor" || signature.interfaceName != adventureInterface().name) continue;
+        const auto& argument = *call->arguments.front();
+        if (argument.kind != script::ExprKind::StringLiteral || argument.text.empty() ||
+            build.sources.game.findCursor(argument.text)) continue;
+        result.diagnostics.error(script::DiagnosticPhase::Semantic, argument.range,
+                                 concat("Unknown cursor '", argument.text, "' in game '", build.sources.game.id, "'."),
+                                 {"Declare the cursor in the game resource or pass \"\" to select the system cursor."});
     }
     if (result.diagnostics.hasErrors()) {
         result.success = false;
@@ -141,7 +162,7 @@ Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, cons
     options.interfaces = {&adventureInterface()};
     build->result = script::compileProject(build->sources.sources, options);
     if (build->result.success) {
-        validateRelationships(*build);
+        validateGameProgram(*build);
     }
     return build;
 }

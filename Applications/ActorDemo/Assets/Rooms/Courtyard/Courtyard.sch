@@ -4,10 +4,11 @@
 #
 # Its global variables and functions (courtyard_visits, fan_repaired, describe_fountain, patrol,
 # left_of) are game-wide like every global declaration: the garden and the walkers use them. The
-# room's handlers are in the "room:" declaration below. ActorDemo dispatches fan.use on F.
+# room's handlers are in the "room:" declaration below. Interface.sch binds the controls.
 
 var courtyard_visits: int = 0
 var fan_repaired: bool = False
+var courtyard_demonstrations: int = 0
 
 
 # Also called by the garden's script, while the courtyard does not exist.
@@ -35,26 +36,34 @@ func left_of(target: entity, gap: float) -> vec2:
 	return point
 
 
-# The room's own behaviour. ActorDemo dispatches ready() when the room is entered, exit() before
-# it is left and demonstrate() on P; they run for this room only, and their coroutines (and the
-# global functions they call or spawn) belong to the room: leaving the room cancels them.
+# The host dispatches ready() on entry and exit() before leaving. The interface script invokes
+# the walkthrough on demo_control, which owns it alongside the other courtyard behaviour.
 room:
-	var demonstrations: int = 0    # this visit's own: starts at 0 with every visit
-
 	func ready():
 		courtyard_visits += 1
+		courtyard_demonstrations = 0
 		rooms_entered += 1
 		print("courtyard: the gardener starts its rounds")
 		spawn patrol(get_actor("gardener"))
 
 	func exit():
-		print("courtyard: leaving after " + str(demonstrations) + " demonstration(s), visit " + str(courtyard_visits))
+		print("courtyard: leaving after " + str(courtyard_demonstrations) + " demonstration(s), visit " + str(courtyard_visits))
 
+	func demonstrate():
+		trigger_event(get_object("demo_control"), "demonstrate")
+
+	# The graphical smoke run invokes this authored callback independently of desktop input.
+	func smoke():
+		spawn demonstrate()
+		trigger_event(get_object("fan"), "use")
+
+
+object demo_control:
 	func demonstrate():
 		var hero: actor = get_actor("hero")
 		var gardener: actor = get_actor("gardener")
 		var fan: object = get_object("fan")
-		demonstrations += 1
+		courtyard_demonstrations += 1
 		print("demonstrate: start")
 
 		# A second patrol for the gardener, in its own coroutine. Its first walk replaces the room's
@@ -109,3 +118,36 @@ object fan:
 		if not fan_repaired:
 			fan_repaired = True
 			award_points(10, "the fan works")
+
+	func look_at():
+		print("The fan is mounted beside a flower bed.")
+
+
+object chest:
+	func look_at():
+		print("A wooden chest with a brass latch.")
+
+
+object window:
+	func look_at():
+		print("The courtyard window is painted into the wall.")
+
+	func use():
+		print("The window won't open.")
+
+
+object signal:
+	func look_at():
+		print("This painted plate is active. Press M to move its clickable area to the other plate.")
+
+	func use():
+		move()
+
+	func move():
+		# Both plates are in the background. Only this invisible rectangle moves.
+		if get_position(self).x < 300:
+			set_position(self, vec2(370, 473))
+			print("The right plate is now active.")
+		else:
+			set_position(self, vec2(260, 473))
+			print("The left plate is now active.")

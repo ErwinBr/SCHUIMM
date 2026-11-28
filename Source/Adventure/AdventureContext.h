@@ -37,6 +37,7 @@
 //              "destroyed". Waiting for a looping playback is a script error. Cancelling a
 //              waiter never stops the animation (others may watch it).
 
+#include "Adventure/AdventureInput.h"
 #include "Core/Common/Error.h"
 #include "Graphics/Common/Camera2D.h"
 #include "Room/RoomInstance.h"
@@ -51,6 +52,8 @@
 #include <vector>
 
 namespace schuimm::adventure {
+
+struct GameResource;
 
 // The script enum adventure.Direction and the engine's Facing, mapped by an explicit table (not
 // by ordinal).
@@ -79,8 +82,15 @@ public:
     // The camera of the camera natives (nullptr: they fail). Must outlive its use here.
     void setCamera(Camera2D* camera) noexcept { camera_ = camera; }
     [[nodiscard]] Camera2D* camera() const noexcept { return camera_; }
+    [[nodiscard]] AdventureInput& input() noexcept { return input_; }
+    [[nodiscard]] const AdventureInput& input() const noexcept { return input_; }
+    [[nodiscard]] Vec2 screenToRoom(Vec2 position) const noexcept;
+    [[nodiscard]] Vec2 roomToScreen(Vec2 position) const noexcept;
+    [[nodiscard]] script::Value mouseOver() const;
 
-    // Delivers the outcomes recorded since the last publish to their waiters (see above).
+    // Refreshes moving-target paths before the room advances movement.
+    void prepareApproaches();
+    // Checks arrival against the updated scene and delivers the outcomes recorded since the last publish to their waiters (see above).
     // Playback records nobody can observe any more are dropped, so there is no growing history.
     void publish();
     // Operations that have not ended, and ended ones not delivered yet (tests, diagnostics).
@@ -98,11 +108,35 @@ public:
     [[nodiscard]] Result<Entity> resolve(const script::Value& reference) const;
 
 private:
+    friend class AdventureRuntime;
+
+    void setCursorGame(const GameResource* game) noexcept;
+
     struct Walk {
         script::ObjectRef actor;
         room::MovementRequestId request = 0;
         script::CompletionRef token;
+        std::optional<script::Value> target; // Present for a moving-target approach.
+        bool playerInteraction = false;
     };
+    struct ApproachTarget {
+        std::optional<Vec2> position;
+        std::optional<room::Facing> direction;
+    };
+    struct Interaction {
+        script::ObjectRef actor;
+        script::Value target;
+        std::string event;
+        script::ScriptScheduler* scheduler;
+        script::CompletionRef completion;
+        script::CompletionRef approach;
+        ApproachTarget arrival;
+        room::MovementRequestId arrivalRequest;
+        Vec2 arrivalActorPosition;
+        script::CoroutineHandle handler; // Valid once the event invocation is dispatched.
+        bool dispatchQueued = false;
+    };
+    enum class InteractionSelection { PendingForActor, AllForActor };
     struct Playback {
         script::ObjectRef entity;
         bool actor = false;
@@ -110,7 +144,32 @@ private:
         script::CompletionRef token;
     };
 
+    [[nodiscard]] const script::Function* eventHandler(const Entity& entity, std::string_view event) const;
+    [[nodiscard]] Result<script::DispatchResult> dispatchEvent(const Entity& target, std::string_view event,
+                                                              script::CompletionRef& completion,
+                                                              const script::ScriptScheduler* scheduler);
+    script::NativeResult triggerEvent(script::NativeContext& context, const script::Value& target, std::string_view event);
+    script::NativeResult interact(script::NativeContext& context, const script::Value& actor,
+                                  const script::Value& target, std::string_view event);
+    [[nodiscard]] bool interactionActive(script::ObjectRef actor, bool executing) const noexcept;
+    void cancelInteractions(script::ObjectRef actor, InteractionSelection selection, std::string_view reason);
+    void cancelInteraction(const script::CompletionToken* identity, std::string_view reason);
+    void interactionArrived(const script::CompletionToken* approach, const ApproachTarget& pose,
+                            const room::ActorInstance& actor);
+    void queueInteractionDispatch(Interaction& interaction);
+    void dispatchInteraction(const script::CompletionRef& completion);
+    void publishInteractions();
     script::NativeResult walkTo(const script::Value& actor, const script::Value& destination);
+    script::NativeResult walkToEntity(const script::Value& actor, const script::Value& target);
+    [[nodiscard]] Result<script::CompletionRef> startApproach(room::ActorInstance& actor, const script::Value& target,
+                                                            const Entity& entity, bool playerInteraction = false);
+    [[nodiscard]] static ApproachTarget approachTarget(const Entity& target);
+    [[nodiscard]] script::CompletionRef watchWalk(room::ActorInstance& actor, room::MovementRequestId request,
+                                                  std::optional<script::Value> target = std::nullopt,
+                                                  bool playerInteraction = false);
+    void abandonWalk(const script::CompletionToken* identity);
+    void refreshApproaches(bool confirmArrivals);
+    [[nodiscard]] script::CompletionRef takeApproach(std::size_t index, room::ActorInstance* actor);
     script::NativeResult playAnimation(const script::Value& entity, std::string_view name);
     // The player of an entity (actor or animated object).
     [[nodiscard]] static const animation::AnimationPlayer& playerOf(const Entity& entity) noexcept;
@@ -125,7 +184,12 @@ private:
 
     room::RoomInstance* room_ = nullptr;
     Camera2D* camera_ = nullptr;
+    AdventureInput input_;
+    const GameResource* cursorGame_ = nullptr;
+    std::optional<std::size_t> cursor_;
+    bool cursorVisible_ = true;
     std::vector<Walk> walks_;
+    std::vector<Interaction> interactions_;
     std::vector<Playback> playbacks_;
     std::vector<script::CompletionRef> recorded_; // Ended, waiting for publish() to deliver.
 };

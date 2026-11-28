@@ -7,6 +7,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,11 @@ public:
     [[nodiscard]] virtual bool isFullscreen() const = 0;
     [[nodiscard]] virtual bool isFocused() const = 0;
     [[nodiscard]] virtual bool isMinimized() const = 0;
+
+    // Current pointer in logical client coordinates, if inside the client area.
+    [[nodiscard]] virtual std::optional<Vec2> pointerPosition() const = 0;
+    // Suppress the native cursor while this window's viewport owns it. Idempotent.
+    virtual void setNativeCursorHidden(bool hidden) = 0;
 
     // Appends all events queued since the last call.
     virtual void drainEvents(std::vector<WindowEvent>& out) = 0;

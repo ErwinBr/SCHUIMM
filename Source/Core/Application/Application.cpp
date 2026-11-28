@@ -100,6 +100,7 @@ void Application::dispatchEvents()
     services_.window.drainEvents(events_);
     for (const WindowEvent& event : events_) {
         dispatch(event);
+        listener_.onWindowEvent(*this, event);
     }
     events_.clear();
 }

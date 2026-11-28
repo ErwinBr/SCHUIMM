@@ -18,6 +18,8 @@ public:
     bool focused = true;
     bool minimized = false;
     bool fullscreen = false;
+    bool nativeCursorHidden = false;
+    std::optional<Vec2> pointer;
     std::vector<WindowEvent> pending;
     std::function<void()> liveResize;
 
@@ -31,6 +33,8 @@ public:
     bool isFullscreen() const override { return fullscreen; }
     bool isFocused() const override { return focused; }
     bool isMinimized() const override { return minimized; }
+    std::optional<Vec2> pointerPosition() const override { return pointer; }
+    void setNativeCursorHidden(bool hidden) override { nativeCursorHidden = hidden; }
     void drainEvents(std::vector<WindowEvent>& out) override
     {
         out.insert(out.end(), pending.begin(), pending.end());
@@ -126,6 +130,12 @@ public:
     int quitAfterUpdates = -1;    // requestQuit() once this many updates happened
     int vetoCloseRequests = 0;    // number of close requests to refuse
     std::function<void(Application&)> onEachUpdate;
+    std::function<void(const WindowEvent&)> onEvent;
+
+    void onWindowEvent(Application&, const WindowEvent& event) override
+    {
+        if (onEvent) onEvent(event);
+    }
 
     Status onInitialize(Application&) override
     {

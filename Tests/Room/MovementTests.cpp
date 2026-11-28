@@ -4,7 +4,7 @@
 
 #include "TestAssets.h"
 #include "TestFramework.h"
-#include "TestPng.h"
+#include "TestImage.h"
 
 #include "Core/Common/GeometryPredicates.h"
 #include "Core/Common/StringBuilder.h"
@@ -149,7 +149,7 @@ struct MovementFixture {
 
     MovementFixture()
     {
-        write("Actors/walker.png", test::pngHeader(64, 64));
+        write("Actors/walker.png", test::opaquePng(64, 64));
         write("Actors/walker.anim.json", bytesOf(walkerAnimation));
         write("Actors/walker.actor.json", bytesOf(walkerActor));
         write("Actors/stiff.actor.json", bytesOf(stiffActor));
@@ -660,10 +660,10 @@ constexpr std::string_view sceneRoom = R"({ "version": 1, "id": "scene", "size":
 
 std::unique_ptr<RoomInstance> sceneRoomInstance(MovementFixture& fixture)
 {
-    fixture.write("Rooms/back.png", test::pngHeader(400, 300));
-    fixture.write("Rooms/pillar.png", test::pngHeader(20, 60));
-    fixture.write("Rooms/rug.png", test::pngHeader(50, 10));
-    fixture.write("Rooms/chest.png", test::pngHeader(24, 20));
+    fixture.write("Rooms/back.png", test::opaquePng(400, 300));
+    fixture.write("Rooms/pillar.png", test::opaquePng(20, 60));
+    fixture.write("Rooms/rug.png", test::opaquePng(50, 10));
+    fixture.write("Rooms/chest.png", test::opaquePng(24, 20));
     fixture.write("Rooms/Scene.room.json", bytesOf(sceneRoom));
     return fixture.room("Scene");
 }

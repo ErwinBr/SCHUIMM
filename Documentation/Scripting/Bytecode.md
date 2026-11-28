@@ -68,6 +68,15 @@ exactly (no trailing bytes).
 | 9 | Sources | `count u32`, then per source file `path u32, role u8` |
 | 10 | Globals | `count u32`, then per global variable a *variable* |
 
+Native imports can declare an `entity` result using the existing type tag. At execution,
+the result is still a value tagged `actor` or `object`. Entity queries use the existing
+signature encoding and do not require a new bytecode format version. The adventure `MouseButton`
+and `Key` types use the existing engine-enum representation. Conventional input handlers
+use the standard global-function signatures. Boolean completion results for suspending natives
+use the existing `CallNative` destination and write the value before the caller resumes.
+Moving-target approaches and combined interactions use ordinary suspending native calls.
+Cursor selection and visibility use ordinary immediate native calls.
+
 ### Variables
 
 A *variable* (a global variable, or an instance variable of a behaviour) is `name u32, type`,

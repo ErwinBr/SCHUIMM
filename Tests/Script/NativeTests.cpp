@@ -33,7 +33,7 @@ SCHUIMM_TEST(Native_RegistrationIsValidated)
     CHECK(!registry.add({"bad", {}, ScriptType::None, {}, {}}).has_value()); // no implementation
     CHECK(registry.add(native("log_any", {ScriptType::Any}, ScriptType::None)).has_value());
     CHECK(registry.names() == std::vector<std::string>({"log_any", "play_sound"}));
-    CHECK(!registry.add(native("bad", {}, ScriptType::Entity)).has_value());
+    CHECK(registry.add(native("entity_result", {}, ScriptType::Entity)).has_value());
     CHECK(!registry.add(native("bad", {NativeType(ScriptType::Enum, "test.Missing")}, ScriptType::None)).has_value());
     CHECK_EQ(formatSignature(native("wait", {ScriptType::Float}, ScriptType::None)), std::string("wait(float) -> None"));
 }

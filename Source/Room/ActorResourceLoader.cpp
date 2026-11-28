@@ -2,6 +2,8 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Resource/Json/JsonDecoder.h"
+#include "Room/HitAreaLoader.h"
+#include "Room/InteractionPointLoader.h"
 
 #include <string>
 #include <utility>
@@ -30,7 +32,7 @@ public:
         SCHUIMM_JSON_TRY(readVersion(root, "actor resource", 1, actorResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "script", "animation_resources", "animations",
                                               "default_animation", "default_facing", "default_scale",
-                                              "perspective_scale", "movement"}));
+                                              "perspective_scale", "movement", "interactive", "hit_area", "interaction"}));
         ActorResource actor;
         const Json* value = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "id", value));
@@ -60,6 +62,21 @@ public:
         }
         if (const Json* perspective = optional(root, "perspective_scale")) {
             SCHUIMM_JSON_TRY(readBool(*perspective, "perspective_scale", actor.perspectiveScale));
+        }
+        if (const Json* interactive = optional(root, "interactive")) {
+            SCHUIMM_JSON_TRY(readBool(*interactive, "interactive", actor.interactive));
+        }
+        if (const Json* area = optional(root, "hit_area")) {
+            SCHUIMM_JSON_TRY(readHitArea(*this, *area, "hit_area", actor.hitArea));
+        }
+        if (const Json* interaction = optional(root, "interaction")) {
+            SCHUIMM_JSON_TRY(readJsonObject(*interaction, "interaction"));
+            for (const auto& entry : interaction->items()) {
+                const auto facing = parseFacing(entry.key());
+                const auto path = member("interaction", entry.key());
+                if (!facing) return fail(path, concat("unknown facing '", entry.key(), "'"));
+                SCHUIMM_JSON_TRY(readInteractionPoint(*this, entry.value(), path, actor.interaction[facingIndex(*facing)]));
+            }
         }
         if (const Json* movement = optional(root, "movement")) {
             ActorMovementConfig config;

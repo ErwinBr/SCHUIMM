@@ -210,6 +210,9 @@ in a handler, or the result of an engine function. A script cannot make a refere
 | `object` | a room object |
 | `entity` | an actor or a room object |
 
+Functions can return `entity`, including native queries like `get_entity_at(position)`. Use
+`is_valid(target)` to check whether the result names a live entity.
+
 * `actor` and `object` widen implicitly to `entity`. An `entity` never narrows: it cannot be
   assigned to an `actor` or `object` variable or passed for such a parameter.
 * An `actor` and an `object` are different types; neither is assignable to the other.
@@ -218,6 +221,9 @@ in a handler, or the result of an engine function. A script cannot make a refere
 * A reference only names an entity. The entity's state belongs to the engine and is read and
   changed through engine functions. A reference to an entity that no longer exists does not move
   to another entity: an engine function given it reports an error.
+
+Game sessions can use the engine enums `MouseButton` and `Key` in conventional
+[global input handlers](../Architecture/Adventure.md#global-input-handlers).
 
 ### 3.4 Enums
 
@@ -763,6 +769,21 @@ The engine API is `ScriptHost::dispatch` ([Runtime.md](Runtime.md#behaviour-hand
 | Behaviour | the handlers and instance variables of one declaration |
 | Function | parameters and local variables (§7) |
 | Handler context | the instance it runs for: `self` and the instance variables |
+
+The adventure interface exposes [dynamic entity events](../Architecture/Adventure.md#dynamic-entity-events).
+`trigger_event(target, event)` waits for the target's zero-argument handler and returns a boolean
+indicating whether it ran successfully. `has_event(target, event)` checks the name immediately.
+`walk_to_entity(character, target)` waits for movement to the target's authored interaction
+position and applies the optional final facing. `interact(character, target, event)` combines
+this approach with event execution. All three calls accept live entities regardless of visibility
+or interactivity. See [Combined interactions](../Architecture/Adventure.md#combined-interactions)
+for state queries and cancellation.
+
+`set_cursor(id)` selects a [game cursor](../Architecture/Adventure.md#software-cursors).
+`get_cursor()` reports its ID. An empty ID selects the operating-system cursor.
+`set_cursor_visible(visible)` controls whether the current cursor is shown in the
+focused viewport, and `is_cursor_visible()` reports that setting. These calls run
+immediately. The game build validates literal IDs, and the runtime validates computed IDs.
 
 ## 9. Coroutines
 

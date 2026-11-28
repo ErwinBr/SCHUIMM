@@ -1,8 +1,8 @@
 # The adventure scripting API: interface/binding, entity references, state natives, walk_to,
-# animation operations, camera and room lifetime. Headless (PNG headers only).
+# animation operations, camera and room lifetime. Headless.
 schuimm_add_test(AdventureTests
     SOURCES AdventureTests.cpp RuntimeTests.cpp
-    LIBRARIES Schuimm::Adventure Schuimm::GameBuild
+    LIBRARIES Schuimm::Adventure Schuimm::GameBuild Schuimm::ThirdParty::ZLIB
     LABELS unit)
 target_include_directories(AdventureTests PRIVATE
     "${PROJECT_SOURCE_DIR}/Tests/Resource"

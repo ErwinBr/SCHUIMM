@@ -1,12 +1,12 @@
 // The adventure scripting API (Stage D of Milestone 4.4): interface/binding consistency, entity
 // references, state natives, walk_to and its outcomes, animation operations, camera, the update
-// order and room switching. Headless: images are PNG headers only; scripts are compiled
+// order and room switching. Headless: scripts are compiled
 // in-process with the adventure interface and run through a real ScriptHost.
 
 #include "ScriptTestSupport.h"
 #include "TestAssets.h"
 #include "TestFramework.h"
-#include "TestPng.h"
+#include "TestImage.h"
 
 #include "Adventure/AdventureContext.h"
 #include "Adventure/AdventureInterface.h"
@@ -104,7 +104,7 @@ struct Fixture {
 
     Fixture()
     {
-        writeBytes("Art/sheet.png", test::pngHeader(64, 64));
+        writeBytes("Art/sheet.png", test::opaquePng(64, 64));
         write("Art/walker.anim.json", walkerAnimation);
         write("Art/fan.anim.json", fanAnimation);
         write("Art/walker.actor.json", walkerActor);
@@ -662,25 +662,27 @@ void copyTree(const std::string& from, const std::string& to)
     }
 }
 
-} // namespace
-
-SCHUIMM_TEST(Adventure_TheDemoGameRunsThroughItsRooms)
+void compileDemoGame(const AssetLocator& locator, const AssetPath& gamePath)
 {
-    // The demo's real assets and scripts, headless: the game is compiled the way the build
-    // compiles it (the game build, with the adventure interface) and run by an AdventureRuntime,
-    // frame by frame in the documented order.
-    const std::string root = test::makeScratchDirectory("adventure_demo");
-    copyTree(SCHUIMM_ACTOR_DEMO_ASSET_DIR, root);
-    const AssetLocator locator = AssetLocator::create(root).value();
-    const AssetPath gamePath = AssetPath::parse("ActorDemo.game.json").value();
     auto build = compileGame(locator, gamePath);
     REQUIRE(build.has_value());
     if (!(*build)->result.success) std::fprintf(stderr, "%s", script::formatDiagnostics((*build)->result).c_str());
     REQUIRE((*build)->result.success);
     auto bytes = script::writeBytecode((*build)->result.module);
     REQUIRE(bytes.has_value());
-    REQUIRE(fs::createDirectories(path::join(root, "Scripts")).has_value());
-    REQUIRE(fs::writeFile(path::join(root, "Scripts/ActorDemo.schb"), *bytes).has_value());
+    REQUIRE(fs::writeFile(path::join(locator.root(), (*build)->sources.game.program.view()), *bytes).has_value());
+}
+
+} // namespace
+
+SCHUIMM_TEST(Adventure_TheDemoGameRunsThroughItsRooms)
+{
+    // Compile and run the demo's actual assets and scripts headlessly in frame order.
+    const std::string root = test::makeScratchDirectory("adventure_demo");
+    copyTree(SCHUIMM_ACTOR_DEMO_ASSET_DIR, root);
+    const AssetLocator locator = AssetLocator::create(root).value();
+    const AssetPath gamePath = AssetPath::parse("ActorDemo.game.json").value();
+    compileDemoGame(locator, gamePath);
 
     Logger logger{LogLevel::Off};
     script::ScriptHost host{logger};
@@ -742,12 +744,11 @@ SCHUIMM_TEST(Adventure_TheDemoGameRunsThroughItsRooms)
         const script::GlobalState& globals = *(*runtime)->globals();
         CHECK(globals.find("fan_repaired")->asBool());
         CHECK_EQ(courtyard->objectScript("fan")->find("switches")->asInt(), 1);
-        CHECK_EQ(courtyard->roomScript()->find("demonstrations")->asInt(), 1);
+        CHECK_EQ(globals.find("courtyard_demonstrations")->asInt(), 1);
         // A coroutine of the game session survives the room changes below.
         REQUIRE((*runtime)->start("session_clock").has_value());
 
-        // The courtyard's movers have no script.
-        CHECK(!(*runtime)->dispatchActor("gardener", "interact")->handled);
+        CHECK(!(*runtime)->dispatchActor("gardener", "use")->handled);
         REQUIRE((*runtime)->dispatchRoom("exit")->handled);
         host.update(dt);
         CHECK_EQ(output.back(), std::string("courtyard: leaving after 1 demonstration(s), visit 1"));
@@ -761,11 +762,9 @@ SCHUIMM_TEST(Adventure_TheDemoGameRunsThroughItsRooms)
         REQUIRE((*runtime)->dispatchRoom("ready")->handled);
         host.update(dt);
         CHECK((*runtime)->activeRoom()->actor("lamp")->visible()); // init: the fan works, so the lamp is on.
-        REQUIRE((*runtime)->dispatchActor("hero", "interact")->handled); // Verb "look at".
-        for (int i = 0; i < 2; ++i) REQUIRE((*runtime)->start("cycle_verb").has_value());
-        host.update(dt);
-        REQUIRE((*runtime)->dispatchActor("hero", "interact")->handled); // Verb "talk to".
-        REQUIRE((*runtime)->dispatchActor("gardener", "interact")->handled);
+        REQUIRE((*runtime)->dispatchActor("hero", "look_at")->handled);
+        REQUIRE((*runtime)->dispatchActor("hero", "talk_to")->handled);
+        REQUIRE((*runtime)->dispatchActor("gardener", "talk_to")->handled);
         run(2.0); // The walkers wave and award a point each.
         for (const script::ScriptError& error : errors) std::fprintf(stderr, "%s\n", script::describe(error).c_str());
         CHECK(errors.empty());
@@ -773,8 +772,6 @@ SCHUIMM_TEST(Adventure_TheDemoGameRunsThroughItsRooms)
                              "garden: visit 1 of this garden, courtyard visits so far: 1",
                              "An old stone fountain stands in the courtyard; its water still runs.",
                              "Looking good, as always. (looked at 1 times)",
-                             "verb: use",
-                             "verb: talk to",
                              "walker: conversation 1 with me, 1 with walkers",
                              "walker: thanks for fixing the courtyard fan!",
                              "walker: conversation 1 with me, 2 with walkers",
@@ -790,13 +787,162 @@ SCHUIMM_TEST(Adventure_TheDemoGameRunsThroughItsRooms)
         REQUIRE((*runtime)->enterRoom(AssetPath::parse("Rooms/Courtyard.room.json").value()).has_value());
         REQUIRE((*runtime)->dispatchRoom("ready")->handled);
         host.update(dt);
-        CHECK_EQ((*runtime)->activeRoom()->roomScript()->find("demonstrations")->asInt(), 0);
+        CHECK_EQ(globals.find("courtyard_demonstrations")->asInt(), 0);
         CHECK_EQ((*runtime)->activeRoom()->objectScript("fan")->find("switches")->asInt(), 0);
         CHECK_EQ(globals.find("courtyard_visits")->asInt(), 2);
         CHECK_EQ(globals.find("score")->asInt(), 12);
         CHECK_EQ((*runtime)->sessionCoroutineCount(), std::size_t{1}); // The session clock.
         host.stopAll();
     }
+}
+
+SCHUIMM_TEST(Adventure_DemoPointAndClickInputsAndRoomReplacement)
+{
+    const std::string root = test::makeScratchDirectory("demo_point_and_click");
+    copyTree(SCHUIMM_ACTOR_DEMO_ASSET_DIR, root);
+    const auto locator = AssetLocator::create(root).value();
+    const auto gamePath = AssetPath::parse("ActorDemo.game.json").value();
+    const auto courtyard = AssetPath::parse("Rooms/Courtyard.room.json").value();
+    const auto hall = AssetPath::parse("Rooms/Hall.room.json").value();
+    compileDemoGame(locator, gamePath);
+
+    Logger logger{LogLevel::Off};
+    script::ScriptHost host{logger};
+    std::vector<std::string> output;
+    host.setOutputCallback([&](std::string_view, std::string_view text) { output.emplace_back(text); });
+    auto natives = AdventureNatives::bind(host.natives());
+    REQUIRE(natives.has_value());
+    Camera2D camera({960, 540});
+    camera.setPosition({480, 270});
+    auto created = AdventureRuntime::create(host, *natives, locator, gamePath, &camera);
+    REQUIRE(created.has_value());
+    auto& runtime = **created;
+    runtime.configureInput({960, 540}, {960, 540}, {.virtualResolution = {960, 540}}, true, false);
+    REQUIRE(runtime.enterRoom(courtyard).has_value());
+    auto& room = *runtime.activeRoom();
+    auto* hero = room.actor("hero");
+    auto* lamp = room.actor("lamp");
+    auto* signal = room.object("signal");
+    REQUIRE(hero && lamp && signal);
+    CHECK(lamp->visible());
+    CHECK(!lamp->interactive());
+
+    const auto frame = [&](double dt = 0.0) {
+        runtime.update(dt);
+        host.update(dt);
+    };
+    const auto click = [&](MouseButton button, Vec2 at) {
+        runtime.collectInput(MouseButtonEvent{button, true, at});
+        runtime.collectInput(MouseButtonEvent{button, false, at});
+    };
+    const auto key = [&](Key pressed) {
+        runtime.collectInput(KeyEvent{pressed, true});
+        runtime.collectInput(KeyEvent{pressed, false});
+    };
+    const auto saw = [&output](std::string_view line) {
+        return std::find(output.begin(), output.end(), line) != output.end();
+    };
+    const auto runUntil = [&](std::string_view line) {
+        for (int i = 0; i < 600 && !saw(line); ++i) frame(1.0 / 60.0);
+        REQUIRE(saw(line));
+    };
+    const auto getCursor = host.natives().find("get_cursor");
+    REQUIRE(getCursor != nullptr);
+    script::NativeContext query;
+    const auto cursorIs = [&](std::string_view id) { return getCursor->implementation(query, {}).value.asString() == id; };
+    const Vec2 chestPoint{860, 490};
+    const Vec2 windowPoint{365, 105};
+    const Vec2 fanPoint{560, 284};
+
+    runtime.collectInput(MouseMovedEvent{windowPoint});
+    frame();
+    CHECK(cursorIs("default")); // Walk verb.
+    CHECK(room.entityAt({331, 61}).asReference().isNull()); // Chamfered corner.
+    click(MouseButton::Right, windowPoint);
+    frame();
+    CHECK(saw("verb: look at"));
+    CHECK(cursorIs("interact"));
+    click(MouseButton::Left, chestPoint);
+    frame();
+    CHECK(hero->movement().requested == (Vec2{818, 505}));
+    CHECK(hero->isWalking());
+    click(MouseButton::Left, windowPoint);
+    runtime.collectInput(MouseMovedEvent{{460, 180}});
+    frame();
+    CHECK(hero->movement().requested == (Vec2{365, 155})); // Captured click, independent of later motion.
+    CHECK(hero->movement().resolved == (Vec2{365, 300}));
+    CHECK(cursorIs("default"));
+    runUntil("The courtyard window is painted into the wall.");
+    CHECK(!saw("A wooden chest with a brass latch."));
+    CHECK(hero->facing() == Facing::North);
+
+    key(Key::C);
+    frame();
+    CHECK(saw("verb: use"));
+    click(MouseButton::Left, chestPoint);
+    frame();
+    runUntil("I don't know how to use that.");
+    CHECK(hero->position() == (Vec2{818, 505}));
+
+    click(MouseButton::Left, fanPoint);
+    frame();
+    runUntil("fan: on");
+    CHECK(hero->position() == (Vec2{524, 346}));
+    CHECK(!saw("score: 10 (the fan works)"));
+    const auto fanRoute = hero->movement().request;
+    click(MouseButton::Left, chestPoint);
+    frame();
+    CHECK_EQ(hero->movement().request, fanRoute); // The script ignores clicks while the handler waits.
+    runUntil("score: 10 (the fan works)");
+    frame();
+    key(Key::F);
+    frame();
+    frame();
+    CHECK(saw("fan: off"));
+    CHECK_EQ(hero->movement().request, fanRoute); // Direct event bypassed the fan's approach.
+
+    CHECK(room.entityAt({260, 463}).asReference() == signal->handle());
+    key(Key::M);
+    frame();
+    frame();
+    CHECK(saw("The right plate is now active."));
+    CHECK(room.entityAt({260, 463}).asReference().isNull());
+    CHECK(room.entityAt({370, 463}).asReference() == signal->handle());
+    frame();
+    CHECK_EQ(host.statistics().failed, std::size_t{0});
+
+    // Exercise repeated replacement with pending clicks and a renderer-independent mask cache.
+    runtime.leaveRoom();
+    frame();
+    const auto tokens = script::CompletionToken::liveCount();
+    const auto image = AssetPath::parse("Rooms/Courtyard/chest.png").value();
+    for (int visit = 0; visit < 24; ++visit) {
+        REQUIRE(runtime.enterRoom(courtyard).has_value());
+        auto* active = runtime.activeRoom();
+        const auto oldHero = script::Value::fromActor(active->actor("hero")->handle());
+        std::weak_ptr<const room::AlphaMask> chestMask;
+        {
+            auto loaded = runtime.library().load(courtyard);
+            REQUIRE(loaded.has_value());
+            chestMask = loaded->alphaMasks.at(image);
+        }
+        REQUIRE(!chestMask.expired());
+        click(MouseButton::Left, chestPoint);
+        click(MouseButton::Left, windowPoint);
+        frame();
+        CHECK_EQ(runtime.context().pendingWalks(), std::size_t{1});
+        REQUIRE(runtime.enterRoom(hall).has_value());
+        frame();
+        CHECK(chestMask.expired());
+        CHECK(!runtime.context().resolve(oldHero).has_value());
+        CHECK_EQ(runtime.context().pendingWalks(), std::size_t{0});
+        CHECK_EQ(runtime.context().undelivered(), std::size_t{0});
+        CHECK_EQ(host.activeCount(), std::size_t{0});
+        CHECK_EQ(script::CompletionToken::liveCount(), tokens);
+    }
+    CHECK_EQ(runtime.library().resourceCount(), std::size_t{2});
+    CHECK(host.scheduler().slotCapacity() <= 6);
+    CHECK_EQ(host.statistics().failed, std::size_t{0});
 }
 
 // --- Outcomes are recorded when they happen (review fixes) ----------------------------------------
@@ -926,4 +1072,33 @@ SCHUIMM_TEST(Adventure_SpawnedCoroutinesAreReclaimed)
     // At most the coroutines alive at once (main and one batch of 100), never 20000.
     CHECK(largest <= std::size_t{256});
     CHECK_EQ(f.host.scheduler().size(), std::size_t{0}); // Every ended record was released.
+}
+
+SCHUIMM_TEST(Adventure_QueriesHitTargetsAndChangesInteractivity)
+{
+    Fixture f;
+    f.start("func main():\n"
+            "\tvar lamp = get_object(\"lamp\")\n"
+            "\tvar hero = get_actor(\"hero\")\n"
+            "\tvar hit: entity = get_entity_at(vec2(20.5, 20.5))\n"
+            "\tprint(hit == lamp)\n"
+            "\tprint(get_entity_at(vec2(100.5, 99.5)) == hero)\n"
+            "\tprint(is_interactive(hit))\n"
+            "\tset_interactive(hit, False)\n"
+            "\tprint(is_visible(hit))\n"
+            "\tprint(is_interactive(hit))\n"
+            "\tprint(is_valid(get_entity_at(vec2(20.5, 20.5))))\n"
+            "\tset_interactive(hit, True)\n"
+            "\tset_visible(hit, False)\n"
+            "\tprint(is_interactive(hit))\n"
+            "\tprint(is_valid(get_entity_at(vec2(20.5, 20.5))))\n");
+    f.frame();
+    CHECK(f.errors.empty());
+    CHECK_EQ(f.joined(), std::string("True\nTrue\nTrue\nTrue\nFalse\nFalse\nTrue\nFalse\n"));
+    f.adventure.setActiveRoom(nullptr);
+    f.output.clear();
+    f.start("func main():\n\tprint(is_valid(get_entity_at(vec2(20.5, 20.5))))\n");
+    f.frame();
+    CHECK(f.errors.empty());
+    CHECK_EQ(f.joined(), std::string("False\n"));
 }

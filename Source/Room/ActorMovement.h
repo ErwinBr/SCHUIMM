@@ -56,6 +56,8 @@ public:
 
     // Starts following `path` (at least two points; consecutive points may coincide).
     void start(MovementRequestId request, Vec2 requested, Vec2 resolved, std::vector<Vec2> path);
+    // Updates the requested point when it projects to the current route's destination.
+    void updateRequestedDestination(Vec2 requested) noexcept { state_.requested = requested; }
     // A request that needed no walking.
     void completeImmediately(MovementRequestId request, Vec2 requested, Vec2 resolved);
     // Moving -> Cancelled, keeping the segment and the distance travelled (position() stays where

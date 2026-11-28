@@ -16,6 +16,7 @@ const char* toString(CompletionToken::State state) noexcept
     switch (state) {
     case CompletionToken::State::Pending: return "pending";
     case CompletionToken::State::Completed: return "completed";
+    case CompletionToken::State::Failed: return "failed";
     case CompletionToken::State::Cancelled: return "cancelled";
     }
     return "?";
@@ -36,13 +37,31 @@ void CompletionToken::release() noexcept
     }
 }
 
-void CompletionToken::recordCompleted() { record(State::Completed, {}); }
+void CompletionToken::recordCompleted(bool result)
+{
+    if (!isPending()) return;
+    result_ = result;
+    record(State::Completed, {});
+}
+
+void CompletionToken::recordFailed(ScriptError error)
+{
+    if (!isPending()) return;
+    error_ = std::make_unique<ScriptError>(std::move(error));
+    record(State::Failed, {});
+}
 
 void CompletionToken::recordCancelled(std::string reason) { record(State::Cancelled, std::move(reason)); }
 
-void CompletionToken::complete()
+void CompletionToken::complete(bool result)
 {
-    recordCompleted();
+    recordCompleted(result);
+    deliver();
+}
+
+void CompletionToken::fail(ScriptError error)
+{
+    recordFailed(std::move(error));
     deliver();
 }
 

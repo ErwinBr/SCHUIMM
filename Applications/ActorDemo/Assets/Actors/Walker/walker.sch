@@ -9,15 +9,6 @@ actor:
 	var looks: int = 0
 	var conversations: int = 0
 
-	# ActorDemo's T key: the selected verb (Scripts/Interface.sch) decides what happens.
-	func interact():
-		if selected_verb == Verb.LOOK:
-			look_at()
-		elif selected_verb == Verb.TALK:
-			talk_to()
-		else:
-			print("You cannot use a person.")
-
 	func look_at():
 		looks += 1
 		print("Looking good, as always. (looked at " + str(looks) + " times)")

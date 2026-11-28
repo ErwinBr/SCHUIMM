@@ -1,6 +1,7 @@
 {
   "version": 1,
   "id": "mover",
+  "script": "Actors/Mover/mover.sch",
   "animation_resources": {
     "main": "Actors/Mover/mover.anim.json",
     "actions": "Actors/Mover/mover_actions.anim.json"
@@ -34,6 +35,16 @@
   },
   "default_animation": "idle",
   "default_facing": "south",
+  "interaction": {
+    "north": { "offset": [0, -24], "direction": "south" },
+    "north_east": { "offset": [21, -19], "direction": "south_west" },
+    "east": { "offset": [29, 0], "direction": "west" },
+    "south_east": { "offset": [21, 19], "direction": "north_west" },
+    "south": { "offset": [0, 24], "direction": "north" },
+    "south_west": { "offset": [-21, 19], "direction": "north_east" },
+    "west": { "offset": [-29, 0], "direction": "east" },
+    "north_west": { "offset": [-21, -19], "direction": "south_east" }
+  },
   "movement": {
     "speed": 110,
     "walk_animation": "walk",

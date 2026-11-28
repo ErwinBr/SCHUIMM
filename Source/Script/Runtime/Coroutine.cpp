@@ -145,4 +145,14 @@ ScriptError Coroutine::makeError(ScriptErrorKind kind, std::string message, std:
     return error;
 }
 
+ScriptError Coroutine::awaitError(const ScriptError& cause) const
+{
+    const auto callSite = frames_.back().ip - 1;
+    if (cause.stack.empty()) return makeError(cause.kind, cause.message, callSite);
+    ScriptError error = cause;
+    const ScriptError caller = makeError(cause.kind, {}, callSite);
+    error.stack.insert(error.stack.end(), caller.stack.begin(), caller.stack.end());
+    return error;
+}
+
 } // namespace schuimm::script

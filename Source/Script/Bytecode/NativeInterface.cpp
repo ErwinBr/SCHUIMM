@@ -101,7 +101,7 @@ std::string checkInterface(const NativeInterface& interface)
                 return problem;
             }
         }
-        if (declaration.returnType.kind == ScriptType::Any || declaration.returnType.kind == ScriptType::Entity) {
+        if (declaration.returnType.kind == ScriptType::Any) {
             return concat("function '", declaration.name, "' cannot return ", toString(declaration.returnType.kind));
         }
         if (auto problem = checkType(declaration.returnType, concat("the result of '", declaration.name, "'")); !problem.empty()) {

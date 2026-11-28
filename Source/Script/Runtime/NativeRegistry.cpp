@@ -88,8 +88,8 @@ Status NativeRegistry::add(NativeFunction function)
     if (!function.implementation) {
         return invalid("no implementation");
     }
-    if (function.returnType.kind == ScriptType::Any || function.returnType.kind == ScriptType::Entity) {
-        return invalid("the return type cannot be 'any' or 'entity'");
+    if (function.returnType.kind == ScriptType::Any) {
+        return invalid("the return type cannot be 'any'");
     }
     if (function.parameters.size() > 255) {
         return invalid("too many parameters");

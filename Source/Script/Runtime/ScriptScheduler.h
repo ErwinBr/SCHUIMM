@@ -100,7 +100,8 @@ public:
     // `globals` (and runs its program).
     [[nodiscard]] Result<CoroutineHandle> start(std::shared_ptr<GlobalState> globals, std::string_view function,
                                                 std::vector<Value> arguments = {},
-                                                ExecutionOwner owner = noExecutionOwner);
+                                                ExecutionOwner owner = noExecutionOwner,
+                                                Suspension suspension = Suspension::Allowed);
 
     // Invokes the handler `event` of the object declaration `object` ("object blender:" ...
     // "func look_at():") as a new coroutine, with `self` as the handler's object context and
@@ -120,9 +121,11 @@ public:
     // Invokes the handler `event` of the behaviour `instance` is an instance of, running for that
     // instance: its self, its instance variables and its session's globals. As above, except: a
     // null instance is InvalidArgument and an expired one InvalidState.
+    // If supplied, completion belongs to this invocation. It resolves once when the handler
+    // ends. Abandoning a pending completion cancels this handler only.
     [[nodiscard]] Result<DispatchResult> dispatch(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
                                                   std::vector<Value> arguments = {},
-                                                  ExecutionOwner owner = noExecutionOwner);
+                                                  ExecutionOwner owner = noExecutionOwner, CompletionRef completion = {});
 
     // The Spawn instruction: a Ready coroutine running function `index` of `program`, owned by
     // the owner of `parent` (the spawning coroutine), with its global state and, for a function
@@ -144,6 +147,9 @@ public:
     [[nodiscard]] bool isCancelRequested(CoroutineHandle handle) const;
 
     void update(double deltaSeconds);
+    // Runs once after the runnable coroutines of the next (or current) update have had their
+    // turns. A callback may queue work for a later update. It does not enter the interpreter.
+    void afterUpdate(std::function<void()> callback);
 
     [[nodiscard]] std::optional<CoroutineState> state(CoroutineHandle handle) const;
     [[nodiscard]] const ScriptError* error(CoroutineHandle handle) const;      // Failed only.
@@ -187,6 +193,8 @@ private:
         std::string function;
         ExecutionOwner owner = noExecutionOwner;
         bool cancelRequested = false;
+        CompletionRef completion;    // Optional token resolved when a linked invocation ends.
+        std::uint32_t awaitResultRegister = noReturnRegister;
         CompletionRef awaiting;      // The token a Waiting coroutine waits for.
         bool abandonCancels = false; // Give up `awaiting` when cancelled (abandon handler).
     };
@@ -214,6 +222,9 @@ private:
     ExecutionOwner lastOwner_ = noExecutionOwner;
     bool updating_ = false;
     std::uint32_t running_ = 0xFFFFFFFFu;
+    std::deque<CoroutineHandle> pendingCancellations_;
+    bool cancelling_ = false;
+    std::vector<std::function<void()>> afterUpdate_;
     EventCallback callback_;
     TraceCallback trace_;
 };

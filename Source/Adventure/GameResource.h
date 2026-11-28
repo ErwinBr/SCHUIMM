@@ -1,7 +1,7 @@
 #pragma once
 
-// The game resource (*.game.json), format version 1: the minimal description of a game's
-// scripting environment.
+// The game resource (*.game.json), format version 1: a game's scripting environment and
+// optional cursor and pixel snapping settings.
 //
 //   { "version": 1,
 //     "id": "kitchen_demo",
@@ -20,34 +20,53 @@
 //
 // Source level and runtime use the same file: the build reads the sources (global_scripts and,
 // through rooms, the room and actor scripts) and writes `program`; the shipped runtime reads
-// `program` and `rooms` only and never compiles anything. Unknown properties and other versions
-// are errors ("<source>: <path>: <reason>", InvalidData).
+// `program`, `rooms` and the optional settings, and never compiles anything.
+// Unknown properties and other versions are errors ("<source>: <path>: <reason>", InvalidData).
 
 #include "Core/Common/Error.h"
+#include "Core/Common/Geometry.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+namespace schuimm {
+class Image;
+template <typename T> class ResourceCache;
+}
+
 namespace schuimm::adventure {
 
 inline constexpr int gameResourceVersion = 1;
+
+struct CursorDefinition {
+    std::string id;
+    AssetPath image;
+    Vec2 hotspot;
+};
 
 struct GameResource {
     std::string id;
     AssetPath program;
     std::vector<AssetPath> globalScripts;
     std::vector<AssetPath> rooms;
+    std::vector<CursorDefinition> cursors;
+    std::optional<std::size_t> defaultCursor;
+    bool pixelPerfect = false;
 
     [[nodiscard]] bool hasRoom(const AssetPath& room) const noexcept;
+    [[nodiscard]] std::optional<std::size_t> findCursor(std::string_view cursorId) const noexcept;
 };
 
 [[nodiscard]] Result<GameResource> decodeGameResource(std::span<const std::byte> data, std::string_view sourceName);
-// Reads and decodes `asset` (at most 1 MiB).
-[[nodiscard]] Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset);
+// Reads and decodes `asset` (at most 1 MiB) and validates cursor image data and hotspot bounds.
+// A supplied image cache shares the decoded assets with the caller.
+[[nodiscard]] Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset,
+                                                    ResourceCache<Image>* images = nullptr);
 
 } // namespace schuimm::adventure

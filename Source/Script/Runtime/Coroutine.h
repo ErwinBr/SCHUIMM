@@ -95,9 +95,13 @@ public:
 
     // Builds an error located at the innermost frame's instruction `ip` (callers at their call).
     [[nodiscard]] ScriptError makeError(ScriptErrorKind kind, std::string message, std::uint32_t innermostIp) const;
+    [[nodiscard]] ScriptError awaitError(const ScriptError& cause) const;
 
 private:
     friend struct Interpreter;
+    friend class ScriptScheduler;
+
+    Suspension suspension_ = Suspension::Allowed;
     Coroutine() = default;
 
     [[nodiscard]] static Result<std::unique_ptr<Coroutine>> createAt(std::shared_ptr<const Program> program,

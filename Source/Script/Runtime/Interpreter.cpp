@@ -58,7 +58,7 @@ struct Interpreter {
             CallFrame& frame = co.frames_.back();
             const Function& function = module.functions[frame.function];
             if (result.instructions >= budget) {
-                result.outcome = RunOutcome::BudgetExhausted;
+                result.outcome = co.suspension_ == Suspension::Allowed ? RunOutcome::BudgetExhausted : RunOutcome::Failed;
                 result.error = co.makeError(ScriptErrorKind::ExecutionLimit,
                                             concat("Instruction budget of ", budget, " exceeded in one update"), frame.ip);
                 return result;
@@ -387,10 +387,20 @@ struct Interpreter {
                 }
                 // Natives are host code: an exception becomes a controlled error of this
                 // coroutine instead of unwinding through the VM and the scheduler.
+                const bool maySuspend = co.suspension_ == Suspension::Allowed;
+                const auto suspensionError = [&] {
+                    return fail(ScriptErrorKind::Native, concat(native.name, "(): this handler cannot suspend"));
+                };
+                if (!maySuspend && native.category == NativeCategory::Suspending) return suspensionError();
                 NativeResult outcome;
                 context.module = &module;
                 try {
                     outcome = native.implementation(context, arguments);
+                    if (!maySuspend && outcome.kind == NativeResult::Kind::Await && outcome.token &&
+                        outcome.token->isPending()) {
+                        if (outcome.abandonCancels) outcome.token->abandon();
+                        return suspensionError();
+                    }
                 } catch (const std::exception& exception) {
                     return fail(ScriptErrorKind::Native, concat(native.name, "(): threw an exception: ", exception.what()));
                 } catch (...) {
@@ -399,14 +409,18 @@ struct Interpreter {
                 // A cancellation requested during the call (cancel() of the running coroutine)
                 // takes effect here, at the call boundary: nothing after the call runs.
                 if (context.scheduler != nullptr && context.scheduler->isCancelRequested(context.coroutine)) {
+                    if (outcome.token && outcome.abandonCancels) outcome.token->abandon();
                     result.outcome = RunOutcome::Cancelled;
                     return result;
                 }
-                // Only natives without a result may suspend: the coroutine resumes after the
-                // call, so there would be no value for the destination register.
+                if (!maySuspend && (outcome.kind == NativeResult::Kind::Wait || outcome.kind == NativeResult::Kind::Yield)) {
+                    return suspensionError();
+                }
+                const bool awaitsBool = outcome.kind == NativeResult::Kind::Await && import.returnType.kind == ScriptType::Bool;
                 if ((outcome.kind == NativeResult::Kind::Wait || outcome.kind == NativeResult::Kind::Yield ||
                      outcome.kind == NativeResult::Kind::Await) &&
-                    import.returnType.kind != ScriptType::None) {
+                    import.returnType.kind != ScriptType::None && !awaitsBool) {
+                    if (outcome.token && outcome.abandonCancels) outcome.token->abandon();
                     return fail(ScriptErrorKind::Native,
                                 concat(native.name, "(): a native function with a result cannot suspend (wait/yield)"));
                 }
@@ -447,7 +461,13 @@ struct Interpreter {
                         return fail(ScriptErrorKind::Native, concat(native.name, "(): ", token->notAwaitableMessage()));
                     }
                     if (token->state() == CompletionToken::State::Completed) {
-                        break; // Completed before the wait: continue at once.
+                        if (awaitsBool) r[in.a] = Value::fromBool(token->result());
+                        break;
+                    }
+                    if (const ScriptError* error = token->failure()) {
+                        result.outcome = RunOutcome::Failed;
+                        result.error = co.awaitError(*error);
+                        return result;
                     }
                     if (token->state() == CompletionToken::State::Cancelled) {
                         result.outcome = RunOutcome::Cancelled;
@@ -459,6 +479,7 @@ struct Interpreter {
                     result.outcome = RunOutcome::Awaiting;
                     result.token = std::move(outcome.token);
                     result.abandonCancels = outcome.abandonCancels;
+                    if (awaitsBool) result.awaitResultRegister = frame.base + in.a;
                     return result;
                 }
                 case NativeResult::Kind::Error:

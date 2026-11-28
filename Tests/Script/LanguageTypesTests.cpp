@@ -399,7 +399,9 @@ SCHUIMM_TEST(Interface_CoreInterfaceIsWellFormed)
     CHECK(contains(checkInterface(bad), "duplicate member 'CALM'"));
     bad = testInterface();
     bad.functions[0].returnType = ScriptType::Entity;
-    CHECK(contains(checkInterface(bad), "cannot return entity"));
+    CHECK(checkInterface(bad).empty()); // Either concrete entity reference is a valid native result.
+    bad.functions[0].returnType = ScriptType::Any;
+    CHECK(contains(checkInterface(bad), "cannot return any"));
     bad = testInterface();
     bad.name = "not valid";
     CHECK(!checkInterface(bad).empty());

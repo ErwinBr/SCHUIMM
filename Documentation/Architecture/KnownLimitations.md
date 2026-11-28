@@ -1,13 +1,13 @@
 # Known limitations
 
-Deliberate scope limits (as of Milestone 2) and known platform caveats.
+Scope limits and platform caveats as of Milestone 4.5 Part I.
 
 ## Scope
 
 * One window per application is assumed by the `Application` (backends can create more).
 * No text input (characters, IME, dead keys): only physical key state. Keypad keys and some rare
   keys (Pause, PrintScreen, media keys) map to `Key::Unknown`.
-* No gamepads, touch, cursor shape or cursor-capture (relative mouse) APIs.
+* No gamepads, touch, animated cursors or cursor-capture (relative mouse) APIs.
 * Fixed framebuffer format: RGBA8 with 24-bit depth and 8-bit stencil, no MSAA, no sRGB.
 * Single-threaded except for the audio mixer thread; the Logger is the only thread-safe
   component. `ResourceCache`, `TextureCache`, `Font` and `AudioDevice` must be used from the main
@@ -64,8 +64,7 @@ Deliberate scope limits (as of Milestone 2) and known platform caveats.
 
 ## Resources and assets
 
-* The EngineDemo needs `--assets` to be an absolute path (the engine never resolves paths against
-  the working directory).
+* EngineDemo and ActorDemo require an absolute path when using `--assets`.
 * PNG is the only image format. Images are always decoded to RGBA8; there is no greyscale or
   compressed-texture format, and no mipmaps.
 * 16-bit PNGs without a `gAMA`/`sRGB` chunk are treated as linear and converted to sRGB (libpng's
@@ -73,44 +72,51 @@ Deliberate scope limits (as of Milestone 2) and known platform caveats.
 * Asset paths are compared case-sensitively, but macOS and Windows file systems are usually
   case-insensitive. A wrong-case path that works there fails on Linux; the engine does not
   detect the mismatch. Unicode normalisation (NFC/NFD) of file names is not handled either.
-* An asset path cannot leave the asset root lexically (`..` is rejected), but symbolic links
-  inside the root are followed.
+* Asset paths that would traverse above the asset root are rejected during normalization.
+  Symbolic links inside the root are followed.
 * No packed asset archives, hot reloading or asset database; the asset path is the resource's
   identity.
 * The file system layer passes relative paths to the OS unchanged, so they resolve against the
   current directory. Engine code uses absolute paths (`AssetLocator` always does).
 * `ResourceCache` releases a resource only when its last holder lets go (shared ownership);
   there is no memory budget or eviction.
+* Animation frame size checks read the whole image file to inspect its PNG header. Room
+  loading also decodes pixels to build the sprite picking masks.
 * No application packaging (installers, icons, Info.plist customisation beyond the bundle ID).
 
 ## Rooms
 
 See [Rooms.md](Rooms.md).
-* There is no interaction detection or room transition yet.
+* Each adventure session has at most one active room. The host explicitly switches rooms and dispatches
+  `init`, `ready`, and `exit`. See [Room lifecycle handlers](Adventure.md#room-lifecycle-handlers).
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
-* Room object state (`RoomInstance` objects) is reachable from C++ only; there are no natives
-  over it yet, and no lookup from an arbitrary `ObjectRef` to its live room.
-* A `RoomInstance` must be destroyed between frames, not while the `ScriptHost` updates (checked
-  in every build; violating it stops the program). Coroutines it did not start are not cancelled when it is destroyed; their handles
-  just become stale.
+* Entity references resolve against the active room. A reference expires when its room is destroyed.
+* A `RoomInstance` must be destroyed outside the script scheduler update. Destruction cancels
+  room-owned and actor-owned coroutines. Session work can survive the room change, though a
+  session coroutine waiting on a cancelled room operation or entity event is also cancelled.
 * Room ids are not checked for uniqueness across a game (a single file cannot know the others).
 
 ## Actors and animation
 
 See [Actors.md](Actors.md) and [Animation.md](Animation.md).
-* Actor scripts are referenced and checked to exist, but not loaded or executed; there are no
-  script-facing actor functions.
+* Actor scripts run as instance-owned handlers. A fresh room instance starts actors from
+  their authored placements and initializes their script variables again. There is no
+  save and restore of actor state. See [Actor scripts](Actors.md#scripts).
 * Changing to a different directional clip restarts it (the phase is not carried over), also
   when a walk turns at a waypoint.
-* Depth is the ground y; there are no occlusion masks, foreground layers or per-pixel depth.
-* Walking is not exposed to scripts yet (Milestone 4.4), and there is no script-level waiting for
-  a walk. The movement state keeps only the latest request, so 4.4 must deliver each request's
-  outcome to its waiter ([Actors.md](Actors.md#walking)).
+* Room depth is based on ground y. Rendering has no per-pixel depth or authored occlusion
+  masks. Foreground props can block [picking](Rooms.md#picking-entities) by their sprite alpha.
+* Animation supports one track and has no animation events, blending, state machines or
+  skeletal animation. A script can wait for a non-looping playback to finish.
 
 ## Navigation and movement
 
 See [Navigation.md](Navigation.md) and [Actors.md](Actors.md#movement).
+* Each actor has one current walk. When movement is needed, `walk_to` and `walk_to_entity`
+  suspend the calling script until the request ends. Replacing an in-progress walk cancels
+  its waiter. Use `spawn walk_to(...)` to let the current script continue during the walk.
+  See [Walk completion](Adventure.md#walk_to).
 * Actors are points: no clearance, no collision or avoidance between actors (they may pass through
   one another), no acceleration.
 * Navigation is static: no dynamic obstacles, navigation links or one-way areas.
@@ -118,10 +124,6 @@ See [Navigation.md](Navigation.md) and [Actors.md](Actors.md#movement).
 * At most 32 walkable areas, 256 walkable-area points and 512 navigation corners per room
   (visibility-graph cost).
 * Authored polygon points must be more than 1/64 px apart (the geometry tolerance).
-* No animation events, blending, state machines, multiple tracks or skeletal animation.
-* Actor state is not saved or restored yet.
-* Image sizes for animation frames come from the PNG header, but `AssetLocator` reads whole
-  files, so the file is still read (not decompressed) to find its size.
 
 ## Scripting
 
@@ -130,27 +132,21 @@ Language scope (version 3.0, see [Language.md](../Scripting/Language.md#12-limit
   constants or exception handling (the files of a game form one program, without imports);
 * no joining of coroutines (`wait(coroutine)`), spawned blocks, closures or coroutine groups;
 * `str()` does not convert vectors, enums or references (only `print` shows them);
-* object handlers reach object state only through natives (no `self.property` syntax yet);
-  nothing dispatches player interactions to handlers yet (the interaction milestone);
+* object handlers use natives to reach object state. Global scripts choose which entity events
+  to dispatch for player input;
 * ActorDemo's camera follows the hero every frame, so a script's `set_camera_position` there lasts
   only until the next frame (zoom is kept);
-* the adventure API acts on one active room; the room lifecycle (`init`, `ready`, `exit`) is not
-  dispatched automatically and there are no room transitions yet: the game calls
-  `AdventureRuntime::enterRoom` and `dispatchRoom` itself;
-* a script cannot call another entity's handlers, and actors do not persist across rooms (their
-  instance variables reset with the room);
+* script-driven dynamic events accept zero explicit arguments;
 * a game is compiled in one run (no incremental build cache); natives are linked by exact
   signature, and engine enums by qualified name and members.
 * Format 3.0 does not read 1.x or 2.x bytecode: games are recompiled from source.
 
 Runtime:
 * Coroutine state cannot be saved or restored (no save games of running scripts yet).
-* Natives with a result cannot suspend: there is no "wait, then return a value" mechanism yet
-  (needed later for e.g. dialogue choices).
-* No hot reloading: a changed script needs a rebuild. The demo's bytecode is a build output that
-  depends on the script and on `schuimmc`; with the Visual Studio generator (which ignores
-  `LINK_DEPENDS`) the regenerated bytecode is only redeployed when EngineDemo relinks, so
-  rebuild EngineDemo after editing a script.
+* Suspending native operations can complete with a boolean result. Dialogue choices and
+  other result types for suspended operations are outside the current API.
+* Script changes require a rebuild. With the Visual Studio generator, the regenerated bytecode
+  is deployed when the demo executable relinks. Rebuild the affected demo after editing a script.
 * Waits use the engine's clamped frame delta, so after a stall longer than 0.25 s waits run
   late by the clamped amount (as all game time does).
 * Register types are verified at load time, but whether a register is written before it is read

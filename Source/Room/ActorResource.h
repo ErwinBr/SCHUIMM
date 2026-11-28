@@ -25,6 +25,8 @@
 #include "Core/Common/Error.h"
 #include "Resource/AssetPath.h"
 #include "Room/Facing.h"
+#include "Room/HitArea.h"
+#include "Room/InteractionPoint.h"
 
 #include <array>
 #include <functional>
@@ -93,6 +95,9 @@ struct ActorResource {
     // Whether the room's scale map scales the actor (its effective scale is base x perspective).
     bool perspectiveScale = true;
     std::optional<ActorMovementConfig> movement;
+    bool interactive = true;
+    std::optional<HitArea> hitArea = std::nullopt;
+    std::array<InteractionPoint, facingCount> interaction{}; // Indexed by the target's facing.
 
     [[nodiscard]] bool hasAnimation(std::string_view name) const { return animations.find(name) != animations.end(); }
 

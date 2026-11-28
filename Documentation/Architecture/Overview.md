@@ -33,7 +33,12 @@ A small, native, testable engine core built from one source tree on Windows, mac
 **The adventure API** ([Adventure.md](Adventure.md)) lets scripts drive the game: actors, room
 objects, walking, animation and the camera. It is one native interface, which the compiler reads
 and `AdventureContext` binds. Waiting for walks and animations goes through completion tokens,
-so the VM stays free of adventure concepts.
+so the VM stays free of adventure concepts. [Global input handlers](Adventure.md#global-input-handlers)
+receive drained native events in room coordinates and can query the live entity under the mouse.
+Scripts can invoke [entity events](Adventure.md#dynamic-entity-events) through the same scheduler,
+with target ownership and linked completion. [Approaches](Adventure.md#approaching-an-entity)
+retarget the movement controller as the destination changes. [Combined interactions](Adventure.md#combined-interactions)
+let scripts replace an actor's pending approach and dispatch the selected event at arrival.
 
 **Game-wide scripting** ([Adventure.md](Adventure.md#game-sessions-adventureruntime),
 [Language.md](../Scripting/Language.md)) makes the scripts of a game one program:
@@ -78,7 +83,7 @@ native APIs.
 | `Source/Platform/<OS>` | `schuimm_platform` | exactly one native backend, chosen at configure time |
 | `Source/Graphics/OpenGL` | `schuimm_graphics_opengl` | OpenGL 3.3 core `GraphicsDevice`, batched `Renderer2D`, render targets |
 | `Applications/EngineDemo` | `EngineDemo` | composition root, demo scene and assets, demo scripts, self-test |
-| `Applications/ActorDemo` | `ActorDemo` | rooms with actors: click-to-walk navigation, perspective, animation, facing, mirroring, room lifetime, an animated object, and a room script driving the adventure API |
+| `Applications/ActorDemo` | `ActorDemo` | script-authored point-and-click controls, software cursors, picking, approaches and events, with actor animation and room lifetime |
 | `Applications/ScriptCompiler` | `schuimmc` | command-line script compiler with debug dumps |
 | `Applications/ScriptRunner` | `schuimm-run` | headless bytecode runner (runtime only) |
 | `ThirdParty` | `schuimm_zlib`, `schuimm_png`, `schuimm_freetype`, `schuimm_miniaudio`, `schuimm_json` | vendored libraries (the C libraries and the header-only nlohmann/json), each used privately by one engine library ([README](../../ThirdParty/README.md)) |
@@ -117,13 +122,15 @@ on the platform, graphics and audio *interfaces*, which in turn depend on `schui
 * The script libraries depend on `schuimm_core` only. The compiler is used by the `schuimmc`
   tool, the game build (`schuimm_game_build`, on top of the compiler and the resource loaders)
   and the tests; the game links the runtime and loads its precompiled program.
-* `schuimm_adventure` (room, graphics state, script runtime, the adventure interface and the
-  game resource) holds the adventure API and the game session (`AdventureRuntime`).
+* `schuimm_adventure` holds the adventure API and game session (`AdventureRuntime`).
+  It uses the renderer and window interfaces for software cursors, with the same texture cache
+  and viewport as the game.
 * `schuimm_navigation` depends on `schuimm_core` only. `schuimm_animation` depends on
   `schuimm_resource` only. `schuimm_room` depends on `schuimm_resource`, `schuimm_animation`,
   `schuimm_navigation` and `schuimm_script_runtime`, but not on the compiler,
   graphics or audio. Rooms, actors and animations are parsed, validated and played headlessly:
-  images are checked for existence or read for their header size.
+  image headers establish sprite sizes. Room loading decodes the pixel data needed to prepare
+  compact, GPU-independent alpha masks for picking.
 * `schuimm_room_graphics` (room + graphics resources) is the one place where rooms meet the
   renderer. It turns a room's actor images into textures through `TextureCache` and its draw list
   into sprites.
@@ -142,9 +149,9 @@ Rules enforced by this layout:
 * Each third-party library is included by exactly one engine file: `png.h` by
   `Source/Resource/Image/PngDecoder.cpp`, FreeType by `Source/Resource/Font/FontFace.cpp`,
   `miniaudio.h` by `Source/Audio/Miniaudio/MiniaudioAudioDevice.cpp`, nlohmann/json by
-  `Source/Resource/Json/JsonDecoder.h`. Only the room, animation and actor loaders include that
-  header, all from `.cpp` files; the room tests use nlohmann/json as well, to build test
-  documents.
+  `Source/Resource/Json/JsonDecoder.h`. Resource loader implementations can include the decoder
+  directly or through private helpers such as `Room/HitAreaLoader.h`. Public headers keep JSON
+  types out of their interfaces. Room tests also use nlohmann/json to build test documents.
 * `Application` and all game code see interfaces only. The single place that names concrete
   backends is the composition root (`Applications/EngineDemo/main.cpp`).
 

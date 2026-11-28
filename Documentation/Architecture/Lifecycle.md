@@ -53,7 +53,7 @@ One iteration of `Application::run()`:
 
 ```cpp
 platform.pollEvents();            // or waitEvents() while suspended
-dispatch window events;           // close, resize, focus, minimise, fullscreen, input → InputState
+dispatch window events;           // InputState and listener.onWindowEvent, in queue order
 if (running) {
     input.update();               // pressed/held/released for this frame
     const double dt = clock.tick();
