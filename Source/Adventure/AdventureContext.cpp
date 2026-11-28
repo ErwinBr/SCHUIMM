@@ -315,7 +315,7 @@ script::CompletionRef AdventureContext::takeApproach(std::size_t index, room::Ac
 void AdventureContext::refreshApproaches(bool confirmArrivals)
 {
     if (room_ == nullptr) return;
-    constexpr double replanDistance = 0.25; // Room pixels. Use the tighter navigation tolerance at arrival.
+    constexpr double replanDistance = 4.0; // Room pixels. Use the tighter navigation tolerance at arrival.
     for (std::size_t i = walks_.size(); i-- > 0;) {
         Walk& walk = walks_[i];
         if (!walk.target) continue;

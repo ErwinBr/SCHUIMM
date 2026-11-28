@@ -1549,3 +1549,36 @@ SCHUIMM_TEST(Runtime_CancellingAReplannedApproachStopsItsCurrentRoute)
     g.frames(2, 1.0);
     CHECK(g.joined().empty());
 }
+
+SCHUIMM_TEST(Runtime_ApproachAccumulatesSmallTargetChangesAndChecksArrivalPrecisely)
+{
+    Game g(approachScript);
+    enterApproachRoom(g);
+    auto& room = *g.runtime->activeRoom();
+    auto* actor = room.actor("cook");
+    auto* target = room.object("waypoint");
+    REQUIRE(actor && target);
+    const auto caller = g.runtime->start("approach_waypoint");
+    REQUIRE(caller.has_value());
+    g.frames(1, 0.0);
+    const auto request = actor->movement().request;
+
+    REQUIRE(target->setPosition({302, 100}).has_value());
+    g.frames(1, 0.1);
+    CHECK(actor->movement().requested == (Vec2{300, 100}));
+    REQUIRE(target->setPosition({305, 100}).has_value());
+    g.frames(1, 0.1);
+    CHECK(actor->movement().requested == (Vec2{305, 100}));
+    CHECK_EQ(actor->movement().request, request);
+
+    REQUIRE(target->setPosition({307, 100}).has_value());
+    g.frames(1, 3.0);
+    CHECK(actor->position() == (Vec2{305, 100}));
+    CHECK(actor->movement().requested == (Vec2{307, 100}));
+    CHECK(g.host.state(*caller) == script::CoroutineState::Waiting);
+    CHECK(g.output.empty());
+
+    g.frames(1, 0.1);
+    CHECK(actor->position() == (Vec2{307, 100}));
+    CHECK_EQ(g.joined(), std::string("arrived\n"));
+}

@@ -400,9 +400,10 @@ func approach_then_use(character: actor, target: entity):
 facing and effective perspective scale. If an offset places the destination outside the
 walkable area, the actor approaches the nearest reachable point.
 
-Each approach uses one completion token. Replanning can replace the path of a walk in
-progress. If a target moves during the update in which the actor reaches an old route's
-endpoint, the runtime checks the updated destination before completing the approach. If
+Each approach uses one completion token. During a walk, the runtime replans when the
+interaction position has moved more than four room pixels from the last requested point.
+At the route endpoint, it uses the tighter navigation tolerance to check the updated
+destination before completing the approach. If
 needed, it starts a fresh route under the same token. If the target loses its interaction
 position, the walk ends and the current optional direction is applied.
 
