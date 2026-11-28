@@ -111,11 +111,26 @@ private:
         room::MovementRequestId request = 0;
         script::CompletionRef token;
         std::optional<script::Value> target; // Present for a moving-target approach.
+        bool playerInteraction = false;
     };
     struct ApproachTarget {
         std::optional<Vec2> position;
         std::optional<room::Facing> direction;
     };
+    struct Interaction {
+        script::ObjectRef actor;
+        script::Value target;
+        std::string event;
+        script::ScriptScheduler* scheduler;
+        script::CompletionRef completion;
+        script::CompletionRef approach;
+        ApproachTarget arrival;
+        room::MovementRequestId arrivalRequest;
+        Vec2 arrivalActorPosition;
+        script::CoroutineHandle handler; // Valid once the event invocation is dispatched.
+        bool dispatchQueued = false;
+    };
+    enum class InteractionSelection { PendingForActor, AllForActor, PendingForTarget };
     struct Playback {
         script::ObjectRef entity;
         bool actor = false;
@@ -124,13 +139,30 @@ private:
     };
 
     [[nodiscard]] const script::Function* eventHandler(const Entity& entity, std::string_view event) const;
+    [[nodiscard]] Result<script::DispatchResult> dispatchEvent(const Entity& target, std::string_view event,
+                                                              script::CompletionRef& completion,
+                                                              const script::ScriptScheduler* scheduler);
     script::NativeResult triggerEvent(script::NativeContext& context, const script::Value& target, std::string_view event);
+    script::NativeResult interact(script::NativeContext& context, const script::Value& actor,
+                                  const script::Value& target, std::string_view event);
+    [[nodiscard]] static bool eligibleInteractionTarget(const Entity& target) noexcept;
+    [[nodiscard]] bool interactionActive(script::ObjectRef actor, bool executing) const noexcept;
+    void cancelInteractions(script::ObjectRef entity, InteractionSelection selection, std::string_view reason);
+    void cancelInteraction(const script::CompletionToken* identity, std::string_view reason);
+    void interactionArrived(const script::CompletionToken* approach, const ApproachTarget& pose,
+                            const room::ActorInstance& actor);
+    void queueInteractionDispatch(Interaction& interaction);
+    void dispatchInteraction(const script::CompletionRef& completion);
+    void publishInteractions();
     script::NativeResult walkTo(const script::Value& actor, const script::Value& destination);
     script::NativeResult walkToEntity(const script::Value& actor, const script::Value& target);
-    [[nodiscard]] Result<script::CompletionRef> startApproach(room::ActorInstance& actor, const script::Value& target);
+    [[nodiscard]] Result<script::CompletionRef> startApproach(room::ActorInstance& actor, const script::Value& target,
+                                                            const Entity& entity, bool playerInteraction = false);
     [[nodiscard]] static ApproachTarget approachTarget(const Entity& target);
     [[nodiscard]] script::CompletionRef watchWalk(room::ActorInstance& actor, room::MovementRequestId request,
-                                                  std::optional<script::Value> target = std::nullopt);
+                                                  std::optional<script::Value> target = std::nullopt,
+                                                  bool playerInteraction = false);
+    void abandonWalk(const script::CompletionToken* identity);
     void refreshApproaches(bool confirmArrivals);
     [[nodiscard]] script::CompletionRef takeApproach(std::size_t index, room::ActorInstance* actor);
     script::NativeResult playAnimation(const script::Value& entity, std::string_view name);
@@ -149,6 +181,7 @@ private:
     Camera2D* camera_ = nullptr;
     AdventureInput input_;
     std::vector<Walk> walks_;
+    std::vector<Interaction> interactions_;
     std::vector<Playback> playbacks_;
     std::vector<script::CompletionRef> recorded_; // Ended, waiting for publish() to deliver.
 };

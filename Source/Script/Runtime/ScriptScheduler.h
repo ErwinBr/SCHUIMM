@@ -147,6 +147,9 @@ public:
     [[nodiscard]] bool isCancelRequested(CoroutineHandle handle) const;
 
     void update(double deltaSeconds);
+    // Runs once after the runnable coroutines of the next (or current) update have had their
+    // turns. A callback may queue work for a later update. It does not enter the interpreter.
+    void afterUpdate(std::function<void()> callback);
 
     [[nodiscard]] std::optional<CoroutineState> state(CoroutineHandle handle) const;
     [[nodiscard]] const ScriptError* error(CoroutineHandle handle) const;      // Failed only.
@@ -221,6 +224,7 @@ private:
     std::uint32_t running_ = 0xFFFFFFFFu;
     std::deque<CoroutineHandle> pendingCancellations_;
     bool cancelling_ = false;
+    std::vector<std::function<void()>> afterUpdate_;
     EventCallback callback_;
     TraceCallback trace_;
 };

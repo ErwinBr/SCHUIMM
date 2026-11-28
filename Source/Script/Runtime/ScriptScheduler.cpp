@@ -359,6 +359,11 @@ void ScriptScheduler::onTokenResolved(CoroutineHandle handle, const CompletionTo
     cancel(handle);
 }
 
+void ScriptScheduler::afterUpdate(std::function<void()> callback)
+{
+    afterUpdate_.push_back(std::move(callback));
+}
+
 void ScriptScheduler::update(double deltaSeconds)
 {
     SCHUIMM_VERIFY(!updating_, "ScriptScheduler::update called re-entrantly");
@@ -442,6 +447,16 @@ void ScriptScheduler::update(double deltaSeconds)
             break;
         }
     }
+    auto callbacks = std::exchange(afterUpdate_, {});
+    std::exception_ptr callbackError;
+    for (auto& callback : callbacks) {
+        try {
+            callback();
+        } catch (...) {
+            if (!callbackError) callbackError = std::current_exception();
+        }
+    }
+    if (callbackError) std::rethrow_exception(callbackError);
 }
 
 std::optional<CoroutineState> ScriptScheduler::state(CoroutineHandle handle) const
@@ -497,6 +512,7 @@ void ScriptScheduler::clear()
             cancel({index, slot.generation});
         }
     }
+    afterUpdate_.clear();
     releaseFinished();
 }
 

@@ -74,7 +74,7 @@ signature encoding and do not require a new bytecode format version. The adventu
 and `Key` types use the existing engine-enum representation. Conventional input handlers
 use the standard global-function signatures. Boolean completion results for suspending natives
 use the existing `CallNative` destination and write the value before the caller resumes.
-Moving-target approaches use an ordinary suspending native call.
+Moving-target approaches and combined interactions use ordinary suspending native calls.
 
 ### Variables
 

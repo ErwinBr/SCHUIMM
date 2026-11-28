@@ -87,8 +87,8 @@ Deliberate scope limits (as of Milestone 2) and known platform caveats.
 
 See [Rooms.md](Rooms.md).
 * Adventure scripts receive input in room coordinates and can track mouse-over. Input
-  scripts can query entity state, approach an authored interaction position and trigger entity
-  events. The combined interaction controller is pending.
+  scripts can query entity state and use authored approaches and entity events for point-and-click
+  policies. ActorDemo still uses its existing controls.
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
 * Entity references resolve against the active room. A reference expires when its room is destroyed.
@@ -131,8 +131,8 @@ Language scope (version 3.0, see [Language.md](../Scripting/Language.md#12-limit
   constants or exception handling (the files of a game form one program, without imports);
 * no joining of coroutines (`wait(coroutine)`), spawned blocks, closures or coroutine groups;
 * `str()` does not convert vectors, enums or references (only `print` shows them);
-* object handlers reach object state only through natives (no `self.property` syntax yet);
-  nothing dispatches player interactions to handlers yet (the interaction milestone);
+* object handlers use natives to reach object state. Global scripts choose which entity events
+  to dispatch for player input;
 * ActorDemo's camera follows the hero every frame, so a script's `set_camera_position` there lasts
   only until the next frame (zoom is kept);
 * the adventure API acts on one active room; the room lifecycle (`init`, `ready`, `exit`) is not

@@ -79,13 +79,20 @@ void AdventureContext::cancelAll(const std::string& reason)
     // Move the records out first: delivering notifies schedulers, whose abandon handlers may
     // reach the room and report events back here.
     std::vector<Walk> walks = std::move(walks_);
+    std::vector<Interaction> interactions = std::move(interactions_);
     std::vector<Playback> playbacks = std::move(playbacks_);
     std::vector<script::CompletionRef> recorded = std::move(recorded_);
     walks_.clear();
+    interactions_.clear();
     playbacks_.clear();
     recorded_.clear();
     for (Walk& walk : walks) walk.token->recordCancelled(reason);
     for (Playback& playback : playbacks) playback.token->recordCancelled(reason);
+    for (Interaction& interaction : interactions) interaction.completion->recordCancelled(reason);
+    for (const Interaction& interaction : interactions) {
+        if (interaction.handler.isValid()) interaction.scheduler->cancel(interaction.handler);
+        interaction.completion->deliver();
+    }
     // Safe to notify now: rooms are only attached, detached and destroyed between frames.
     for (Walk& walk : walks) walk.token->deliver();
     for (Playback& playback : playbacks) playback.token->deliver();
@@ -203,22 +210,29 @@ const script::Function* AdventureContext::eventHandler(const Entity& entity, std
     return index ? &program.module().functions[*index] : nullptr;
 }
 
+Result<script::DispatchResult> AdventureContext::dispatchEvent(const Entity& target, std::string_view event,
+                                                               script::CompletionRef& completion,
+                                                               const script::ScriptScheduler* scheduler)
+{
+    const auto* handler = eventHandler(target, event);
+    if (handler == nullptr) return script::DispatchResult{};
+    if (!handler->parameters.empty()) {
+        return makeError(ErrorCode::InvalidArgument,
+                         concat("event '", event, "' requires ", handler->parameters.size(),
+                                " explicit arguments; dynamic events accept none"));
+    }
+    if (scheduler == nullptr) return makeError(ErrorCode::InvalidState, "triggering an event requires a scheduler");
+    if (!completion) completion = script::CompletionToken::create();
+    return target.actor != nullptr ? room_->dispatchActor(target.actor->id(), event, {}, completion)
+                                   : room_->dispatch(target.object->id(), event, {}, completion);
+}
+
 NativeResult AdventureContext::triggerEvent(NativeContext& context, const Value& target, std::string_view event)
 {
     const auto entity = resolve(target);
     if (!entity) return failure(entity.error());
-    const auto* handler = eventHandler(*entity, event);
-    if (handler == nullptr) return NativeResult::returnValue(Value::fromBool(false));
-    if (!handler->parameters.empty()) {
-        return NativeResult::error(concat("event '", event, "' requires ", handler->parameters.size(),
-                                          " explicit arguments; dynamic events accept none"));
-    }
-    if (context.scheduler == nullptr) return NativeResult::error("triggering an event requires a scheduler");
-
-    auto completion = script::CompletionToken::create();
-    const auto dispatched = entity->actor != nullptr
-                                ? room_->dispatchActor(entity->actor->id(), event, {}, completion)
-                                : room_->dispatch(entity->object->id(), event, {}, completion);
+    script::CompletionRef completion;
+    const auto dispatched = dispatchEvent(*entity, event, completion, context.scheduler);
     if (!dispatched) return failure(dispatched.error());
     if (!dispatched->handled) return NativeResult::returnValue(Value::fromBool(false));
     return NativeResult::await(std::move(completion), true);
@@ -239,23 +253,25 @@ NativeResult AdventureContext::walkTo(const Value& actorValue, const Value& dest
 }
 
 script::CompletionRef AdventureContext::watchWalk(room::ActorInstance& actor, room::MovementRequestId request,
-                                                   std::optional<Value> target)
+                                                   std::optional<Value> target, bool playerInteraction)
 {
     auto token = script::CompletionToken::create();
-    const auto handle = actor.handle();
-    token->setAbandonHandler([this, handle, identity = token.get()] {
-        const auto walk = std::find_if(walks_.begin(), walks_.end(),
-                                       [identity](const Walk& entry) { return entry.token.get() == identity; });
-        if (walk == walks_.end()) return;
-        auto* walker = room_ != nullptr ? room_->actor(handle) : nullptr;
-        if (walker != nullptr && walker->isWalking() && walker->movement().request == walk->request) {
-            walker->stopWalking();
-        } else {
-            movementEnded(handle, walk->request, room::MovementOutcome::Stopped);
-        }
-    });
-    walks_.push_back({handle, request, token, std::move(target)});
+    token->setAbandonHandler([this, identity = token.get()] { abandonWalk(identity); });
+    walks_.push_back({actor.handle(), request, token, std::move(target), playerInteraction});
     return token;
+}
+
+void AdventureContext::abandonWalk(const script::CompletionToken* identity)
+{
+    const auto walk = std::find_if(walks_.begin(), walks_.end(),
+                                   [identity](const Walk& entry) { return entry.token.get() == identity; });
+    if (walk == walks_.end()) return;
+    auto* walker = room_ != nullptr ? room_->actor(walk->actor) : nullptr;
+    if (walker != nullptr && walker->isWalking() && walker->movement().request == walk->request) {
+        walker->stopWalking();
+    } else {
+        movementEnded(walk->actor, walk->request, room::MovementOutcome::Stopped);
+    }
 }
 
 AdventureContext::ApproachTarget AdventureContext::approachTarget(const Entity& target)
@@ -276,18 +292,17 @@ AdventureContext::ApproachTarget AdventureContext::approachTarget(const Entity& 
     return pose;
 }
 
-Result<script::CompletionRef> AdventureContext::startApproach(room::ActorInstance& actor, const Value& target)
+Result<script::CompletionRef> AdventureContext::startApproach(room::ActorInstance& actor, const Value& target,
+                                                              const Entity& entity, bool playerInteraction)
 {
-    auto entity = resolve(target);
-    if (!entity) return std::unexpected(entity.error());
-    if (entity->actor == &actor) {
+    if (entity.actor == &actor) {
         return makeError(ErrorCode::InvalidArgument, "an actor cannot approach itself");
     }
-    const auto pose = approachTarget(*entity);
+    const auto pose = approachTarget(entity);
     if (pose.position) {
         auto request = room_->walkTo(actor, *pose.position);
         if (!request) return std::unexpected(request.error());
-        if (!request->completed) return watchWalk(actor, request->id, target);
+        if (!request->completed) return watchWalk(actor, request->id, target, playerInteraction);
     }
     if (pose.direction) {
         if (auto status = actor.setFacing(*pose.direction); !status) return std::unexpected(status.error());
@@ -299,7 +314,9 @@ NativeResult AdventureContext::walkToEntity(const Value& actor, const Value& tar
 {
     const auto entity = resolve(actor);
     if (!entity) return failure(entity.error());
-    auto operation = startApproach(*entity->actor, target);
+    const auto targetEntity = resolve(target);
+    if (!targetEntity) return failure(targetEntity.error());
+    auto operation = startApproach(*entity->actor, target, *targetEntity);
     if (!operation) return failure(operation.error());
     return *operation ? NativeResult::await(std::move(*operation), true) : NativeResult::returnValue();
 }
@@ -328,6 +345,12 @@ void AdventureContext::refreshApproaches(bool confirmArrivals)
             continue;
         }
 
+        if (walk.playerInteraction && !eligibleInteractionTarget(*target)) {
+            auto token = takeApproach(i, actor);
+            token->recordCancelled("target is hidden or non-interactive");
+            recorded_.push_back(std::move(token));
+            continue;
+        }
         const auto pose = approachTarget(*target);
         Status status;
         if (pose.position) {
@@ -346,14 +369,16 @@ void AdventureContext::refreshApproaches(bool confirmArrivals)
             if (status && (!confirmArrivals || actor->isWalking())) continue;
         }
 
+        const bool playerInteraction = walk.playerInteraction;
         auto token = takeApproach(i, actor);
         if (status && pose.direction) status = actor->setFacing(*pose.direction);
         if (status) {
+            if (playerInteraction) interactionArrived(token.get(), pose, *actor);
             token->recordCompleted();
         } else {
             script::ScriptError error;
             error.kind = script::ScriptErrorKind::Native;
-            error.message = concat("walk_to_entity(): ", describe(status.error()));
+            error.message = concat(playerInteraction ? "interact(): " : "walk_to_entity(): ", describe(status.error()));
             token->recordFailed(std::move(error));
         }
         recorded_.push_back(std::move(token));
@@ -394,6 +419,7 @@ NativeResult AdventureContext::playAnimation(const Value& entityValue, std::stri
 void AdventureContext::publish()
 {
     refreshApproaches(true);
+    publishInteractions();
     // Outcomes were recorded when they happened; this only tells the waiters. Delivering may
     // cancel coroutines, whose abandon handlers can report new events: take the list first.
     std::vector<script::CompletionRef> recorded = std::move(recorded_);
@@ -469,6 +495,25 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         return triggerEvent(context, a[0], a[1].asString());
     };
 
+    natives["interact"] = [this](NativeContext& context, Arguments a) {
+        return interact(context, a[0], a[1], a[2].asString());
+    };
+    const auto interactionQuery = [this, entityOrFail](bool executing) {
+        return [this, entityOrFail, executing](NativeContext&, Arguments a) {
+            const auto entity = entityOrFail(a[0]);
+            if (!entity) return failure(entity.error());
+            return NativeResult::returnValue(Value::fromBool(interactionActive(entity->actor->handle(), executing)));
+        };
+    };
+    natives["is_approaching"] = interactionQuery(false);
+    natives["is_interacting"] = interactionQuery(true);
+    natives["cancel_interaction"] = [this, entityOrFail](NativeContext&, Arguments a) {
+        const auto entity = entityOrFail(a[0]);
+        if (!entity) return failure(entity.error());
+        cancelInteractions(entity->actor->handle(), InteractionSelection::AllForActor, "cancelled");
+        return NativeResult::returnValue();
+    };
+
     // --- Position, visibility and interactivity ---
     natives["get_position"] = [entityOrFail](NativeContext&, Arguments a) {
         auto e = entityOrFail(a[0]);
@@ -488,13 +533,17 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         if (!e) return failure(e.error());
         return NativeResult::returnValue(Value::fromBool(e->actor != nullptr ? e->actor->visible() : e->object->visible()));
     };
-    natives["set_visible"] = [entityOrFail](NativeContext&, Arguments a) {
+    natives["set_visible"] = [this, entityOrFail](NativeContext&, Arguments a) {
         auto e = entityOrFail(a[0]);
         if (!e) return failure(e.error());
         if (e->actor != nullptr) {
             e->actor->setVisible(a[1].asBool());
         } else {
             e->object->setVisible(a[1].asBool());
+        }
+        if (!a[1].asBool()) {
+            cancelInteractions(a[0].asReference(), InteractionSelection::PendingForTarget,
+                               "target is hidden or non-interactive");
         }
         return NativeResult::returnValue();
     };
@@ -505,13 +554,17 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         return NativeResult::returnValue(
             Value::fromBool(e->actor != nullptr ? e->actor->interactive() : e->object->interactive()));
     };
-    natives["set_interactive"] = [entityOrFail](NativeContext&, Arguments a) {
+    natives["set_interactive"] = [this, entityOrFail](NativeContext&, Arguments a) {
         auto e = entityOrFail(a[0]);
         if (!e) return failure(e.error());
         if (e->actor != nullptr) {
             e->actor->setInteractive(a[1].asBool());
         } else {
             e->object->setInteractive(a[1].asBool());
+        }
+        if (!a[1].asBool()) {
+            cancelInteractions(a[0].asReference(), InteractionSelection::PendingForTarget,
+                               "target is hidden or non-interactive");
         }
         return NativeResult::returnValue();
     };
@@ -561,10 +614,11 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     // --- Movement ---
     natives["walk_to"] = [this](NativeContext&, Arguments a) { return walkTo(a[0], a[1]); };
     natives["walk_to_entity"] = [this](NativeContext&, Arguments a) { return walkToEntity(a[0], a[1]); };
-    natives["stop_walking"] = [entityOrFail](NativeContext&, Arguments a) {
+    natives["stop_walking"] = [this, entityOrFail](NativeContext&, Arguments a) {
         auto e = entityOrFail(a[0]);
         if (!e) return failure(e.error());
         e->actor->stopWalking();
+        cancelInteractions(e->actor->handle(), InteractionSelection::PendingForActor, "stopped");
         return NativeResult::returnValue();
     };
     natives["is_walking"] = [entityOrFail](NativeContext&, Arguments a) {

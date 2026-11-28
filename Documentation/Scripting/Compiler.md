@@ -332,8 +332,8 @@ This check uses the linked signatures and the shared adventure interface for eng
 
 The compiler uses the shared native signatures for `has_event` and `trigger_event`. The
 runtime resolves the event name against the target's behaviour. `walk_to_entity(actor, entity)`
-also uses a shared native signature. Spawned native invocations use the same wrapper generation
-as other native calls.
+and `interact(actor, entity, string)` use shared native signatures. Spawned native invocations
+use the same wrapper generation as other native calls.
 
 The shared native interface can declare an `entity` result. A caller can store it in
 an `entity` variable or pass it to a function that accepts either actor or object references.

@@ -105,6 +105,11 @@ const script::NativeInterface& adventureInterface()
         add("has_event", {Entity, String}, Bool, immediate, "Whether the entity implements the named event.");
         add("trigger_event", {Entity, String}, Bool, NativeCategory::Suspending,
             "Invokes the named entity event and waits for it to finish. Returns false when no handler exists.");
+        add("interact", {Actor, Entity, String}, Bool, NativeCategory::Suspending,
+            "Approaches a target, invokes its named event, and waits for it to finish.");
+        add("is_approaching", {Actor}, Bool, immediate, "Whether the actor has a pending interaction approach.");
+        add("is_interacting", {Actor}, Bool, immediate, "Whether an interaction event is executing for the actor.");
+        add("cancel_interaction", {Actor}, None, immediate, "Cancels the actor's pending and executing interactions.");
         // Position, visibility and interactivity.
         add("get_position", {Entity}, Vec2, immediate, "Room coordinates: an actor's ground point, an object's anchor.");
         add("set_position", {Entity, Vec2}, None, immediate, "Places the entity (an actor stops walking).");

@@ -233,6 +233,10 @@ and fail for an entity that lacks the capability, such as `play_animation` on a 
 | `is_valid(target: entity) -> bool` | immediate | |
 | `has_event(target: entity, event: string) -> bool` | immediate | whether the target's behaviour has the named handler |
 | `trigger_event(target: entity, event: string) -> bool` | suspending | runs the named handler directly and waits for it to finish. Returns `False` if the handler is absent |
+| `interact(character: actor, target: entity, event: string) -> bool` | suspending | approaches the target and invokes its handler, then waits for the result |
+| `is_approaching(character: actor) -> bool` | immediate | whether the actor has a pending interaction |
+| `is_interacting(character: actor) -> bool` | immediate | whether an interaction handler is executing for the actor |
+| `cancel_interaction(character: actor)` | immediate | cancels the actor's pending and executing interactions |
 | `get_position(target: entity) -> vec2` / `set_position(target, p)` | immediate | an actor's ground point, an object's anchor; validated (finite, within 2²⁰ px). Moving an actor stops its walk |
 | `is_visible` / `set_visible(target: entity, v: bool)` | immediate | drawing and picking. Movement, animation and scripts continue |
 | `is_interactive(target: entity) -> bool` / `set_interactive(target: entity, interactive: bool)` | immediate | controls picking independently of drawing |
@@ -339,8 +343,9 @@ usual separate coroutine.
 
 After draining native input, the runtime refreshes moving-target routes, updates room movement
 and animation, then checks approach arrival against the new scene. It publishes engine operation
-outcomes before queuing input handlers and sampling the mouse-over entity. The
-application runs the scheduler once and then renders. The runtime samples hover every
+outcomes before queuing input handlers and sampling the mouse-over entity. The application
+runs the scheduler once. At the end of that update, the adventure context hands off any
+ready interactions after processing the frame's input. The application then renders. The runtime samples hover every
 update even when the mouse is stationary. A notification is queued when the picked
 entity identity changes, including switching to a null entity when the pick is blocked
 by a prop or leaves the viewport. The script query recalculates immediately, including
@@ -411,6 +416,47 @@ This operation uses live targets regardless of visibility or interactivity. A ch
 approaching itself is a script error. A replacement walk, explicit stop, caller cancellation
 or room destruction cancels the affected approach. Navigation or animation errors fail the
 waiting script with its call-site location.
+
+## Combined interactions
+
+`interact(character, target, event)` uses the target's authored approach point and final facing,
+then dispatches the named event on the target. It returns `True` after a successful handler.
+A missing handler returns `False` after the optional approach, including if the target point
+had to be projected onto the nearest reachable location. Use `has_event()` first when the
+designer wants to skip the approach for a missing event.
+
+```python
+func mouse_pressed(button: MouseButton, position: vec2):
+	var hero: actor = get_actor("hero")
+	if button == MouseButton.LEFT and not is_interacting(hero):
+		var target: entity = get_entity_at(position)
+		if is_valid(target):
+			if not interact(hero, target, "use"):
+				print("I don't know how to use that.")
+		else:
+			cancel_interaction(hero)
+			walk_to(hero, position)
+```
+
+An actor's pending interaction is replaceable. An accepted `interact()` for that actor
+cancels the previous pending call and its route. Stopping or replacing the route also
+ends its pending interaction. A target becoming hidden or non-interactive cancels a
+pending interaction. Different actors can have their own pending interactions.
+
+A ready interaction remains pending until dispatch, including when the route has just
+arrived or the target only has a final direction. At the end of the scheduler update, after
+input handlers have had their turns, the runtime checks the actor, target, and current
+interaction pose. A changed target pose may require a further approach. At dispatch
+the pending phase and executing phase change together. The target handler runs on its next
+scheduler turn. A cancellation before dispatch prevents the named event from running.
+
+An executing interaction continues through subsequent input and through other interactions
+started for the same actor. Designers can use `is_interacting()` to decide whether to accept
+such input. The query stays true while any linked handler for that actor is executing.
+`cancel_interaction()` terminates all pending and executing interactions for the actor.
+Their waiting invocations are cancelled. Ordinary walks, standalone `walk_to_entity()`
+calls, direct `trigger_event()` calls and independently spawned work retain their own
+lifetimes. Room destruction cancels both phases.
 
 ## walk_to
 
@@ -534,7 +580,7 @@ A headless test runs this script to the end on the demo's own assets
 
 ## Not in this milestone
 
-The combined interaction controller and the point-and-click demo policy are planned for later
+Software cursors and the script-driven ActorDemo controls are planned for later
 stages. Inventory and persistent interface scenes are planned for Part II.
 
 ## Tests

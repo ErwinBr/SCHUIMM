@@ -267,6 +267,12 @@ Notes:
   manager, so fullscreen is unavailable and swap control is absent).
 
 
+## Headless combined interactions
+
+Run `ctest --preset macos-clang-debug -R '^AdventureTests$'` or the equivalent platform
+suite. The fixtures send script input on the arrival frame, move a target before dispatch,
+overlap two executing handlers, and exercise room destruction during both phases.
+
 ## Headless moving-target approaches
 
 Run `ctest --preset macos-clang-debug -R '^(Adventure|Room)Tests$'` or the equivalent

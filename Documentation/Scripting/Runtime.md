@@ -535,6 +535,21 @@ Cancellation walks linked chains without recursively running the VM. Finishing o
 a link releases its subscriptions and the scheduler reclaims terminal coroutine slots in
 its normal update. Ordinary spawned work follows the existing execution owner rules.
 
+## Interaction handoff
+
+The adventure context keeps one result token for each combined interaction. Pending
+movement uses the approach operation's token. When that movement finishes, an end-of-update
+scheduler callback checks that the interaction is still current and that its pose still
+applies. Input for that update can replace the pending interaction before the callback.
+Dispatch associates the result token with the target-owned handler. Until the handler
+terminates, subsequent interactions leave its record active. Completion and cancellation
+are tracked per invocation, so an older result cannot retire a newer interaction.
+
+The scheduler runs its queued callbacks after the current runnable coroutines have had
+their turns. Dispatch from a callback schedules the handler for the next update within
+the same scheduler. A room that is destroyed before a pending callback resolves its
+token, which prevents the callback from accessing its room state.
+
 ## Non-suspending handler invocations
 
 The scheduler can start a game-session global in non-suspending mode. The VM rejects

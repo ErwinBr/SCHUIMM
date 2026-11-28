@@ -37,7 +37,8 @@ so the VM stays free of adventure concepts. [Global input handlers](Adventure.md
 receive drained native events in room coordinates and can query the live entity under the mouse.
 Scripts can invoke [entity events](Adventure.md#dynamic-entity-events) through the same scheduler,
 with target ownership and linked completion. [Approaches](Adventure.md#approaching-an-entity)
-retarget the movement controller as the destination changes.
+retarget the movement controller as the destination changes. [Combined interactions](Adventure.md#combined-interactions)
+let scripts replace an actor's pending approach and dispatch the selected event at arrival.
 
 **Game-wide scripting** ([Adventure.md](Adventure.md#game-sessions-adventureruntime),
 [Language.md](../Scripting/Language.md)) makes the scripts of a game one program:
