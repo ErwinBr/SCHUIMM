@@ -92,19 +92,20 @@ Status ActorDemoListener::onInitialize(Application& app)
     auto natives = adventure::AdventureNatives::bind(app.scripts()->natives());
     if (!natives) return std::unexpected(natives.error());
     natives_ = std::move(*natives);
+    images_ = std::make_unique<ResourceCache<Image>>(assets_, loadImage);
+    textures_ = std::make_unique<TextureCache>(app.graphics().renderer(), *images_);
     auto runtime = adventure::AdventureRuntime::create(*app.scripts(), *natives_, assets_,
-                                                       AssetPath::parse("ActorDemo.game.json").value(), &camera_);
+                                                       AssetPath::parse("ActorDemo.game.json").value(), &camera_, images_.get());
     if (!runtime) return std::unexpected(runtime.error());
     runtime_ = std::move(*runtime);
     rooms_ = runtime_->game().rooms;
     // A coroutine of the game session: it lives as long as the game, whatever room is active.
     if (auto clock = runtime_->start("session_clock"); !clock) app.logger().error(category, describe(clock.error()));
-    images_ = std::make_unique<ResourceCache<Image>>(assets_, loadImage);
-    textures_ = std::make_unique<TextureCache>(app.graphics().renderer(), *images_);
     camera_.setViewport(app.graphics().presentation().virtualResolution);
     camera_.setPixelSnap(true);
-    runtime_->configureInput(app.window().size(), app.window().framebufferSize(), app.graphics().presentation(),
-                             app.window().isFocused(), app.window().isMinimized());
+    if (auto status = runtime_->attachCursorDisplay(app.window(), *textures_, app.graphics().presentation()); !status) {
+        return status;
+    }
     enterRoom(app, 0);
     if (!room_) return makeError(ErrorCode::InvalidData, "the first room could not be entered (see the log)");
     app.logger().info(category, "Click: walk   Right-click/S: stop   G: debug overlay   Tab: next room   R: re-enter   "
@@ -472,7 +473,10 @@ void ActorDemoListener::onUpdate(Application& app, double deltaSeconds)
 void ActorDemoListener::onRender(Application&, Renderer2D& renderer)
 {
     renderer.clear(Color::black());
-    if (!room_) return;
+    if (!room_) {
+        if (runtime_) runtime_->drawCursor(renderer);
+        return;
+    }
     renderer.setView(camera_.viewTransform());
     if (!room_->resource().background) {
         // Rooms without a background image get a plain wall and floor.
@@ -495,6 +499,7 @@ void ActorDemoListener::onRender(Application&, Renderer2D& renderer)
     }
     if (debug_) drawDebug(renderer);
     renderer.resetView();
+    runtime_->drawCursor(renderer);
 }
 
 void ActorDemoListener::drawDebug(Renderer2D& renderer)

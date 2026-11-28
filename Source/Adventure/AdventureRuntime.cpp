@@ -40,12 +40,12 @@ AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& n
 
 Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::ScriptHost& host, AdventureNatives& natives,
                                                                    const AssetLocator& locator, const AssetPath& game,
-                                                                   Camera2D* camera)
+                                                                   Camera2D* camera, ResourceCache<Image>* images)
 {
     if (natives.inSession()) {
         return makeError(ErrorCode::InvalidState, "another adventure game session is running");
     }
-    auto resource = loadGameResource(locator, game);
+    auto resource = loadGameResource(locator, game, images);
     if (!resource) return std::unexpected(resource.error());
     auto bytes = locator.readBytes(resource->program);
     if (!bytes) {
@@ -69,15 +69,18 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
     natives.state_->session = true;
     natives.context().setCamera(camera);
+    natives.context().setCursorGame(&runtime->game_);
     return runtime;
 }
 
 AdventureRuntime::~AdventureRuntime()
 {
     SCHUIMM_VERIFY(!host_.isUpdating(), "an AdventureRuntime must not be destroyed while the ScriptHost updates");
+    if (cursorWindow_ != nullptr) cursorWindow_->setNativeCursorHidden(false);
     host_.cancelOwner(owner_);
     leaveRoom();
     natives_.context().setCamera(nullptr);
+    natives_.context().setCursorGame(nullptr);
     natives_.context().input() = {};
     natives_.state_->session = false;
 }
@@ -136,12 +139,66 @@ void AdventureRuntime::configureInput(Extent2D window, Extent2D framebuffer, Pre
                                       bool focused, bool minimized)
 {
     context().input().configure(window, framebuffer, presentation, focused, minimized);
+    if (cursorWindow_ != nullptr) {
+        context().input().syncPointer(focused && !minimized ? cursorWindow_->pointerPosition() : std::nullopt);
+        updateNativeCursor();
+    }
 }
 
 void AdventureRuntime::collectInput(const WindowEvent& event)
 {
     SCHUIMM_VERIFY(!host_.isUpdating(), "native events are collected before the ScriptHost update");
     context().input().collect(event, context().camera(), room_ != nullptr);
+    if (cursorWindow_ != nullptr) {
+        const auto* focus = std::get_if<FocusChangedEvent>(&event);
+        const auto* minimized = std::get_if<MinimizedChangedEvent>(&event);
+        if ((focus != nullptr && focus->focused) || (minimized != nullptr && !minimized->minimized) ||
+            std::holds_alternative<WindowResizedEvent>(event)) {
+            context().input().syncPointer(cursorWindow_->isFocused() && !cursorWindow_->isMinimized()
+                                              ? cursorWindow_->pointerPosition() : std::nullopt);
+        }
+        updateNativeCursor();
+    }
+}
+
+Status AdventureRuntime::attachCursorDisplay(Window& window, TextureCache& textures, PresentationSettings presentation)
+{
+    if (cursorWindow_ != nullptr) return makeError(ErrorCode::InvalidState, "a cursor display is already attached");
+    std::vector<TextureCache::Handle> loaded;
+    loaded.reserve(game_.cursors.size());
+    for (const auto& cursor : game_.cursors) {
+        auto texture = textures.load(ResourceId<Image>(cursor.image));
+        if (!texture) return std::unexpected(texture.error());
+        loaded.push_back(std::move(*texture));
+    }
+    cursorTextures_ = std::move(loaded);
+    cursorWindow_ = &window;
+    configureInput(window.size(), window.framebufferSize(), presentation, window.isFocused(), window.isMinimized());
+    return {};
+}
+
+void AdventureRuntime::updateNativeCursor()
+{
+    if (cursorWindow_ != nullptr) {
+        cursorWindow_->setNativeCursorHidden(context().cursor_.has_value() && context().input().screenPosition().has_value());
+    }
+}
+
+void AdventureRuntime::drawCursor(Renderer2D& renderer)
+{
+    if (cursorWindow_ == nullptr) return;
+    updateNativeCursor();
+    const auto position = context().input().screenPosition();
+    const auto selected = context().cursor_;
+    if (!position || !selected || !context().cursorVisible_) return;
+
+    const auto& texture = *cursorTextures_[*selected];
+    const auto size = texture.size();
+    const Vec2 topLeft = *position - game_.cursors[*selected].hotspot;
+    const Transform2D previousView = renderer.view();
+    renderer.resetView();
+    renderer.drawTexture(texture, {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)});
+    renderer.setView(previousView);
 }
 
 void AdventureRuntime::queueInput(InputHandler handler, std::vector<script::Value> arguments)

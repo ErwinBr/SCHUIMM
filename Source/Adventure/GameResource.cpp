@@ -1,7 +1,9 @@
 #include "Adventure/GameResource.h"
 
 #include "Core/Common/StringBuilder.h"
+#include "Resource/Image/ImageLoader.h"
 #include "Resource/Json/JsonDecoder.h"
+#include "Resource/ResourceCache.h"
 
 #include <algorithm>
 #include <optional>
@@ -24,7 +26,7 @@ public:
     {
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "game resource", gameResourceVersion, gameResourceVersion, version));
-        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms"}));
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors", "default_cursor"}));
         std::string id;
         std::optional<AssetPath> program;
         std::vector<AssetPath> globalScripts;
@@ -44,10 +46,48 @@ public:
         SCHUIMM_JSON_TRY(required(root, "", "rooms", value));
         SCHUIMM_JSON_TRY(readPaths(*value, "rooms", ".json", "a room resource", rooms));
         if (rooms.empty()) return fail("rooms", "a game has at least one room");
-        return GameResource{std::move(id), std::move(*program), std::move(globalScripts), std::move(rooms)};
+        GameResource game{std::move(id), std::move(*program), std::move(globalScripts), std::move(rooms), {}, {}};
+        if (const Json* cursors = optional(root, "cursors")) {
+            SCHUIMM_JSON_TRY(readCursors(*cursors, game.cursors));
+        }
+        if (const Json* selection = optional(root, "default_cursor")) {
+            std::string cursorId;
+            SCHUIMM_JSON_TRY(readIdentifier(*selection, "default_cursor", cursorId));
+            game.defaultCursor = game.findCursor(cursorId);
+            if (!game.defaultCursor) return fail("default_cursor", concat("unknown cursor '", cursorId, "'"));
+        }
+        return game;
     }
 
 private:
+    Status readCursors(const Json& value, std::vector<CursorDefinition>& cursors) const
+    {
+        SCHUIMM_JSON_TRY(readArray(value, "cursors"));
+        IdMap ids;
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            const auto& cursor = value[i];
+            const auto at = element("cursors", i);
+            SCHUIMM_JSON_TRY(onlyKnown(cursor, at, {"id", "image", "hotspot"}));
+            std::string id;
+            SCHUIMM_JSON_TRY(readUniqueIdentifier(cursor, at, ids, id));
+            const Json* field = nullptr;
+            std::optional<AssetPath> image;
+            SCHUIMM_JSON_TRY(required(cursor, at, "image", field));
+            SCHUIMM_JSON_TRY(readAssetPath(*field, concat(at, ".image"), image));
+            if (!image) return fail(concat(at, ".image"), "expected an image asset path");
+            SCHUIMM_JSON_TRY(required(cursor, at, "hotspot", field));
+            const auto hotspotPath = concat(at, ".hotspot");
+            SCHUIMM_JSON_TRY(readArray(*field, hotspotPath));
+            if (field->size() != 2) return fail(hotspotPath, "expected two pixel coordinates");
+            int x = 0;
+            int y = 0;
+            SCHUIMM_JSON_TRY(readInteger((*field)[0], element(hotspotPath, 0), 0, Image::maxDimension - 1, x));
+            SCHUIMM_JSON_TRY(readInteger((*field)[1], element(hotspotPath, 1), 0, Image::maxDimension - 1, y));
+            cursors.push_back({std::move(id), std::move(*image), {static_cast<float>(x), static_cast<float>(y)}});
+        }
+        return {};
+    }
+
     Status readPaths(const Json& value, std::string_view path, std::string_view extension, std::string_view what,
                      std::vector<AssetPath>& out) const
     {
@@ -77,17 +117,41 @@ bool GameResource::hasRoom(const AssetPath& room) const noexcept
     return std::find(rooms.begin(), rooms.end(), room) != rooms.end();
 }
 
+std::optional<std::size_t> GameResource::findCursor(std::string_view cursorId) const noexcept
+{
+    const auto found = std::find_if(cursors.begin(), cursors.end(), [cursorId](const auto& cursor) { return cursor.id == cursorId; });
+    if (found == cursors.end()) return std::nullopt;
+    return static_cast<std::size_t>(found - cursors.begin());
+}
+
 Result<GameResource> decodeGameResource(std::span<const std::byte> data, std::string_view sourceName)
 {
     const Decoder decoder(sourceName);
     return json::decodeDocument<GameResource>(decoder, data, [&decoder](const Json& root) { return decoder.decodeRoot(root); });
 }
 
-Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset)
+Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset, ResourceCache<Image>* images)
 {
     auto bytes = locator.readBytes(asset, maxGameFileBytes);
     if (!bytes) return std::unexpected(bytes.error());
-    return decodeGameResource(*bytes, asset.view());
+    auto game = decodeGameResource(*bytes, asset.view());
+    if (!game || game->cursors.empty()) return game;
+    ResourceCache<Image> localImages(locator, loadImage);
+    auto& cache = images != nullptr ? *images : localImages;
+    for (std::size_t i = 0; i < game->cursors.size(); ++i) {
+        const auto& cursor = game->cursors[i];
+        const auto at = element("cursors", i);
+        auto image = cache.load(ResourceId<Image>(cursor.image));
+        if (!image) {
+            return makeError(image.error().code, concat(asset.view(), ": ", at, ".image: ", image.error().message));
+        }
+        const auto size = (*image)->size();
+        if (cursor.hotspot.x >= static_cast<float>(size.width) || cursor.hotspot.y >= static_cast<float>(size.height)) {
+            return makeError(ErrorCode::InvalidData, concat(asset.view(), ": ", at, ".hotspot: must lie inside its ",
+                                                            size.width, "x", size.height, " image"));
+        }
+    }
+    return game;
 }
 
 } // namespace schuimm::adventure

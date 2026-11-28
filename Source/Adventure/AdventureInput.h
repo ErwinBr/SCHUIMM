@@ -24,6 +24,8 @@ public:
     void configure(Extent2D window, Extent2D framebuffer, PresentationSettings presentation, bool focused,
                    bool minimized);
     void collect(const WindowEvent& event, const Camera2D* camera, bool hasRoom);
+    // Seed the current pointer on startup or restoration without emitting a motion event.
+    void syncPointer(std::optional<Vec2> position);
     void roomChanged();
     [[nodiscard]] std::vector<AdventureInputEvent> takeEvents();
 

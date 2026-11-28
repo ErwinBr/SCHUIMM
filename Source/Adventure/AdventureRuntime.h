@@ -34,6 +34,8 @@
 #include "Adventure/GameResource.h"
 #include "Core/Common/Error.h"
 #include "Graphics/Common/Camera2D.h"
+#include "GraphicsResources/TextureCache.h"
+#include "Platform/Interface/Window.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
 #include "Room/RoomInstance.h"
@@ -80,7 +82,8 @@ public:
     // (may be null: the camera natives then fail) must outlive the runtime.
     [[nodiscard]] static Result<std::unique_ptr<AdventureRuntime>> create(script::ScriptHost& host, AdventureNatives& natives,
                                                                           const AssetLocator& locator, const AssetPath& game,
-                                                                          Camera2D* camera = nullptr);
+                                                                          Camera2D* camera = nullptr,
+                                                                          ResourceCache<Image>* images = nullptr);
     ~AdventureRuntime();
     AdventureRuntime(const AdventureRuntime&) = delete;
     AdventureRuntime& operator=(const AdventureRuntime&) = delete;
@@ -110,6 +113,12 @@ public:
                         bool minimized);
     void collectInput(const WindowEvent& event);
 
+    // Optional for headless sessions. The window and graphics device must outlive the session.
+    // Supplies the initial viewport metrics and uploads the validated cursor images.
+    [[nodiscard]] Status attachCursorDisplay(Window& window, TextureCache& textures, PresentationSettings presentation);
+    // Draw last on the virtual scene after the script update. Leaves the renderer's view intact.
+    void drawCursor(Renderer2D& renderer);
+
     // Advances the active room by `deltaSeconds` and publishes the recorded operation outcomes
     // (the step before the ScriptHost update; see the frame order above).
     void update(double deltaSeconds);
@@ -131,6 +140,7 @@ private:
                      std::shared_ptr<const script::Program> program, InputFunctions inputFunctions);
 
     void queueInput(InputHandler handler, std::vector<script::Value> arguments);
+    void updateNativeCursor();
 
     script::ScriptHost& host_;
     AdventureNatives& natives_;
@@ -141,6 +151,8 @@ private:
     script::ExecutionOwner owner_;
     InputFunctions inputFunctions_;
     std::unique_ptr<room::RoomInstance> room_;
+    Window* cursorWindow_ = nullptr;
+    std::vector<TextureCache::Handle> cursorTextures_;
     // Only an identity for notification deduplication. Entity queries always look in the active room.
     script::ObjectRef lastMouseOver_;
 };

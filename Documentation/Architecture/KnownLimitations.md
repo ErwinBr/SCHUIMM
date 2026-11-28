@@ -7,7 +7,7 @@ Deliberate scope limits (as of Milestone 2) and known platform caveats.
 * One window per application is assumed by the `Application` (backends can create more).
 * No text input (characters, IME, dead keys): only physical key state. Keypad keys and some rare
   keys (Pause, PrintScreen, media keys) map to `Key::Unknown`.
-* No gamepads, touch, cursor shape or cursor-capture (relative mouse) APIs.
+* No gamepads, touch, animated cursors or cursor-capture (relative mouse) APIs.
 * Fixed framebuffer format: RGBA8 with 24-bit depth and 8-bit stencil, no MSAA, no sRGB.
 * Single-threaded except for the audio mixer thread; the Logger is the only thread-safe
   component. `ResourceCache`, `TextureCache`, `Font` and `AudioDevice` must be used from the main

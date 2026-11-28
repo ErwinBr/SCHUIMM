@@ -44,6 +44,12 @@ void AdventureInput::updatePointer(Vec2 position)
     }
 }
 
+void AdventureInput::syncPointer(std::optional<Vec2> position)
+{
+    if (position) updatePointer(*position);
+    else clearPointer();
+}
+
 void AdventureInput::clearPointer()
 {
     pointer_.reset();

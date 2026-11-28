@@ -561,6 +561,9 @@ context can use that context's suspension rules. Spawned work uses the ordinary
 scheduler rules.
 
 The adventure runtime applies this mode to `mouse_moved` and `mouse_over_changed`.
+Either handler can select or show a software cursor through immediate natives. The draw
+step after the scheduler reads the final cursor selection and the current virtual-screen
+pointer from the game session.
 
 ## Running scripts headlessly: `schuimm-run`
 

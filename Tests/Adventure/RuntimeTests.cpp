@@ -6,6 +6,7 @@
 #include "TestAssets.h"
 #include "TestFramework.h"
 #include "TestImage.h"
+#include "../Core/ApplicationMocks.h"
 
 #include "Adventure/AdventureInterface.h"
 #include "Adventure/AdventureRuntime.h"
@@ -14,6 +15,7 @@
 #include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
+#include "Resource/Image/ImageLoader.h"
 #include "Script/Bytecode/BytecodeWriter.h"
 
 #include <algorithm>
@@ -55,6 +57,11 @@ constexpr std::string_view gardenRoom = R"({ "version": 1, "id": "garden", "size
 constexpr std::string_view game = R"({ "version": 1, "id": "kitchen_game", "program": "Scripts/Game.schb",
   "global_scripts": ["Scripts/Global.sch", "Scripts/Interface.sch"],
   "rooms": ["Rooms/Kitchen.room.json", "Rooms/Garden.room.json"] })";
+
+std::string gameWithCursors(std::string_view fields)
+{
+    return concat(game.substr(0, game.size() - 1), ", ", fields, "}");
+}
 
 constexpr std::string_view globalScript = R"(var score: int = 0
 var ticks: int = 0
@@ -635,6 +642,167 @@ SCHUIMM_TEST(Runtime_FailuresLeaveTheSessionUsable)
     REQUIRE(!broken.has_value());
     CHECK(broken.error().message.find("cannot be loaded") != std::string::npos);
     CHECK(!g.natives->inSession());
+}
+
+SCHUIMM_TEST(Runtime_CursorResourcesValidateIdentifiersImagesHotspotsAndDefault)
+{
+    Game g;
+    const auto gamePath = asset("Game.game.json");
+    const auto load = [&](std::string_view fields) {
+        g.write(gamePath.view(), gameWithCursors(fields));
+        return loadGameResource(*g.locator, gamePath);
+    };
+    auto valid = load(R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[63,0]}], "default_cursor":"look")");
+    REQUIRE(valid.has_value());
+    CHECK_EQ(valid->cursors.size(), std::size_t{1});
+    CHECK(valid->defaultCursor == std::optional<std::size_t>{0});
+    CHECK(valid->cursors[0].hotspot == (Vec2{63, 0}));
+    auto noDefault = load(R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[0,0]}])");
+    REQUIRE(noDefault.has_value());
+    CHECK(!noDefault->defaultCursor.has_value());
+
+    g.write("Art/broken.png", "invalid image");
+    struct InvalidCursor {
+        std::string_view fields;
+        std::string_view property;
+    };
+    for (const auto& [fields, property] : {
+             InvalidCursor{R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[0,0]},
+                                          {"id":"look","image":"Art/sheet.png","hotspot":[0,0]}])", "cursors[1].id"},
+             InvalidCursor{R"("cursors": [{"id":"look","image":"Art/missing.png","hotspot":[0,0]}])", "cursors[0].image"},
+             InvalidCursor{R"("cursors": [{"id":"look","image":"Art/broken.png","hotspot":[0,0]}])", "cursors[0].image"},
+             InvalidCursor{R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[64,0]}])", "cursors[0].hotspot"},
+             InvalidCursor{R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[0,-1]}])", "cursors[0].hotspot[1]"},
+             InvalidCursor{R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[0.5,1]}])", "cursors[0].hotspot[0]"},
+             InvalidCursor{R"("cursors": [], "default_cursor":"missing")", "default_cursor"},
+         }) {
+        const auto invalid = load(fields);
+        REQUIRE(!invalid.has_value());
+        CHECK(invalid.error().message.contains(property));
+    }
+}
+
+SCHUIMM_TEST(Runtime_CursorUsesTheCurrentViewportAndRestoresNativeVisibility)
+{
+    test::MockWindow window;
+    test::FakeRenderer renderer;
+    Camera2D camera({640, 360});
+    camera.setPosition({210, 150});
+    camera.setZoom(2.0f);
+    Game g(R"(func probe_cursor():
+	print("cursor: " + get_cursor())
+	print(is_cursor_visible())
+	print(get_mouse_screen_position())
+	print(is_valid(get_mouse_over()))
+
+func use_look_cursor():
+	set_cursor("look")
+
+func hide_cursor():
+	set_cursor_visible(False)
+
+func native_cursor():
+	set_cursor("")
+
+func unknown_cursor():
+	set_cursor("missing")
+)", &camera);
+    g.write("Game.game.json", gameWithCursors(R"(
+        "cursors": [{"id":"default","image":"Art/sheet.png","hotspot":[0,0]},
+                    {"id":"look","image":"Art/sheet.png","hotspot":[5,7]}], "default_cursor":"default")"));
+    g.newSession(&camera);
+    auto& runtime = *g.runtime;
+    g.enter("Rooms/Kitchen.room.json");
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    window.windowSize = {640, 640};
+    window.pixelSize = {1280, 1280};
+    window.pointer = Vec2{100, 200};
+    REQUIRE(runtime.attachCursorDisplay(window, textures, {.virtualResolution = {640, 360}}).has_value());
+    CHECK(window.nativeCursorHidden);
+    CHECK_EQ(renderer.texturesCreated, 1);
+
+    renderer.setView(camera.viewTransform());
+    renderer.fillRect({0, 0, 640, 360}, Color::black(), 100);
+    runtime.drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 2);
+    CHECK(renderer.sprites.back().destination == (RectF{100, 60, 64, 64}));
+    CHECK(renderer.lastSpriteView == Transform2D::identity());
+    CHECK(renderer.view() == camera.viewTransform());
+
+    REQUIRE(runtime.start("probe_cursor").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("cursor: default\nTrue\nvec2(100.0, 60.0)\nTrue\n"));
+    REQUIRE(runtime.start("use_look_cursor").has_value());
+    g.frames();
+    REQUIRE(runtime.start("probe_cursor").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("cursor: look\nTrue\nvec2(100.0, 60.0)\nTrue\n"));
+    renderer.sprites.clear();
+    runtime.drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 1);
+    CHECK(renderer.sprites.back().destination == (RectF{95, 53, 64, 64}));
+
+    // Moving into a letterbox, leaving the window and losing focus give the OS its cursor back.
+    renderer.sprites.clear();
+    runtime.collectInput(MouseMovedEvent{{100, 20}});
+    CHECK(!window.nativeCursorHidden);
+    runtime.drawCursor(renderer);
+    CHECK(renderer.sprites.empty());
+    runtime.collectInput(MouseMovedEvent{{100, 200}});
+    CHECK(window.nativeCursorHidden);
+    runtime.collectInput(MouseExitedEvent{});
+    CHECK(!window.nativeCursorHidden);
+    window.focused = false;
+    runtime.collectInput(FocusChangedEvent{false});
+    runtime.collectInput(MouseMovedEvent{{100, 200}});
+    CHECK(!window.nativeCursorHidden);
+    window.focused = true;
+    runtime.collectInput(FocusChangedEvent{true});
+    CHECK(window.nativeCursorHidden);
+    window.minimized = true;
+    runtime.collectInput(MinimizedChangedEvent{true});
+    CHECK(!window.nativeCursorHidden);
+    window.minimized = false;
+    runtime.collectInput(MinimizedChangedEvent{false});
+    CHECK(window.nativeCursorHidden);
+
+    g.enter("Rooms/Garden.room.json");
+    runtime.drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 1);
+    CHECK(renderer.sprites.back().destination == (RectF{95, 53, 64, 64}));
+    renderer.sprites.clear();
+    runtime.leaveRoom();
+    runtime.drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 1);
+    CHECK(renderer.sprites.back().destination == (RectF{95, 53, 64, 64}));
+    renderer.sprites.clear();
+    REQUIRE(runtime.start("hide_cursor").has_value());
+    g.frames();
+    runtime.drawCursor(renderer);
+    CHECK(window.nativeCursorHidden);
+    CHECK(renderer.sprites.empty());
+    REQUIRE(runtime.start("unknown_cursor").has_value());
+    g.frames();
+    CHECK(g.joined().contains("unknown cursor 'missing'"));
+    REQUIRE(runtime.start("probe_cursor").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("cursor: look\nFalse\nvec2(100.0, 60.0)\nFalse\n"));
+    REQUIRE(runtime.start("native_cursor").has_value());
+    g.frames();
+    runtime.drawCursor(renderer);
+    CHECK(!window.nativeCursorHidden);
+    CHECK(renderer.sprites.empty());
+
+    REQUIRE(runtime.start("use_look_cursor").has_value());
+    g.frames();
+    runtime.drawCursor(renderer);
+    CHECK(window.nativeCursorHidden);
+    g.newSession();
+    CHECK(!window.nativeCursorHidden);
+    REQUIRE(g.runtime->start("probe_cursor").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("cursor: default\nTrue\nvec2(0.0, 0.0)\nFalse\n"));
 }
 
 SCHUIMM_TEST(Runtime_InputPreservesTransitionsAndCapturedRoomPositions)

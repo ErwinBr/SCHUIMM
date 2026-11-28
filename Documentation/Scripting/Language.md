@@ -779,6 +779,11 @@ this approach with event execution. All three calls accept live entities regardl
 or interactivity. See [Combined interactions](../Architecture/Adventure.md#combined-interactions)
 for state queries and cancellation.
 
+`set_cursor(id)` selects a [game cursor](../Architecture/Adventure.md#software-cursors).
+`get_cursor()` reports its ID. An empty ID selects the operating-system cursor.
+`set_cursor_visible(visible)` controls whether the selected custom cursor is drawn
+and `is_cursor_visible()` reports that setting. These calls run immediately.
+
 ## 9. Coroutines
 
 Script functions run as **coroutines** on the game thread, managed by the engine's scheduler

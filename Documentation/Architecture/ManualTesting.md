@@ -107,6 +107,14 @@ time every 15 seconds whatever room is active.
 If `Applications/ActorDemo/LocalAssets` exists (it is not in git; see its README), its files replace
 the repository's generated walker art when the demo is built.
 
+With a game that defines [software cursors](Adventure.md#software-cursors), hover over a
+pickable object and switch between two cursors with different hotspots. Check that the click
+still lands on the same point while the artwork shifts. Zoom or pan the camera and change
+rooms with a cursor selected. Move into the letterbox bars, switch to another window, return
+without moving the pointer, and then quit. Check that the native cursor resumes when it leaves
+the viewport, loses focus, or the game quits. Within the focused viewport, check that
+`set_cursor_visible(False)` hides the custom cursor and `set_cursor("")` restores the native cursor.
+
 **All rooms:**
 
 | Key | Action | What to check |

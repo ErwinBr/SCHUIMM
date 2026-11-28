@@ -56,8 +56,9 @@ a few rare keys are not in `Key` yet and arrive as `Key::Unknown` (ignored).
 ## Adventure games
 
 Forward drained events to `AdventureRuntime::collectInput(event)` through
-`ApplicationListener::onWindowEvent`. Set the initial window and framebuffer sizes,
-presentation settings, focus and minimization with `configureInput`. Resize events
+`ApplicationListener::onWindowEvent`. `attachCursorDisplay` sets the initial window and
+framebuffer sizes, presentation settings, focus and minimization for a graphical session.
+Headless sessions can set them with `configureInput`. Resize events
 update the native geometry in queue order. The renderer and input use the same
 virtual viewport and letterbox calculation, including integer scaling and high DPI.
 
@@ -72,7 +73,8 @@ are delivered in lines for each accepted event.
 Key repeat and duplicate transitions are ignored. Focus loss or minimization clears
 held keys and buttons. Leaving the window or its playable viewport also clears held
 mouse buttons. These resets do not synthesize script release callbacks. A tracked
-pointer inside the viewport becomes eligible again when the window regains focus.
+pointer inside the viewport becomes eligible again when the window regains focus. A graphical
+session samples the native pointer on startup and restoration, including when it is stationary.
 Keyboard input can work without a room. Mouse button, motion and wheel callbacks
 require a focused, visible playable viewport and an active room. Pending mouse events
 captured for an old room are dropped when it changes.

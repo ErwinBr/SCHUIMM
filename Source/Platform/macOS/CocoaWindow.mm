@@ -318,6 +318,7 @@ CocoaWindow::~CocoaWindow()
 {
     SCHUIMM_VERIFY(!hasSurface_, "the OpenGL surface must be destroyed before its window");
     @autoreleasepool {
+        setNativeCursorHidden(false);
         platform_.unregisterWindow(this);
         [view_ detach];
         [delegate_ detach];
@@ -375,6 +376,22 @@ bool CocoaWindow::isMinimized() const
     // The state last reported through MinimizedChangedEvent, so that queries and events never
     // disagree (see handleVisibilityChange).
     return reportedHidden_;
+}
+
+std::optional<Vec2> CocoaWindow::pointerPosition() const
+{
+    const NSPoint point = [view_ convertPoint:window_.mouseLocationOutsideOfEventStream fromView:nil];
+    if (!NSMouseInRect(point, view_.bounds, YES)) return std::nullopt;
+    return Vec2{static_cast<float>(point.x), static_cast<float>(point.y)};
+}
+
+void CocoaWindow::setNativeCursorHidden(bool hidden)
+{
+    if (nativeCursorHidden_ == hidden) return;
+    nativeCursorHidden_ = hidden;
+    // NSCursor hide/unhide are counted, so balance each transition including teardown.
+    if (hidden) [NSCursor hide];
+    else [NSCursor unhide];
 }
 
 bool CocoaWindow::queryHidden() const

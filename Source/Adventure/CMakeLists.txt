@@ -23,5 +23,5 @@ schuimm_configure_target(schuimm_game_build)
 add_library(schuimm_adventure STATIC AdventureContext.cpp AdventureInput.cpp AdventureRuntime.cpp Interactions.cpp)
 add_library(Schuimm::Adventure ALIAS schuimm_adventure)
 target_link_libraries(schuimm_adventure PUBLIC Schuimm::AdventureApi Schuimm::GameResource Schuimm::Room Schuimm::Graphics
-                      Schuimm::ScriptRuntime Schuimm::PlatformInterface)
+                      Schuimm::ScriptRuntime Schuimm::PlatformInterface Schuimm::GraphicsResources)
 schuimm_configure_target(schuimm_adventure)

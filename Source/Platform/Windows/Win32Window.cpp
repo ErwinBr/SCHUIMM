@@ -79,6 +79,7 @@ Win32Window::~Win32Window()
 {
     SCHUIMM_VERIFY(!hasSurface_, "the OpenGL surface must be destroyed before its window");
     if (handle_ != nullptr) {
+        setNativeCursorHidden(false);
         SetWindowLongPtrW(handle_, GWLP_USERDATA, 0);
         if (deviceContext_ != nullptr) {
             ReleaseDC(handle_, deviceContext_);
@@ -140,6 +141,33 @@ void Win32Window::setFullscreen(bool fullscreen)
 void Win32Window::drainEvents(std::vector<WindowEvent>& out)
 {
     events_.drainInto(out);
+}
+
+std::optional<Vec2> Win32Window::pointerPosition() const
+{
+    POINT point{};
+    if (!GetCursorPos(&point) || WindowFromPoint(point) != handle_ || !ScreenToClient(handle_, &point) ||
+        point.x < 0 || point.y < 0 || point.x >= clientSize_.width || point.y >= clientSize_.height) {
+        return std::nullopt;
+    }
+    return Vec2{static_cast<float>(point.x) / dpiScale_, static_cast<float>(point.y) / dpiScale_};
+}
+
+void Win32Window::setNativeCursorHidden(bool hidden)
+{
+    if (nativeCursorHidden_ == hidden) return;
+    nativeCursorHidden_ = hidden;
+    if (!pointerPosition()) return;
+    if (hidden) trackMouseLeave();
+    // Use the client cursor, avoiding the thread-wide ShowCursor counter.
+    SetCursor(hidden ? nullptr : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+}
+
+void Win32Window::trackMouseLeave()
+{
+    if (trackingMouseLeave_) return;
+    TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, handle_, 0};
+    trackingMouseLeave_ = TrackMouseEvent(&tracking) != FALSE;
 }
 
 void Win32Window::setLiveResizeCallback(std::function<void()> callback)
@@ -293,6 +321,7 @@ LRESULT Win32Window::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
 
     case WM_KILLFOCUS:
+        setNativeCursorHidden(false);
         if (focused_) {
             focused_ = false;
             events_.push(FocusChangedEvent{false});
@@ -340,10 +369,7 @@ LRESULT Win32Window::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
 
     case WM_MOUSEMOVE:
-        if (!trackingMouseLeave_) {
-            TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, handle_, 0};
-            trackingMouseLeave_ = TrackMouseEvent(&tracking) != FALSE;
-        }
+        trackMouseLeave();
         events_.push(MouseMovedEvent{logicalPosition(lParam)});
         return 0;
 
@@ -351,6 +377,13 @@ LRESULT Win32Window::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         trackingMouseLeave_ = false;
         events_.push(MouseExitedEvent{});
         return 0;
+
+    case WM_SETCURSOR:
+        if (nativeCursorHidden_ && focused_ && LOWORD(lParam) == HTCLIENT) {
+            SetCursor(nullptr);
+            return TRUE;
+        }
+        break;
 
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL: {

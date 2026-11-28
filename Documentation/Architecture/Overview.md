@@ -122,8 +122,9 @@ on the platform, graphics and audio *interfaces*, which in turn depend on `schui
 * The script libraries depend on `schuimm_core` only. The compiler is used by the `schuimmc`
   tool, the game build (`schuimm_game_build`, on top of the compiler and the resource loaders)
   and the tests; the game links the runtime and loads its precompiled program.
-* `schuimm_adventure` (room, graphics state, script runtime, the adventure interface and the
-  game resource) holds the adventure API and the game session (`AdventureRuntime`).
+* `schuimm_adventure` holds the adventure API and game session (`AdventureRuntime`).
+  It uses the renderer and window interfaces for software cursors, with the same texture cache
+  and viewport as the game.
 * `schuimm_navigation` depends on `schuimm_core` only. `schuimm_animation` depends on
   `schuimm_resource` only. `schuimm_room` depends on `schuimm_resource`, `schuimm_animation`,
   `schuimm_navigation` and `schuimm_script_runtime`, but not on the compiler,

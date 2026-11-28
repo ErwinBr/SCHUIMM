@@ -1,5 +1,6 @@
 #include "Adventure/AdventureContext.h"
 
+#include "Adventure/GameResource.h"
 #include "Adventure/AdventureInterface.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Core/Common/StringBuilder.h"
@@ -428,6 +429,13 @@ Status AdventureContext::bind(script::NativeRegistry& registry)
     return registry.bind(adventureInterface(), implementations());
 }
 
+void AdventureContext::setCursorGame(const GameResource* game) noexcept
+{
+    cursorGame_ = game;
+    cursor_ = game != nullptr ? game->defaultCursor : std::nullopt;
+    cursorVisible_ = true;
+}
+
 std::unordered_map<std::string, script::NativeImplementation> AdventureContext::implementations()
 {
     using Arguments = std::span<const Value>;
@@ -477,6 +485,28 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     };
     natives["is_key_down"] = [this](NativeContext&, Arguments a) {
         return NativeResult::returnValue(Value::fromBool(input_.isDown(static_cast<Key>(a[0].enumOrdinal()))));
+    };
+
+    natives["set_cursor"] = [this](NativeContext&, Arguments a) {
+        const auto id = a[0].asString();
+        if (id.empty()) {
+            cursor_.reset();
+        } else {
+            const auto found = cursorGame_ != nullptr ? cursorGame_->findCursor(id) : std::nullopt;
+            if (!found) return NativeResult::error(concat("unknown cursor '", id, "'"));
+            cursor_ = found;
+        }
+        return NativeResult::returnValue();
+    };
+    natives["get_cursor"] = [this](NativeContext&, Arguments) {
+        return NativeResult::returnValue(Value::fromString(cursor_ ? cursorGame_->cursors[*cursor_].id : ""));
+    };
+    natives["set_cursor_visible"] = [this](NativeContext&, Arguments a) {
+        cursorVisible_ = a[0].asBool();
+        return NativeResult::returnValue();
+    };
+    natives["is_cursor_visible"] = [this](NativeContext&, Arguments) {
+        return NativeResult::returnValue(Value::fromBool(cursorVisible_));
     };
 
     // --- Entity events ---

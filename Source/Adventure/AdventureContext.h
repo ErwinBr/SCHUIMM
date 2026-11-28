@@ -53,6 +53,8 @@
 
 namespace schuimm::adventure {
 
+struct GameResource;
+
 // The script enum adventure.Direction and the engine's Facing, mapped by an explicit table (not
 // by ordinal).
 [[nodiscard]] room::Facing facingFromDirection(std::uint32_t directionOrdinal) noexcept;
@@ -106,6 +108,10 @@ public:
     [[nodiscard]] Result<Entity> resolve(const script::Value& reference) const;
 
 private:
+    friend class AdventureRuntime;
+
+    void setCursorGame(const GameResource* game) noexcept;
+
     struct Walk {
         script::ObjectRef actor;
         room::MovementRequestId request = 0;
@@ -179,6 +185,9 @@ private:
     room::RoomInstance* room_ = nullptr;
     Camera2D* camera_ = nullptr;
     AdventureInput input_;
+    const GameResource* cursorGame_ = nullptr;
+    std::optional<std::size_t> cursor_;
+    bool cursorVisible_ = true;
     std::vector<Walk> walks_;
     std::vector<Interaction> interactions_;
     std::vector<Playback> playbacks_;

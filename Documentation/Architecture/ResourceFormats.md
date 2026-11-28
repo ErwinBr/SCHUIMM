@@ -12,8 +12,8 @@ Script sources (`.sch`) are text; the compiled game program is a generated binar
 
 ## The game resource
 
-`*.game.json` (`Adventure/GameResource.h`) configures a game's scripting environment, nothing
-else (no display, input, save or packaging settings):
+`*.game.json` (`Adventure/GameResource.h`) declares a game's scripts, rooms and optional
+software cursors.
 
 ```json
 {
@@ -21,7 +21,12 @@ else (no display, input, save or packaging settings):
   "id": "kitchen_demo",
   "program": "Scripts/Game.schb",
   "global_scripts": ["Scripts/Global.sch", "Scripts/Interface.sch"],
-  "rooms": ["Rooms/Kitchen/Kitchen.room.json", "Rooms/Garden/Garden.room.json"]
+  "rooms": ["Rooms/Kitchen/Kitchen.room.json", "Rooms/Garden/Garden.room.json"],
+  "cursors": [
+    {"id": "default", "image": "Interface/Cursors/default.png", "hotspot": [0, 0]},
+    {"id": "look", "image": "Interface/Cursors/look.png", "hotspot": [8, 8]}
+  ],
+  "default_cursor": "default"
 }
 ```
 
@@ -32,12 +37,18 @@ else (no display, input, save or packaging settings):
 | `program` | asset path, **required** | the compiled program (`.schb`): the build writes it, the runtime loads it |
 | `global_scripts` | array of asset paths | script sources (`.sch`) with game-wide declarations only; no duplicates |
 | `rooms` | array of asset paths, **required** | the game's room resources (`.json`), at least one, no duplicates; the runtime enters only these |
+| `cursors` | array of objects | each static cursor has a unique `id`, an `image` asset path and a `hotspot` |
+| `default_cursor` | identifier | starts the session with this declared cursor; omission starts with the native cursor |
+
+A cursor hotspot is a pair of integer pixels measured right and down from the image's
+top-left corner. Both coordinates must lie inside the image. The game loader decodes each
+referenced image and checks its hotspot against the decoded dimensions.
 
 Room scripts and actor scripts are not listed: the build finds them through the rooms (their
 `script`) and their actor placements (the actor resources' `script`), each source once
 ([Adventure.md](Adventure.md#the-game-build)). One file serves both sides: the build reads the
-sources and writes `program`; the shipped runtime reads `program` and `rooms` only and never
-compiles anything.
+sources and writes `program`. The shipped runtime reads the compiled program, room list and
+cursor definitions.
 
 ## Pre-release resource format and compatibility policy
 

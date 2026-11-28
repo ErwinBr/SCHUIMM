@@ -10,7 +10,7 @@ mechanics. The VM, the compiler and the scheduler stay generic. They see natives
 | `schuimm_adventure_api` | script bytecode | `adventureInterface()`: the declarations of every adventure function and of `enum Direction` |
 | `schuimm_game_resource` | resource | `GameResource`: the game resource (`*.game.json`) |
 | `schuimm_game_build` | compiler, room, game_resource, adventure_api | the game build: source discovery and project compilation (tools only) |
-| `schuimm_adventure` | room, graphics (`Camera2D`, no graphics API), script runtime, adventure_api, game_resource | `AdventureContext`: the implementations, entity resolution, operation tokens; `AdventureNatives` and `AdventureRuntime`: the game session |
+| `schuimm_adventure` | room, graphics interfaces, texture cache, window interface, script runtime, adventure_api, game_resource | `AdventureContext`: the implementations, entity resolution, operation tokens; `AdventureNatives` and `AdventureRuntime`: the game session |
 
 ## The interface and the build
 
@@ -107,13 +107,14 @@ game->dispatchObject("oven", "use"); // an object's handler
 game->dispatchActor("cook", "talk_to");
 game->start("intro");                // a global function, owned by the session
 
-// At startup, configure input with the window and renderer state.
-game->configureInput(window.size(), window.framebufferSize(), graphics.presentation(),
-                     window.isFocused(), window.isMinimized());
+// At startup, provide the window, texture cache and viewport settings.
+game->attachCursorDisplay(window, textures, graphics.presentation());
 // In ApplicationListener::onWindowEvent, forward each drained event.
 game->collectInput(event);
 // In onUpdate, ahead of the Application's ScriptHost update.
 game->update(deltaSeconds);
+// In onRender, after all other scene drawing.
+game->drawCursor(renderer);
 ```
 
 | Part | Owned by | Lives |
@@ -341,16 +342,40 @@ instruction budget. Calling a suspending function from either produces a script 
 including when called through a helper. Work explicitly started with `spawn` has its
 usual separate coroutine.
 
-After draining native input, the runtime refreshes moving-target routes, updates room movement
+The application drains native events in window order, updates input state and forwards them
+to the runtime, which records event-time coordinates. The game applies any deferred room
+replacement before the runtime's update. The runtime refreshes moving-target routes, updates room movement
 and animation, then checks approach arrival against the new scene. It publishes engine operation
 outcomes before queuing input handlers and sampling the mouse-over entity. The application
 runs the scheduler once. At the end of that update, the adventure context hands off any
-ready interactions after processing the frame's input. The application then renders. The runtime samples hover every
+ready interactions after processing the frame's input. The application draws the room and
+overlays, then draws the software cursor using the current virtual-screen mouse position and
+the selection after that frame's scripts. The runtime samples hover every
 update even when the mouse is stationary. A notification is queued when the picked
 entity identity changes, including switching to a null entity when the pick is blocked
 by a prop or leaves the viewport. The script query recalculates immediately, including
 after a scripted mutation. Changes made by scripts during the scheduler step are
 sampled for notifications on the following update.
+
+## Software cursors
+
+[Static cursor resources](ResourceFormats.md#the-game-resource) belong to the session and
+remain available across room changes. The renderer places the artwork at the virtual-screen
+pointer position minus the authored hotspot. It uses the standard texture cache and
+premultiplied-alpha drawing, independent of the room camera and hit testing.
+
+| Script call | Result |
+|---|---|
+| `set_cursor(id: string)` | selects a declared cursor. Pass `""` to restore the operating-system cursor. An unknown ID raises a script error |
+| `get_cursor() -> string` | returns the selected ID, or `""` when using the operating-system cursor |
+| `set_cursor_visible(visible: bool)` | sets the visibility of a selected custom cursor |
+| `is_cursor_visible() -> bool` | returns the designer's visibility setting, initially `True` |
+
+The game suppresses the native cursor when a custom cursor is selected and the pointer is in
+the focused game's viewport. Hiding the custom cursor then hides both cursors. In the
+letterbox bars, outside the window, without focus, and after relinquishing control or ending
+the session, the native cursor resumes its usual behavior. The cursor can be drawn with no
+active room. Headless sessions can use the script calls and skip attaching a cursor display.
 
 ## Dynamic entity events
 
