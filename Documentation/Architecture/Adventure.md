@@ -363,19 +363,23 @@ sampled for notifications on the following update.
 remain available across room changes. The renderer places the artwork at the virtual-screen
 pointer position minus the authored hotspot. It uses the standard texture cache and
 premultiplied-alpha drawing, independent of the room camera and hit testing.
+`"pixel_perfect": true` rounds the cursor's drawn position and the camera's screen translation
+to whole virtual pixels. The pointer position used by input and picking retains its precision.
 
 | Script call | Result |
 |---|---|
-| `set_cursor(id: string)` | selects a declared cursor. Pass `""` to restore the operating-system cursor. An unknown ID raises a script error |
+| `set_cursor(id: string)` | selects a declared cursor. Pass `""` to select the operating-system cursor |
 | `get_cursor() -> string` | returns the selected ID, or `""` when using the operating-system cursor |
-| `set_cursor_visible(visible: bool)` | sets the visibility of a selected custom cursor |
+| `set_cursor_visible(visible: bool)` | shows or hides whichever cursor is selected in the focused viewport |
 | `is_cursor_visible() -> bool` | returns the designer's visibility setting, initially `True` |
 
-The game suppresses the native cursor when a custom cursor is selected and the pointer is in
-the focused game's viewport. Hiding the custom cursor then hides both cursors. In the
-letterbox bars, outside the window, without focus, and after relinquishing control or ending
-the session, the native cursor resumes its usual behavior. The cursor can be drawn with no
-active room. Headless sessions can use the script calls and skip attaching a cursor display.
+The game build checks literal IDs in `set_cursor` calls against the cursor declarations.
+An unknown ID computed by a script raises an error when passed to `set_cursor`.
+Scripts can hide the pointer even in a game with no custom cursor resources. A selection
+change preserves the visibility setting. The native cursor resumes its usual behavior
+in the letterbox bars, outside the window, without focus, and after the session ends.
+The cursor can be drawn with no active room. Headless sessions can use the script calls
+and skip attaching a cursor display.
 
 ## Dynamic entity events
 

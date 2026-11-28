@@ -65,6 +65,16 @@ void validateGameProgram(GameBuild& build)
             }
         }
     }
+    for (const script::Expr* call : semantics.nativeCalls()) {
+        const auto& signature = semantics.natives()[semantics.expression(*call).callee];
+        if (signature.name != "set_cursor" || signature.interfaceName != adventureInterface().name) continue;
+        const auto& argument = *call->arguments.front();
+        if (argument.kind != script::ExprKind::StringLiteral || argument.text.empty() ||
+            build.sources.game.findCursor(argument.text)) continue;
+        result.diagnostics.error(script::DiagnosticPhase::Semantic, argument.range,
+                                 concat("Unknown cursor '", argument.text, "' in game '", build.sources.game.id, "'."),
+                                 {"Declare the cursor in the game resource or pass \"\" to select the system cursor."});
+    }
     if (result.diagnostics.hasErrors()) {
         result.success = false;
     }

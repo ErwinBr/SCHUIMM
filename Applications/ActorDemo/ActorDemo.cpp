@@ -102,7 +102,6 @@ Status ActorDemoListener::onInitialize(Application& app)
     // A coroutine of the game session: it lives as long as the game, whatever room is active.
     if (auto clock = runtime_->start("session_clock"); !clock) app.logger().error(category, describe(clock.error()));
     camera_.setViewport(app.graphics().presentation().virtualResolution);
-    camera_.setPixelSnap(true);
     if (auto status = runtime_->attachCursorDisplay(app.window(), *textures_, app.graphics().presentation()); !status) {
         return status;
     }

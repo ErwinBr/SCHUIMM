@@ -26,7 +26,8 @@ public:
     {
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "game resource", gameResourceVersion, gameResourceVersion, version));
-        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors", "default_cursor"}));
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors",
+                                               "default_cursor", "pixel_perfect"}));
         std::string id;
         std::optional<AssetPath> program;
         std::vector<AssetPath> globalScripts;
@@ -55,6 +56,9 @@ public:
             SCHUIMM_JSON_TRY(readIdentifier(*selection, "default_cursor", cursorId));
             game.defaultCursor = game.findCursor(cursorId);
             if (!game.defaultCursor) return fail("default_cursor", concat("unknown cursor '", cursorId, "'"));
+        }
+        if (const Json* pixelPerfect = optional(root, "pixel_perfect")) {
+            SCHUIMM_JSON_TRY(readBool(*pixelPerfect, "pixel_perfect", game.pixelPerfect));
         }
         return game;
     }

@@ -1,6 +1,7 @@
 {
   "version": 1,
   "id": "actor_demo",
+  "pixel_perfect": true,
   "program": "Scripts/ActorDemo.schb",
   "global_scripts": [
     "Scripts/Global.sch",

@@ -4,6 +4,8 @@
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
 
+#include <cmath>
+
 namespace schuimm::adventure {
 
 Result<AdventureNatives> AdventureNatives::bind(script::NativeRegistry& registry)
@@ -68,6 +70,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     std::unique_ptr<AdventureRuntime> runtime(
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
     natives.state_->session = true;
+    if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
     natives.context().setCamera(camera);
     natives.context().setCursorGame(&runtime->game_);
     return runtime;
@@ -180,7 +183,8 @@ Status AdventureRuntime::attachCursorDisplay(Window& window, TextureCache& textu
 void AdventureRuntime::updateNativeCursor()
 {
     if (cursorWindow_ != nullptr) {
-        cursorWindow_->setNativeCursorHidden(context().cursor_.has_value() && context().input().screenPosition().has_value());
+        const bool hideNative = context().cursor_.has_value() || !context().cursorVisible_;
+        cursorWindow_->setNativeCursorHidden(hideNative && context().input().screenPosition().has_value());
     }
 }
 
@@ -188,12 +192,13 @@ void AdventureRuntime::drawCursor(Renderer2D& renderer)
 {
     if (cursorWindow_ == nullptr) return;
     updateNativeCursor();
-    const auto position = context().input().screenPosition();
+    auto position = context().input().screenPosition();
     const auto selected = context().cursor_;
     if (!position || !selected || !context().cursorVisible_) return;
 
     const auto& texture = *cursorTextures_[*selected];
     const auto size = texture.size();
+    if (game_.pixelPerfect) *position = {std::round(position->x), std::round(position->y)};
     const Vec2 topLeft = *position - game_.cursors[*selected].hotspot;
     const Transform2D previousView = renderer.view();
     renderer.resetView();

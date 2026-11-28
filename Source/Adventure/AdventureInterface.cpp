@@ -102,10 +102,10 @@ const script::NativeInterface& adventureInterface()
         add("get_mouse_over", {}, Entity, immediate, "The entity currently under the pointer, or a null reference.");
         add("is_mouse_down", {{Enum, "MouseButton"}}, Bool, immediate, "Whether the mouse button is down in the viewport.");
         add("is_key_down", {{Enum, "Key"}}, Bool, immediate, "Whether the physical key is down.");
-        add("set_cursor", {String}, None, immediate, "Selects a game cursor; an empty identifier restores the native cursor.");
+        add("set_cursor", {String}, None, immediate, "Selects a game cursor or the native cursor with an empty identifier.");
         add("get_cursor", {}, String, immediate, "The selected game cursor id, or an empty string for the native cursor.");
-        add("set_cursor_visible", {Bool}, None, immediate, "Shows or hides the selected game cursor in the viewport.");
-        add("is_cursor_visible", {}, Bool, immediate, "The visibility setting of the game cursor.");
+        add("set_cursor_visible", {Bool}, None, immediate, "Shows or hides the current cursor in the focused viewport.");
+        add("is_cursor_visible", {}, Bool, immediate, "The visibility setting for the focused viewport.");
         add("has_event", {Entity, String}, Bool, immediate, "Whether the entity implements the named event.");
         add("trigger_event", {Entity, String}, Bool, NativeCategory::Suspending,
             "Invokes the named entity event and waits for it to finish. Returns false when no handler exists.");

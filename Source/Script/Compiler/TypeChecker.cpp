@@ -1247,6 +1247,7 @@ private:
             const NativeSignature& native = model_.natives_[target.index];
             parameters = &native.parameters;
             info.type = native.returnType;
+            model_.nativeCalls_.push_back(&call);
         } else {
             const FunctionSemantics& function = model_.functions_[target.index];
             userParameters = function.parameters;

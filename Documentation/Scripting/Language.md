@@ -781,8 +781,9 @@ for state queries and cancellation.
 
 `set_cursor(id)` selects a [game cursor](../Architecture/Adventure.md#software-cursors).
 `get_cursor()` reports its ID. An empty ID selects the operating-system cursor.
-`set_cursor_visible(visible)` controls whether the selected custom cursor is drawn
-and `is_cursor_visible()` reports that setting. These calls run immediately.
+`set_cursor_visible(visible)` controls whether the current cursor is shown in the
+focused viewport, and `is_cursor_visible()` reports that setting. These calls run
+immediately. The game build validates literal IDs, and the runtime validates computed IDs.
 
 ## 9. Coroutines
 

@@ -113,7 +113,10 @@ still lands on the same point while the artwork shifts. Zoom or pan the camera a
 rooms with a cursor selected. Move into the letterbox bars, switch to another window, return
 without moving the pointer, and then quit. Check that the native cursor resumes when it leaves
 the viewport, loses focus, or the game quits. Within the focused viewport, check that
-`set_cursor_visible(False)` hides the custom cursor and `set_cursor("")` restores the native cursor.
+`set_cursor_visible(False)` hides either cursor and `set_cursor_visible(True)` shows the
+current selection. Try `set_cursor("")` while hidden and check that the pointer stays hidden
+until shown again. With `pixel_perfect` enabled, resize to a non-integer scale and check
+that the cursor and camera align to whole virtual pixels.
 
 **All rooms:**
 

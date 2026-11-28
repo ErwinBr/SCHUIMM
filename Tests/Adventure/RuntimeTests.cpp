@@ -58,7 +58,7 @@ constexpr std::string_view game = R"({ "version": 1, "id": "kitchen_game", "prog
   "global_scripts": ["Scripts/Global.sch", "Scripts/Interface.sch"],
   "rooms": ["Rooms/Kitchen.room.json", "Rooms/Garden.room.json"] })";
 
-std::string gameWithCursors(std::string_view fields)
+std::string gameWithSettings(std::string_view fields)
 {
     return concat(game.substr(0, game.size() - 1), ", ", fields, "}");
 }
@@ -217,7 +217,7 @@ struct Game {
     std::vector<std::string> output;
     std::vector<script::ScriptError> errors;
 
-    explicit Game(std::string_view extraInterface = {}, Camera2D* camera = nullptr)
+    explicit Game(std::string_view extraInterface = {}, Camera2D* camera = nullptr, std::string_view manifest = game)
     {
         write("Art/sheet.png", test::opaquePng(64, 64));
         write("Art/cook.anim.json", cookAnimation);
@@ -229,7 +229,7 @@ struct Game {
         write("Rooms/Garden.sch", gardenScript);
         write("Scripts/Global.sch", globalScript);
         write("Scripts/Interface.sch", concat(interfaceScript, "\n", extraInterface));
-        write("Game.game.json", game);
+        write("Game.game.json", manifest);
         locator = std::make_unique<AssetLocator>(AssetLocator::create(root).value());
         build();
         host.setOutputCallback([this](std::string_view, std::string_view text) { output.emplace_back(text); });
@@ -649,7 +649,7 @@ SCHUIMM_TEST(Runtime_CursorResourcesValidateIdentifiersImagesHotspotsAndDefault)
     Game g;
     const auto gamePath = asset("Game.game.json");
     const auto load = [&](std::string_view fields) {
-        g.write(gamePath.view(), gameWithCursors(fields));
+        g.write(gamePath.view(), gameWithSettings(fields));
         return loadGameResource(*g.locator, gamePath);
     };
     auto valid = load(R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[63,0]}], "default_cursor":"look")");
@@ -657,6 +657,7 @@ SCHUIMM_TEST(Runtime_CursorResourcesValidateIdentifiersImagesHotspotsAndDefault)
     CHECK_EQ(valid->cursors.size(), std::size_t{1});
     CHECK(valid->defaultCursor == std::optional<std::size_t>{0});
     CHECK(valid->cursors[0].hotspot == (Vec2{63, 0}));
+    CHECK(!valid->pixelPerfect);
     auto noDefault = load(R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[0,0]}])");
     REQUIRE(noDefault.has_value());
     CHECK(!noDefault->defaultCursor.has_value());
@@ -675,11 +676,53 @@ SCHUIMM_TEST(Runtime_CursorResourcesValidateIdentifiersImagesHotspotsAndDefault)
              InvalidCursor{R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[0,-1]}])", "cursors[0].hotspot[1]"},
              InvalidCursor{R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[0.5,1]}])", "cursors[0].hotspot[0]"},
              InvalidCursor{R"("cursors": [], "default_cursor":"missing")", "default_cursor"},
+             InvalidCursor{R"("pixel_perfect": "true")", "pixel_perfect"},
          }) {
         const auto invalid = load(fields);
         REQUIRE(!invalid.has_value());
         CHECK(invalid.error().message.contains(property));
     }
+}
+
+SCHUIMM_TEST(Runtime_GameBuildValidatesLiteralCursorSelections)
+{
+    Game g;
+    const auto path = asset("Game.game.json");
+    g.write(path.view(), gameWithSettings(R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[0,0]}])"));
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+func select_cursor(id: string):
+	set_cursor("look")
+	set_cursor("")
+	set_cursor(id)
+)"));
+    g.write("Rooms/Garden.sch", "room:\n\tfunc ready():\n\t\tpass\n");
+    g.write("Rooms/Kitchen.sch", R"(room:
+	func ready():
+		set_cursor("local handler")
+
+	func set_cursor(id: string):
+		print(id)
+)");
+    auto valid = compileGame(*g.locator, path);
+    REQUIRE(valid.has_value());
+    if (!valid.value()->result.success) std::fprintf(stderr, "%s", script::formatDiagnostics(valid.value()->result).c_str());
+    CHECK(valid.value()->result.success);
+
+    g.write("Rooms/Kitchen.sch", R"(room:
+	func ready():
+		if False:
+			set_cursor("loook")
+)");
+    g.write("Actors/Cook.sch", R"(actor:
+	func ready():
+		spawn set_cursor("actor_typo")
+)");
+    auto invalid = compileGame(*g.locator, path);
+    REQUIRE(invalid.has_value());
+    CHECK(!invalid.value()->result.success);
+    const auto diagnostics = script::formatDiagnostics(invalid.value()->result);
+    CHECK(diagnostics.contains("Rooms/Kitchen.sch:4:15: error: Unknown cursor 'loook'"));
+    CHECK(diagnostics.contains("Actors/Cook.sch:3:20: error: Unknown cursor 'actor_typo'"));
 }
 
 SCHUIMM_TEST(Runtime_CursorUsesTheCurrentViewportAndRestoresNativeVisibility)
@@ -701,16 +744,18 @@ func use_look_cursor():
 func hide_cursor():
 	set_cursor_visible(False)
 
+func show_cursor():
+	set_cursor_visible(True)
+
 func native_cursor():
 	set_cursor("")
 
 func unknown_cursor():
-	set_cursor("missing")
-)", &camera);
-    g.write("Game.game.json", gameWithCursors(R"(
+	var id: string = "missing"
+	set_cursor(id)
+)", &camera, gameWithSettings(R"(
         "cursors": [{"id":"default","image":"Art/sheet.png","hotspot":[0,0]},
                     {"id":"look","image":"Art/sheet.png","hotspot":[5,7]}], "default_cursor":"default")"));
-    g.newSession(&camera);
     auto& runtime = *g.runtime;
     g.enter("Rooms/Kitchen.room.json");
     ResourceCache<Image> images(*g.locator, loadImage);
@@ -791,6 +836,11 @@ func unknown_cursor():
     REQUIRE(runtime.start("native_cursor").has_value());
     g.frames();
     runtime.drawCursor(renderer);
+    CHECK(window.nativeCursorHidden);
+    CHECK(renderer.sprites.empty());
+    REQUIRE(runtime.start("show_cursor").has_value());
+    g.frames();
+    runtime.drawCursor(renderer);
     CHECK(!window.nativeCursorHidden);
     CHECK(renderer.sprites.empty());
 
@@ -803,6 +853,81 @@ func unknown_cursor():
     REQUIRE(g.runtime->start("probe_cursor").has_value());
     g.frames();
     CHECK_EQ(g.joined(), std::string("cursor: default\nTrue\nvec2(0.0, 0.0)\nFalse\n"));
+}
+
+SCHUIMM_TEST(Runtime_CanHideNativeCursorWithoutCursorResources)
+{
+    test::MockWindow window;
+    test::FakeRenderer renderer;
+    Game g(R"(func hide_pointer():
+	set_cursor_visible(False)
+
+func show_pointer():
+	set_cursor_visible(True)
+)");
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    window.pointer = Vec2{100, 100};
+    auto& runtime = *g.runtime;
+    REQUIRE(runtime.attachCursorDisplay(window, textures, {}).has_value());
+    CHECK(!window.nativeCursorHidden);
+    REQUIRE(runtime.start("hide_pointer").has_value());
+    g.frames();
+    runtime.drawCursor(renderer);
+    CHECK(window.nativeCursorHidden);
+    CHECK(renderer.sprites.empty());
+    CHECK_EQ(renderer.texturesCreated, 0);
+
+    runtime.collectInput(MouseExitedEvent{});
+    CHECK(!window.nativeCursorHidden);
+    runtime.collectInput(MouseMovedEvent{*window.pointer});
+    CHECK(window.nativeCursorHidden);
+    window.focused = false;
+    runtime.collectInput(FocusChangedEvent{false});
+    CHECK(!window.nativeCursorHidden);
+    window.focused = true;
+    runtime.collectInput(FocusChangedEvent{true});
+    CHECK(window.nativeCursorHidden);
+    REQUIRE(runtime.start("show_pointer").has_value());
+    g.frames();
+    runtime.drawCursor(renderer);
+    CHECK(!window.nativeCursorHidden);
+}
+
+SCHUIMM_TEST(Runtime_PixelPerfectSnapsCameraAndCursorArtwork)
+{
+    test::MockWindow window;
+    test::FakeRenderer renderer;
+    Camera2D camera({640, 360});
+    camera.setPosition({210.25f, 150.25f});
+    camera.setZoom(2.0f);
+    Game g;
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    window.windowSize = window.pixelSize = {960, 540};
+    window.pointer = Vec2{151, 91};
+    for (const bool snap : {true, false}) {
+        g.write("Game.game.json", gameWithSettings(concat(
+            R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[5,7]}], "default_cursor":"look", "pixel_perfect": )",
+            snap ? "true" : "false")));
+        g.newSession(&camera);
+        auto& runtime = *g.runtime;
+        REQUIRE(runtime.attachCursorDisplay(window, textures, {}).has_value());
+        CHECK_EQ(camera.pixelSnap(), snap);
+        CHECK(camera.viewTransform().apply({}) == (snap ? Vec2{-101, -121} : Vec2{-100.5f, -120.5f}));
+
+        const auto pointer = runtime.context().input().screenPosition();
+        REQUIRE(pointer.has_value());
+        CHECK_NEAR(pointer->x, 151.0 / 1.5, 1e-5);
+        CHECK_NEAR(pointer->y, 91.0 / 1.5, 1e-5);
+        renderer.sprites.clear();
+        runtime.drawCursor(renderer);
+        REQUIRE(renderer.sprites.size() == 1);
+        const auto& bounds = renderer.sprites.back().destination;
+        CHECK_EQ(bounds.x, snap ? 96.0f : pointer->x - 5.0f);
+        CHECK_EQ(bounds.y, snap ? 54.0f : pointer->y - 7.0f);
+        CHECK(runtime.context().input().screenPosition() == pointer);
+    }
 }
 
 SCHUIMM_TEST(Runtime_InputPreservesTransitionsAndCapturedRoomPositions)

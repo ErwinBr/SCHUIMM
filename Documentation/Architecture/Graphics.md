@@ -107,7 +107,9 @@ minimap camera).
   `exp(−smoothing · dt)`, so the motion is the same at any frame rate. `smoothing ≤ 0` snaps.
   An optional dead zone ignores small offsets.
 * `setPixelSnap(true)` rounds the screen translation to whole pixels, which stops nearest-
-  filtered pixel art from shimmering while the camera moves.
+  filtered pixel art from shimmering while the camera moves. In an adventure session,
+  [`pixel_perfect`](ResourceFormats.md#the-game-resource) configures this setting and
+  aligns software cursors to the same virtual pixel grid.
 * The camera does not rotate.
 
 ## Sprite batching

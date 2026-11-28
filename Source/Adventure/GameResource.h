@@ -1,7 +1,7 @@
 #pragma once
 
-// The game resource (*.game.json), format version 1: the minimal description of a game's
-// scripting environment.
+// The game resource (*.game.json), format version 1: a game's scripting environment and
+// optional cursor and pixel snapping settings.
 //
 //   { "version": 1,
 //     "id": "kitchen_demo",
@@ -20,7 +20,7 @@
 //
 // Source level and runtime use the same file: the build reads the sources (global_scripts and,
 // through rooms, the room and actor scripts) and writes `program`; the shipped runtime reads
-// `program`, `rooms` and the optional cursor definitions, and never compiles anything.
+// `program`, `rooms` and the optional settings, and never compiles anything.
 // Unknown properties and other versions are errors ("<source>: <path>: <reason>", InvalidData).
 
 #include "Core/Common/Error.h"
@@ -57,6 +57,7 @@ struct GameResource {
     std::vector<AssetPath> rooms;
     std::vector<CursorDefinition> cursors;
     std::optional<std::size_t> defaultCursor;
+    bool pixelPerfect = false;
 
     [[nodiscard]] bool hasRoom(const AssetPath& room) const noexcept;
     [[nodiscard]] std::optional<std::size_t> findCursor(std::string_view cursorId) const noexcept;
