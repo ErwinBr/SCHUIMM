@@ -70,7 +70,9 @@ exactly (no trailing bytes).
 
 Native imports can declare an `entity` result using the existing type tag. At execution,
 the result is still a value tagged `actor` or `object`. Entity queries use the existing
-signature encoding and do not require a new bytecode format version.
+signature encoding and do not require a new bytecode format version. The adventure `MouseButton`
+and `Key` types use the existing engine-enum representation. Conventional input handlers
+use the standard global-function signatures.
 
 ### Variables
 

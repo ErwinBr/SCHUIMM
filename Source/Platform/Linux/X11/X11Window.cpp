@@ -230,10 +230,10 @@ void X11Window::handleEvent(const XEvent& event)
         case Button2: events_.push(MouseButtonEvent{MouseButton::Middle, down, at}); break;
         case Button3: events_.push(MouseButtonEvent{MouseButton::Right, down, at}); break;
         // X11 reports wheel notches as buttons 4-7 (press and release per notch).
-        case Button4: if (down) events_.push(MouseWheelEvent{{0.0f, 1.0f}}); break;
-        case Button5: if (down) events_.push(MouseWheelEvent{{0.0f, -1.0f}}); break;
-        case 6: if (down) events_.push(MouseWheelEvent{{-1.0f, 0.0f}}); break;
-        case 7: if (down) events_.push(MouseWheelEvent{{1.0f, 0.0f}}); break;
+        case Button4: if (down) events_.push(MouseWheelEvent{{0.0f, 1.0f}, at}); break;
+        case Button5: if (down) events_.push(MouseWheelEvent{{0.0f, -1.0f}, at}); break;
+        case 6: if (down) events_.push(MouseWheelEvent{{-1.0f, 0.0f}, at}); break;
+        case 7: if (down) events_.push(MouseWheelEvent{{1.0f, 0.0f}, at}); break;
         case 8: events_.push(MouseButtonEvent{MouseButton::Extra1, down, at}); break;
         case 9: events_.push(MouseButtonEvent{MouseButton::Extra2, down, at}); break;
         default: break;
@@ -242,6 +242,14 @@ void X11Window::handleEvent(const XEvent& event)
     }
     case MotionNotify:
         events_.push(MouseMovedEvent{position(event.xmotion.x, event.xmotion.y)});
+        break;
+    case EnterNotify:
+        if (event.xcrossing.mode == NotifyNormal) {
+            events_.push(MouseMovedEvent{position(event.xcrossing.x, event.xcrossing.y)});
+        }
+        break;
+    case LeaveNotify:
+        if (event.xcrossing.mode == NotifyNormal) events_.push(MouseExitedEvent{});
         break;
     case ConfigureNotify: {
         const Extent2D newSize{event.xconfigure.width, event.xconfigure.height};

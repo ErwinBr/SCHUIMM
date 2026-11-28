@@ -267,6 +267,14 @@ Notes:
   manager, so fullscreen is unavailable and swap control is absent).
 
 
+## Headless adventure input
+
+Run the adventure suites with `ctest --preset macos-clang-debug -R '^AdventureTests$'`
+or the corresponding platform preset. The runtime tests exercise native-window geometry
+using synthetic events, then run compiled handlers. They cover high DPI, letterboxing,
+camera position and zoom, input transitions, focus and pointer exit, concurrent input
+handlers and changes beneath a stationary pointer.
+
 ## Headless entity picking
 
 Run the room and adventure suites with `ctest --preset macos-clang-debug -R '^(Room|Adventure)Tests$'`

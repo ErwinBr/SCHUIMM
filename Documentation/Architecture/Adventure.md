@@ -107,8 +107,13 @@ game->dispatchObject("oven", "use"); // an object's handler
 game->dispatchActor("cook", "talk_to");
 game->start("intro");                // a global function, owned by the session
 
-// Every frame, in onUpdate (then the Application updates the ScriptHost):
-game->update(deltaSeconds);          // room update, then publish
+// At startup, configure input with the window and renderer state.
+game->configureInput(window.size(), window.framebufferSize(), graphics.presentation(),
+                     window.isFocused(), window.isMinimized());
+// In ApplicationListener::onWindowEvent, forward each drained event.
+game->collectInput(event);
+// In onUpdate, ahead of the Application's ScriptHost update.
+game->update(deltaSeconds);
 ```
 
 | Part | Owned by | Lives |
@@ -191,6 +196,9 @@ Rooms/Courtyard/Courtyard.sch:98:8: error: Room 'courtyard' (Rooms/Courtyard.roo
 | the game build | relationships between resources and scripts |
 | the runtime (`RoomLibrary`, `RoomInstance`) | the same relationships again, defensively, for what it loads |
 
+The game build validates [conventional input handler signatures](#global-input-handlers).
+The runtime also checks those signatures when loading a compiled game.
+
 The build and the runtime share one implementation of the object check
 (`room::undefinedScriptObjects`, `Room/RoomScript.h`). The build reads only resource files and
 image headers: no textures, decoded images or navigation graphs.
@@ -255,6 +263,85 @@ func disable_target(position: vec2):
 	if is_valid(target):
 		set_interactive(target, False)
 ```
+
+## Global input handlers
+
+Declare any of these optional functions in the game-wide script environment. Each has
+no return value. A function with a conventional name must match the parameter types shown.
+
+```python
+func mouse_pressed(button: MouseButton, position: vec2):
+	pass
+
+func mouse_released(button: MouseButton, position: vec2):
+	pass
+
+func mouse_moved(position: vec2):
+	pass
+
+func mouse_scrolled(delta: vec2):
+	pass
+
+func key_pressed(key: Key):
+	pass
+
+func key_released(key: Key):
+	pass
+
+func mouse_over_changed(target: entity):
+	pass
+```
+
+`MouseButton` exposes `LEFT`, `RIGHT`, `MIDDLE`, `EXTRA_1` and `EXTRA_2`. `Key`
+uses [physical key positions](Input.md#keys-are-physical), including `A` through `Z`,
+`DIGIT_0` through `DIGIT_9`, `F1` through `F12`, `SPACE`, `LEFT_SHIFT` and the
+four arrow keys. The interface uses upper snake case for multiword key names, such
+as `PAGE_UP`. Wheel deltas use lines, with positive y away from the player.
+
+Mouse event positions are room coordinates. The script can use them directly for walking
+or picking. For example:
+
+```python
+func mouse_pressed(button: MouseButton, position: vec2):
+	if button == MouseButton.LEFT:
+		var target: entity = get_entity_at(position)
+		if is_valid(target):
+			print("There is something here.")
+		else:
+			walk_to(get_actor("hero"), position)
+```
+
+| Immediate function | Result |
+|---|---|
+| `get_mouse_position() -> vec2` | current room position, or `vec2(0, 0)` if the pointer is outside the active viewport or there is no active room |
+| `get_mouse_screen_position() -> vec2` | current virtual screen position, or `vec2(0, 0)` outside the active viewport |
+| `screen_to_room(position: vec2) -> vec2` | virtual screen to room |
+| `room_to_screen(position: vec2) -> vec2` | room to virtual screen |
+| `get_mouse_over() -> entity` | current pick at the pointer, or a null entity |
+| `is_mouse_down(button: MouseButton) -> bool` | current gameplay mouse-button state |
+| `is_key_down(key: Key) -> bool` | current physical key state |
+
+Coordinate conversions use the camera's current transform, including zoom and pixel
+snapping. Without a camera or active room, explicit conversions return the supplied
+position. With an active room and no camera, mouse events use the virtual coordinates
+as room coordinates. See [input handling](Input.md#adventure-games) for focus and viewport
+behaviour.
+
+Each button, key and scroll handler is a session-owned coroutine and can suspend
+independently. A suspended click handler keeps its captured position while later events
+run. The scheduler runs `mouse_moved` and `mouse_over_changed` to completion within their
+instruction budget. Calling a suspending function from either produces a script error,
+including when called through a helper. Work explicitly started with `spawn` has its
+usual separate coroutine.
+
+After draining native input, the runtime updates movement and animation, publishes engine
+operation outcomes, then queues input handlers and samples the mouse-over entity. The
+application runs the scheduler once and then renders. The runtime samples hover every
+update even when the mouse is stationary. A notification is queued when the picked
+entity identity changes, including switching to a null entity when the pick is blocked
+by a prop or leaves the viewport. The script query recalculates immediately, including
+after a scripted mutation. Changes made by scripts during the scheduler step are
+sampled for notifications on the following update.
 
 ## walk_to
 

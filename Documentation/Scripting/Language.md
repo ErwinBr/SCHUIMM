@@ -222,6 +222,9 @@ Functions can return `entity`, including native queries like `get_entity_at(posi
   changed through engine functions. A reference to an entity that no longer exists does not move
   to another entity: an engine function given it reports an error.
 
+Game sessions can use the engine enums `MouseButton` and `Key` in conventional
+[global input handlers](../Architecture/Adventure.md#global-input-handlers).
+
 ### 3.4 Enums
 
 ```python

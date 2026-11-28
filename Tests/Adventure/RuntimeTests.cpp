@@ -170,7 +170,7 @@ struct Game {
     std::vector<std::string> output;
     std::vector<script::ScriptError> errors;
 
-    Game()
+    explicit Game(std::string_view extraInterface = {}, Camera2D* camera = nullptr)
     {
         write("Art/sheet.png", test::opaquePng(64, 64));
         write("Art/cook.anim.json", cookAnimation);
@@ -181,7 +181,7 @@ struct Game {
         write("Rooms/Garden.room.json", gardenRoom);
         write("Rooms/Garden.sch", gardenScript);
         write("Scripts/Global.sch", globalScript);
-        write("Scripts/Interface.sch", interfaceScript);
+        write("Scripts/Interface.sch", concat(interfaceScript, "\n", extraInterface));
         write("Game.game.json", game);
         locator = std::make_unique<AssetLocator>(AssetLocator::create(root).value());
         build();
@@ -192,7 +192,7 @@ struct Game {
         auto bound = AdventureNatives::bind(host.natives());
         REQUIRE(bound.has_value());
         natives = std::move(*bound);
-        newSession();
+        newSession(camera);
     }
 
     ~Game()
@@ -223,10 +223,10 @@ struct Game {
         write("Scripts/Game.schb", *bytes);
     }
 
-    void newSession()
+    void newSession(Camera2D* camera = nullptr)
     {
         runtime.reset();
-        auto created = AdventureRuntime::create(host, *natives, *locator, asset("Game.game.json"));
+        auto created = AdventureRuntime::create(host, *natives, *locator, asset("Game.game.json"), camera);
         if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
         REQUIRE(created.has_value());
         runtime = std::move(*created);
@@ -595,4 +595,367 @@ SCHUIMM_TEST(Runtime_FailuresLeaveTheSessionUsable)
     REQUIRE(!broken.has_value());
     CHECK(broken.error().message.find("cannot be loaded") != std::string::npos);
     CHECK(!g.natives->inSession());
+}
+
+SCHUIMM_TEST(Runtime_InputPreservesTransitionsAndCapturedRoomPositions)
+{
+    Camera2D camera({200, 100});
+    camera.setPosition({100, 90});
+    camera.setZoom(2.0f);
+    Game g(R"(func mouse_pressed(button: MouseButton, position: vec2):
+	print(button)
+	print(position)
+	if button == MouseButton.LEFT:
+		wait(0.3)
+		print(position)
+
+func mouse_released(button: MouseButton, position: vec2):
+	print(is_mouse_down(button))
+	print(position)
+
+func key_pressed(key: Key):
+	print(key)
+	print(is_key_down(key))
+
+func key_released(key: Key):
+	print(is_key_down(key))
+
+func mouse_moved(position: vec2):
+	print(position)
+
+func mouse_scrolled(delta: vec2):
+	print(delta)
+
+func pointer_probe():
+	print(get_mouse_position())
+	print(get_mouse_screen_position())
+	print(room_to_screen(screen_to_room(vec2(10, 20))))
+)", &camera);
+    auto& runtime = *g.runtime;
+    runtime.configureInput({300, 300}, {600, 600}, {.virtualResolution = {200, 100}}, true, false);
+    g.enter("Rooms/Kitchen.room.json");
+    runtime.collectInput(MouseMovedEvent{{0, 10}}); // Letterbox.
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {0, 10}});
+    runtime.collectInput(MouseWheelEvent{{0, 10}, Vec2{150, 10}}); // Letterbox.
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {150, 150}});
+    runtime.collectInput(MouseMovedEvent{{150, 120}});
+    runtime.collectInput(KeyEvent{Key::LeftShift, true, false});
+    runtime.collectInput(KeyEvent{Key::LeftShift, true, true});
+    runtime.collectInput(KeyEvent{Key::LeftShift, false, false});
+    runtime.collectInput(MouseMovedEvent{{120, 150}}); // Latest motion, after key transitions.
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, false, {150, 150}});
+    runtime.collectInput(MouseWheelEvent{{0, 2}, Vec2{150, 150}});
+    camera.setPosition({130, 90});
+    runtime.collectInput(MouseButtonEvent{MouseButton::Right, true, {180, 150}});
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("MouseButton.LEFT\nvec2(100.0, 90.0)\n"
+                                     "Key.LEFT_SHIFT\nFalse\nFalse\nvec2(90.0, 90.0)\n"
+                                     "False\nvec2(100.0, 90.0)\nvec2(0.0, 2.0)\n"
+                                     "MouseButton.RIGHT\nvec2(140.0, 90.0)\n"));
+    CHECK_EQ(runtime.sessionCoroutineCount(), std::size_t{1});
+    camera.setPosition({150, 90});
+    REQUIRE(runtime.start("pointer_probe").has_value());
+    g.frames(1, 0.5);
+    CHECK_EQ(g.joined(), std::string("vec2(100.0, 90.0)\nvec2(160.0, 90.0)\nvec2(120.0, 50.0)\nvec2(10.0, 20.0)\n"));
+}
+
+SCHUIMM_TEST(Runtime_InputTracksFocusViewportAndRoomLifetime)
+{
+    Game g(R"(func mouse_pressed(button: MouseButton, position: vec2):
+	print("pressed")
+
+func mouse_released(button: MouseButton, position: vec2):
+	print("released")
+
+func probe():
+	print(is_key_down(Key.F12))
+	print(is_mouse_down(MouseButton.LEFT))
+	print(get_mouse_position())
+	print(get_mouse_screen_position())
+	print(screen_to_room(vec2(5, 6)))
+	print(is_valid(get_mouse_over()))
+)");
+    auto& runtime = *g.runtime;
+    runtime.configureInput({200, 100}, {400, 200}, {.virtualResolution = {200, 100}}, true, false);
+    g.enter("Rooms/Kitchen.room.json");
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {100, 90}});
+    runtime.collectInput(KeyEvent{Key::F12, true});
+    REQUIRE(runtime.start("probe").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nvec2(100.0, 90.0)\nvec2(100.0, 90.0)\nvec2(5.0, 6.0)\nTrue\npressed\n"));
+
+    runtime.collectInput(MouseExitedEvent{});
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, false, {-10, 90}});
+    REQUIRE(runtime.start("probe").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\nFalse\nvec2(0.0, 0.0)\nvec2(0.0, 0.0)\nvec2(5.0, 6.0)\nFalse\n"));
+
+    runtime.collectInput(FocusChangedEvent{false});
+    runtime.collectInput(KeyEvent{Key::F12, true, true});
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {100, 90}});
+    REQUIRE(runtime.start("probe").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\nFalse\nvec2(0.0, 0.0)\nvec2(0.0, 0.0)\nvec2(5.0, 6.0)\nFalse\n"));
+
+    runtime.collectInput(FocusChangedEvent{true});
+    runtime.collectInput(MouseMovedEvent{{100, 90}});
+    runtime.collectInput(WindowResizedEvent{{200, 200}, {400, 400}});
+    const auto resizedPosition = runtime.context().input().screenPosition();
+    REQUIRE(resizedPosition.has_value());
+    CHECK_EQ(resizedPosition->y, 40.0f);
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {100, 90}});
+    runtime.leaveRoom(); // Input captured for the old room can't start a room action later.
+    REQUIRE(runtime.start("probe").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\nTrue\nvec2(0.0, 0.0)\nvec2(100.0, 40.0)\nvec2(5.0, 6.0)\nFalse\n"));
+
+    runtime.collectInput(MinimizedChangedEvent{true});
+    CHECK(!runtime.context().input().screenPosition());
+    CHECK(!runtime.context().input().isDown(MouseButton::Left));
+}
+
+SCHUIMM_TEST(Runtime_HoverChangesWithMovementCameraAndEntityState)
+{
+    Camera2D camera({200, 100});
+    camera.setPosition({100, 50});
+    Game g(R"(var hovers: int = 0
+
+func mouse_over_changed(target: entity):
+	hovers += 1
+	print(is_valid(target))
+
+func hide_under_pointer():
+	var target: entity = get_mouse_over()
+	set_visible(target, False)
+	print(is_valid(get_mouse_over()))
+)", &camera);
+    auto& runtime = *g.runtime;
+    runtime.configureInput({200, 100}, {200, 100}, {.virtualResolution = {200, 100}}, true, false);
+    g.enter("Rooms/Kitchen.room.json");
+    auto& room = *runtime.activeRoom();
+    auto* cook = room.actor("cook");
+    REQUIRE(cook != nullptr);
+    REQUIRE(cook->setPosition({30, 100}).has_value());
+    runtime.collectInput(MouseMovedEvent{{100, 90}});
+    g.frames();
+    CHECK_EQ(g.global("hovers"), 0);
+    REQUIRE(room.walkTo(*cook, {200, 100}).has_value());
+    g.frames(1, 0.7); // Actor walks into a stationary pointer.
+    CHECK_EQ(g.joined(), std::string("True\n"));
+    REQUIRE(cook->setPosition({100, 100}).has_value());
+    g.frames();
+    CHECK_EQ(g.global("hovers"), 1); // Same identity.
+
+    camera.setPosition({110, 50});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\n"));
+    camera.setPosition({100, 50});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\n"));
+    camera.setZoom(0.5f);
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\n"));
+    camera.setZoom(1.0f);
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\n"));
+
+    REQUIRE(runtime.start("hide_under_pointer").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\n")); // Query observes the script mutation immediately.
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\n")); // Notification in the next update.
+    cook->setVisible(true);
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\n"));
+    cook->setInteractive(false);
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\n"));
+    cook->setInteractive(true);
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\n"));
+
+    const auto previous = runtime.context().mouseOver().asReference();
+    g.enter("Rooms/Kitchen.room.json");
+    CHECK(!runtime.context().resolve(script::Value::fromActor(previous)).has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\n")); // New instance under the same position.
+    runtime.collectInput(FocusChangedEvent{false});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\n"));
+    runtime.collectInput(FocusChangedEvent{true});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\n")); // Focus restored under a stationary pointer.
+    runtime.collectInput(MouseExitedEvent{});
+    g.frames(2);
+    CHECK_EQ(g.joined(), std::string("False\n"));
+    runtime.collectInput(MouseMovedEvent{{100, 90}});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\n"));
+    runtime.leaveRoom();
+    CHECK(runtime.context().mouseOver().asReference().isNull());
+    g.frames(2);
+    CHECK_EQ(g.joined(), std::string("False\n"));
+}
+
+SCHUIMM_TEST(Runtime_HoverUsesCurrentMirroringScaleAndAnimationAlpha)
+{
+    Game g(R"(func mouse_over_changed(target: entity):
+	print(is_valid(target))
+)");
+    auto png = test::testAssetLocator().readBytes(asset("Images/rgba_4x2.png"));
+    REQUIRE(png.has_value());
+    g.write("Art/sheet.png", *png);
+    g.write("Art/cook.anim.json", R"({ "version": 1, "clips": {
+        "idle": {"loop": true, "frames": [
+            {"image": "Art/sheet.png", "source": [2, 0, 2, 1], "pivot": [1, 1], "duration": 2},
+            {"image": "Art/sheet.png", "source": [2, 0, 1, 1], "pivot": [0, 1], "duration": 2}]}
+    }})");
+    g.write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch",
+        "animation_resources": {"main": "Art/cook.anim.json"},
+        "animations": {"idle": {"west": {"resource": "main", "clip": "idle"},
+                                "east": {"resource": "main", "clip": "idle", "flip_x": true}}},
+        "default_animation": "idle", "default_facing": "west"
+    })");
+    g.enter("Rooms/Kitchen.room.json");
+    auto& runtime = *g.runtime;
+    runtime.configureInput({200, 150}, {200, 150}, {.virtualResolution = {200, 150}}, true, false);
+    runtime.collectInput(MouseMovedEvent{{98.5f, 99.5f}});
+    auto* cook = runtime.activeRoom()->actor("cook");
+    REQUIRE(cook != nullptr);
+    REQUIRE(cook->setBaseScale(2.0f).has_value());
+    g.frames(1, 0.0);
+    CHECK(g.joined().empty()); // Left texel is transparent.
+    REQUIRE(cook->setFacing(room::Facing::East).has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("True\n"));
+    REQUIRE(cook->setBaseScale(1.0f).has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("False\n")); // Cursor is outside the smaller frame.
+    REQUIRE(cook->setBaseScale(2.0f).has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("True\n"));
+    g.frames(1, 2.0 / 60.0);
+    CHECK_EQ(g.joined(), std::string("False\n")); // Second frame is transparent.
+}
+
+SCHUIMM_TEST(Runtime_FrequentInputHandlersRejectSuspensionWithoutStartingWalks)
+{
+    Game g(R"(func helper():
+	walk_to(get_actor("cook"), vec2(300, 250))
+
+func mouse_moved(position: vec2):
+	helper()
+	print("unreachable")
+
+func mouse_over_changed(target: entity):
+	yield()
+	print("unreachable")
+)");
+    auto& runtime = *g.runtime;
+    runtime.configureInput({200, 150}, {200, 150}, {.virtualResolution = {200, 150}}, true, false);
+    g.enter("Rooms/Kitchen.room.json");
+    runtime.collectInput(MouseMovedEvent{{100, 90}});
+    g.frames();
+    REQUIRE(g.errors.size() == 2);
+    CHECK(g.errors[0].message.find("walk_to(): this handler cannot suspend") != std::string::npos);
+    CHECK(g.errors[1].message.find("yield(): this handler cannot suspend") != std::string::npos);
+    CHECK(g.output.empty());
+    CHECK_EQ(runtime.context().pendingWalks(), std::size_t{0});
+    CHECK_EQ(runtime.sessionCoroutineCount(), std::size_t{0});
+    CHECK(!runtime.activeRoom()->actor("cook")->isWalking());
+}
+
+SCHUIMM_TEST(Runtime_GameBuildValidatesConventionalInputSignatures)
+{
+    Game g;
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+func mouse_pressed(button: Key, position: vec2):
+	pass
+
+func mouse_over_changed(target: actor):
+	pass
+
+func key_released(key: Key) -> int:
+	return 2
+)"));
+    const auto built = compileGame(*g.locator, asset("Game.game.json"));
+    REQUIRE(built.has_value());
+    CHECK(!(*built)->result.success);
+    const auto diagnostics = script::formatDiagnostics((*built)->result);
+    CHECK(diagnostics.find("mouse_pressed(MouseButton, vec2) -> None") != std::string::npos);
+    CHECK(diagnostics.find("mouse_over_changed(entity) -> None") != std::string::npos);
+    CHECK(diagnostics.find("key_released(Key) -> None") != std::string::npos);
+}
+
+SCHUIMM_TEST(Runtime_RepeatedInputReclaimsCoroutinesAndMissingHandlersAreHarmless)
+{
+    Game g(R"(var presses: int = 0
+
+func key_pressed(key: Key):
+	presses += 1
+)");
+    auto& runtime = *g.runtime;
+    runtime.configureInput({200, 150}, {200, 150}, {.virtualResolution = {200, 150}}, true, false);
+    g.enter("Rooms/Kitchen.room.json");
+    for (int i = 0; i < 500; ++i) {
+        runtime.collectInput(KeyEvent{Key::A, true});
+        runtime.collectInput(KeyEvent{Key::A, false}); // No key_released handler.
+        runtime.collectInput(MouseMovedEvent{{100, 90}}); // No mouse_moved or hover handler.
+        g.frames(1, 0.0);
+    }
+    CHECK_EQ(g.global("presses"), 500);
+    CHECK(g.errors.empty());
+    CHECK_EQ(runtime.sessionCoroutineCount(), std::size_t{0});
+    CHECK_EQ(g.host.scheduler().slotCapacity(), std::size_t{1});
+}
+
+SCHUIMM_TEST(Runtime_NonsuspendingInputAbandonsOwnedAwaitFromACustomNative)
+{
+    int abandoned = 0;
+    Game g;
+    REQUIRE(g.host.natives().add({"owned_operation", {}, script::ScriptType::None,
+                                 [&](script::NativeContext&, std::span<const script::Value>) {
+                                     auto token = script::CompletionToken::create();
+                                     token->setAbandonHandler([&] { ++abandoned; });
+                                     return script::NativeResult::await(std::move(token), true);
+                                 }}).has_value());
+    g.write("Scripts/Interface.sch", R"(enum GameState:
+	STARTED
+
+enum Verb:
+	LOOK
+
+var selected_verb: Verb = Verb.LOOK
+
+extern func owned_operation()
+
+func mouse_moved(position: vec2):
+	owned_operation()
+)");
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    g.runtime->configureInput({200, 150}, {200, 150}, {.virtualResolution = {200, 150}}, true, false);
+    const auto tokens = script::CompletionToken::liveCount();
+    g.runtime->collectInput(MouseMovedEvent{{100, 90}});
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.find("owned_operation(): this handler cannot suspend") != std::string::npos);
+    CHECK_EQ(abandoned, 1);
+    CHECK_EQ(script::CompletionToken::liveCount(), tokens);
+    CHECK_EQ(g.runtime->sessionCoroutineCount(), std::size_t{0});
+}
+
+SCHUIMM_TEST(Runtime_RejectsInvalidInputSignaturesInPrecompiledGames)
+{
+    Game g;
+    const auto compiled = script::test::compileSource("func mouse_moved(position: int):\n\tpass\n");
+    REQUIRE(compiled.result.success);
+    const auto bytes = script::writeBytecode(compiled.result.module);
+    REQUIRE(bytes.has_value());
+    g.write("Scripts/Game.schb", *bytes);
+    g.runtime.reset();
+    const auto created = AdventureRuntime::create(g.host, *g.natives, *g.locator, asset("Game.game.json"));
+    REQUIRE(!created.has_value());
+    CHECK(created.error().message.find("mouse_moved(vec2) -> None") != std::string::npos);
 }

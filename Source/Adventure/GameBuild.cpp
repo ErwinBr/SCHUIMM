@@ -26,8 +26,8 @@ const char* roleName(script::ScriptRole role)
     return "script";
 }
 
-// Step 3: every object a room script declares is an object of each room using the script.
-void validateRelationships(GameBuild& build)
+// Validate conventions that require a linked game and its authored resources.
+void validateGameProgram(GameBuild& build)
 {
     script::CompileResult& result = build.result;
     const script::SemanticModel& semantics = result.semantics;
@@ -52,6 +52,17 @@ void validateRelationships(GameBuild& build)
                 concat("Room '", resource.id, "' (", room.path.view(), ") has no object '", name, "'."),
                 {objects.empty() ? concat("The room defines no objects.") : concat("The room's objects are ", objects, "."),
                  "An object declaration names an object of the room resource, by its id."});
+        }
+    }
+    for (std::size_t i = 0; i < semantics.functions().size(); ++i) {
+        const auto& function = semantics.functions()[i];
+        if (function.isHandler()) continue;
+        for (const auto& signature : inputHandlers()) {
+            if (function.declaration->name == signature.name &&
+                !matchesInputHandler(result.module, result.module.functions[i], signature)) {
+                result.diagnostics.error(script::DiagnosticPhase::Semantic, function.declaration->nameRange,
+                                         inputHandlerSignatureError(signature));
+            }
         }
     }
     if (result.diagnostics.hasErrors()) {
@@ -141,7 +152,7 @@ Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, cons
     options.interfaces = {&adventureInterface()};
     build->result = script::compileProject(build->sources.sources, options);
     if (build->result.success) {
-        validateRelationships(*build);
+        validateGameProgram(*build);
     }
     return build;
 }

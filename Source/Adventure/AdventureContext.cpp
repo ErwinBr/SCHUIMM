@@ -91,11 +91,28 @@ void AdventureContext::cancelAll(const std::string& reason)
     for (script::CompletionRef& token : recorded) token->deliver();
 }
 
+Vec2 AdventureContext::screenToRoom(Vec2 position) const noexcept
+{
+    return room_ != nullptr && camera_ != nullptr ? camera_->screenToWorld(position) : position;
+}
+
+Vec2 AdventureContext::roomToScreen(Vec2 position) const noexcept
+{
+    return room_ != nullptr && camera_ != nullptr ? camera_->worldToScreen(position) : position;
+}
+
+Value AdventureContext::mouseOver() const
+{
+    const auto position = input_.screenPosition();
+    return room_ != nullptr && position ? room_->entityAt(screenToRoom(*position)) : Value::fromObject({});
+}
+
 void AdventureContext::detach()
 {
     if (room_ != nullptr) {
         room_->setEventListener(nullptr);
         room_ = nullptr;
+        input_.roomChanged();
     }
     cancelAll("destroyed");
 }
@@ -112,6 +129,7 @@ void AdventureContext::roomDestroyed()
 {
     // The room calls this first thing in its destructor (it already forgot this listener).
     room_ = nullptr;
+    input_.roomChanged();
     cancelAll("destroyed");
 }
 
@@ -262,6 +280,32 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         const auto position = toVec2(a[0]);
         if (!position) return NativeResult::error("the position is not finite");
         return NativeResult::returnValue(room_ != nullptr ? room_->entityAt(*position) : Value::fromObject({}));
+    };
+
+    natives["get_mouse_position"] = [this](NativeContext&, Arguments) {
+        const auto position = input_.screenPosition();
+        return NativeResult::returnValue(vec2Value(room_ != nullptr && position ? screenToRoom(*position) : Vec2{}));
+    };
+    natives["get_mouse_screen_position"] = [this](NativeContext&, Arguments) {
+        return NativeResult::returnValue(vec2Value(input_.screenPosition().value_or(Vec2{})));
+    };
+    const auto convertPosition = [this](bool toRoom) {
+        return [this, toRoom](NativeContext&, Arguments a) {
+            const auto position = toVec2(a[0]);
+            if (!position) return NativeResult::error("the position is not finite");
+            return NativeResult::returnValue(vec2Value(toRoom ? screenToRoom(*position) : roomToScreen(*position)));
+        };
+    };
+    natives["screen_to_room"] = convertPosition(true);
+    natives["room_to_screen"] = convertPosition(false);
+    natives["get_mouse_over"] = [this](NativeContext&, Arguments) {
+        return NativeResult::returnValue(mouseOver());
+    };
+    natives["is_mouse_down"] = [this](NativeContext&, Arguments a) {
+        return NativeResult::returnValue(Value::fromBool(input_.isDown(static_cast<MouseButton>(a[0].enumOrdinal()))));
+    };
+    natives["is_key_down"] = [this](NativeContext&, Arguments a) {
+        return NativeResult::returnValue(Value::fromBool(input_.isDown(static_cast<Key>(a[0].enumOrdinal()))));
     };
 
     // --- Position, visibility and interactivity ---

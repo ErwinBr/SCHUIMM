@@ -83,6 +83,7 @@ public:
 
 private:
     friend class ScriptScheduler;
+    friend struct Interpreter;
 
     struct Waiter {
         ScriptScheduler* scheduler = nullptr;

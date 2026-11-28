@@ -50,6 +50,7 @@ public:
     ~ActorDemoListener() override;
 
     Status onInitialize(Application& app) override;
+    void onWindowEvent(Application& app, const WindowEvent& event) override;
     void onUpdate(Application& app, double deltaSeconds) override;
     void onRender(Application& app, Renderer2D& renderer) override;
     void onShutdown(Application& app) override;

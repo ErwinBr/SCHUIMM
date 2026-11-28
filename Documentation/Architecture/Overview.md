@@ -33,7 +33,8 @@ A small, native, testable engine core built from one source tree on Windows, mac
 **The adventure API** ([Adventure.md](Adventure.md)) lets scripts drive the game: actors, room
 objects, walking, animation and the camera. It is one native interface, which the compiler reads
 and `AdventureContext` binds. Waiting for walks and animations goes through completion tokens,
-so the VM stays free of adventure concepts.
+so the VM stays free of adventure concepts. [Global input handlers](Adventure.md#global-input-handlers)
+receive drained native events in room coordinates and can query the live entity under the mouse.
 
 **Game-wide scripting** ([Adventure.md](Adventure.md#game-sessions-adventureruntime),
 [Language.md](../Scripting/Language.md)) makes the scripts of a game one program:

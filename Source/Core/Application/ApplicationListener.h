@@ -2,6 +2,7 @@
 
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
+#include "Platform/Interface/WindowEvent.h"
 
 namespace schuimm {
 
@@ -31,6 +32,8 @@ public:
         return true;
     }
 
+    // Called in queue order after Application handles each drained event, before onUpdate.
+    virtual void onWindowEvent(Application&, const WindowEvent&) {}
     virtual void onFocusChanged(Application& application, bool focused)
     {
         (void)application;

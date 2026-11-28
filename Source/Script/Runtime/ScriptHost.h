@@ -53,7 +53,8 @@ public:
     // Starts a global function of a game session's program with its global state.
     [[nodiscard]] Result<CoroutineHandle> start(std::shared_ptr<GlobalState> globals, std::string_view function,
                                                 std::vector<Value> arguments = {},
-                                                ExecutionOwner owner = noExecutionOwner);
+                                                ExecutionOwner owner = noExecutionOwner,
+                                                Suspension suspension = Suspension::Allowed);
     // Invokes a handler of a behaviour instance (ScriptScheduler::dispatch): the way a game
     // dispatches, with variables that persist between events.
     [[nodiscard]] Result<DispatchResult> dispatch(std::shared_ptr<BehaviourInstance> instance, std::string_view event,

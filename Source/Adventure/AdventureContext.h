@@ -37,6 +37,7 @@
 //              "destroyed". Waiting for a looping playback is a script error. Cancelling a
 //              waiter never stops the animation (others may watch it).
 
+#include "Adventure/AdventureInput.h"
 #include "Core/Common/Error.h"
 #include "Graphics/Common/Camera2D.h"
 #include "Room/RoomInstance.h"
@@ -79,6 +80,11 @@ public:
     // The camera of the camera natives (nullptr: they fail). Must outlive its use here.
     void setCamera(Camera2D* camera) noexcept { camera_ = camera; }
     [[nodiscard]] Camera2D* camera() const noexcept { return camera_; }
+    [[nodiscard]] AdventureInput& input() noexcept { return input_; }
+    [[nodiscard]] const AdventureInput& input() const noexcept { return input_; }
+    [[nodiscard]] Vec2 screenToRoom(Vec2 position) const noexcept;
+    [[nodiscard]] Vec2 roomToScreen(Vec2 position) const noexcept;
+    [[nodiscard]] script::Value mouseOver() const;
 
     // Delivers the outcomes recorded since the last publish to their waiters (see above).
     // Playback records nobody can observe any more are dropped, so there is no growing history.
@@ -125,6 +131,7 @@ private:
 
     room::RoomInstance* room_ = nullptr;
     Camera2D* camera_ = nullptr;
+    AdventureInput input_;
     std::vector<Walk> walks_;
     std::vector<Playback> playbacks_;
     std::vector<script::CompletionRef> recorded_; // Ended, waiting for publish() to deliver.

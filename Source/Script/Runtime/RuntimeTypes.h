@@ -8,6 +8,8 @@
 
 namespace schuimm::script {
 
+enum class Suspension { Allowed, Forbidden };
+
 // Identifies a coroutine in a ScriptScheduler. Generation-checked: a handle to a released
 // coroutine never refers to a newer one that reuses the slot.
 struct CoroutineHandle {

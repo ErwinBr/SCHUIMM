@@ -171,6 +171,8 @@ SCHUIMM_TEST(Application_RoutesInputEvents)
 {
     ApplicationFixture f;
     bool checked = false;
+    std::vector<WindowEvent> received;
+    f.listener.onEvent = [&](const WindowEvent& event) { received.push_back(event); };
     f.platform.script = [&](int pump) {
         if (pump == 0) {
             f.window.push(MouseMovedEvent{{10.0f, 20.0f}});
@@ -187,6 +189,12 @@ SCHUIMM_TEST(Application_RoutesInputEvents)
             CHECK((input.mousePosition() == Vec2{12.0f, 22.0f}));
             CHECK((input.wheelDelta() == Vec2{0.0f, 2.0f}));
             CHECK(input.wasPressed(Key::Space));
+            REQUIRE(received.size() == 5);
+            CHECK(std::holds_alternative<MouseMovedEvent>(received[0]));
+            CHECK(std::holds_alternative<MouseButtonEvent>(received[1]));
+            CHECK(std::holds_alternative<MouseWheelEvent>(received[2]));
+            CHECK(!std::get<KeyEvent>(received[3]).repeat);
+            CHECK(std::get<KeyEvent>(received[4]).repeat);
             checked = true;
         }
     };

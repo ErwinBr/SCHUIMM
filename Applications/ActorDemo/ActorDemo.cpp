@@ -103,6 +103,8 @@ Status ActorDemoListener::onInitialize(Application& app)
     textures_ = std::make_unique<TextureCache>(app.graphics().renderer(), *images_);
     camera_.setViewport(app.graphics().presentation().virtualResolution);
     camera_.setPixelSnap(true);
+    runtime_->configureInput(app.window().size(), app.window().framebufferSize(), app.graphics().presentation(),
+                             app.window().isFocused(), app.window().isMinimized());
     enterRoom(app, 0);
     if (!room_) return makeError(ErrorCode::InvalidData, "the first room could not be entered (see the log)");
     app.logger().info(category, "Click: walk   Right-click/S: stop   G: debug overlay   Tab: next room   R: re-enter   "
@@ -421,6 +423,11 @@ void ActorDemoListener::useFan(Application& app)
     }
 }
 
+void ActorDemoListener::onWindowEvent(Application&, const WindowEvent& event)
+{
+    if (runtime_) runtime_->collectInput(event);
+}
+
 void ActorDemoListener::onUpdate(Application& app, double deltaSeconds)
 {
     if (pendingRoom_) {
@@ -434,10 +441,10 @@ void ActorDemoListener::onUpdate(Application& app, double deltaSeconds)
     // Movement and animation advance here; then the adventure API publishes finished and
     // cancelled walks and animations, which the ScriptHost update (after onUpdate) resumes.
     // Drawing only reads.
-    if (runtime_) runtime_->update(deltaSeconds);
     if (room_) {
         if (const ActorInstance* hero = room_->actor("hero")) camera_.follow(hero->position(), deltaSeconds, 4.0f);
     }
+    if (runtime_) runtime_->update(deltaSeconds);
     if (captureRequested_) {
         if (std::optional<Image> frame = app.graphics().takeCapturedFrame()) {
             captureRequested_ = false;

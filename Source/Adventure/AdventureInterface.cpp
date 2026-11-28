@@ -1,8 +1,73 @@
 #include "Adventure/AdventureInterface.h"
 
+#include "Core/Input/InputTypes.h"
+
 #include <utility>
 
 namespace schuimm::adventure {
+
+namespace {
+
+template <typename Input>
+script::EnumDeclaration inputEnum(std::string name, std::size_t count)
+{
+    script::EnumDeclaration result{std::move(name), {}};
+    for (std::size_t i = 0; i < count; ++i) {
+        std::string member;
+        char previous = '\0';
+        for (const char c : std::string_view(toString(static_cast<Input>(i)))) {
+            const bool lower = c >= 'a' && c <= 'z';
+            if (!lower && previous >= 'a' && previous <= 'z') member += '_';
+            member += lower ? static_cast<char>(c - 'a' + 'A') : c;
+            previous = c;
+        }
+        result.members.push_back(std::move(member));
+    }
+    return result;
+}
+
+} // namespace
+
+const std::array<InputHandlerSignature, static_cast<std::size_t>(InputHandler::Count)>& inputHandlers()
+{
+    using enum script::ScriptType;
+    const static std::array<InputHandlerSignature, static_cast<std::size_t>(InputHandler::Count)> signatures{{
+        {"mouse_pressed", {{Enum, "MouseButton"}, Vec2}, true},
+        {"mouse_released", {{Enum, "MouseButton"}, Vec2}, true},
+        {"mouse_moved", {Vec2}, false},
+        {"mouse_scrolled", {Vec2}, true},
+        {"key_pressed", {{Enum, "Key"}}, true},
+        {"key_released", {{Enum, "Key"}}, true},
+        {"mouse_over_changed", {Entity}, false},
+    }};
+    return signatures;
+}
+
+bool matchesInputHandler(const script::Module& module, const script::Function& function,
+                         const InputHandlerSignature& signature)
+{
+    if (function.returnType.kind != script::ScriptType::None || function.parameters.size() != signature.parameters.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
+        const auto actual = function.parameters[i];
+        const auto& expected = signature.parameters[i];
+        if (actual.kind != expected.kind) return false;
+        if (actual.kind == script::ScriptType::Enum) {
+            const auto& enumeration = module.enums[actual.enumIndex];
+            if (!enumeration.isEngine() || module.string(enumeration.qualifierIndex) != adventureInterface().name ||
+                module.string(enumeration.nameIndex) != expected.enumName) return false;
+        }
+    }
+    return true;
+}
+
+std::string inputHandlerSignatureError(const InputHandlerSignature& signature)
+{
+    const script::NativeDeclaration declaration{std::string(signature.name), signature.parameters, script::ScriptType::None,
+                                                 script::NativeCategory::Immediate, false, {}, false};
+    return "Invalid global input handler signature. Expected " + script::formatSignature(declaration) + ".";
+}
 
 const script::NativeInterface& adventureInterface()
 {
@@ -14,6 +79,8 @@ const script::NativeInterface& adventureInterface()
         result.name = "adventure";
         result.enums.push_back(
             {"Direction", {"NORTH", "NORTH_EAST", "EAST", "SOUTH_EAST", "SOUTH", "SOUTH_WEST", "WEST", "NORTH_WEST"}});
+        result.enums.push_back(inputEnum<MouseButton>("MouseButton", mouseButtonCount));
+        result.enums.push_back(inputEnum<Key>("Key", keyCount));
         const NativeType direction(Enum, "Direction");
         const auto add = [&](std::string name, std::vector<NativeType> parameters, NativeType returnType,
                              NativeCategory category, std::string documentation) {
@@ -27,6 +94,14 @@ const script::NativeInterface& adventureInterface()
         add("is_valid", {Entity}, Bool, immediate, "Whether the reference names a live actor or object of the active room.");
         add("get_entity_at", {Vec2}, Entity, immediate,
             "The foremost visible, interactive entity at this room position; a null reference if none.");
+        // Input.
+        add("get_mouse_position", {}, Vec2, immediate, "The mouse position in room coordinates.");
+        add("get_mouse_screen_position", {}, Vec2, immediate, "The mouse position in virtual screen coordinates.");
+        add("screen_to_room", {Vec2}, Vec2, immediate, "Converts a virtual screen point to room coordinates.");
+        add("room_to_screen", {Vec2}, Vec2, immediate, "Converts a room point to virtual screen coordinates.");
+        add("get_mouse_over", {}, Entity, immediate, "The entity currently under the pointer, or a null reference.");
+        add("is_mouse_down", {{Enum, "MouseButton"}}, Bool, immediate, "Whether the mouse button is down in the viewport.");
+        add("is_key_down", {{Enum, "Key"}}, Bool, immediate, "Whether the physical key is down.");
         // Position, visibility and interactivity.
         add("get_position", {Entity}, Vec2, immediate, "Room coordinates: an actor's ground point, an object's anchor.");
         add("set_position", {Entity, Vec2}, None, immediate, "Places the entity (an actor stops walking).");

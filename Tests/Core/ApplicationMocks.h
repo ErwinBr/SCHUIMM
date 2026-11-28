@@ -126,6 +126,12 @@ public:
     int quitAfterUpdates = -1;    // requestQuit() once this many updates happened
     int vetoCloseRequests = 0;    // number of close requests to refuse
     std::function<void(Application&)> onEachUpdate;
+    std::function<void(const WindowEvent&)> onEvent;
+
+    void onWindowEvent(Application&, const WindowEvent& event) override
+    {
+        if (onEvent) onEvent(event);
+    }
 
     Status onInitialize(Application&) override
     {

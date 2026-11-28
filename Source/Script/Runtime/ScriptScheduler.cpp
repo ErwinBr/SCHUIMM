@@ -98,7 +98,7 @@ Result<CoroutineHandle> ScriptScheduler::start(std::shared_ptr<const Program> pr
 }
 
 Result<CoroutineHandle> ScriptScheduler::start(std::shared_ptr<GlobalState> globals, std::string_view function,
-                                               std::vector<Value> arguments, ExecutionOwner owner)
+                                               std::vector<Value> arguments, ExecutionOwner owner, Suspension suspension)
 {
     if (!globals || !globals->program()) {
         return makeError(ErrorCode::InvalidArgument, "No global state");
@@ -107,6 +107,7 @@ Result<CoroutineHandle> ScriptScheduler::start(std::shared_ptr<GlobalState> glob
     if (!coroutine) {
         return std::unexpected(coroutine.error());
     }
+    (*coroutine)->suspension_ = suspension;
     (*coroutine)->bindState(std::move(globals));
     return add(std::move(*coroutine), owner);
 }

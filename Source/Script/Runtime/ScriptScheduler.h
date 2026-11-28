@@ -100,7 +100,8 @@ public:
     // `globals` (and runs its program).
     [[nodiscard]] Result<CoroutineHandle> start(std::shared_ptr<GlobalState> globals, std::string_view function,
                                                 std::vector<Value> arguments = {},
-                                                ExecutionOwner owner = noExecutionOwner);
+                                                ExecutionOwner owner = noExecutionOwner,
+                                                Suspension suspension = Suspension::Allowed);
 
     // Invokes the handler `event` of the object declaration `object` ("object blender:" ...
     // "func look_at():") as a new coroutine, with `self` as the handler's object context and

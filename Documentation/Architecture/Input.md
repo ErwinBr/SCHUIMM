@@ -3,11 +3,11 @@
 ## Flow
 
 ```text
-native event ─► backend translates ─► KeyEvent / MouseButtonEvent / MouseMovedEvent / MouseWheelEvent
-            (scan code → Key)          queued on the Window
-                                          │ Application::dispatch (after pollEvents)
-                                          ▼
-                                     InputState  ──update() once per frame──►  queries
+Native backend queues window events
+    │
+Application drains events after polling
+    ├─► InputState ─► per-frame C++ queries
+    └─► onWindowEvent ─► AdventureInput ─► ScriptHost
 ```
 
 ## Keys are physical
@@ -53,8 +53,36 @@ a few rare keys are not in `Key` yet and arrive as `Key::Unknown` (ignored).
 * `windowToVirtual()` maps a window position into the renderer's virtual resolution, accounting
   for HiDPI and letterbox bars. The demo's sprite uses it to follow the cursor.
 
+## Adventure games
+
+Forward drained events to `AdventureRuntime::collectInput(event)` through
+`ApplicationListener::onWindowEvent`. Set the initial window and framebuffer sizes,
+presentation settings, focus and minimization with `configureInput`. Resize events
+update the native geometry in queue order. The renderer and input use the same
+virtual viewport and letterbox calculation, including integer scaling and high DPI.
+
+Adventure input has two views of the same events. The button and key queries report
+the latest physical state at the time of the query. The event queue preserves each
+accepted button or key transition, including a press and release in the same frame.
+The queue captures mouse positions through the camera in effect when each event is
+collected. A suspended handler retains its argument even if the camera moves.
+Mouse motion is coalesced to the latest relevant position per update. Wheel deltas
+are delivered in lines for each accepted event.
+
+Key repeat and duplicate transitions are ignored. Focus loss or minimization clears
+held keys and buttons. Leaving the window or its playable viewport also clears held
+mouse buttons. These resets do not synthesize script release callbacks. A tracked
+pointer inside the viewport becomes eligible again when the window regains focus.
+Keyboard input can work without a room. Mouse button, motion and wheel callbacks
+require a focused, visible playable viewport and an active room. Pending mouse events
+captured for an old room are dropped when it changes.
+
+See [Adventure scripting input](Adventure.md#global-input-handlers) for examples.
+
 ## Testing without a device
 
 `InputStateTests.cpp` drives `InputState` with synthetic events frame by frame; it acts as the
 mock input implementation. `ApplicationTests.cpp` goes one level higher: a `MockWindow` queues
-`KeyEvent`s and focus changes, and the tests check what the listener observes through `Application::input()`.
+`KeyEvent`s and focus changes, and the tests check what the listener observes through `Application::input()`
+and `onWindowEvent`. The adventure runtime tests queue synthetic events through `collectInput` and
+run real compiled script handlers with no window or graphics device.

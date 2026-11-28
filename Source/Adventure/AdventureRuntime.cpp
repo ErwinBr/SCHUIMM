@@ -25,7 +25,8 @@ Result<AdventureNatives> AdventureNatives::bind(script::NativeRegistry& registry
 }
 
 AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& natives, const AssetLocator& locator,
-                                   GameResource game, std::shared_ptr<const script::Program> program)
+                                   GameResource game, std::shared_ptr<const script::Program> program,
+                                   InputFunctions inputFunctions)
     : host_(host)
     , natives_(natives)
     , game_(std::move(game))
@@ -33,6 +34,7 @@ AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& n
     , globals_(script::GlobalState::create(program))
     , library_(locator, std::move(program))
     , owner_(host.createOwner())
+    , inputFunctions_(std::move(inputFunctions))
 {
 }
 
@@ -54,8 +56,17 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
         return makeError(program.error().code, concat(game.view(), ": program '", resource->program.view(),
                                                       "' cannot be loaded: ", program.error().message));
     }
+    InputFunctions inputFunctions;
+    const auto& module = (*program)->module();
+    for (std::size_t i = 0; i < inputFunctions.size(); ++i) {
+        const auto& signature = inputHandlers()[i];
+        inputFunctions[i] = (*program)->findFunction(signature.name);
+        if (inputFunctions[i] && !matchesInputHandler(module, module.functions[*inputFunctions[i]], signature)) {
+            return makeError(ErrorCode::InvalidData, inputHandlerSignatureError(signature));
+        }
+    }
     std::unique_ptr<AdventureRuntime> runtime(
-        new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program)));
+        new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
     natives.state_->session = true;
     natives.context().setCamera(camera);
     return runtime;
@@ -67,6 +78,7 @@ AdventureRuntime::~AdventureRuntime()
     host_.cancelOwner(owner_);
     leaveRoom();
     natives_.context().setCamera(nullptr);
+    natives_.context().input() = {};
     natives_.state_->session = false;
 }
 
@@ -120,10 +132,58 @@ Result<script::CoroutineHandle> AdventureRuntime::start(std::string_view functio
     return host_.start(globals_, function, std::move(arguments), owner_);
 }
 
+void AdventureRuntime::configureInput(Extent2D window, Extent2D framebuffer, PresentationSettings presentation,
+                                      bool focused, bool minimized)
+{
+    context().input().configure(window, framebuffer, presentation, focused, minimized);
+}
+
+void AdventureRuntime::collectInput(const WindowEvent& event)
+{
+    SCHUIMM_VERIFY(!host_.isUpdating(), "native events are collected before the ScriptHost update");
+    context().input().collect(event, context().camera(), room_ != nullptr);
+}
+
+void AdventureRuntime::queueInput(InputHandler handler, std::vector<script::Value> arguments)
+{
+    const auto handlerIndex = static_cast<std::size_t>(handler);
+    const auto& signature = inputHandlers()[handlerIndex];
+    const auto index = inputFunctions_[handlerIndex];
+    if (!index) return;
+    if (!arguments.empty() && arguments.front().is(script::ScriptType::Enum)) {
+        const auto type = program_->module().functions[*index].parameters.front();
+        arguments.front() = script::Value::fromEnum(type.enumIndex, arguments.front().enumOrdinal());
+    }
+    (void)host_.start(globals_, signature.name, std::move(arguments), owner_,
+                      signature.maySuspend ? script::Suspension::Allowed : script::Suspension::Forbidden);
+}
+
 void AdventureRuntime::update(double deltaSeconds)
 {
     if (room_) room_->update(deltaSeconds);
-    natives_.context().publish();
+    context().publish();
+    for (const auto& event : context().input().takeEvents()) {
+        const auto index = static_cast<std::size_t>(event.handler);
+        if (!inputFunctions_[index]) continue;
+        const auto& signature = inputHandlers()[index];
+        std::vector<script::Value> arguments;
+        arguments.reserve(signature.parameters.size());
+        for (const auto& parameter : signature.parameters) {
+            if (parameter.kind == script::ScriptType::Enum) {
+                arguments.push_back(script::Value::fromEnum(0, event.ordinal));
+            } else {
+                arguments.push_back(script::Value::fromVec2(static_cast<double>(event.value.x),
+                                                           static_cast<double>(event.value.y)));
+            }
+        }
+        queueInput(event.handler, std::move(arguments));
+    }
+    if (!inputFunctions_[static_cast<std::size_t>(InputHandler::MouseOverChanged)]) return;
+    auto mouseOver = context().mouseOver();
+    if (mouseOver.asReference() != lastMouseOver_) {
+        lastMouseOver_ = mouseOver.asReference();
+        queueInput(InputHandler::MouseOverChanged, {std::move(mouseOver)});
+    }
 }
 
 } // namespace schuimm::adventure

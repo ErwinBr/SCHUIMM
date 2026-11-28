@@ -55,6 +55,7 @@ private:
     void detectWindowManagerFeatures();
 
     Logger& logger_;
+    bool detectableRepeat_ = false;
     Display* display_ = nullptr;
     XErrorHandler previousErrorHandler_ = nullptr;
     GLXFBConfig framebufferConfig_ = nullptr;

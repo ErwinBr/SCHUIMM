@@ -327,6 +327,9 @@ arguments. Example:
 Build/macos-clang/bin/Debug/schuimmc Documentation/Scripting/Examples/counter.sch -o counter.schb --ir-opt --disasm
 ```
 
+Game builds validate the conventional global adventure input handlers if they are defined.
+This check uses the linked signatures and the shared adventure interface for engine enums.
+
 The shared native interface can declare an `entity` result. A caller can store it in
 an `entity` variable or pass it to a function that accepts either actor or object references.
 

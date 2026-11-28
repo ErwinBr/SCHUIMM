@@ -98,6 +98,9 @@ public:
 
 private:
     friend struct Interpreter;
+    friend class ScriptScheduler;
+
+    Suspension suspension_ = Suspension::Allowed;
     Coroutine() = default;
 
     [[nodiscard]] static Result<std::unique_ptr<Coroutine>> createAt(std::shared_ptr<const Program> program,

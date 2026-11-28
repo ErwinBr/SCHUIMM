@@ -86,8 +86,9 @@ Deliberate scope limits (as of Milestone 2) and known platform caveats.
 ## Rooms
 
 See [Rooms.md](Rooms.md).
-* Entity picking is available at explicit room coordinates. Global input handlers and
-  mouse-over tracking are pending the next interaction stage. Room transitions remain pending.
+* Adventure scripts receive input in room coordinates and can track mouse-over. Input
+  scripts can query entity state and start walking. Dynamic event invocation and authored
+  approaches are pending.
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
 * Entity references resolve against the active room. A reference expires when its room is destroyed.

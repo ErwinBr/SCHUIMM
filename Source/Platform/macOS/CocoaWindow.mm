@@ -52,7 +52,7 @@ using schuimm::cocoa::CocoaWindow;
         [self removeTrackingArea:trackingArea_];
     }
     const NSTrackingAreaOptions options = NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-                                          NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect |
+                                          NSTrackingActiveAlways | NSTrackingInVisibleRect |
                                           NSTrackingEnabledDuringMouseDrag;
     trackingArea_ = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil];
     [self addTrackingArea:trackingArea_];
@@ -104,6 +104,12 @@ static schuimm::MouseButton otherButton(NSInteger buttonNumber)
 - (void)otherMouseDown:(NSEvent*)event { [self pushButton:event button:otherButton(event.buttonNumber) down:true]; }
 - (void)otherMouseUp:(NSEvent*)event { [self pushButton:event button:otherButton(event.buttonNumber) down:false]; }
 - (void)mouseMoved:(NSEvent*)event { [self pushMove:event]; }
+- (void)mouseEntered:(NSEvent*)event { [self pushMove:event]; }
+- (void)mouseExited:(NSEvent*)event
+{
+    (void)event;
+    if (owner_ != nullptr) owner_->pushEvent(schuimm::MouseExitedEvent{});
+}
 - (void)mouseDragged:(NSEvent*)event { [self pushMove:event]; }
 - (void)rightMouseDragged:(NSEvent*)event { [self pushMove:event]; }
 - (void)otherMouseDragged:(NSEvent*)event { [self pushMove:event]; }
@@ -121,7 +127,7 @@ static schuimm::MouseButton otherButton(NSInteger buttonNumber)
         dy *= 0.1;
     }
     if (dx != 0.0 || dy != 0.0) {
-        owner_->pushEvent(schuimm::MouseWheelEvent{{static_cast<float>(dx), static_cast<float>(dy)}});
+        owner_->pushEvent(schuimm::MouseWheelEvent{{static_cast<float>(dx), static_cast<float>(dy)}, [self positionOf:event]});
     }
 }
 

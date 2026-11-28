@@ -62,6 +62,7 @@ private:
     bool resizable_ = true;
     bool fullscreen_ = false;
     bool focused_ = false;
+    bool trackingMouseLeave_ = false;
     bool minimized_ = false;
     bool inSizeMove_ = false;
     bool hasSurface_ = false;

@@ -57,11 +57,9 @@ X11Platform::X11Platform(Logger& logger, Display* display, GLXFBConfig framebuff
 
     // With detectable auto-repeat the server stops sending fake KeyRelease events for held keys,
     // so a held key produces KeyPress, KeyPress, ..., KeyRelease.
-    int detectableSupported = False;
-    XkbSetDetectableAutoRepeat(display_, True, &detectableSupported);
-    if (!detectableSupported) {
-        logger_.warning("Platform", "XKB detectable auto-repeat not supported; key repeat may produce release events");
-    }
+    int supported = False;
+    XkbSetDetectableAutoRepeat(display_, True, &supported);
+    detectableRepeat_ = supported != False;
 
     buildKeyMap();
     detectWindowManagerFeatures();
@@ -151,7 +149,8 @@ Result<std::unique_ptr<schuimm::Window>> X11Platform::createWindow(const WindowD
     attributes.colormap = colormap;
     attributes.border_pixel = 0;
     attributes.event_mask = KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
-                            StructureNotifyMask | FocusChangeMask | PropertyChangeMask | ExposureMask;
+                            EnterWindowMask | LeaveWindowMask | StructureNotifyMask | FocusChangeMask |
+                            PropertyChangeMask | ExposureMask;
     const ::Window handle = XCreateWindow(display_, root, 0, 0, static_cast<unsigned>(description.size.width),
                                           static_cast<unsigned>(description.size.height), 0, visual_->depth,
                                           InputOutput, visual_->visual, CWColormap | CWBorderPixel | CWEventMask,
@@ -172,6 +171,15 @@ void X11Platform::pollEvents()
             XRefreshKeyboardMapping(&event.xmapping);
             buildKeyMap();
             continue;
+        }
+        // Servers without detectable repeat send a release immediately before the repeat press.
+        if (!detectableRepeat_ && event.type == KeyRelease && XPending(display_) > 0) {
+            XEvent next{};
+            XPeekEvent(display_, &next);
+            if (next.type == KeyPress && next.xkey.window == event.xkey.window &&
+                next.xkey.keycode == event.xkey.keycode && next.xkey.time == event.xkey.time) {
+                continue;
+            }
         }
         for (X11Window* window : windows_) {
             if (window->handle() == event.xany.window) {

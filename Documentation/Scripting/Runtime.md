@@ -516,6 +516,18 @@ Lifetime: the `ScriptHost` must outlive the `Application`; game code whose objec
 capture calls `stopAll()` in `onShutdown()` (as the demo does). Destroying the host cancels all
 coroutines and releases everything.
 
+## Non-suspending handler invocations
+
+The scheduler can start a game-session global in non-suspending mode. The VM rejects
+suspending natives before calling them. It also rejects a custom native that returns a
+wait, yield or pending await. If the wait owns its operation, the VM invokes the token's
+abandon callback before reporting the error. Instruction-budget exhaustion fails this
+invocation. This is an invocation rule, so the same function called from another
+context can use that context's suspension rules. Spawned work uses the ordinary
+scheduler rules.
+
+The adventure runtime applies this mode to `mouse_moved` and `mouse_over_changed`.
+
 ## Running scripts headlessly: `schuimm-run`
 
 ```bash
