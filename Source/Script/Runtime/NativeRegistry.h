@@ -34,16 +34,16 @@ struct NativeContext {
 // What a native function does after it returns: produce a value, suspend the coroutine (wait,
 // yield, await) or fail. Natives never call back into the VM.
 //
-// Only natives whose return type is None may suspend: the coroutine resumes after the call,
-// with no value for a result. Suspending from a native with a result is a runtime error. A
-// suspended call resumes at the next instruction; the native is never called again for it.
+// Wait and yield require a None return type. Await supports None or a bool result carried
+// by the token. A suspended call resumes at the next instruction, after any result is written.
 //
 // await(token, abandonCancels) waits for an engine operation (Completion.h):
 //   * the token is already completed: the call returns at once (no suspension);
 //   * already cancelled: the calling coroutine is cancelled;
+//   * failed: the calling coroutine fails with the operation error and its own call stack;
 //   * not awaitable (e.g. a looping animation): a Native error with the token's message;
-//   * otherwise the coroutine waits until the token is resolved, then resumes (completed) or is
-//     cancelled (cancelled). If the waiting coroutine is cancelled first, its subscription is
+//   * otherwise the coroutine waits for delivery of one of those outcomes. If the waiting
+//     coroutine is cancelled first, its subscription is
 //     removed and, with abandonCancels, the token's abandon handler runs (walk_to stops the walk
 //     it started for this coroutine).
 // An exception thrown by an implementation is caught by the VM and becomes a Native error of

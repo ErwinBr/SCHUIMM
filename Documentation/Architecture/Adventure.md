@@ -231,6 +231,8 @@ and fail for an entity that lacks the capability, such as `play_animation` on a 
 |---|---|---|
 | `get_actor(id: string) -> actor`, `get_object(id: string) -> object` | immediate | null reference if missing |
 | `is_valid(target: entity) -> bool` | immediate | |
+| `has_event(target: entity, event: string) -> bool` | immediate | whether the target's behaviour has the named handler |
+| `trigger_event(target: entity, event: string) -> bool` | suspending | runs the named handler directly and waits for it to finish. Returns `False` if the handler is absent |
 | `get_position(target: entity) -> vec2` / `set_position(target, p)` | immediate | an actor's ground point, an object's anchor; validated (finite, within 2²⁰ px). Moving an actor stops its walk |
 | `is_visible` / `set_visible(target: entity, v: bool)` | immediate | drawing and picking. Movement, animation and scripts continue |
 | `is_interactive(target: entity) -> bool` / `set_interactive(target: entity, interactive: bool)` | immediate | controls picking independently of drawing |
@@ -342,6 +344,38 @@ entity identity changes, including switching to a null entity when the pick is b
 by a prop or leaves the viewport. The script query recalculates immediately, including
 after a scripted mutation. Changes made by scripts during the scheduler step are
 sampled for notifications on the following update.
+
+## Dynamic entity events
+
+Actors take their handlers from their actor script's `actor:` block. Room objects take theirs
+from the corresponding named `object` block in the room script. The engine resolves the name
+at run time and runs the handler with the target as typed `self`, with access to its private
+instance variables.
+
+```python
+func inspect(target: entity):
+	if is_valid(target):
+		if not trigger_event(target, "look_at"):
+			print("Nothing interesting.")
+```
+
+`has_event()` checks availability without executing the handler. It also finds handlers with
+explicit parameters. `trigger_event()` accepts handlers with zero explicit parameters and
+reports a script error if the selected handler needs arguments. The engine supplies `self`.
+A successful handler yields `True` regardless of the handler's own return value. A missing
+handler yields `False` immediately. C++ dispatch can still supply typed arguments.
+
+Direct invocation uses a live entity reference regardless of visibility or interactivity.
+The caller chooses the event name and any movement separately. A caller can ignore the
+boolean result or use `spawn trigger_event(target, "look_at")` to start an independent
+invocation.
+
+The scheduler runs each selected handler for the target's owner (the room for objects and
+the actor for actors). Called global helpers run with that same owner. The caller waits for
+the handler's completion token. Cancelling the caller cancels this invocation. Cancelling
+the handler, including during room destruction, cancels the waiting caller. A handler error
+fails the caller and retains both the target and caller stack frames. Work separately started
+by `spawn` follows its normal ownership rules.
 
 ## walk_to
 
@@ -460,15 +494,13 @@ ActorDemo runs it through its game session (`AdventureRuntime`) and dispatches f
 
 The walker actors of the hall and garden run their actor script, `walker.sch`.
 
-There is no mouse-driven interaction dispatch yet. A headless test runs this script to the end
-on the demo's own assets (`Adventure_TheDemoGameRunsThroughItsRooms`).
+A headless test runs this script to the end on the demo's own assets
+(`Adventure_TheDemoGameRunsThroughItsRooms`). The demo uses its existing C++ controls.
 
 ## Not in this milestone
 
-The automatic room lifecycle and room transitions, joining coroutines, dialogue, inventory and
-inventory scripts, verbs and mouse interaction, calling another entity's handlers from a script,
-saving games, forced (direct) movement and smooth camera movement are planned. None of them
-exist yet.
+Authored interaction approaches and the point-and-click demo policy are planned for later
+stages. Inventory and persistent interface scenes are planned for Part II.
 
 ## Tests
 

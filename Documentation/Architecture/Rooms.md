@@ -339,7 +339,8 @@ its own `BehaviourInstance` (`objectScript(id)`), created with the instance, so 
 variables start afresh in every instance of the room and are expired when the instance is
 destroyed ([Runtime.md](../Scripting/Runtime.md#script-state-global-and-instance-variables)).
 
-**Dispatch.** `dispatch(objectId, event, arguments)` is the integration point for the future interaction system:
+**Dispatch.** C++ and [scripted dynamic events](Adventure.md#dynamic-entity-events) use
+`dispatch(objectId, event, arguments)`:
 - it looks up the object, then calls `ScriptHost::dispatch` with the object's behaviour instance (its `self` is the object's handle) and the event name;
 - an unknown object id returns `NotFound`;
 - a room without a script, or a script without that handler, returns `{handled = false}`, which is not an error.

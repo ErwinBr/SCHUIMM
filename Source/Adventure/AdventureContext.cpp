@@ -191,6 +191,37 @@ const animation::AnimationPlayer& AdventureContext::playerOf(const Entity& entit
     return entity.actor != nullptr ? entity.actor->player() : entity.object->player();
 }
 
+const script::Function* AdventureContext::eventHandler(const Entity& entity, std::string_view event) const
+{
+    const auto instance = entity.actor != nullptr ? room_->actorScript(entity.actor->id())
+                                                  : room_->objectScript(entity.object->id());
+    if (!instance) return nullptr;
+    const auto& program = *instance->globals()->program();
+    const auto index = program.findHandler(instance->behaviour(), event);
+    return index ? &program.module().functions[*index] : nullptr;
+}
+
+NativeResult AdventureContext::triggerEvent(NativeContext& context, const Value& target, std::string_view event)
+{
+    const auto entity = resolve(target);
+    if (!entity) return failure(entity.error());
+    const auto* handler = eventHandler(*entity, event);
+    if (handler == nullptr) return NativeResult::returnValue(Value::fromBool(false));
+    if (!handler->parameters.empty()) {
+        return NativeResult::error(concat("event '", event, "' requires ", handler->parameters.size(),
+                                          " explicit arguments; dynamic events accept none"));
+    }
+    if (context.scheduler == nullptr) return NativeResult::error("triggering an event requires a scheduler");
+
+    auto completion = script::CompletionToken::create();
+    const auto dispatched = entity->actor != nullptr
+                                ? room_->dispatchActor(entity->actor->id(), event, {}, completion)
+                                : room_->dispatch(entity->object->id(), event, {}, completion);
+    if (!dispatched) return failure(dispatched.error());
+    if (!dispatched->handled) return NativeResult::returnValue(Value::fromBool(false));
+    return NativeResult::await(std::move(completion), true);
+}
+
 NativeResult AdventureContext::walkTo(const Value& actorValue, const Value& destinationValue)
 {
     auto entity = resolve(actorValue);
@@ -306,6 +337,16 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     };
     natives["is_key_down"] = [this](NativeContext&, Arguments a) {
         return NativeResult::returnValue(Value::fromBool(input_.isDown(static_cast<Key>(a[0].enumOrdinal()))));
+    };
+
+    // --- Entity events ---
+    natives["has_event"] = [this, entityOrFail](NativeContext&, Arguments a) {
+        const auto entity = entityOrFail(a[0]);
+        if (!entity) return failure(entity.error());
+        return NativeResult::returnValue(Value::fromBool(eventHandler(*entity, a[1].asString()) != nullptr));
+    };
+    natives["trigger_event"] = [this](NativeContext& context, Arguments a) {
+        return triggerEvent(context, a[0], a[1].asString());
     };
 
     // --- Position, visibility and interactivity ---

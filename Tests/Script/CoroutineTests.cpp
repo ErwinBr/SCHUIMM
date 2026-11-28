@@ -652,3 +652,60 @@ SCHUIMM_TEST(Coroutine_ABareSchedulerReclaimsWhatItsOwnerReleases)
         CHECK(largest <= std::size_t{128});
     }
 }
+
+SCHUIMM_TEST(Completion_BoolNativeAwaitsPendingAndAlreadyResolvedResults)
+{
+    Fixture f;
+    f.newToken();
+    f.newToken();
+    f.tokens[0]->complete(true);
+    f.add("operation_result", {ScriptType::Int}, ScriptType::Bool,
+          [&f](NativeContext&, std::span<const Value> arguments) {
+              return NativeResult::await(f.tokens.at(static_cast<std::size_t>(arguments[0].asInt())));
+          });
+
+    const auto program = f.load("extern func operation_result(index: int) -> bool\n"
+                                "func inner() -> bool:\n\treturn operation_result(1)\n"
+                                "func main():\n\tprint(operation_result(0))\n\tprint(inner())\n");
+    const auto main = f.start(program);
+    f.run(1);
+    CHECK(f.scheduler.state(main) == CoroutineState::Waiting);
+    CHECK_EQ(f.joined(), std::string("1:True\n"));
+    f.tokens[1]->recordCompleted(false);
+    f.tokens[1]->recordCompleted(true);
+    f.tokens[1]->deliver();
+    CHECK(f.scheduler.state(main) == CoroutineState::Ready);
+    f.run(1);
+    CHECK(f.scheduler.state(main) == CoroutineState::Finished);
+    CHECK_EQ(f.joined(), std::string("1:True\n2:False\n"));
+}
+
+SCHUIMM_TEST(Completion_RecordedFailureFailsTheWaiterWithoutRunningItAgain)
+{
+    Fixture f;
+    f.newToken();
+    f.newToken();
+    ScriptError cause;
+    cause.kind = ScriptErrorKind::Native;
+    cause.message = "operation failure";
+    cause.stack.push_back({"operation", "target.sch", {3, 5}});
+    f.tokens[0]->recordFailed(cause);
+    const auto program = f.load("func immediate():\n\twalk(0)\n\tlog(\"unreachable\")\n"
+                                "func delayed():\n\twalk(1)\n\tlog(\"unreachable\")\n");
+    const auto immediate = f.start(program, "immediate");
+    const auto delayed = f.start(program, "delayed");
+    f.run(1);
+    CHECK(f.scheduler.state(immediate) == CoroutineState::Failed);
+    CHECK(f.scheduler.state(delayed) == CoroutineState::Waiting);
+    f.tokens[1]->fail(cause);
+    CHECK(f.scheduler.state(delayed) == CoroutineState::Ready);
+    CHECK_EQ(f.errors.size(), std::size_t{1});
+    f.run(1);
+    CHECK(f.scheduler.state(delayed) == CoroutineState::Failed);
+    REQUIRE(f.errors.size() == 2);
+    CHECK_EQ(f.errors[1].message, cause.message);
+    REQUIRE(f.errors[1].stack.size() == 2);
+    CHECK_EQ(f.errors[1].stack[0].function, std::string("operation"));
+    CHECK_EQ(f.errors[1].stack[1].function, std::string("delayed"));
+    CHECK(f.output.empty());
+}

@@ -102,6 +102,9 @@ const script::NativeInterface& adventureInterface()
         add("get_mouse_over", {}, Entity, immediate, "The entity currently under the pointer, or a null reference.");
         add("is_mouse_down", {{Enum, "MouseButton"}}, Bool, immediate, "Whether the mouse button is down in the viewport.");
         add("is_key_down", {{Enum, "Key"}}, Bool, immediate, "Whether the physical key is down.");
+        add("has_event", {Entity, String}, Bool, immediate, "Whether the entity implements the named event.");
+        add("trigger_event", {Entity, String}, Bool, NativeCategory::Suspending,
+            "Invokes the named entity event and waits for it to finish. Returns false when no handler exists.");
         // Position, visibility and interactivity.
         add("get_position", {Entity}, Vec2, immediate, "Room coordinates: an actor's ground point, an object's anchor.");
         add("set_position", {Entity, Vec2}, None, immediate, "Places the entity (an actor stops walking).");

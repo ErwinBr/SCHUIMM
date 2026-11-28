@@ -267,6 +267,12 @@ Notes:
   manager, so fullscreen is unavailable and swap control is absent).
 
 
+## Headless dynamic entity events
+
+Run `ctest --preset macos-clang-debug -R '^(Adventure|Script)Tests$'` or the equivalent
+platform suites. The tests exercise scripted queries, suspended handlers, private instance
+state, cancellation in both directions and room replacement.
+
 ## Headless adventure input
 
 Run the adventure suites with `ctest --preset macos-clang-debug -R '^AdventureTests$'`

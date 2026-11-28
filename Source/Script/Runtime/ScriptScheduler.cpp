@@ -47,6 +47,7 @@ public:
                 slot.error = std::move(error);
                 slot.state = CoroutineState::Failed;
                 slot.coroutine->releaseFrames();
+                if (auto completion = std::move(slot.completion)) completion->fail(*slot.error);
             }
         }
         scheduler_.running_ = 0xFFFFFFFFu;
@@ -72,6 +73,7 @@ ScriptScheduler::~ScriptScheduler()
         if (slot.awaiting) {
             slot.awaiting->removeWaiter(*this, {index, slot.generation});
         }
+        if (slot.completion) slot.completion->recordCancelled("scheduler destroyed");
     }
 }
 
@@ -162,7 +164,7 @@ Result<DispatchResult> ScriptScheduler::dispatch(std::shared_ptr<const Program> 
 }
 
 Result<DispatchResult> ScriptScheduler::dispatch(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
-                                                 std::vector<Value> arguments, ExecutionOwner owner)
+                                                 std::vector<Value> arguments, ExecutionOwner owner, CompletionRef completion)
 {
     if (!instance) {
         return makeError(ErrorCode::InvalidArgument, "No behaviour instance");
@@ -179,7 +181,15 @@ Result<DispatchResult> ScriptScheduler::dispatch(std::shared_ptr<BehaviourInstan
     if (!coroutine) {
         return std::unexpected(coroutine.error());
     }
-    return DispatchResult{true, add(std::move(*coroutine), owner)};
+    if (completion && !completion->isPending()) {
+        return makeError(ErrorCode::InvalidArgument, "The invocation completion token is already resolved");
+    }
+    const auto handle = add(std::move(*coroutine), owner);
+    if (completion) {
+        completion->setAbandonHandler([this, handle] { cancel(handle); });
+        slots_[handle.index].completion = std::move(completion);
+    }
+    return DispatchResult{true, handle};
 }
 
 CoroutineHandle ScriptScheduler::add(std::unique_ptr<Coroutine> coroutine, ExecutionOwner owner)
@@ -204,7 +214,9 @@ CoroutineHandle ScriptScheduler::add(std::unique_ptr<Coroutine> coroutine, Execu
     slot.error.reset();
     slot.owner = owner;
     slot.cancelRequested = false;
+    slot.completion = {};
     slot.awaiting = {};
+    slot.awaitResultRegister = noReturnRegister;
     slot.abandonCancels = false;
     order_.push_back(index);
     return CoroutineHandle{index, slot.generation};
@@ -237,14 +249,33 @@ void ScriptScheduler::finish(Slot& slot, CoroutineHandle handle, CoroutineState 
     const auto kind = state == CoroutineState::Finished
                           ? CoroutineEvent::Kind::Finished
                           : (state == CoroutineState::Failed ? CoroutineEvent::Kind::Failed : CoroutineEvent::Kind::Cancelled);
-    emit(kind, slot, handle);
+    auto completion = std::move(slot.completion);
+    if (completion) {
+        switch (state) {
+        case CoroutineState::Finished: completion->recordCompleted(); break;
+        case CoroutineState::Failed: completion->recordFailed(*slot.error); break;
+        default: completion->recordCancelled("handler cancelled"); break;
+        }
+    }
+    try {
+        emit(kind, slot, handle);
+    } catch (...) {
+        if (completion) completion->deliver();
+        throw;
+    }
+    if (completion) completion->deliver();
 }
 
 void ScriptScheduler::cancelSlot(Slot& slot, CoroutineHandle handle)
 {
     // Keep the token for the abandon handler: finish() drops the subscription.
     const CompletionRef abandoned = slot.abandonCancels ? slot.awaiting : CompletionRef{};
-    finish(slot, handle, CoroutineState::Cancelled);
+    try {
+        finish(slot, handle, CoroutineState::Cancelled);
+    } catch (...) {
+        if (abandoned) abandoned->abandon();
+        throw;
+    }
     if (abandoned) {
         abandoned->abandon(); // After the coroutine has ended: the handler may resolve the token.
     }
@@ -260,7 +291,25 @@ bool ScriptScheduler::cancel(CoroutineHandle handle)
         slot->cancelRequested = true; // Applied by the VM when the current native call returns.
         return true;
     }
-    cancelSlot(*slot, handle);
+    // Linked invocation chains can cross many scheduler updates. Drain cancellations without
+    // recursing through each caller or target's completion callback.
+    pendingCancellations_.push_back(handle);
+    if (cancelling_) return true;
+    cancelling_ = true;
+    std::exception_ptr callbackError;
+    while (!pendingCancellations_.empty()) {
+        const auto next = pendingCancellations_.front();
+        pendingCancellations_.pop_front();
+        Slot* pending = find(next);
+        if (pending == nullptr || isTerminal(pending->state)) continue;
+        try {
+            cancelSlot(*pending, next);
+        } catch (...) {
+            if (!callbackError) callbackError = std::current_exception();
+        }
+    }
+    cancelling_ = false;
+    if (callbackError) std::rethrow_exception(callbackError);
     return true;
 }
 
@@ -298,14 +347,16 @@ void ScriptScheduler::onTokenResolved(CoroutineHandle handle, const CompletionTo
     if (slot == nullptr || slot->awaiting.get() != &token || slot->state != CoroutineState::Waiting) {
         return;
     }
-    if (token.state() == CompletionToken::State::Completed) {
-        slot->awaiting = {};
+    if (token.state() == CompletionToken::State::Completed || token.state() == CompletionToken::State::Failed) {
+        if (token.state() == CompletionToken::State::Completed && slot->awaitResultRegister == noReturnRegister) {
+            slot->awaiting = {};
+        }
         slot->state = CoroutineState::Ready;
         slot->wakeTime = now_;
         return;
     }
     slot->abandonCancels = false; // The operation ended by itself: nothing to abandon.
-    cancelSlot(*slot, handle);
+    cancel(handle);
 }
 
 void ScriptScheduler::update(double deltaSeconds)
@@ -330,6 +381,19 @@ void ScriptScheduler::update(double deltaSeconds)
             continue;
         }
         const CoroutineHandle handle{index, slot.generation};
+        if (slot.state == CoroutineState::Ready && slot.awaiting) {
+            auto completion = std::move(slot.awaiting);
+            slot.abandonCancels = false;
+            if (const auto* failure = completion->failure()) {
+                slot.error = slot.coroutine->awaitError(*failure);
+                finish(slot, handle, CoroutineState::Failed);
+                continue;
+            }
+            if (slot.awaitResultRegister != noReturnRegister) {
+                slot.coroutine->registers_[slot.awaitResultRegister] = Value::fromBool(completion->result());
+            }
+            slot.awaitResultRegister = noReturnRegister;
+        }
         slot.state = CoroutineState::Running;
         running_ = index;
         NativeContext context{handle, slot.program, now_, nullptr, this};
@@ -359,6 +423,7 @@ void ScriptScheduler::update(double deltaSeconds)
             after.wakeTime = std::numeric_limits<std::int64_t>::max();
             after.awaiting = std::move(run.token);
             after.abandonCancels = run.abandonCancels;
+            after.awaitResultRegister = run.awaitResultRegister;
             after.awaiting->addWaiter(*this, handle);
             break;
         case RunOutcome::BudgetExhausted:
@@ -429,7 +494,7 @@ void ScriptScheduler::clear()
     for (std::uint32_t index = 0; index < slots_.size(); ++index) {
         Slot& slot = slots_[index];
         if (slot.used && !isTerminal(slot.state)) {
-            cancelSlot(slot, {index, slot.generation});
+            cancel({index, slot.generation});
         }
     }
     releaseFinished();

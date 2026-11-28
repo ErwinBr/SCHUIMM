@@ -76,7 +76,7 @@ Result<CoroutineHandle> ScriptHost::start(std::shared_ptr<GlobalState> globals, 
 }
 
 Result<DispatchResult> ScriptHost::dispatch(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
-                                            std::vector<Value> arguments, ExecutionOwner owner)
+                                            std::vector<Value> arguments, ExecutionOwner owner, CompletionRef completion)
 {
     std::string name = "<none>";
     std::string target = "?";
@@ -87,7 +87,7 @@ Result<DispatchResult> ScriptHost::dispatch(std::shared_ptr<BehaviourInstance> i
         target = behaviour.kind == BehaviourKind::Object ? program.module().string(behaviour.nameIndex)
                                                          : std::string(toString(behaviour.kind));
     }
-    auto result = scheduler_.dispatch(std::move(instance), event, std::move(arguments), owner);
+    auto result = scheduler_.dispatch(std::move(instance), event, std::move(arguments), owner, std::move(completion));
     if (!result) {
         logger_.error(category, concat("Cannot dispatch '", target, ".", event, "' of script '", name, "': ",
                                        result.error().message));

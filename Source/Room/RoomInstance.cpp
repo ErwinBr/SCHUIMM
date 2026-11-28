@@ -514,7 +514,7 @@ script::Value RoomInstance::entityAt(Vec2 position) const
 }
 
 Result<script::DispatchResult> RoomInstance::dispatch(std::string_view objectId, std::string_view event,
-                                                      std::vector<script::Value> arguments)
+                                                      std::vector<script::Value> arguments, script::CompletionRef completion)
 {
     const RoomObject* target = object(objectId);
     if (target == nullptr) {
@@ -522,7 +522,7 @@ Result<script::DispatchResult> RoomInstance::dispatch(std::string_view objectId,
     }
     const std::shared_ptr<script::BehaviourInstance> instance = objectScript(objectId);
     if (!instance) return script::DispatchResult{};
-    return host_.dispatch(instance, event, std::move(arguments), owner_);
+    return host_.dispatch(instance, event, std::move(arguments), owner_, std::move(completion));
 }
 
 Result<script::DispatchResult> RoomInstance::dispatchRoom(std::string_view event, std::vector<script::Value> arguments)
@@ -563,12 +563,12 @@ script::ExecutionOwner RoomInstance::actorOwner(std::string_view actorId) const
 }
 
 Result<script::DispatchResult> RoomInstance::dispatchActor(std::string_view actorId, std::string_view event,
-                                                           std::vector<script::Value> arguments)
+                                                           std::vector<script::Value> arguments, script::CompletionRef completion)
 {
     for (std::size_t i = 0; i < actors_.size(); ++i) {
         if (actors_[i]->id() != actorId) continue;
         if (!actorScripts_[i]) return script::DispatchResult{};
-        return host_.dispatch(actorScripts_[i], event, std::move(arguments), actorOwners_[i]);
+        return host_.dispatch(actorScripts_[i], event, std::move(arguments), actorOwners_[i], std::move(completion));
     }
     return makeError(ErrorCode::NotFound, concat("room '", resource().id, "' has no actor '", actorId, "'"));
 }

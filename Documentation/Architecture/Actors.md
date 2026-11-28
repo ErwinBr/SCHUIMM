@@ -518,7 +518,8 @@ actor:
   program; its `actor:` declaration applies to every placement of the resource, in any room.
   Two guards placed as `guard_west` and `guard_east` share the script but have their own `self`
   and their own instance variables.
-- **Dispatch:** `RoomInstance::dispatchActor(id, event, arguments)` (or
+- **Dispatch:** Scripts use [`has_event` and `trigger_event`](Adventure.md#dynamic-entity-events)
+  for actor events. C++ uses `RoomInstance::dispatchActor(id, event, arguments)` (or
   `AdventureRuntime::dispatchActor`) runs the handler with the actor as `self`. A missing handler
   does nothing; arguments that do not match are an error. Event names are the designer's.
 - **Coroutine ownership:** each actor of a room instance has its own execution owner. Its

@@ -770,6 +770,10 @@ The engine API is `ScriptHost::dispatch` ([Runtime.md](Runtime.md#behaviour-hand
 | Function | parameters and local variables (§7) |
 | Handler context | the instance it runs for: `self` and the instance variables |
 
+The adventure interface exposes [dynamic entity events](../Architecture/Adventure.md#dynamic-entity-events).
+`trigger_event(target, event)` waits for the target's zero-argument handler and returns a boolean
+indicating whether it ran successfully. `has_event(target, event)` checks the name immediately.
+
 ## 9. Coroutines
 
 Script functions run as **coroutines** on the game thread, managed by the engine's scheduler

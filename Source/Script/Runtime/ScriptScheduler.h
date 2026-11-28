@@ -121,9 +121,11 @@ public:
     // Invokes the handler `event` of the behaviour `instance` is an instance of, running for that
     // instance: its self, its instance variables and its session's globals. As above, except: a
     // null instance is InvalidArgument and an expired one InvalidState.
+    // If supplied, completion belongs to this invocation. It resolves once when the handler
+    // ends. Abandoning a pending completion cancels this handler only.
     [[nodiscard]] Result<DispatchResult> dispatch(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
                                                   std::vector<Value> arguments = {},
-                                                  ExecutionOwner owner = noExecutionOwner);
+                                                  ExecutionOwner owner = noExecutionOwner, CompletionRef completion = {});
 
     // The Spawn instruction: a Ready coroutine running function `index` of `program`, owned by
     // the owner of `parent` (the spawning coroutine), with its global state and, for a function
@@ -188,6 +190,8 @@ private:
         std::string function;
         ExecutionOwner owner = noExecutionOwner;
         bool cancelRequested = false;
+        CompletionRef completion;    // Optional token resolved when a linked invocation ends.
+        std::uint32_t awaitResultRegister = noReturnRegister;
         CompletionRef awaiting;      // The token a Waiting coroutine waits for.
         bool abandonCancels = false; // Give up `awaiting` when cancelled (abandon handler).
     };
@@ -215,6 +219,8 @@ private:
     ExecutionOwner lastOwner_ = noExecutionOwner;
     bool updating_ = false;
     std::uint32_t running_ = 0xFFFFFFFFu;
+    std::deque<CoroutineHandle> pendingCancellations_;
+    bool cancelling_ = false;
     EventCallback callback_;
     TraceCallback trace_;
 };

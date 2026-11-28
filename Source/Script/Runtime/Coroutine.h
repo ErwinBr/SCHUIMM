@@ -95,6 +95,7 @@ public:
 
     // Builds an error located at the innermost frame's instruction `ip` (callers at their call).
     [[nodiscard]] ScriptError makeError(ScriptErrorKind kind, std::string message, std::uint32_t innermostIp) const;
+    [[nodiscard]] ScriptError awaitError(const ScriptError& cause) const;
 
 private:
     friend struct Interpreter;

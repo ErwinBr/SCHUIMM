@@ -66,6 +66,8 @@ Room objects, actor resources and actor placements can declare optional
 sprite-based entities are interactive and use the current frame's alpha for picking. Defaults
 and placement overrides are resolved when the room instance is created.
 
+Entity events are authored in the associated room or actor script's behaviour block.
+
 ### Generated binary formats
 
 Compiled bytecode and other generated binary formats must retain explicit format-version

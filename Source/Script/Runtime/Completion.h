@@ -16,12 +16,12 @@
 //
 // Resolving is two steps, which an engine system may separate:
 //   record   at the moment the operation ends: the outcome is fixed (first record wins) and
-//            visible at once (state(); a new await returns or cancels immediately). Nothing is
-//            notified and no script runs.
+//            visible at once. A new await can return, fail or cancel immediately. Recording
+//            alone only changes the token.
 //   deliver  later, at a safe point (the adventure layer's publish()): each subscribed waiter is
-//            notified exactly once, which makes it Ready (completed) or cancels it (cancelled)
-//            through the scheduler. Script code runs only in the scheduler's update.
-// complete() and cancel() do both at once. Delivering twice, or before recording, does nothing.
+//            notified exactly once. The scheduler resumes a completed wait, propagates a
+//            failed wait on update, or cancels the waiter. Script code runs in scheduler updates.
+// complete(), fail() and cancel() do both at once. Extra deliveries have no effect.
 //
 // Tokens use a non-atomic reference count, like strings: game thread only.
 
@@ -29,6 +29,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -39,7 +40,7 @@ class CompletionRef;
 
 class CompletionToken {
 public:
-    enum class State : std::uint8_t { Pending, Completed, Cancelled };
+    enum class State : std::uint8_t { Pending, Completed, Failed, Cancelled };
 
     [[nodiscard]] static CompletionRef create();
 
@@ -52,13 +53,18 @@ public:
     [[nodiscard]] const std::string& cancelReason() const noexcept { return reason_; }
 
     // Record the outcome (only the first record has an effect) without notifying anyone.
-    void recordCompleted();
+    void recordCompleted(bool result = true);
+    void recordFailed(ScriptError error);
+    // Boolean payload of a completed wait. Waits returning None ignore it.
+    [[nodiscard]] bool result() const noexcept { return result_; }
+    [[nodiscard]] const ScriptError* failure() const noexcept { return error_.get(); }
     void recordCancelled(std::string reason);
     // Notify the waiters of the recorded outcome (once; nothing if none is recorded yet).
     void deliver();
     [[nodiscard]] bool isDelivered() const noexcept { return delivered_; }
     // record + deliver.
-    void complete();
+    void complete(bool result = true);
+    void fail(ScriptError error);
     void cancel(std::string reason);
 
     // An operation that never completes on its own (a looping animation) cannot be waited for:
@@ -102,6 +108,8 @@ private:
     State state_ = State::Pending;
     bool awaitable_ = true;
     bool delivered_ = false;
+    bool result_ = true;
+    std::unique_ptr<ScriptError> error_;
     std::string reason_;
     std::string notAwaitable_;
     std::vector<Waiter> waiters_;

@@ -87,8 +87,8 @@ Deliberate scope limits (as of Milestone 2) and known platform caveats.
 
 See [Rooms.md](Rooms.md).
 * Adventure scripts receive input in room coordinates and can track mouse-over. Input
-  scripts can query entity state and start walking. Dynamic event invocation and authored
-  approaches are pending.
+  scripts can query entity state, start walking and trigger entity events. Authored approaches
+  are pending.
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
 * Entity references resolve against the active room. A reference expires when its room is destroyed.
@@ -138,8 +138,8 @@ Language scope (version 3.0, see [Language.md](../Scripting/Language.md#12-limit
 * the adventure API acts on one active room; the room lifecycle (`init`, `ready`, `exit`) is not
   dispatched automatically and there are no room transitions yet: the game calls
   `AdventureRuntime::enterRoom` and `dispatchRoom` itself;
-* a script cannot call another entity's handlers, and actors do not persist across rooms (their
-  instance variables reset with the room);
+* script-driven dynamic events accept zero explicit arguments. Actor instance variables reset
+  when the room is replaced;
 * a game is compiled in one run (no incremental build cache); natives are linked by exact
   signature, and engine enums by qualified name and members.
 * Format 3.0 does not read 1.x or 2.x bytecode: games are recompiled from source.

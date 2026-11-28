@@ -127,6 +127,29 @@ object oven:
 		if not oven_repaired:
 			oven_repaired = True
 			award_points(10)
+
+	func simmer():
+		print(get_position(self))
+		wait(0.2)
+		inspection_count += 1
+		print(inspection_count)
+
+	func typed(amount: int) -> int:
+		print(amount)
+		return amount
+
+	func instant() -> int:
+		return inspection_count
+
+	func broken():
+		set_visible(get_object("missing"), False)
+
+	func nested():
+		inspection_count += 1
+		if inspection_count < 256:
+			trigger_event(self, "nested")
+		else:
+			wait(10.0)
 )";
 
 constexpr std::string_view cookScript = R"(var cook_has_been_greeted: bool = False
@@ -150,6 +173,11 @@ actor:
 	func leave():
 		walk_to(self, vec2(350, 250))
 		print("cook left")
+
+	func background():
+		spawn delayed_reward()
+		wait(1.0)
+		print("foreground done")
 )";
 
 constexpr std::string_view gardenScript = R"(room:
@@ -958,4 +986,235 @@ SCHUIMM_TEST(Runtime_RejectsInvalidInputSignaturesInPrecompiledGames)
     const auto created = AdventureRuntime::create(g.host, *g.natives, *g.locator, asset("Game.game.json"));
     REQUIRE(!created.has_value());
     CHECK(created.error().message.find("mouse_moved(vec2) -> None") != std::string::npos);
+}
+
+SCHUIMM_TEST(Runtime_DynamicEventsResolveBehaviourAndWaitForTheirPrivateState)
+{
+    Game g(R"(func probe():
+	var target: entity = get_object("oven")
+	var cook: actor = get_actor("cook")
+	print(has_event(target, "simmer"))
+	print(has_event(target, "typed"))
+	print(has_event(cook, "talk_to"))
+	print(has_event(cook, "absent"))
+	print(trigger_event(target, "absent"))
+	set_visible(target, False)
+	set_interactive(target, False)
+	print("before")
+	print(trigger_event(target, "simmer"))
+	trigger_event(cook, "talk_to")
+	print("after")
+)");
+    g.enter("Rooms/Kitchen.room.json");
+    const auto before = script::CompletionToken::liveCount();
+    const auto started = g.host.statistics().started;
+    const auto caller = g.runtime->start("probe");
+    REQUIRE(caller.has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nTrue\nFalse\nFalse\nbefore\n"));
+    CHECK_EQ(g.host.statistics().started, started + 2); // The caller and simmer; the miss starts nothing.
+    CHECK_EQ(script::CompletionToken::liveCount(), before + 1);
+    CHECK(g.host.state(*caller) == script::CoroutineState::Waiting);
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("vec2(200.0, 50.0)\n"));
+    g.frames(1, 0.2);
+    CHECK_EQ(g.joined(), std::string("1\n"));
+    g.frames(3, 0.0);
+    CHECK_EQ(g.joined(), std::string("True\nGood morning!\nconversations 1\nafter\n"));
+    const auto oven = g.runtime->activeRoom()->objectScript("oven");
+    REQUIRE(oven != nullptr);
+    CHECK_EQ(oven->find("inspection_count")->asInt(), 1);
+    const auto cook = g.runtime->activeRoom()->actorScript("cook");
+    REQUIRE(cook != nullptr);
+    CHECK_EQ(cook->find("conversation_count")->asInt(), 1);
+    CHECK_EQ(script::CompletionToken::liveCount(), before);
+    CHECK_EQ(g.runtime->sessionCoroutineCount(), std::size_t{0});
+}
+
+SCHUIMM_TEST(Runtime_DynamicEventsRejectInvalidReferencesAndExplicitArguments)
+{
+    Game g(R"(var remembered_target: entity
+
+func remember_target():
+	remembered_target = get_object("oven")
+
+func bad_signature():
+	print(trigger_event(get_object("oven"), "typed"))
+
+func null_target():
+	print(has_event(get_actor("absent"), "talk_to"))
+
+func stale_target():
+	trigger_event(remembered_target, "use")
+)");
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->start("bad_signature").has_value());
+    REQUIRE(g.runtime->start("null_target").has_value());
+    REQUIRE(g.runtime->start("remember_target").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 2);
+    CHECK(g.errors[0].message.find("requires 1 explicit arguments") != std::string::npos);
+    CHECK(g.errors[1].message.find("reference is null") != std::string::npos);
+    g.errors.clear();
+
+    g.handled(g.runtime->dispatchObject("oven", "typed", {script::Value::fromInt(7)}));
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("7\n"));
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->start("stale_target").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.find("has expired") != std::string::npos);
+}
+
+SCHUIMM_TEST(Runtime_DynamicEventErrorsReachTheCallerWithBothScriptLocations)
+{
+    Game g(R"(func helper():
+	if not trigger_event(get_object("oven"), "broken"):
+		print("fallback")
+
+func probe():
+	helper()
+	print("after")
+)");
+    g.enter("Rooms/Kitchen.room.json");
+    const auto before = script::CompletionToken::liveCount();
+    REQUIRE(g.runtime->start("probe").has_value());
+    g.frames(3, 0.0);
+    REQUIRE(g.errors.size() == 2); // Handler failure, then the waiting caller's failure.
+    CHECK(g.errors[1].message.find("set_visible(): the object reference is null") != std::string::npos);
+    CHECK_EQ(g.errors[1].script, std::string("Rooms/Kitchen.sch"));
+    REQUIRE(g.errors[1].stack.size() == 3);
+    CHECK_EQ(g.errors[1].stack[0].function, std::string("oven.broken"));
+    CHECK_EQ(g.errors[1].stack[1].function, std::string("helper"));
+    CHECK_EQ(g.errors[1].stack[2].function, std::string("probe"));
+    CHECK(g.output.empty());
+    CHECK_EQ(script::CompletionToken::liveCount(), before);
+}
+
+SCHUIMM_TEST(Runtime_SpawnedEventCallsAreIndependentAndTargetOwned)
+{
+    Game g(R"(func probe():
+	spawn trigger_event(get_object("oven"), "simmer")
+	print("caller finished")
+)");
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->start("probe").has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("caller finished\n"));
+    g.frames(2, 0.0);
+    CHECK_EQ(g.joined(), std::string("vec2(200.0, 50.0)\n"));
+    g.frames(2, 0.25);
+    CHECK(g.errors.empty());
+    CHECK_EQ(g.joined(), std::string("1\n"));
+    CHECK_EQ(g.runtime->activeRoom()->activeCoroutineCount(), std::size_t{0});
+    CHECK_EQ(g.runtime->sessionCoroutineCount(), std::size_t{0});
+}
+
+SCHUIMM_TEST(Runtime_CancellingTheCallerCancelsOnlyItsLinkedHandler)
+{
+    Game g(R"(func probe():
+	trigger_event(get_actor("cook"), "background")
+	print("caller returned")
+)");
+    g.enter("Rooms/Kitchen.room.json");
+    const auto before = script::CompletionToken::liveCount();
+    const auto owner = g.runtime->activeRoom()->actorOwner("cook");
+    const auto caller = g.runtime->start("probe");
+    REQUIRE(caller.has_value());
+    g.frames(3, 0.0); // The handler and its independently spawned work are both waiting.
+    CHECK_EQ(g.host.activeCount(owner), std::size_t{2});
+    CHECK(g.host.cancel(*caller));
+    CHECK(g.host.state(*caller) == script::CoroutineState::Cancelled);
+    CHECK_EQ(g.host.activeCount(owner), std::size_t{1});
+    CHECK_EQ(script::CompletionToken::liveCount(), before);
+    g.frames(3, 0.5);
+    CHECK_EQ(g.joined(), std::string("delayed reward\n"));
+    CHECK_EQ(g.host.activeCount(owner), std::size_t{0});
+}
+
+SCHUIMM_TEST(Runtime_TargetAndRoomCancellationEndWaitingSessionCalls)
+{
+    Game g(R"(func actor_event():
+	trigger_event(get_actor("cook"), "leave")
+	print("caller returned")
+
+func object_event():
+	trigger_event(get_object("oven"), "simmer")
+	print("caller returned")
+)");
+    g.enter("Rooms/Kitchen.room.json");
+    const auto tokens = script::CompletionToken::liveCount();
+    const auto actorOwner = g.runtime->activeRoom()->actorOwner("cook");
+    const auto actorCaller = g.runtime->start("actor_event");
+    REQUIRE(actorCaller.has_value());
+    g.frames(2, 0.0);
+    REQUIRE(g.runtime->activeRoom()->actor("cook")->isWalking());
+    CHECK_EQ(g.host.cancelOwner(actorOwner), std::size_t{1});
+    CHECK(g.host.state(*actorCaller) == script::CoroutineState::Cancelled);
+    CHECK(!g.runtime->activeRoom()->actor("cook")->isWalking());
+    g.frames();
+    CHECK(g.joined().empty());
+    CHECK_EQ(script::CompletionToken::liveCount(), tokens);
+
+    const auto objectCaller = g.runtime->start("object_event");
+    REQUIRE(objectCaller.has_value());
+    g.frames(2, 0.0);
+    CHECK_EQ(g.joined(), std::string("vec2(200.0, 50.0)\n"));
+    g.enter("Rooms/Garden.room.json");
+    CHECK(g.host.state(*objectCaller) == script::CoroutineState::Cancelled);
+    g.frames(2, 0.5);
+    CHECK(g.joined().empty());
+    CHECK_EQ(script::CompletionToken::liveCount(), tokens);
+}
+
+SCHUIMM_TEST(Runtime_RepeatedAndNestedEventCallsReleaseTheirCompletionRecords)
+{
+    Game g(R"(func probe():
+	var target: entity = get_object("oven")
+	trigger_event(target, "absent")
+	trigger_event(target, "instant")
+
+func nesting():
+	trigger_event(get_object("oven"), "nested")
+)");
+    g.enter("Rooms/Kitchen.room.json");
+    const auto tokens = script::CompletionToken::liveCount();
+    for (int i = 0; i < 100; ++i) {
+        REQUIRE(g.runtime->start("probe").has_value());
+        g.frames(3, 0.0);
+        CHECK_EQ(script::CompletionToken::liveCount(), tokens);
+    }
+    CHECK_EQ(g.host.scheduler().slotCapacity(), std::size_t{2});
+    const auto caller = g.runtime->start("nesting");
+    REQUIRE(caller.has_value());
+    g.frames(257, 0.0);
+    CHECK_EQ(g.runtime->activeRoom()->activeCoroutineCount(), std::size_t{256});
+    g.runtime->leaveRoom();
+    CHECK(g.host.state(*caller) == script::CoroutineState::Cancelled);
+    CHECK_EQ(g.host.activeCount(), std::size_t{0});
+    CHECK_EQ(script::CompletionToken::liveCount(), tokens);
+    g.frames(1, 0.0);
+    CHECK_EQ(g.host.scheduler().size(), std::size_t{0});
+    CHECK(g.joined().empty());
+}
+
+SCHUIMM_TEST(Runtime_CancellingAnEventBeforeTheHandlerRunsPreventsSideEffects)
+{
+    Game g(R"(func probe():
+	trigger_event(get_object("oven"), "use")
+	print("unreachable")
+)");
+    g.enter("Rooms/Kitchen.room.json");
+    const auto before = script::CompletionToken::liveCount();
+    const auto caller = g.runtime->start("probe");
+    REQUIRE(caller.has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.runtime->activeRoom()->activeCoroutineCount(), std::size_t{1});
+    CHECK(g.host.cancel(*caller));
+    g.frames(2, 0.0);
+    CHECK_EQ(g.global("score"), 0);
+    CHECK_EQ(g.runtime->activeRoom()->activeCoroutineCount(), std::size_t{0});
+    CHECK_EQ(script::CompletionToken::liveCount(), before);
+    CHECK(g.joined().empty());
 }

@@ -273,7 +273,8 @@ public:
     //   * {handled = false}: the room has no script, or the script has no such handler;
     //   * otherwise the started coroutine.
     [[nodiscard]] Result<script::DispatchResult> dispatch(std::string_view objectId, std::string_view event,
-                                                          std::vector<script::Value> arguments = {});
+                                                          std::vector<script::Value> arguments = {},
+                                                          script::CompletionRef completion = {});
     // Invokes the handler `event` of the script's "room:" declaration, running for this room's
     // behaviour instance (its room variables). {handled = false} without a script, a room
     // declaration or that handler. Room handlers are dispatched by the engine (the game decides
@@ -286,7 +287,8 @@ public:
     // NotFound: no such actor; {handled = false}: its script has no actor declaration or no such
     // handler.
     [[nodiscard]] Result<script::DispatchResult> dispatchActor(std::string_view actorId, std::string_view event,
-                                                               std::vector<script::Value> arguments = {});
+                                                               std::vector<script::Value> arguments = {},
+                                                               script::CompletionRef completion = {});
     // Starts a global function of the script (e.g. "enter"). NotFound without a script.
     [[nodiscard]] Result<script::CoroutineHandle> start(std::string_view function,
                                                         std::vector<script::Value> arguments = {});

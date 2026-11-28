@@ -116,6 +116,8 @@ private:
         script::CompletionRef token;
     };
 
+    [[nodiscard]] const script::Function* eventHandler(const Entity& entity, std::string_view event) const;
+    script::NativeResult triggerEvent(script::NativeContext& context, const script::Value& target, std::string_view event);
     script::NativeResult walkTo(const script::Value& actor, const script::Value& destination);
     script::NativeResult playAnimation(const script::Value& entity, std::string_view name);
     // The player of an entity (actor or animated object).

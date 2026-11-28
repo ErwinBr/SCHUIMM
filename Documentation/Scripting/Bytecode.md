@@ -72,7 +72,8 @@ Native imports can declare an `entity` result using the existing type tag. At ex
 the result is still a value tagged `actor` or `object`. Entity queries use the existing
 signature encoding and do not require a new bytecode format version. The adventure `MouseButton`
 and `Key` types use the existing engine-enum representation. Conventional input handlers
-use the standard global-function signatures.
+use the standard global-function signatures. Boolean completion results for suspending natives
+use the existing `CallNative` destination and write the value before the caller resumes.
 
 ### Variables
 
