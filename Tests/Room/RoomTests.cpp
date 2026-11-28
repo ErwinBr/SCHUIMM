@@ -973,3 +973,22 @@ SCHUIMM_TEST(RoomLoader_ValidatesPropPickingOcclusion)
     CHECK_ERROR(mutated([](Json& j) { j["props"][0]["blocks_picking"] = "false"; }),
                 "props[0].blocks_picking:");
 }
+
+SCHUIMM_TEST(RoomLoader_ValidatesObjectInteractionPositionsAndDirections)
+{
+    const auto decoded = decode(mutated([](Json& j) {
+        j["objects"][0]["interaction"] = {{"offset", {-25, 50}}, {"direction", "north_east"}};
+        j["objects"][1]["interaction"] = {{"direction", "west"}};
+    }));
+    REQUIRE(decoded.has_value());
+    CHECK(decoded->objects[0].interaction.offset == (Vec2{-25, 50}));
+    CHECK(decoded->objects[0].interaction.direction == Facing::NorthEast);
+    CHECK(!decoded->objects[1].interaction.offset);
+    CHECK(decoded->objects[1].interaction.direction == Facing::West);
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["interaction"] = {{"offset", {1, 2, 3}}}; }),
+                "objects[0].interaction.offset: expected a point");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["interaction"] = {{"direction", "left"}}; }),
+                "objects[0].interaction.direction: unknown facing 'left'");
+    CHECK_ERROR(mutated([](Json& j) { j["props"][0]["interaction"] = Json::object(); }),
+                "props[0].interaction: unknown property");
+}

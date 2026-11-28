@@ -112,6 +112,7 @@ Rules:
 - `position`: point, required.
 - `interactive`: optional boolean, defaults to `true`.
 - `hit_area`: optional rectangle or polygon in object-local coordinates (see [Picking entities](#picking-entities)).
+- `interaction`: optional local offset and final direction (see [Object interaction positions](#object-interaction-positions)).
 - `sprite` together with an animation configuration is an error. This constrains the resource,
   not what the object may show during play.
 
@@ -122,6 +123,23 @@ current frame. `RoomObject` offers validated `setPosition` and `setVisible`, and
 `playAnimation`, `pause`, `resume`, `stop` and `restart`, with the player's same-clip rules. On a
 static object or a hotspot the animation controls fail with `InvalidState`.
 - An object declares **no** events, handler names or capabilities. Which events an object reacts to is decided by the room script alone (see [Script association](#script-association)).
+
+### Object interaction positions
+
+A room object can author the following fields in its `interaction` object:
+
+```json
+"interaction": { "offset": [-50, 20], "direction": "north_east" }
+```
+
+The optional `offset` is a point in local room pixels. Its room position is the object's
+current origin plus this offset. The optional `direction` uses the eight actor facing names
+and sets the approaching actor's final facing. A direction alone turns the actor without a
+walk. An empty definition leaves both position and facing alone. The same fields apply to
+static, animated and artwork-free objects.
+
+`walk_to_entity(character, target)` uses this definition. [Approaching an entity](Adventure.md#approaching-an-entity)
+describes how movement and nearest-reachable navigation apply.
 
 ### Picking entities
 

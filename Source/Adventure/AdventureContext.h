@@ -86,7 +86,9 @@ public:
     [[nodiscard]] Vec2 roomToScreen(Vec2 position) const noexcept;
     [[nodiscard]] script::Value mouseOver() const;
 
-    // Delivers the outcomes recorded since the last publish to their waiters (see above).
+    // Refreshes moving-target paths before the room advances movement.
+    void prepareApproaches();
+    // Checks arrival against the updated scene and delivers the outcomes recorded since the last publish to their waiters (see above).
     // Playback records nobody can observe any more are dropped, so there is no growing history.
     void publish();
     // Operations that have not ended, and ended ones not delivered yet (tests, diagnostics).
@@ -108,6 +110,11 @@ private:
         script::ObjectRef actor;
         room::MovementRequestId request = 0;
         script::CompletionRef token;
+        std::optional<script::Value> target; // Present for a moving-target approach.
+    };
+    struct ApproachTarget {
+        std::optional<Vec2> position;
+        std::optional<room::Facing> direction;
     };
     struct Playback {
         script::ObjectRef entity;
@@ -119,6 +126,13 @@ private:
     [[nodiscard]] const script::Function* eventHandler(const Entity& entity, std::string_view event) const;
     script::NativeResult triggerEvent(script::NativeContext& context, const script::Value& target, std::string_view event);
     script::NativeResult walkTo(const script::Value& actor, const script::Value& destination);
+    script::NativeResult walkToEntity(const script::Value& actor, const script::Value& target);
+    [[nodiscard]] Result<script::CompletionRef> startApproach(room::ActorInstance& actor, const script::Value& target);
+    [[nodiscard]] static ApproachTarget approachTarget(const Entity& target);
+    [[nodiscard]] script::CompletionRef watchWalk(room::ActorInstance& actor, room::MovementRequestId request,
+                                                  std::optional<script::Value> target = std::nullopt);
+    void refreshApproaches(bool confirmArrivals);
+    [[nodiscard]] script::CompletionRef takeApproach(std::size_t index, room::ActorInstance* actor);
     script::NativeResult playAnimation(const script::Value& entity, std::string_view name);
     // The player of an entity (actor or animated object).
     [[nodiscard]] static const animation::AnimationPlayer& playerOf(const Entity& entity) noexcept;

@@ -517,6 +517,15 @@ Lifetime: the `ScriptHost` must outlive the `Application`; game code whose objec
 capture calls `stopAll()` in `onShutdown()` (as the demo does). Destroying the host cancels all
 coroutines and releases everything.
 
+## Moving-target approaches
+
+`walk_to_entity` starts a nearest-reachable walk when the target has a current position.
+An in-progress route can be replanned under the same movement request. A route that already
+arrived has published its physical outcome, so a necessary follow-up route receives a new
+movement request ID. The caller keeps the same completion token through both paths, and
+cancelling it stops only the current route of that approach. The adventure context confirms
+arrival after all actors move and applies the optional final facing before recording success.
+
 ## Linked entity event invocations
 
 A dynamic entity event starts a behaviour coroutine with the target's owner and attaches one

@@ -160,6 +160,7 @@ void AdventureRuntime::queueInput(InputHandler handler, std::vector<script::Valu
 
 void AdventureRuntime::update(double deltaSeconds)
 {
+    context().prepareApproaches();
     if (room_) room_->update(deltaSeconds);
     context().publish();
     for (const auto& event : context().input().takeEvents()) {

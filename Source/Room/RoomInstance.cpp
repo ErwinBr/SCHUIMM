@@ -339,6 +339,21 @@ void RoomInstance::update(double deltaSeconds)
 
 Result<MovementRequest> RoomInstance::walkTo(ActorInstance& actor, Vec2 destination, navigation::DestinationPolicy policy)
 {
+    return planWalk(actor, destination, policy, 0);
+}
+
+Result<MovementRequest> RoomInstance::replanWalk(ActorInstance& actor, MovementRequestId request, Vec2 destination)
+{
+    const auto& movement = actor.movement();
+    if (request == 0 || movement.request != request || !actor.isWalking()) {
+        return makeError(ErrorCode::InvalidState, concat("actor '", actor.id(), "': the movement request is no longer current"));
+    }
+    return planWalk(actor, destination, navigation::DestinationPolicy::NearestReachable, request);
+}
+
+Result<MovementRequest> RoomInstance::planWalk(ActorInstance& actor, Vec2 destination,
+                                                navigation::DestinationPolicy policy, MovementRequestId request)
+{
     const auto fail = [&actor](ErrorCode code, std::string_view reason) {
         return makeError(code, concat("actor '", actor.id(), "': ", reason));
     };
@@ -369,13 +384,18 @@ Result<MovementRequest> RoomInstance::walkTo(ActorInstance& actor, Vec2 destinat
         if (auto idle = resource.resolve(config.idleAnimation, facing); !idle) return std::unexpected(idle.error());
         return {};
     };
-    const MovementRequestId request = allocateMovementRequest();
+    const bool replanning = request != 0;
+    if (!replanning) request = allocateMovementRequest();
     if (distance(from, *resolved) <= geometryTolerance) {
         if (actor.isWalking()) {
             if (auto status = idleFacing(actor.facing()); !status) return fail(status.error().code, status.error().message);
         }
         actor.completeWalk(request, destination, *resolved);
         return MovementRequest{request, destination, *resolved, true};
+    }
+    if (replanning && distance(*resolved, actor.movement().resolved) <= geometryTolerance) {
+        actor.movement_.updateRequestedDestination(destination);
+        return MovementRequest{request, destination, actor.movement().resolved, false};
     }
     auto path = map.findPath(from, *resolved);
     if (!path) return fail(path.error().code, path.error().message);

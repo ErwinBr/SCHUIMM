@@ -14,6 +14,7 @@ add_library(schuimm_room STATIC
     ActorResourceLoader.cpp
     Facing.cpp
     HitAreaLoader.cpp
+    InteractionPointLoader.cpp
     ObjectHandles.cpp
     Perspective.cpp
     RoomEvents.cpp

@@ -1218,3 +1218,334 @@ SCHUIMM_TEST(Runtime_CancellingAnEventBeforeTheHandlerRunsPreventsSideEffects)
     CHECK_EQ(script::CompletionToken::liveCount(), before);
     CHECK(g.joined().empty());
 }
+
+namespace {
+
+void enterApproachRoom(Game& g)
+{
+    g.write("Actors/Target.actor.json", R"({
+        "version": 1, "id": "target", "script": "Actors/Cook.sch",
+        "animation_resources": { "main": "Art/cook.anim.json" },
+        "animations": { "idle": { "any": { "resource": "main", "clip": "idle" } },
+                        "walk": { "any": { "resource": "main", "clip": "walk" } } },
+        "default_animation": "idle", "default_facing": "south",
+        "movement": { "speed": 40, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false },
+        "interaction": {
+            "south": { "offset": [0, 20], "direction": "north" },
+            "east": { "offset": [12, 0], "direction": "west" },
+            "north_east": { "direction": "south" }
+        }
+    })");
+    g.write("Rooms/Kitchen.room.json", R"({
+        "version": 1, "id": "kitchen", "size": { "width": 400, "height": 300 },
+        "script": "Rooms/Kitchen.sch",
+        "scale_map": { "type": "linear", "points": [{"y": 0, "scale": 1}, {"y": 300, "scale": 2}] },
+        "navigation": {"walkable_areas": [{"id": "floor", "points": [[0, 0], [400, 0], [400, 300], [0, 300]]}]},
+        "objects": [
+            {"id": "mug", "position": [50, 50], "interaction": {"direction": "north_west"}},
+            {"id": "oven", "position": [360, 100], "interaction": {"offset": [90, -20], "direction": "west"}},
+            {"id": "waypoint", "position": [300, 100], "interaction": {"offset": [0, 0]}},
+            {"id": "empty", "position": [310, 140], "interaction": {}}
+        ],
+        "actors": [
+            {"id": "cook", "actor": "Actors/Cook.actor.json", "position": [100, 100]},
+            {"id": "cook_2", "actor": "Actors/Target.actor.json", "position": [230, 120], "scale": 1.5}
+        ]
+    })");
+    g.enter("Rooms/Kitchen.room.json");
+}
+
+constexpr std::string_view approachScript = R"(func approach_oven():
+	walk_to_entity(get_actor("cook"), get_object("oven"))
+	print("arrived")
+
+func approach_actor():
+	walk_to_entity(get_actor("cook"), get_actor("cook_2"))
+	print("arrived")
+
+func approach_waypoint():
+	walk_to_entity(get_actor("cook"), get_object("waypoint"))
+	print("arrived")
+)";
+
+} // namespace
+
+SCHUIMM_TEST(Runtime_ApproachUsesOptionalOffsetAndFacingIndependently)
+{
+    Game g(concat(approachScript, R"(
+func approach_empty():
+	walk_to_entity(get_actor("cook"), get_object("empty"))
+
+func face_mug():
+	walk_to_entity(get_actor("cook"), get_object("mug"))
+)"));
+    enterApproachRoom(g);
+    auto* actor = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(actor != nullptr);
+    REQUIRE(g.runtime->start("approach_empty").has_value());
+    g.frames(1, 0.0);
+    CHECK(actor->facing() == room::Facing::South);
+    CHECK_EQ(actor->movement().request, room::MovementRequestId{0});
+    REQUIRE(g.runtime->start("face_mug").has_value());
+    g.frames(1, 0.0);
+    CHECK(actor->facing() == room::Facing::NorthWest);
+    CHECK_EQ(actor->movement().request, room::MovementRequestId{0});
+    CHECK(actor->position() == (Vec2{100, 100}));
+
+    REQUIRE(g.runtime->start("approach_waypoint").has_value());
+    g.frames(2, 3.0);
+    CHECK(actor->position() == (Vec2{300, 100}));
+    CHECK(actor->facing() == room::Facing::East); // No final direction was authored.
+    CHECK_EQ(g.joined(), std::string("arrived\n"));
+
+    REQUIRE(g.runtime->start("approach_oven").has_value());
+    g.frames(1, 0.0);
+    CHECK(actor->movement().requested == (Vec2{450, 80}));
+    CHECK(actor->movement().resolved == (Vec2{400, 80}));
+    g.frames(1, 2.0);
+    CHECK(actor->position() == (Vec2{400, 80}));
+    CHECK(actor->facing() == room::Facing::West);
+    CHECK_EQ(g.joined(), std::string("arrived\n"));
+    CHECK_EQ(g.global("score"), 0); // Approaching did not run the oven's event.
+}
+
+SCHUIMM_TEST(Runtime_ApproachReplansWhenAnArtworkFreeObjectMoves)
+{
+    Game g(approachScript);
+    enterApproachRoom(g);
+    auto& room = *g.runtime->activeRoom();
+    auto* actor = room.actor("cook");
+    auto* oven = room.object("oven");
+    REQUIRE(actor && oven);
+    const auto caller = g.runtime->start("approach_oven");
+    REQUIRE(caller.has_value());
+    g.frames(1, 0.0);
+    const auto request = actor->movement().request;
+    g.frames(1, 0.2);
+    const double travelled = actor->movement().travelled;
+    REQUIRE(oven->setPosition({380, 100}).has_value());
+    g.frames(1, 0.0);
+    CHECK(actor->movement().requested == (Vec2{470, 80}));
+    CHECK(actor->movement().resolved == (Vec2{400, 80}));
+    CHECK_EQ(actor->movement().travelled, travelled); // The reachable projection stayed the same.
+
+    oven->setVisible(false);
+    oven->setInteractive(false);
+    actor->pauseAnimation();
+    REQUIRE(oven->setPosition({160, 160}).has_value());
+    g.frames(1, 0.2);
+    CHECK_EQ(actor->movement().request, request);
+    CHECK(actor->movement().requested == (Vec2{250, 140}));
+    CHECK(actor->playbackStatus() == animation::PlaybackStatus::Paused);
+    CHECK(g.host.state(*caller) == script::CoroutineState::Waiting);
+
+    REQUIRE(oven->setPosition({350, 120}).has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(actor->movement().request, request);
+    CHECK(actor->movement().requested == (Vec2{440, 100}));
+    CHECK(actor->movement().resolved == (Vec2{400, 100}));
+    g.frames(1, 4.0);
+    CHECK(actor->position() == (Vec2{400, 100}));
+    CHECK(actor->facing() == room::Facing::West);
+    CHECK_EQ(g.joined(), std::string("arrived\n"));
+}
+
+SCHUIMM_TEST(Runtime_ApproachChecksWhereAMovingActorIsAfterTheRoomUpdate)
+{
+    Game g(approachScript);
+    enterApproachRoom(g);
+    auto& room = *g.runtime->activeRoom();
+    auto* actor = room.actor("cook");
+    auto* target = room.actor("cook_2");
+    REQUIRE(actor && target);
+    REQUIRE(room.walkTo(*target, {380, 120}).has_value());
+    const auto caller = g.runtime->start("approach_actor");
+    REQUIRE(caller.has_value());
+    const auto tokens = script::CompletionToken::liveCount();
+    g.frames(1, 0.0);
+    const Vec2 firstDestination = actor->movement().requested;
+    const auto firstRoute = actor->movement().request;
+    CHECK(firstDestination == target->position() + (Vec2{12, 0} * target->effectiveScale()));
+    g.frames(1, 1.8); // The approaching actor reaches the old point before the target finishes moving.
+    CHECK(actor->position() == firstDestination);
+    CHECK(actor->movement().requested == target->position() + (Vec2{12, 0} * target->effectiveScale()));
+    CHECK(actor->movement().request != firstRoute);
+    CHECK(g.host.state(*caller) == script::CoroutineState::Waiting);
+    CHECK_EQ(script::CompletionToken::liveCount(), tokens + 1);
+    CHECK(g.output.empty());
+
+    target->stopWalking();
+    const Vec2 finalDestination = target->position() + (Vec2{12, 0} * target->effectiveScale());
+    g.frames(1, 1.0);
+    CHECK(actor->position() == finalDestination);
+    CHECK(actor->facing() == room::Facing::West);
+    CHECK_EQ(g.joined(), std::string("arrived\n"));
+    CHECK_EQ(script::CompletionToken::liveCount(), tokens);
+}
+
+SCHUIMM_TEST(Runtime_ApproachUsesLiveTargetFacingAndPerspectiveScale)
+{
+    Game g(approachScript);
+    enterApproachRoom(g);
+    auto& room = *g.runtime->activeRoom();
+    auto* actor = room.actor("cook");
+    auto* target = room.actor("cook_2");
+    REQUIRE(actor && target);
+    REQUIRE(g.runtime->start("approach_actor").has_value());
+    g.frames(1, 0.0);
+    const auto request = actor->movement().request;
+    CHECK_NEAR(actor->movement().requested.y, 162.0, 0.001);
+
+    REQUIRE(target->setBaseScale(2.0f).has_value());
+    REQUIRE(target->setPosition({230, 180}).has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(actor->movement().request, request);
+    CHECK_NEAR(actor->movement().requested.y, 244.0, 0.001);
+    REQUIRE(target->setFacing(room::Facing::East).has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(actor->movement().request, request);
+    CHECK_NEAR(actor->movement().requested.x, 268.4, 0.001);
+
+    const auto position = actor->position();
+    const auto facing = actor->facing();
+    REQUIRE(target->setFacing(room::Facing::NorthWest).has_value());
+    g.frames(1, 1.0);
+    CHECK(actor->position() == position);
+    CHECK(actor->facing() == facing); // The target has no north-west definition.
+    CHECK(!actor->isWalking());
+    CHECK_EQ(g.joined(), std::string("arrived\n"));
+
+    REQUIRE(target->setFacing(room::Facing::NorthEast).has_value());
+    REQUIRE(g.runtime->start("approach_actor").has_value());
+    g.frames(1, 0.0);
+    CHECK(actor->position() == position);
+    CHECK(actor->facing() == room::Facing::South);
+    CHECK_EQ(g.joined(), std::string("arrived\n"));
+}
+
+SCHUIMM_TEST(Runtime_ApproachCancellationDoesNotStopAReplacementWalk)
+{
+    Game g(concat(approachScript, R"(
+func replace():
+	walk_to(get_actor("cook"), vec2(30, 100))
+	print("replacement arrived")
+
+func stop():
+	stop_walking(get_actor("cook"))
+)"));
+    enterApproachRoom(g);
+    auto* actor = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(actor != nullptr);
+    const auto tokens = script::CompletionToken::liveCount();
+    const auto abandoned = g.runtime->start("approach_oven");
+    REQUIRE(abandoned.has_value());
+    g.frames(1, 0.0);
+    CHECK(g.host.cancel(*abandoned));
+    CHECK(!actor->isWalking());
+    g.frames(1, 0.0);
+    CHECK_EQ(script::CompletionToken::liveCount(), tokens);
+
+    const auto stopped = g.runtime->start("approach_oven");
+    REQUIRE(stopped.has_value());
+    g.frames(1, 0.0);
+    REQUIRE(g.runtime->start("stop").has_value());
+    g.frames(2, 0.0);
+    CHECK(!actor->isWalking());
+    CHECK(!g.host.state(*stopped));
+    CHECK(g.joined().empty());
+
+    const auto replaced = g.runtime->start("approach_oven");
+    REQUIRE(replaced.has_value());
+    g.frames(1, 0.0);
+    const auto oldRoute = actor->movement().request;
+    REQUIRE(g.runtime->start("replace").has_value());
+    g.frames(1, 0.0);
+    CHECK(actor->movement().request != oldRoute);
+    g.frames(1, 0.2);
+    CHECK(actor->isWalking());
+    CHECK(!g.host.state(*replaced));
+    g.frames(1, 1.0);
+    CHECK_EQ(g.joined(), std::string("replacement arrived\n"));
+
+    const auto destroyed = g.runtime->start("approach_actor");
+    REQUIRE(destroyed.has_value());
+    g.frames(1, 0.0);
+    g.runtime->leaveRoom();
+    CHECK(g.host.state(*destroyed) == script::CoroutineState::Cancelled);
+    CHECK_EQ(script::CompletionToken::liveCount(), tokens);
+}
+
+SCHUIMM_TEST(Runtime_ApproachRejectsSelfAndInvalidMovement)
+{
+    Game g(concat(approachScript, R"(
+func self_target():
+	walk_to_entity(get_actor("cook"), get_actor("cook"))
+)"));
+    enterApproachRoom(g);
+    REQUIRE(g.runtime->start("self_target").has_value());
+    g.frames(1, 0.0);
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.find("cannot approach itself") != std::string::npos);
+    g.errors.clear();
+
+    auto* actor = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(actor != nullptr);
+    REQUIRE(actor->setPosition({-50, 100}).has_value());
+    REQUIRE(g.runtime->start("approach_oven").has_value());
+    g.frames(1, 0.0);
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.find("outside the walkable area") != std::string::npos);
+    CHECK(g.output.empty());
+}
+
+SCHUIMM_TEST(Runtime_AFailedReplanStopsTheApproachAndReportsTheAwaitSite)
+{
+    Game g(approachScript);
+    g.write("Actors/Cook.actor.json", R"({
+        "version": 1, "id": "cook", "script": "Actors/Cook.sch",
+        "animation_resources": { "main": "Art/cook.anim.json" },
+        "animations": { "idle": { "any": { "resource": "main", "clip": "idle" } },
+                        "walk": { "east": { "resource": "main", "clip": "walk" } } },
+        "default_animation": "idle", "default_facing": "south",
+        "movement": { "speed": 100, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false }
+    })");
+    enterApproachRoom(g);
+    auto* actor = g.runtime->activeRoom()->actor("cook");
+    auto* target = g.runtime->activeRoom()->object("waypoint");
+    REQUIRE(actor && target);
+    REQUIRE(g.runtime->start("approach_waypoint").has_value());
+    g.frames(1, 0.0);
+    CHECK(actor->isWalking());
+    REQUIRE(target->setPosition({50, 100}).has_value());
+    g.frames(1, 0.2);
+    CHECK(!actor->isWalking());
+    CHECK(actor->position() == (Vec2{100, 100}));
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.find("walk_to_entity()") != std::string::npos);
+    CHECK(g.errors[0].message.find("west") != std::string::npos);
+    CHECK_EQ(g.errors[0].function, std::string("approach_waypoint"));
+    CHECK(g.output.empty());
+}
+
+SCHUIMM_TEST(Runtime_CancellingAReplannedApproachStopsItsCurrentRoute)
+{
+    Game g(approachScript);
+    enterApproachRoom(g);
+    auto& room = *g.runtime->activeRoom();
+    auto* actor = room.actor("cook");
+    auto* target = room.actor("cook_2");
+    REQUIRE(actor && target);
+    REQUIRE(room.walkTo(*target, {380, 120}).has_value());
+    const auto caller = g.runtime->start("approach_actor");
+    REQUIRE(caller.has_value());
+    g.frames(1, 0.0);
+    const auto firstRoute = actor->movement().request;
+    g.frames(1, 1.8);
+    CHECK(actor->movement().request != firstRoute);
+    CHECK(actor->isWalking());
+    REQUIRE(g.host.cancel(*caller));
+    CHECK(!actor->isWalking());
+    CHECK(target->isWalking());
+    g.frames(2, 1.0);
+    CHECK(g.joined().empty());
+}

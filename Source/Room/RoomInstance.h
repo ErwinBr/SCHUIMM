@@ -259,6 +259,8 @@ public:
     [[nodiscard]] Result<MovementRequest> walkTo(ActorInstance& actor, Vec2 destination,
                                                  navigation::DestinationPolicy policy =
                                                      navigation::DestinationPolicy::NearestReachable);
+    // Replaces the path of an in-progress nearest-reachable request under the same request ID.
+    [[nodiscard]] Result<MovementRequest> replanWalk(ActorInstance& actor, MovementRequestId request, Vec2 destination);
     // The room's navigation (null if it has no walkable areas).
     [[nodiscard]] const navigation::NavigationMap* navigation() const noexcept { return room_.navigation.get(); }
     // The background, props, visible objects and visible actors, in drawing order (RoomDrawList.h).
@@ -316,6 +318,9 @@ public:
     [[nodiscard]] RoomEventListener* eventListener() const noexcept { return events_.listener; }
 
 private:
+    [[nodiscard]] Result<MovementRequest> planWalk(ActorInstance& actor, Vec2 destination,
+                                                   navigation::DestinationPolicy policy, MovementRequestId request);
+
     struct ScenePlacement {
         RoomDrawKind kind;
         float depth;

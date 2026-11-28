@@ -242,6 +242,7 @@ and fail for an entity that lacks the capability, such as `play_animation` on a 
 | `play_animation(target: entity, name: string) -> operation` | background | see [Animation operations](#animation-operations) |
 | `stop_animation`, `pause_animation`, `resume_animation(target: entity)` | immediate | playback controls; they never affect walking |
 | `walk_to(target: actor, destination: vec2)` | suspending | see [walk_to](#walk_to) |
+| `walk_to_entity(character: actor, target: entity)` | suspending | walks to the target's authored position and applies its optional facing |
 | `stop_walking(target: actor)` / `is_walking(target: actor) -> bool` | immediate | |
 | `get_scale` / `set_scale(target: actor, s: float)` | immediate | the base scale (0.001 to 1000) |
 | `get_effective_scale(target: actor) -> float` | immediate | base × perspective |
@@ -336,8 +337,9 @@ instruction budget. Calling a suspending function from either produces a script 
 including when called through a helper. Work explicitly started with `spawn` has its
 usual separate coroutine.
 
-After draining native input, the runtime updates movement and animation, publishes engine
-operation outcomes, then queues input handlers and samples the mouse-over entity. The
+After draining native input, the runtime refreshes moving-target routes, updates room movement
+and animation, then checks approach arrival against the new scene. It publishes engine operation
+outcomes before queuing input handlers and sampling the mouse-over entity. The
 application runs the scheduler once and then renders. The runtime samples hover every
 update even when the mouse is stationary. A notification is queued when the picked
 entity identity changes, including switching to a null entity when the pick is blocked
@@ -376,6 +378,38 @@ the handler's completion token. Cancelling the caller cancels this invocation. C
 the handler, including during room destruction, cancels the waiting caller. A handler error
 fails the caller and retains both the target and caller stack frames. Work separately started
 by `spawn` follows its normal ownership rules.
+
+## Approaching an entity
+
+`walk_to_entity(character, target)` waits for the character to reach the target's authored
+interaction position, then applies the optional final facing. The target can be an actor
+or a room object. An offset without a direction keeps the arrival facing. A direction
+without an offset turns the character immediately. Omitting both leaves the character
+where they are. An actor's active definition comes from its current facing. An unauthored
+facing gives it neither a position nor a final direction.
+
+```python
+func approach_then_use(character: actor, target: entity):
+	walk_to_entity(character, target)
+	if not trigger_event(target, "use"):
+		print("I don't know how to use that.")
+```
+
+[Object offsets](Rooms.md#object-interaction-positions) follow the object's origin.
+[Actor offsets](Actors.md#actor-interaction-positions) follow the target actor's position,
+facing and effective perspective scale. If an offset places the destination outside the
+walkable area, the actor approaches the nearest reachable point.
+
+Each approach uses one completion token. Replanning can replace the path of a walk in
+progress. If a target moves during the update in which the actor reaches an old route's
+endpoint, the runtime checks the updated destination before completing the approach. If
+needed, it starts a fresh route under the same token. If the target loses its interaction
+position, the walk ends and the current optional direction is applied.
+
+This operation uses live targets regardless of visibility or interactivity. A character
+approaching itself is a script error. A replacement walk, explicit stop, caller cancellation
+or room destruction cancels the affected approach. Navigation or animation errors fail the
+waiting script with its call-site location.
 
 ## walk_to
 
@@ -499,7 +533,7 @@ A headless test runs this script to the end on the demo's own assets
 
 ## Not in this milestone
 
-Authored interaction approaches and the point-and-click demo policy are planned for later
+The combined interaction controller and the point-and-click demo policy are planned for later
 stages. Inventory and persistent interface scenes are planned for Part II.
 
 ## Tests

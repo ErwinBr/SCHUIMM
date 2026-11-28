@@ -773,6 +773,8 @@ The engine API is `ScriptHost::dispatch` ([Runtime.md](Runtime.md#behaviour-hand
 The adventure interface exposes [dynamic entity events](../Architecture/Adventure.md#dynamic-entity-events).
 `trigger_event(target, event)` waits for the target's zero-argument handler and returns a boolean
 indicating whether it ran successfully. `has_event(target, event)` checks the name immediately.
+`walk_to_entity(character, target)` waits for movement to the target's authored interaction
+position and applies the optional final facing.
 
 ## 9. Coroutines
 

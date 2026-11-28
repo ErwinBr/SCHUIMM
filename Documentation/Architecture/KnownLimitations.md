@@ -87,8 +87,8 @@ Deliberate scope limits (as of Milestone 2) and known platform caveats.
 
 See [Rooms.md](Rooms.md).
 * Adventure scripts receive input in room coordinates and can track mouse-over. Input
-  scripts can query entity state, start walking and trigger entity events. Authored approaches
-  are pending.
+  scripts can query entity state, approach an authored interaction position and trigger entity
+  events. The combined interaction controller is pending.
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
 * Entity references resolve against the active room. A reference expires when its room is destroyed.

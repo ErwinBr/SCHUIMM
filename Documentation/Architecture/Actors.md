@@ -74,6 +74,7 @@ its clips and images are in the same folder.
 | `default_scale` | number | the base scale: default 1, from 0.001 to 1000 |
 | `interactive` | boolean | initial interactivity, defaults to `true` |
 | `hit_area` | object | optional [rectangle or polygon](Rooms.md#picking-entities) relative to the actor's ground point |
+| `interaction` | object | optional [interaction definitions by facing](#actor-interaction-positions) |
 | `perspective_scale` | boolean | default `true`: the room's scale map scales the actor ([Perspective](#perspective)) |
 | `movement` | object | how the actor walks ([Movement](#movement)); leave it out for decorative actors |
 
@@ -104,6 +105,29 @@ itself:
 
 Instance identifiers are room-local. They are unique within the room's actors and need not be
 unique across the game. Rooms are not checked against each other.
+
+## Actor interaction positions
+
+An actor resource can author a separate interaction position and final approach direction for
+each facing. For example:
+
+```json
+"interaction": {
+  "south": { "offset": [0, 30], "direction": "north" },
+  "east": { "offset": [40, 0], "direction": "west" }
+}
+```
+
+The keys are the eight facing names. The engine selects the exact key for the target actor's
+current facing. Omitted keys leave the approaching actor's position and direction open.
+Each entry's offset and direction are optional and independent. The engine places the
+destination at the target actor's ground point plus the offset multiplied by that target's
+effective scale. The direction turns the approaching actor after the approach.
+
+Actor definitions can be used by multiple placements. Each placement's position, facing
+and effective scale determine its current interaction position. Animation fallbacks and
+mirroring affect artwork. Approach offsets come from the active facing's authored definition.
+See [Approaching an entity](Adventure.md#approaching-an-entity).
 
 ## Facing and directional animation
 

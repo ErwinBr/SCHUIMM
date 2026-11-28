@@ -267,6 +267,13 @@ Notes:
   manager, so fullscreen is unavailable and swap control is absent).
 
 
+## Headless moving-target approaches
+
+Run `ctest --preset macos-clang-debug -R '^(Adventure|Room)Tests$'` or the equivalent
+platform suites. The fixtures include a movable artwork-free object, a moving actor,
+a perspective scale map and an offset outside navigation. Tests check the latest destination
+at arrival and cancellation without affecting a replacement walk.
+
 ## Headless dynamic entity events
 
 Run `ctest --preset macos-clang-debug -R '^(Adventure|Script)Tests$'` or the equivalent

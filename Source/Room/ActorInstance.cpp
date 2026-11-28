@@ -189,20 +189,21 @@ void ActorInstance::stopWalking()
 void ActorInstance::beginWalk(MovementRequestId request, Vec2 requested, Vec2 resolved, std::vector<Vec2> path,
                               Facing facing)
 {
-    endWalk(MovementOutcome::Replaced); // The walk in progress, if any.
+    const bool newRequest = movement_.state().request != request;
+    if (newRequest) endWalk(MovementOutcome::Replaced);
     movement_.start(request, requested, resolved, std::move(path));
-    // Entering locomotion: the walk clip must play, even if it was selected but stopped, finished
-    // or paused before (it continues if it was already playing). Turns during the walk instead keep
-    // an unchanged clip exactly as it is.
-    const Status walk = changeAnimation(resource_->movement->walkAnimation, facing, RestartFinished::Yes);
+    // A new request starts locomotion. Replanning an active request keeps an unchanged clip
+    // as it is, just like turning at a waypoint.
+    const Status walk = changeAnimation(resource_->movement->walkAnimation, facing,
+                                        newRequest ? RestartFinished::Yes : RestartFinished::No);
     SCHUIMM_ASSERT(walk.has_value(), "the walk animation was checked for every facing of the walk");
-    player_.resume();
+    if (newRequest) player_.resume();
 }
 
 void ActorInstance::completeWalk(MovementRequestId request, Vec2 requested, Vec2 resolved)
 {
     const bool wasWalking = movement_.isMoving();
-    endWalk(MovementOutcome::Replaced);
+    if (movement_.state().request != request) endWalk(MovementOutcome::Replaced);
     movement_.completeImmediately(request, requested, resolved);
     if (events_ != nullptr) events_->movementEnded(handle_, request, MovementOutcome::Completed);
     if (wasWalking) {

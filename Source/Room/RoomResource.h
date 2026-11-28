@@ -13,6 +13,7 @@
 #include "Resource/AssetPath.h"
 #include "Room/Facing.h"
 #include "Room/HitArea.h"
+#include "Room/InteractionPoint.h"
 
 #include <functional>
 #include <map>
@@ -74,6 +75,7 @@ struct RoomObjectDefinition {
 
     bool interactive = true;
     std::optional<HitArea> hitArea = std::nullopt;
+    InteractionPoint interaction{};
 
     friend bool operator==(const RoomObjectDefinition&, const RoomObjectDefinition&) = default;
 };

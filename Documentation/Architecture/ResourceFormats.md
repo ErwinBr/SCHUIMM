@@ -67,6 +67,9 @@ sprite-based entities are interactive and use the current frame's alpha for pick
 and placement overrides are resolved when the room instance is created.
 
 Entity events are authored in the associated room or actor script's behaviour block.
+Room-object `interaction` definitions author an optional local offset and final direction.
+Actor resources use the same definition keyed by target facing. See [room objects](Rooms.md#object-interaction-positions)
+and [actors](Actors.md#actor-interaction-positions).
 
 ### Generated binary formats
 

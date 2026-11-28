@@ -5,6 +5,7 @@
 #include "Resource/Json/JsonDecoder.h"
 #include "Room/ActorResource.h"
 #include "Room/HitAreaLoader.h"
+#include "Room/InteractionPointLoader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -154,7 +155,7 @@ private:
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "sprite", "position", "pivot", "animation_resources", "animations",
-                                                 "default_animation", "interactive", "hit_area"}));
+                                                 "default_animation", "interactive", "hit_area", "interaction"}));
         RoomObjectDefinition object;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, object.id));
         const bool animated = optional(value, "animation_resources") != nullptr || optional(value, "animations") != nullptr ||
@@ -180,6 +181,9 @@ private:
         }
         if (const Json* area = optional(value, "hit_area")) {
             SCHUIMM_JSON_TRY(readHitArea(*this, *area, member(path, "hit_area"), object.hitArea));
+        }
+        if (const Json* interaction = optional(value, "interaction")) {
+            SCHUIMM_JSON_TRY(readInteractionPoint(*this, *interaction, member(path, "interaction"), object.interaction));
         }
         out.push_back(std::move(object));
         return {};

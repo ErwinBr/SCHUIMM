@@ -1,6 +1,7 @@
 #include "Adventure/AdventureContext.h"
 
 #include "Adventure/AdventureInterface.h"
+#include "Core/Common/GeometryPredicates.h"
 #include "Core/Common/StringBuilder.h"
 #include "Script/Bytecode/Semantics.h"
 
@@ -139,6 +140,7 @@ void AdventureContext::movementEnded(script::ObjectRef actor, room::MovementRequ
                                    [&](const Walk& w) { return w.actor == actor && w.request == request; });
     if (walk == walks_.end()) return; // Not a script's walk (or already ended).
     if (outcome == room::MovementOutcome::Completed) {
+        if (walk->target) return; // The final target pose is checked after all actors move.
         walk->token->recordCompleted();
     } else {
         walk->token->recordCancelled(toString(outcome));
@@ -233,17 +235,134 @@ NativeResult AdventureContext::walkTo(const Value& actorValue, const Value& dest
     auto request = room_->walkTo(actor, *destination, navigation::DestinationPolicy::NearestReachable);
     if (!request) return failure(request.error());
     if (request->completed) return NativeResult::returnValue(); // Already there.
-    script::CompletionRef token = script::CompletionToken::create();
-    const script::ObjectRef handle = actor.handle();
-    const room::MovementRequestId id = request->id;
-    // The waiter gave up: stop this walk, but only if it is still the actor's current one.
-    token->setAbandonHandler([this, handle, id] {
-        if (room_ == nullptr) return;
-        room::ActorInstance* walker = room_->actor(handle);
-        if (walker != nullptr && walker->isWalking() && walker->movement().request == id) walker->stopWalking();
+    return NativeResult::await(watchWalk(actor, request->id), true);
+}
+
+script::CompletionRef AdventureContext::watchWalk(room::ActorInstance& actor, room::MovementRequestId request,
+                                                   std::optional<Value> target)
+{
+    auto token = script::CompletionToken::create();
+    const auto handle = actor.handle();
+    token->setAbandonHandler([this, handle, identity = token.get()] {
+        const auto walk = std::find_if(walks_.begin(), walks_.end(),
+                                       [identity](const Walk& entry) { return entry.token.get() == identity; });
+        if (walk == walks_.end()) return;
+        auto* walker = room_ != nullptr ? room_->actor(handle) : nullptr;
+        if (walker != nullptr && walker->isWalking() && walker->movement().request == walk->request) {
+            walker->stopWalking();
+        } else {
+            movementEnded(handle, walk->request, room::MovementOutcome::Stopped);
+        }
     });
-    walks_.push_back({handle, id, token});
-    return NativeResult::await(std::move(token), true);
+    walks_.push_back({handle, request, token, std::move(target)});
+    return token;
+}
+
+AdventureContext::ApproachTarget AdventureContext::approachTarget(const Entity& target)
+{
+    Vec2 origin;
+    float scale = 1.0f;
+    const room::InteractionPoint* point;
+    if (target.actor != nullptr) {
+        origin = target.actor->position();
+        scale = target.actor->effectiveScale();
+        point = &target.actor->resource().interaction[room::facingIndex(target.actor->facing())];
+    } else {
+        origin = target.object->position();
+        point = &target.object->definition().interaction;
+    }
+    ApproachTarget pose{std::nullopt, point->direction};
+    if (point->offset) pose.position = origin + *point->offset * scale;
+    return pose;
+}
+
+Result<script::CompletionRef> AdventureContext::startApproach(room::ActorInstance& actor, const Value& target)
+{
+    auto entity = resolve(target);
+    if (!entity) return std::unexpected(entity.error());
+    if (entity->actor == &actor) {
+        return makeError(ErrorCode::InvalidArgument, "an actor cannot approach itself");
+    }
+    const auto pose = approachTarget(*entity);
+    if (pose.position) {
+        auto request = room_->walkTo(actor, *pose.position);
+        if (!request) return std::unexpected(request.error());
+        if (!request->completed) return watchWalk(actor, request->id, target);
+    }
+    if (pose.direction) {
+        if (auto status = actor.setFacing(*pose.direction); !status) return std::unexpected(status.error());
+    }
+    return script::CompletionRef{};
+}
+
+NativeResult AdventureContext::walkToEntity(const Value& actor, const Value& target)
+{
+    const auto entity = resolve(actor);
+    if (!entity) return failure(entity.error());
+    auto operation = startApproach(*entity->actor, target);
+    if (!operation) return failure(operation.error());
+    return *operation ? NativeResult::await(std::move(*operation), true) : NativeResult::returnValue();
+}
+
+script::CompletionRef AdventureContext::takeApproach(std::size_t index, room::ActorInstance* actor)
+{
+    auto walk = std::move(walks_[index]);
+    walks_.erase(walks_.begin() + static_cast<std::ptrdiff_t>(index));
+    if (actor != nullptr && actor->movement().request == walk.request && actor->isWalking()) actor->stopWalking();
+    return std::move(walk.token);
+}
+
+void AdventureContext::refreshApproaches(bool confirmArrivals)
+{
+    if (room_ == nullptr) return;
+    constexpr double replanDistance = 0.25; // Room pixels. Use the tighter navigation tolerance at arrival.
+    for (std::size_t i = walks_.size(); i-- > 0;) {
+        Walk& walk = walks_[i];
+        if (!walk.target) continue;
+        auto* actor = room_->actor(walk.actor);
+        const auto target = resolve(*walk.target);
+        if (actor == nullptr || !target || actor->movement().request != walk.request) {
+            auto token = takeApproach(i, actor);
+            token->recordCancelled(actor == nullptr || !target ? "destroyed" : "replaced");
+            recorded_.push_back(std::move(token));
+            continue;
+        }
+
+        const auto pose = approachTarget(*target);
+        Status status;
+        if (pose.position) {
+            const double threshold = actor->isWalking() ? replanDistance : geometryTolerance;
+            if (distance(*pose.position, actor->movement().requested) > threshold) {
+                // An ended route already reported arrival to the room. Give the new route its
+                // own ID and keep the approach token that the script is waiting for.
+                auto replanned = actor->isWalking() ? room_->replanWalk(*actor, walk.request, *pose.position)
+                                                    : room_->walkTo(*actor, *pose.position);
+                if (replanned) {
+                    walk.request = replanned->id;
+                } else {
+                    status = std::unexpected(replanned.error());
+                }
+            }
+            if (status && (!confirmArrivals || actor->isWalking())) continue;
+        }
+
+        auto token = takeApproach(i, actor);
+        if (status && pose.direction) status = actor->setFacing(*pose.direction);
+        if (status) {
+            token->recordCompleted();
+        } else {
+            script::ScriptError error;
+            error.kind = script::ScriptErrorKind::Native;
+            error.message = concat("walk_to_entity(): ", describe(status.error()));
+            token->recordFailed(std::move(error));
+        }
+        recorded_.push_back(std::move(token));
+    }
+}
+
+void AdventureContext::prepareApproaches()
+{
+    refreshApproaches(false);
 }
 
 NativeResult AdventureContext::playAnimation(const Value& entityValue, std::string_view name)
@@ -274,6 +393,7 @@ NativeResult AdventureContext::playAnimation(const Value& entityValue, std::stri
 
 void AdventureContext::publish()
 {
+    refreshApproaches(true);
     // Outcomes were recorded when they happened; this only tells the waiters. Delivering may
     // cancel coroutines, whose abandon handlers can report new events: take the list first.
     std::vector<script::CompletionRef> recorded = std::move(recorded_);
@@ -440,6 +560,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
 
     // --- Movement ---
     natives["walk_to"] = [this](NativeContext&, Arguments a) { return walkTo(a[0], a[1]); };
+    natives["walk_to_entity"] = [this](NativeContext&, Arguments a) { return walkToEntity(a[0], a[1]); };
     natives["stop_walking"] = [entityOrFail](NativeContext&, Arguments a) {
         auto e = entityOrFail(a[0]);
         if (!e) return failure(e.error());
