@@ -483,10 +483,12 @@ bool RoomInstance::spriteCovers(const RoomSprite& sprite, Vec2 position) const
 script::Value RoomInstance::entityAt(Vec2 position) const
 {
     if (!std::isfinite(position.x) || !std::isfinite(position.y)) return script::Value::fromObject({});
-    const auto hits = [&](const ScenePlacement& item, const std::optional<HitArea>& area, Vec2 origin, float scale) {
-        if (area) return areaCovers(*area, position, origin, scale);
+    const auto spriteHits = [&](const ScenePlacement& item) {
         const auto sprite = spriteFor(item);
         return sprite && spriteCovers(*sprite, position);
+    };
+    const auto hits = [&](const ScenePlacement& item, const std::optional<HitArea>& area, Vec2 origin, float scale) {
+        return area ? areaCovers(*area, position, origin, scale) : spriteHits(item);
     };
 
     const auto order = sceneOrder();
@@ -504,6 +506,8 @@ script::Value RoomInstance::entityAt(Vec2 position) const
             if (object.interactive() && hits(item, object.definition().hitArea, object.position(), 1.0f)) {
                 return script::Value::fromObject(object.handle());
             }
+        } else if (resource().props[item.index].blocksPicking && spriteHits(item)) {
+            break; // Everything behind this prop is occluded at this position.
         }
     }
     return script::Value::fromObject({});

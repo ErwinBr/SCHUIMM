@@ -1,12 +1,10 @@
 #include "Room/RoomResourceLoader.h"
 
-#include "Room/HitAreaLoader.h"
-
 #include "Core/Common/StringBuilder.h"
-
-#include "Resource/Json/JsonDecoder.h"
 #include "Navigation/NavigationMap.h"
+#include "Resource/Json/JsonDecoder.h"
 #include "Room/ActorResource.h"
+#include "Room/HitAreaLoader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -134,7 +132,7 @@ private:
     Status readProp(const Json& value, const std::string& path, IdMap& ids, std::vector<RoomProp>& out) const
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
-        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "sprite", "position", "pivot"}));
+        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "sprite", "position", "pivot", "blocks_picking"}));
         std::string id;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, id));
         const Json* field = nullptr;
@@ -144,7 +142,11 @@ private:
         Vec2 position;
         Vec2 pivot;
         SCHUIMM_JSON_TRY(readPlacement(value, path, position, pivot));
-        out.push_back(RoomProp{std::move(id), std::move(*sprite), position, pivot});
+        bool blocksPicking = true;
+        if (const Json* blocks = optional(value, "blocks_picking")) {
+            SCHUIMM_JSON_TRY(readBool(*blocks, member(path, "blocks_picking"), blocksPicking));
+        }
+        out.push_back(RoomProp{std::move(id), std::move(*sprite), position, pivot, blocksPicking});
         return {};
     }
 

@@ -88,11 +88,12 @@ property may be left out or set to `null` (the two mean the same).
 | `regions` | array of regions | named geometry (see below) |
 | `actors` | array of actor placements | where and how actors appear ([Actors.md](Actors.md#placements)) |
 
-**Props** (`props[]`): `{ "id", "sprite", "position", "pivot" }`.
+**Props** (`props[]`): `{ "id", "sprite", "position", "pivot", "blocks_picking" }`.
 - `id`: identifier, required.
 - `sprite`: asset path, required.
 - `position`: point, required.
 - `pivot`: point, default `[0, 0]`.
+- `blocks_picking`: boolean, defaults to `true`. Set it to `false` for click-through artwork.
 
 **Objects** (`objects[]`): `{ "id", "position", ... }` with one of three visuals:
 - a **static sprite**: `sprite` (asset path) and `pivot`, as for props;
@@ -125,15 +126,18 @@ static object or a hotspot the animation controls fail with `InvalidState`.
 ### Picking entities
 
 `get_entity_at(room_position)` returns the foremost visible, interactive actor or object at
-that room position. Props and the background are decorative and let hits pass through. Hit
-tests follow drawing order: greater ground y is in front; at equal depth, actors follow objects,
-and later placements of the same kind are in front.
+that room position. Hit tests follow drawing order. Greater ground y is in front. At equal
+depth, props draw first, then objects, then actors. Later placements of the same kind are in
+front. If the query encounters a blocking prop's nonzero alpha before it finds an eligible
+entity, it returns a null entity. Transparent prop pixels and props with
+`"blocks_picking": false` let picks pass through. Props are decorative and have no entity
+reference or script handlers. The room background lets picks pass through.
 
 Sprites use the current frame and source rectangle, translated by the sprite pivot, scaled
 as drawn and flipped when the frame is mirrored. A source pixel with any nonzero alpha is
 hittable. The sprite's right and bottom edges are excluded. The room holds one CPU-side bit
-per source pixel, sharing masks across frames and entities that use the same image. Masks
-use decoded image alpha and need no graphics device.
+per source pixel. Props, objects and animation frames share the same mask when they use the
+same image. Masks use decoded image alpha and need no graphics device.
 
 A custom area replaces the sprite test. An object without artwork is selectable only if it
 has a custom area. For example, add one of the following to an object or actor:

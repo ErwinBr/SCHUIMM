@@ -1,9 +1,8 @@
 #include "Room/ActorResourceLoader.h"
 
-#include "Room/HitAreaLoader.h"
-
 #include "Core/Common/StringBuilder.h"
 #include "Resource/Json/JsonDecoder.h"
+#include "Room/HitAreaLoader.h"
 
 #include <string>
 #include <utility>

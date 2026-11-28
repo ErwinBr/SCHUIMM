@@ -263,7 +263,8 @@ public:
     [[nodiscard]] const navigation::NavigationMap* navigation() const noexcept { return room_.navigation.get(); }
     // The background, props, visible objects and visible actors, in drawing order (RoomDrawList.h).
     [[nodiscard]] RoomDrawList drawList() const;
-    // The foremost eligible entity at a room-space point, or a null entity reference.
+    // The foremost eligible entity at a room-space point. A prop can occlude the point,
+    // in which case this returns the same null entity reference as a miss.
     [[nodiscard]] script::Value entityAt(Vec2 position) const;
 
     // The integration point for event dispatch: invokes the handler `event` of the object with

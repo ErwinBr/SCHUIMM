@@ -226,7 +226,7 @@ and fail for an entity that lacks the capability, such as `play_animation` on a 
 | `get_position(target: entity) -> vec2` / `set_position(target, p)` | immediate | an actor's ground point, an object's anchor; validated (finite, within 2²⁰ px). Moving an actor stops its walk |
 | `is_visible` / `set_visible(target: entity, v: bool)` | immediate | drawing and picking. Movement, animation and scripts continue |
 | `is_interactive(target: entity) -> bool` / `set_interactive(target: entity, interactive: bool)` | immediate | controls picking independently of drawing |
-| `get_entity_at(position: vec2) -> entity` | immediate | foremost eligible entity at this room-space point. Returns a null entity without a hit or an active room |
+| `get_entity_at(position: vec2) -> entity` | immediate | foremost eligible entity at this room-space point. Returns a null entity on a miss, when a foreground prop blocks the pick, or without an active room |
 | `get_direction(target: actor) -> Direction` / `set_direction(target, d)` | immediate | the current animation must have a clip for the direction; turning stops a walk |
 | `get_animation(target: entity) -> string` | immediate | the logical animation |
 | `play_animation(target: entity, name: string) -> operation` | background | see [Animation operations](#animation-operations) |

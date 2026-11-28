@@ -158,6 +158,11 @@ Status RoomLibrary::loadAlphaMasks(const AssetPath& room, LoadedRoom& loaded)
         }
         return {};
     };
+    for (const RoomProp& prop : loaded.resource->props) {
+        if (prop.blocksPicking) {
+            if (auto status = add(prop.sprite); !status) return status;
+        }
+    }
     for (std::size_t i = 0; i < loaded.resource->objects.size(); ++i) {
         const auto& definition = loaded.resource->objects[i];
         if (definition.hitArea) continue;

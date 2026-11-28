@@ -35,6 +35,8 @@ struct RoomProp {
     Vec2 position;
     Vec2 pivot;
 
+    bool blocksPicking = true;
+
     friend bool operator==(const RoomProp&, const RoomProp&) = default;
 };
 

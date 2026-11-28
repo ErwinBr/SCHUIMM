@@ -271,5 +271,5 @@ Notes:
 
 Run the room and adventure suites with `ctest --preset macos-clang-debug -R '^(Room|Adventure)Tests$'`
 or the corresponding platform preset. The picking fixtures include transparent and partially
-transparent sprite pixels, a foreground prop, artwork-free areas, and a mirrored actor. They
-also exercise the scripting queries against an active room and with no room loaded.
+transparent sprite pixels, blocking and click-through props, artwork-free areas, and a mirrored
+actor. They also exercise the scripting queries against an active room and with no room loaded.

@@ -43,7 +43,9 @@ constexpr std::string_view customActor = R"({
 
 constexpr std::string_view roomText = R"({
     "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
-    "props": [ { "id": "cover", "sprite": "art.png", "position": [10, 12], "pivot": [0, 2] } ],
+    "props": [
+        { "id": "cover", "sprite": "art.png", "position": [10, 12], "pivot": [0, 2], "blocks_picking": false }
+    ],
     "objects": [
         { "id": "static", "sprite": "art.png", "position": [10, 11], "pivot": [0, 1] },
         { "id": "area", "position": [10, 11],
@@ -72,7 +74,7 @@ struct HitScene {
     Logger logger{LogLevel::Off};
     script::ScriptHost host{logger};
 
-    HitScene()
+    explicit HitScene(std::string_view roomSource = roomText)
     {
         auto png = test::testAssetLocator().readBytes(test::assetPath("Images/rgba_4x2.png"));
         REQUIRE(png.has_value());
@@ -80,7 +82,7 @@ struct HitScene {
         write("art.anim.json", animation);
         write("actor.actor.json", actorText);
         write("custom.actor.json", customActor);
-        write("test.room.json", roomText);
+        write("test.room.json", roomSource);
     }
 
     void write(std::string_view name, std::string_view text) const
@@ -100,7 +102,7 @@ struct HitScene {
 
 } // namespace
 
-SCHUIMM_TEST(RoomHit_UsesAlphaAndLetsPropsAndIneligibleEntitiesPassThrough)
+SCHUIMM_TEST(RoomHit_UsesAlphaAndSkipsClickThroughPropsAndIneligibleEntities)
 {
     HitScene scene;
     auto room = scene.create();
@@ -126,6 +128,37 @@ SCHUIMM_TEST(RoomHit_UsesAlphaAndLetsPropsAndIneligibleEntitiesPassThrough)
     CHECK(front({10.5f, 10.5f}) == noninteractive->handle());
     CHECK(noninteractive->visible());
     CHECK(front({10, 20}).isNull());
+}
+
+SCHUIMM_TEST(RoomHit_BlockingPropsOccludeByAlphaAndRespectDrawOrder)
+{
+    HitScene scene(R"({
+        "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
+        "props": [ { "id": "cover", "sprite": "art.png", "position": [10, 12], "pivot": [0, 2] } ],
+        "objects": [
+            { "id": "target", "position": [10, 11],
+              "hit_area": { "type": "rectangle", "position": [0, -2], "size": [5, 4] } }
+        ]
+    })");
+    const auto loaded = scene.library.load(test::assetPath("test.room.json"));
+    REQUIRE(loaded.has_value());
+    // The prop is the only artwork in this room.
+    CHECK_EQ(loaded->alphaMasks.size(), std::size_t{1});
+
+    auto room = scene.create();
+    CHECK(room->object("cover") == nullptr);
+    auto* target = room->object("target");
+    REQUIRE(target != nullptr);
+    const auto front = [&room](Vec2 position) { return room->entityAt(position).asObject(); };
+    CHECK(front({10.5f, 10.5f}).isNull()); // Opaque prop pixel.
+    CHECK(front({11.5f, 10.5f}).isNull()); // Partially transparent prop pixel.
+    CHECK(front({12.5f, 10.5f}) == target->handle()); // Fully transparent prop pixel.
+    CHECK(front({14.5f, 10.5f}) == target->handle()); // Outside prop bounds.
+
+    REQUIRE(target->setPosition({10, 12}).has_value());
+    CHECK(front({10.5f, 10.5f}) == target->handle()); // Same depth, object drawn later.
+    REQUIRE(target->setPosition({10, 12.5f}).has_value());
+    CHECK(front({10.5f, 10.5f}) == target->handle()); // Object in front.
 }
 
 SCHUIMM_TEST(RoomHit_ConcaveAreasAndCustomActorAreas)

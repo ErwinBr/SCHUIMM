@@ -55,8 +55,8 @@ struct ActorConfiguration {
     std::string animation;
     float baseScale = 1.0f;
     bool visible = true;
-    std::optional<float> walkSpeed;
-    bool interactive = true; // Defaults to the resource's movement speed.
+    std::optional<float> walkSpeed; // Defaults to the resource's movement speed.
+    bool interactive = true;
 };
 
 // The configuration an actor starts with when nothing overrides it: the resource's defaults.

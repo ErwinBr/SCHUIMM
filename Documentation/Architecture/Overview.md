@@ -143,9 +143,9 @@ Rules enforced by this layout:
 * Each third-party library is included by exactly one engine file: `png.h` by
   `Source/Resource/Image/PngDecoder.cpp`, FreeType by `Source/Resource/Font/FontFace.cpp`,
   `miniaudio.h` by `Source/Audio/Miniaudio/MiniaudioAudioDevice.cpp`, nlohmann/json by
-  `Source/Resource/Json/JsonDecoder.h`. Only the room, animation and actor loaders include that
-  header, all from `.cpp` files; the room tests use nlohmann/json as well, to build test
-  documents.
+  `Source/Resource/Json/JsonDecoder.h`. Resource loader implementations can include the decoder
+  directly or through private helpers such as `Room/HitAreaLoader.h`. Public headers keep JSON
+  types out of their interfaces. Room tests also use nlohmann/json to build test documents.
 * `Application` and all game code see interfaces only. The single place that names concrete
   backends is the composition root (`Applications/EngineDemo/main.cpp`).
 

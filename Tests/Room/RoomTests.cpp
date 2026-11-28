@@ -958,3 +958,18 @@ SCHUIMM_TEST(RoomLoader_ValidatesObjectHitAreasAndInteractivity)
                 }), "area");
     CHECK_ERROR(mutated([](Json& j) { j["props"][0]["interactive"] = true; }), "props[0].interactive:");
 }
+
+
+SCHUIMM_TEST(RoomLoader_ValidatesPropPickingOcclusion)
+{
+    const auto defaults = decode(fullRoom);
+    REQUIRE(defaults.has_value());
+    CHECK(defaults->props.front().blocksPicking);
+
+    const auto clickThrough = decode(mutated([](Json& j) { j["props"][0]["blocks_picking"] = false; }));
+    REQUIRE(clickThrough.has_value());
+    CHECK(!clickThrough->props.front().blocksPicking);
+
+    CHECK_ERROR(mutated([](Json& j) { j["props"][0]["blocks_picking"] = "false"; }),
+                "props[0].blocks_picking:");
+}
