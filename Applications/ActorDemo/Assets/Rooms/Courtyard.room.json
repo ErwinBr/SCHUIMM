@@ -9,12 +9,20 @@
     { "id": "column_right", "sprite": "Rooms/Courtyard/column.png", "position": [900, 262], "pivot": [14, 128] },
     { "id": "fountain", "sprite": "Rooms/Courtyard/fountain.png", "position": [500, 452], "pivot": [75, 96] },
     { "id": "crate_back", "sprite": "Rooms/Courtyard/crate.png", "position": [780, 330], "pivot": [20, 36] },
-    { "id": "crate_front", "sprite": "Rooms/Courtyard/crate.png", "position": [300, 490], "pivot": [20, 36] }
+    { "id": "crate_front", "sprite": "Rooms/Courtyard/crate.png", "position": [300, 490], "pivot": [20, 36],
+      "blocks_picking": false }
   ],
   "objects": [
-    { "id": "chest", "sprite": "Rooms/Courtyard/chest.png", "position": [860, 505], "pivot": [18, 26] },
-    { "id": "window", "position": [365, 105] },
+    { "id": "chest", "sprite": "Rooms/Courtyard/chest.png", "position": [860, 505], "pivot": [18, 26],
+      "interaction": { "offset": [-42, 0], "direction": "east" } },
+    { "id": "window", "position": [365, 105],
+      "hit_area": { "type": "polygon", "points": [[-35, -37], [-27, -45], [27, -45], [35, -37], [35, 45], [-35, 45]] },
+      "interaction": { "offset": [0, 50], "direction": "north" } },
+    { "id": "signal", "position": [260, 473],
+      "hit_area": { "type": "rectangle", "position": [-15, -20], "size": [30, 20] } },
+    { "id": "demo_control", "position": [0, 0], "interactive": false },
     { "id": "fan", "position": [560, 322],
+      "interaction": { "offset": [-36, 24], "direction": "east" },
       "animation_resources": { "main": "Rooms/Courtyard/fan.anim.json" },
       "animations": { "idle": { "resource": "main", "clip": "idle" }, "spinning": { "resource": "main", "clip": "spinning" } },
       "default_animation": "idle" }
@@ -36,6 +44,6 @@
   "actors": [
     { "id": "hero", "actor": "Actors/Mover/mover.actor.json", "position": [120, 480] },
     { "id": "gardener", "actor": "Actors/Mover/mover.actor.json", "position": [820, 300], "walk_speed": 60 },
-    { "id": "lamp", "actor": "Actors/Lamp/lamp.actor.json", "position": [24, 300], "scale": 1.5 }
+    { "id": "lamp", "actor": "Actors/Lamp/lamp.actor.json", "position": [24, 300], "scale": 1.5, "interactive": false }
   ]
 }

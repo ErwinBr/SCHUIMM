@@ -36,7 +36,8 @@ endif()
 set(actor_demo_scripts_dir "${CMAKE_CURRENT_BINARY_DIR}/Scripts/$<CONFIG>")
 set(actor_demo_program "${actor_demo_scripts_dir}/ActorDemo.schb")
 file(GLOB_RECURSE actor_demo_script_inputs CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.sch" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.json")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.sch" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.png" "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.ppm")
 add_custom_command(
     OUTPUT "${actor_demo_program}"
     COMMAND "$<TARGET_FILE:schuimmc>" --game ActorDemo.game.json --assets "${CMAKE_CURRENT_SOURCE_DIR}/Assets"

@@ -56,53 +56,37 @@ Start `EngineDemo` normally and check:
 
 ## ActorDemo
 
-`ActorDemo` exercises actors, animation, navigation, movement and script-driven adventure
-behaviour ([Actors.md](Actors.md), [Navigation.md](Navigation.md), [Adventure.md](Adventure.md)).
-- **Automatic run:** `ActorDemoSmoke` (`ctest -L integration`) runs
-  `ActorDemo --auto --frames 760`.
-  - For 240 frames it runs the courtyard script: it starts the demonstration (P) and uses the fan
-    (F) twice.
-  - Then it runs a timed sequence of the actions below: it walks (which interrupts the
-    demonstration), replaces and redirects walks, clicks an unreachable spot, and leaves and
-    re-enters rooms. In the garden it uses each verb on the walkers (C, T).
+Run `ActorDemo` from the build's executable directory and watch the console for responses.
+The first room is the courtyard. Use **Z** to fit it in the viewport so both the balcony and
+the chest are visible from the starting position. The **mouse wheel** adjusts the zoom gradually.
 
-  The whole demonstration runs headlessly in `Adventure_TheDemoGameRunsThroughItsRooms`; press
-  P to watch it.
-- **Handles:** the log names every actor with its handle, so fresh handles after each room change
-  are visible.
-- **Screenshot:** `--screenshot FILE.ppm` (with `--frames`) saves the last frame.
+| Input | What to check |
+|---|---|
+| **Left-click** with the Walk verb | The hero walks around the fountain, turns at corners and idles on arrival. Click the balcony to walk to the nearest reachable point. Click again while walking to redirect the hero. Letterbox clicks are ignored. |
+| **Right-click** or **C** | Cycles Walk, Look, Use and Talk. The console names the current verb. The arrow becomes a cyan diamond over a target for Look, Use and Talk. |
+| **Look** at the chest | Pick the chest's sprite and walk to its authored point beside it. The handler describes the brass latch. |
+| **Look** at the middle painted window | The window is clickable within its chamfered polygon. Its point lies above the accessible floor. The hero walks to the nearest reachable point, faces the window and describes it. |
+| Quickly **Look** at the chest, then the window | The first approach is replaced and only the window handler runs. |
+| **Use** the fan | The hero approaches the animated fan, faces it, and toggles it. The first use awards ten points after a short wait. Click another target during that wait to check the game's choice to ignore input while the handler runs. |
+| **F** | Calls the fan's `use` event directly. The fan toggles without starting an approach. |
+| **Use** the chest | The hero approaches it and the console prints “I don't know how to use that.” |
+| **M** | Moves the invisible rectangular hotspot from one painted plate near the hero's starting position to the other. Hover or Look at each plate to check which is active. Using the active plate also moves the hotspot. |
+| **Talk** to the moving gardener | The hero adjusts its approach as the gardener walks and turns, then the gardener answers after a short wait. |
+| **Hover** over the courtyard lamp | The lamp stays visible and animated while the pointer uses the default arrow. The decorative props do not offer actions. The front crate lets clicks through its artwork. |
+| **S** | Explicitly cancels the current interaction and stops a walk. |
+| **P** | Starts the courtyard walkthrough. Watch the hero walk to the reachable point below the balcony, press the button and set the fan spinning. The camera zooms in and back while the gardener changes patrol. Press P again to restart or left-click to interrupt. |
+| **G** | Shows walkable polygons, visibility edges, current paths, and requested and resolved approach points. |
+| **Tab** / **R** | Leaves or re-enters a room. The log shows fresh entity handles. The hotspot and fan reset for each visit, and the score and visit totals carry over. |
 
-**The courtyard** (the first room) has:
-- a background, columns, crates and a chest object;
-- a fountain inside an unwalkable island;
-- a separate balcony;
-- a scale map;
-- an animated fan (a room object with animations);
-- a room script, `Assets/Rooms/Courtyard/Courtyard.sch`, which the game build compiles with the
-  game's other scripts (`Assets/ActorDemo.game.json`). On entering, the room's `ready()` sends
-  the gardener on its rounds in a script coroutine (`patrol`).
+In the hall and garden, Look and Talk click directly on the walkers. The walkers track
+individual looks and conversations, wave, and award points. In the garden, the lamp is
+visible after the courtyard fan has been fixed.
 
-| Input | Action | What to check |
-|---|---|---|
-| **click** | walk the hero there | It walks around the fountain, turns at each corner and idles on arrival. A click on a flower bed or the balcony walks to the nearest reachable point; the log shows the requested and resolved points. A click while walking replaces the walk from where the hero is. Clicks on the letterbox bars do nothing. |
-| **right-click** / **S** | stop walking | The hero stops where it is and idles, facing the way it walked. |
-| **G** | debug overlay | Walkable polygons (green), corner nodes (yellow), visibility edges (blue), current paths (orange), requested (red cross) and resolved (green square) destinations, ground points (white). |
-| (watch) | perspective | Actors get smaller and slower towards the wall, larger and faster towards the bottom, and are drawn in front of or behind the columns, crates and fountain according to their feet. The gardener walks its rounds (the script's `patrol`), pausing and turning at two corners. |
-| **P** | scripted demonstration | The log shows `[Script]` lines as `demonstrate()` runs: a second patrol takes over the gardener, which cancels the first one; the hero walks towards the balcony and stops at the nearest reachable point; it walks to the fan, turns east, presses the button and only then does the fan spin; it walks off while the camera zooms in and back; the patrol is cancelled and the gardener appears beside the hero, facing west; then the gardener resumes its rounds. Pressing P again restarts the demonstration. A click during it walks the hero elsewhere and ends the demonstration without the rest of its sequence. |
-| **F** | use the fan | Dispatches the fan's `use` handler: it toggles between spinning (looping) and idle, and logs "fan: on" / "fan: off". The first use repairs the fan (the global `fan_repaired`) and, half a second later, logs "score: 10 (the fan works)": `award_points` is a global function that waits. |
-| **Tab** / **R** | leave the room | The room's `exit` handler runs first ("courtyard: leaving after N demonstration(s), visit N"); the room is left at the next frame. Coming back starts the room's and the fan's variables afresh (`demonstrations`, `switches`), while the globals (`courtyard_visits`, `score`, `fan_repaired`) keep counting. |
-
-**The game around the rooms** (`Assets/ActorDemo.game.json`) is one program of five scripts:
-`Scripts/Global.sch` (the score, `award_points`, the session clock), `Scripts/Interface.sch` (the
-`Verb` enum and `selected_verb`), the courtyard's and the garden's room scripts, and the walker's
-actor script. `session_clock`, started once as a coroutine of the game session, logs the play
-time every 15 seconds whatever room is active.
-
-| Input | Action | What to check |
-|---|---|---|
-| **C** | next verb | Logs "verb: use", "verb: talk to", "verb: look at" (the game-wide `selected_verb`). |
-| **T** | the verb on the selected actor | Walkers (hall and garden) run their actor script's `interact()`: "look at" counts this walker's looks; "talk to" counts this walker's conversations and all walkers' (a global declared in the actor script), thanks you once the courtyard fan works, waves, and then awards a point. Each walker counts on its own; in a re-entered room the counts start again. The courtyard's movers have no actor script ("has no script behaviour"). |
-| (enter the garden) | room handlers | `init` turns the lamp on if the courtyard fan works; `ready` logs this garden visit and the courtyard's visit count, and calls the courtyard script's `describe_fountain()` while the courtyard does not exist. |
+`ActorDemoSmoke` invokes the courtyard's authored smoke callback and cycles through rooms.
+`Adventure_TheDemoGameRunsThroughItsRooms` covers the complete walkthrough headlessly.
+`Adventure_DemoPointAndClickInputsAndRoomReplacement` drives the shipped scripts with
+mouse and keyboard events, then repeats room changes with interactions pending.
+Use `--frames N --screenshot FILE.ppm` to capture the last rendered frame.
 
 If `Applications/ActorDemo/LocalAssets` exists (it is not in git; see its README), its files replace
 the repository's generated walker art when the demo is built.

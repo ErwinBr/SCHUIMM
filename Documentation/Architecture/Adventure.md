@@ -561,59 +561,43 @@ How the playback ended, as the room reports it:
 These are the actor contract of [Actors.md](Actors.md#movement), unchanged. The adventure layer
 only reports the outcomes.
 
-## Example
+## Authoring the ActorDemo interface
 
-The ActorDemo courtyard's room script,
-[`Courtyard.sch`](../../Applications/ActorDemo/Assets/Rooms/Courtyard/Courtyard.sch), in short:
+ActorDemo forwards window events to the runtime, dispatches room lifecycle handlers
+and renders the scene. The game's [global interface script](../../Applications/ActorDemo/Assets/Scripts/Interface.sch)
+chooses its verb, resolves the target at the click's captured room position, and calls
+`interact`. It updates the cursor on hover or on a verb change and uses `is_interacting`
+to decide when to accept another click. With Walk selected, a click calls `walk_to`.
+During an approach, a new interaction for the same hero replaces the pending one.
+
+The [courtyard resource](../../Applications/ActorDemo/Assets/Rooms/Courtyard.room.json)
+places the fan and authors where the hero should stand and face. Its
+[room script](../../Applications/ActorDemo/Assets/Rooms/Courtyard/Courtyard.sch)
+can focus on the response:
 
 ```python
-func patrol(gardener: actor):
-	while True:
-		walk_to(gardener, vec2(820, 300))     # waits until the gardener arrives
-		set_direction(gardener, Direction.SOUTH)
-		wait(1.5)
-		walk_to(gardener, vec2(120, 260))
-
-room:
-	func ready():
-		spawn patrol(get_actor("gardener"))   # owned by the room: ends when it is left
-
-	func demonstrate():
-		var hero: actor = get_actor("hero")
-		var gardener: actor = get_actor("gardener")
-		var fan: object = get_object("fan")
-		var patrol_task: coroutine = spawn patrol(gardener)   # runs alongside
-		walk_to(hero, vec2(800, 150))          # the balcony: walks to the nearest reachable point
-		walk_to(hero, get_position(fan) + vec2(-36, 24))
-		set_direction(hero, Direction.EAST)
-		wait(play_animation(hero, "press_button"))   # a non-looping animation
-		play_animation(fan, "spinning")              # loops on its own; never waited for
-		spawn walk_to(hero, vec2(320, 480))          # a native, spawned directly
-		cancel(patrol_task)                          # the gardener stops where it is
-		set_position(gardener, get_position(hero) + vec2(70, 0))
-
 object fan:
 	func use():
 		if get_animation(self) == "spinning":
 			play_animation(self, "idle")
+			print("fan: off")
 		else:
 			play_animation(self, "spinning")
+			print("fan: on")
 ```
 
-ActorDemo runs it through its game session (`AdventureRuntime`) and dispatches from C++:
-- `dispatchRoom("ready")` when a room is entered (rooms without that handler ignore it);
-- `dispatchRoom("demonstrate")` on P;
-- `dispatchObject("fan", "use")` on F.
+The game script calls `interact(hero, fan, "use")` for an ordinary click. Its F shortcut
+calls `trigger_event(fan, "use")` and stays put. The rectangular plate uses `set_position`
+to move its hit area between two painted spots. The moving gardener's event and its
+directional approach offsets come from the actor script and resource.
 
-The walker actors of the hall and garden run their actor script, `walker.sch`.
-
-A headless test runs this script to the end on the demo's own assets
-(`Adventure_TheDemoGameRunsThroughItsRooms`). The demo uses its existing C++ controls.
+See the [game resource](../../Applications/ActorDemo/Assets/ActorDemo.game.json) for the
+two cursor images and their hotspots, and the [play checklist](ManualTesting.md#actordemo)
+for the courtyard and walker scenes.
 
 ## Not in this milestone
 
-Software cursors and the script-driven ActorDemo controls are planned for later
-stages. Inventory and persistent interface scenes are planned for Part II.
+Inventory and persistent interface scenes are planned for Part II.
 
 ## Tests
 
@@ -649,7 +633,7 @@ interface) covers:
 - destroying the active room, or the context, without detaching first;
 - 20 000 spawned coroutines reclaimed, with bounded scheduler storage;
 - the ActorDemo game, compiled by the game build and run by an `AdventureRuntime`: the courtyard
-  script to its end, then the hall's walkers running their actor script.
+  walkthrough, real game input scripts, repeated room replacement and the garden walkers.
 
 `Tests/Adventure/RuntimeTests.cpp` (headless, a game of global, room and actor scripts compiled
 by the game build) covers the game session:

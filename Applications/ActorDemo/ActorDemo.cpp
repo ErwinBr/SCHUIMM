@@ -5,7 +5,6 @@
 #include "Core/Input/InputState.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Graphics/Interface/Color.h"
-#include "Graphics/Interface/Presentation.h"
 #include "Graphics/Interface/Sprite.h"
 #include "Resource/Image/ImageLoader.h"
 #include "RoomGraphics/RoomRenderer.h"
@@ -65,11 +64,6 @@ void drawCross(Renderer2D& renderer, Vec2 p, float size, Color colour, int layer
     drawLine(renderer, {p.x - size, p.y + size}, {p.x + size, p.y - size}, 2, colour, layer);
 }
 
-std::string describePoint(Vec2 p)
-{
-    return concat("(", std::lround(p.x), ", ", std::lround(p.y), ")");
-}
-
 std::string describeActor(const ActorInstance& actor)
 {
     return concat("'", actor.id(), "' (", actor.resource().id, ", handle ", actor.handle().id, ")");
@@ -107,10 +101,9 @@ Status ActorDemoListener::onInitialize(Application& app)
     }
     enterRoom(app, 0);
     if (!room_) return makeError(ErrorCode::InvalidData, "the first room could not be entered (see the log)");
-    app.logger().info(category, "Click: walk   Right-click/S: stop   G: debug overlay   Tab: next room   R: re-enter   "
-                                "1-9: select actor   arrows: facing   W: wave   I: idle   Space: pause   V: visible   "
-                                "-/=: scale   P: scripted demonstration   F: use the fan   C: next verb   "
-                                "T: verb on the selected actor   Esc: quit");
+    app.logger().info(category, "Left-click: act   Right-click/C: cycle walk, look, use, talk   Wheel/Z: zoom   "
+                                "S: cancel and stop   F: use fan directly   M: move plate hotspot   P: scripted walkthrough   "
+                                "Tab/R: change/re-enter room   G: debug overlay   Esc: quit");
     return {};
 }
 
@@ -137,7 +130,6 @@ void ActorDemoListener::enterRoom(Application& app, std::size_t index)
     // cancelled), then the room cancels its own and its actors' coroutines.
     runtime_->leaveRoom();
     room_ = nullptr;
-    demonstration_ = {};
     roomTextures_ = {};
 
     roomIndex_ = index % rooms_.size();
@@ -201,23 +193,6 @@ void ActorDemoListener::perform(Application& app, Action action)
     switch (action) {
     case Action::NextRoom: changeRoom(app, roomIndex_ + 1); return;
     case Action::ReenterRoom: changeRoom(app, roomIndex_); return;
-    case Action::CycleVerb:
-        // A global function, run as a session coroutine: it changes the game-wide selected_verb.
-        if (auto started = runtime_->start("cycle_verb"); !started) app.logger().error(category, describe(started.error()));
-        return;
-    case Action::Interact: {
-        if (actor == nullptr) return;
-        auto result = runtime_->dispatchActor(actor->id(), "interact");
-        if (!result) {
-            app.logger().error(category, describe(result.error()));
-        } else if (!result->handled) {
-            app.logger().info(category, concat(actor->id(), " has no script behaviour (its actor resource has no actor script)"));
-        }
-        return;
-    }
-    case Action::SelectNext:
-        if (room_ && !room_->actors().empty()) selected_ = (selected_ + 1) % room_->actors().size();
-        break;
     default: break;
     }
     if (actor == nullptr) return;
@@ -268,15 +243,6 @@ void ActorDemoListener::handleKeys(Application& app)
         debug_ = !debug_;
         app.logger().info(category, debug_ ? "Debug overlay on" : "Debug overlay off");
     }
-    if (input.wasPressed(Key::S) || input.wasPressed(MouseButton::Right)) {
-        if (ActorInstance* hero = room_ ? room_->actor("hero") : nullptr; hero != nullptr && hero->isWalking()) {
-            hero->stopWalking();
-            app.logger().info(category, concat("hero: stopped at ", describePoint(hero->position()), " (request ",
-                                               hero->movement().request, " cancelled)"));
-        }
-    }
-    if (input.wasPressed(Key::P)) demonstrate(app);
-    if (input.wasPressed(Key::F)) useFan(app);
     if (input.wasPressed(Key::Tab)) perform(app, Action::NextRoom);
     if (input.wasPressed(Key::R)) perform(app, Action::ReenterRoom);
     if (input.wasPressed(Key::W)) perform(app, Action::Wave);
@@ -285,8 +251,6 @@ void ActorDemoListener::handleKeys(Application& app)
     if (input.wasPressed(Key::V)) perform(app, Action::ToggleVisible);
     if (input.wasPressed(Key::Equals)) perform(app, Action::ScaleUp);
     if (input.wasPressed(Key::Minus)) perform(app, Action::ScaleDown);
-    if (input.wasPressed(Key::C)) perform(app, Action::CycleVerb);
-    if (input.wasPressed(Key::T)) perform(app, Action::Interact);
     static constexpr std::array<Key, 9> digits = {Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4, Key::Digit5,
                                                   Key::Digit6, Key::Digit7, Key::Digit8, Key::Digit9};
     for (std::size_t i = 0; i < digits.size(); ++i) {
@@ -312,114 +276,18 @@ void ActorDemoListener::handleKeys(Application& app)
 
 void ActorDemoListener::runAutomaticStep(Application& app)
 {
-    // First 240 frames of the courtyard script: the demonstration (P) starts, and the fan is
-    // switched (F) twice while it runs. Counted in frames, like the sequence, so the run does not
-    // depend on the frame rate. The sequence then leaves the room, which cancels the rest of the
-    // demonstration (press P to watch it to the end).
-    if (automaticScripted_) {
-        const std::uint64_t frame = app.frameIndex();
-        if (frame == 1) demonstrate(app);
-        if (frame == 60 || frame == 120) useFan(app);
-        if (frame >= 240) {
-            automaticScripted_ = false;
-            automaticSequenceStart_ = frame;
+    // The graphical smoke test runs the room's authored callback even on a display without
+    // mouse focus. Real input is covered by the headless game test and forwarded unchanged here.
+    constexpr std::uint64_t visitFrames = 240;
+    const std::uint64_t frame = app.frameIndex();
+    if (frame > 0 && frame % visitFrames == 0) {
+        changeRoom(app, roomIndex_ + 1);
+    }
+    if (frame % visitFrames == 1) {
+        if (auto run = runtime_->dispatchRoom("smoke"); !run) {
+            app.logger().error(category, describe(run.error()));
+            exitCode_ = 1;
         }
-        return;
-    }
-    // One step every 20 frames: every interaction of the manual controls, including leaving
-    // and re-entering rooms.
-    const std::uint64_t frame = app.frameIndex() - automaticSequenceStart_;
-    if (frame == 0 || frame % 20 != 0) return;
-    switch (automaticStep_++ % 27) {
-    // The courtyard: walking, around the fountain, replacement, stopping, an unreachable click.
-    case 0: debug_ = true; walkHero(app, {880, 300}); break;
-    case 1: walkHero(app, {500, 500}); break;   // Replaces the walk, from where the hero is.
-    case 2: walkHero(app, {500, 330}); break;   // Around the fountain.
-    case 3: walkHero(app, {800, 150}); break;   // The balcony: the nearest reachable point instead.
-    case 4: perform(app, Action::NextRoom); break; // Leaving while walking.
-    case 5: break;
-    case 6: setFacing(app, Facing::West); break;      // Another clip.
-    case 7: setFacing(app, Facing::East); break;      // The same clip mirrored: playback continues.
-    case 8: setFacing(app, Facing::North); break;
-    case 9: setFacing(app, Facing::SouthEast); break; // No artwork: the fallback (south).
-    case 10: perform(app, Action::Wave); break;        // Non-looping: holds its last frame.
-    case 11: setFacing(app, Facing::West); break;      // Wave falls back to south: continues.
-    case 12: perform(app, Action::ScaleUp); break;
-    case 13: perform(app, Action::SelectNext); perform(app, Action::ToggleVisible); break;
-    case 14: perform(app, Action::TogglePause); break;
-    case 15: perform(app, Action::TogglePause); break;
-    case 16: perform(app, Action::NextRoom); break;
-    case 17: perform(app, Action::Wave); break;
-    // The garden: its walkers run the walker's actor script, each with its own variables.
-    case 18: perform(app, Action::Interact); break;  // Verb "look at" (the first time round).
-    case 19: perform(app, Action::CycleVerb); break; // "use"
-    case 20: perform(app, Action::CycleVerb); break; // "talk to"
-    case 21: perform(app, Action::Interact); break;  // The hero talks, waves, scores a point.
-    case 22: perform(app, Action::SelectNext); perform(app, Action::Interact); break; // The gardener: its own count.
-    case 23: perform(app, Action::CycleVerb); break; // Back to "look at" for the next round.
-    case 24: perform(app, Action::NextRoom); break;  // Back to the courtyard: fresh actors from the placements.
-    case 25: perform(app, Action::ReenterRoom); break;
-    case 26: perform(app, Action::NextRoom); break;
-    }
-}
-
-void ActorDemoListener::walkHero(Application& app, Vec2 destination)
-{
-    ActorInstance* hero = room_ ? room_->actor("hero") : nullptr;
-    if (hero == nullptr) return;
-    auto request = room_->walkTo(*hero, destination);
-    if (!request) {
-        app.logger().warning(category, concat("hero: cannot walk to ", describePoint(destination), ": ",
-                                              request.error().message));
-        return;
-    }
-    app.logger().info(category, concat("hero: walk ", request->id, " to ", describePoint(request->requested),
-                                       request->resolved == request->requested
-                                           ? std::string()
-                                           : concat(", resolved to ", describePoint(request->resolved)),
-                                       request->completed ? " (already there)" : "", ", ",
-                                       hero->movement().path.size(), " waypoints"));
-}
-
-void ActorDemoListener::handleMouse(Application& app)
-{
-    const InputState& input = app.input();
-    if (!input.wasPressed(MouseButton::Left) || !input.hasMousePosition() || !room_) return;
-    // Window points -> virtual screen (letterboxing and HiDPI) -> room coordinates (camera).
-    const PresentationSettings& presentation = app.graphics().presentation();
-    const Vec2 screen = windowToVirtual(input.mousePosition(), app.window().size(), app.window().framebufferSize(),
-                                        presentation.virtualResolution, presentation.integerScaling);
-    const Extent2D view = presentation.virtualResolution;
-    if (screen.x < 0 || screen.y < 0 || screen.x >= static_cast<float>(view.width) ||
-        screen.y >= static_cast<float>(view.height)) {
-        return; // A click on the letterbox bars.
-    }
-    walkHero(app, camera_.screenToWorld(screen));
-}
-
-void ActorDemoListener::demonstrate(Application& app)
-{
-    // One demonstration at a time: a running one is cancelled (and stops where it is).
-    if (demonstration_.isValid()) app.scripts()->cancel(demonstration_);
-    auto started = runtime_->dispatchRoom("demonstrate");
-    if (!started) {
-        app.logger().error(category, describe(started.error()));
-        return;
-    }
-    if (!started->handled) {
-        app.logger().info(category, "P: this room has no demonstration (Tab to the courtyard)");
-        return;
-    }
-    demonstration_ = started->handle;
-    app.logger().info(category, "Started the scripted demonstration (clicking walks the hero and interrupts it)");
-}
-
-void ActorDemoListener::useFan(Application& app)
-{
-    if (!room_ || room_->object("fan") == nullptr) return;
-    // The fan's "use" handler of the room script, with the fan as self.
-    if (auto result = room_->dispatch("fan", "use"); !result) {
-        app.logger().error(category, describe(result.error()));
     }
 }
 
@@ -436,7 +304,6 @@ void ActorDemoListener::onUpdate(Application& app, double deltaSeconds)
         enterRoom(app, index);
     }
     handleKeys(app);
-    handleMouse(app);
     if (options_.automatic) runAutomaticStep(app);
     // Movement and animation advance here; then the adventure API publishes finished and
     // cancelled walks and animations, which the ScriptHost update (after onUpdate) resumes.
@@ -557,7 +424,10 @@ void ActorDemoListener::onShutdown(Application& app)
 {
     // Scripts stop before the adventure context their natives use goes away; textures before the
     // graphics device; the room before the ScriptHost.
-    if (app.scripts() != nullptr) app.scripts()->stopAll();
+    if (app.scripts() != nullptr) {
+        if (options_.automatic && app.scripts()->statistics().failed != 0) exitCode_ = 1;
+        app.scripts()->stopAll();
+    }
     room_ = nullptr;
     runtime_.reset(); // Ends the game session: the room, the globals, the natives' session.
     roomTextures_ = {};

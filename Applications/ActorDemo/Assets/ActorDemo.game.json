@@ -11,5 +11,10 @@
     "Rooms/Courtyard.room.json",
     "Rooms/Hall.room.json",
     "Rooms/Garden.room.json"
-  ]
+  ],
+  "cursors": [
+    { "id": "default", "image": "Interface/cursor-default.png", "hotspot": [1, 1] },
+    { "id": "interact", "image": "Interface/cursor-interact.png", "hotspot": [7, 7] }
+  ],
+  "default_cursor": "default"
 }

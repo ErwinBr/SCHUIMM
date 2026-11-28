@@ -3,7 +3,7 @@
 
     python3 Applications/ActorDemo/Tools/generate_actor_demo_assets.py
 
-Writes the PNG images into Applications/ActorDemo/Assets/Actors. Everything is drawn
+Writes the PNG images into Applications/ActorDemo/Assets. Everything is drawn
 procedurally, so the files are reproduced exactly. The JSON resources and scripts next to them
 are written by hand and are not touched.
 
@@ -27,6 +27,8 @@ Courtyard (Rooms/Courtyard/*.png): a 960 x 540 background with a raised balcony,
 
 Fan (Rooms/Courtyard/fan.png, 240 x 56): a standing fan in 48 x 56 cells: column 0 at rest,
 columns 1..4 the blades turning by 45 degrees per frame.
+
+Cursors (Interface/*.png): an arrow for walking and a cyan diamond for interaction.
 """
 
 import math
@@ -250,9 +252,18 @@ def courtyard_background():
         offset = 0 if (y // 16) % 2 == 0 else 16
         for x in range(-offset, 960, 32):
             canvas.rect(x + 1, y + 1, 30, 14, shade(wall, random.range(-12, 12)))
-    for x in (90, 330, 570):  # Windows.
+    for x in (90, 570):
         canvas.outlined(x, 60, 70, 90, (60, 80, 110, 255))
         canvas.rect(x + 34, 62, 2, 86, (40, 50, 70, 255))
+    # The middle window is picked by a polygon matching its chamfered upper corners.
+    for y in range(90):
+        inset = max(0, 8 - y)
+        outer = OUTLINE
+        glass = (60, 80, 110, 255)
+        canvas.rect(330 + inset, 60 + y, 70 - 2 * inset, 1, outer)
+        if 2 <= y < 88:
+            canvas.rect(332 + inset, 60 + y, 66 - 2 * inset, 1, glass)
+    canvas.rect(364, 62, 2, 86, (40, 50, 70, 255))
     # Balcony (its own walkable area, x 700..900, y 120..190): a platform with a railing.
     canvas.outlined(690, 110, 220, 90, (120, 100, 90, 255))
     canvas.rect(692, 112, 216, 6, (180, 160, 140, 255))
@@ -269,6 +280,11 @@ def courtyard_background():
         canvas.rect(x, y, w, h, (70, 110, 50, 255))
         for _ in range(w * h // 60):
             canvas.rect(x + random.range(0, w - 3), y + random.range(0, h - 3), 3, 3, (200, random.range(60, 200), 80, 255))
+    # These plates are painted onto the floor. The clickable rectangle can move between them.
+    for x in (260, 370):
+        canvas.outlined(x - 15, 453, 30, 20, (70, 115, 115, 255))
+        canvas.outlined(x - 11, 457, 22, 12, (90, 145, 145, 255))
+        canvas.rect(x - 5, 461, 10, 4, (190, 220, 200, 255))
     return canvas
 
 
@@ -311,6 +327,44 @@ def chest():
     return canvas
 
 
+def default_cursor():
+    rows = [
+        "............",
+        ".#..........",
+        ".##.........",
+        ".#+#........",
+        ".#++#.......",
+        ".#+++#......",
+        ".#++++#.....",
+        ".#+++++#....",
+        ".#++++++#...",
+        ".#++++####..",
+        ".#++#+#.....",
+        ".#+#.#++#...",
+        ".##..#++#...",
+        ".#....##....",
+    ]
+    palette = {"#": OUTLINE, "+": (250, 232, 170, 255)}
+    canvas = Canvas(len(rows[0]), len(rows))
+    for y, row in enumerate(rows):
+        for x, mark in enumerate(row):
+            canvas.pixels[y][x] = palette.get(mark, TRANSPARENT)
+    return canvas
+
+
+def interaction_cursor():
+    canvas = Canvas(15, 15)
+    edge = (115, 235, 218, 255)
+    for y in range(15):
+        for x in range(15):
+            radius = abs(x - 7) + abs(y - 7)
+            if radius in (5, 7):
+                canvas.pixels[y][x] = OUTLINE
+            elif radius == 6 or radius == 0:
+                canvas.pixels[y][x] = edge
+    return canvas
+
+
 def write(relative, canvas):
     path = os.path.join(ROOT, relative)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -331,3 +385,5 @@ if __name__ == "__main__":
     write("../Rooms/Courtyard/chest.png", chest())
     write("Mover/mover_actions.png", mover_actions())
     write("../Rooms/Courtyard/fan.png", fan())
+    write("../Interface/cursor-default.png", default_cursor())
+    write("../Interface/cursor-interact.png", interaction_cursor())

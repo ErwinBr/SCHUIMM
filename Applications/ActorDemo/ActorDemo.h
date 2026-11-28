@@ -1,10 +1,7 @@
 #pragma once
 
-// ActorDemo: rooms with actors, to see actors, animation, navigation and movement at work. The
-// courtyard has click-to-walk navigation (walkable areas, an island, a disconnected balcony, a
-// perspective scale map), a debug overlay, an animated fan, and a room script
-// (Assets/Rooms/Courtyard/Courtyard.sch) that drives the gardener's rounds and a demonstration
-// of the adventure API (P); the hall and garden show actors and animation.
+// ActorDemo runs a point-and-click game whose controls, verbs and encounters are authored
+// in scripts. The host supplies rendering, room exchange and optional debugging controls.
 //
 // The game is Assets/ActorDemo.game.json: its scripts are compiled into one program at build time
 // (schuimmc --game) and run by an AdventureRuntime, the game session.
@@ -38,7 +35,7 @@ namespace schuimm::actordemo {
 
 struct Options {
     std::uint64_t frames = 0; // Quit after this many frames (0: run until closed).
-    bool automatic = false;   // Drive the demo with a timed sequence of the same actions as the keys.
+    bool automatic = false;   // Run authored smoke callbacks and cycle through the rooms.
     std::string assetRoot;
     std::string screenshotPath; // With frames: the last frame as a PPM image.
     bool showHelp = false;
@@ -61,15 +58,12 @@ private:
     enum class Action {
         NextRoom,
         ReenterRoom,
-        SelectNext,
         Wave,
         Idle,
         TogglePause,
         ToggleVisible,
         ScaleUp,
         ScaleDown,
-        CycleVerb,
-        Interact,
     };
 
     void enterRoom(Application& app, std::size_t index);
@@ -80,10 +74,6 @@ private:
     void handleKeys(Application& app);
     void runAutomaticStep(Application& app);
     void updateTitle(Application& app);
-    void handleMouse(Application& app);
-    void walkHero(Application& app, Vec2 destination);
-    void demonstrate(Application& app);
-    void useFan(Application& app);
     void drawDebug(Renderer2D& renderer);
     [[nodiscard]] room::ActorInstance* selected();
 
@@ -104,13 +94,8 @@ private:
     std::unique_ptr<adventure::AdventureRuntime> runtime_;
     room::RoomInstance* room_ = nullptr; // The runtime's active room.
     std::optional<std::size_t> pendingRoom_; // Entered at the next frame, after the exit handler ran.
-    script::CoroutineHandle demonstration_;
     bool debug_ = false;
 
-    // --auto: first the scripted demonstration, then the timed sequence of key actions.
-    bool automaticScripted_ = true;
-    std::uint64_t automaticSequenceStart_ = 0;
-    std::size_t automaticStep_ = 0;
     bool captureRequested_ = false;
     bool captured_ = false;
     int exitCode_ = 0;

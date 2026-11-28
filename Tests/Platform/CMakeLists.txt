@@ -18,8 +18,7 @@ target_compile_definitions(FileSystemTests PRIVATE SCHUIMM_TEST_OUTPUT_DIR="${CM
 if(SCHUIMM_BUILD_DEMO)
     add_test(NAME EngineDemoSmoke COMMAND EngineDemo --frames 30)
     set_tests_properties(EngineDemoSmoke PROPERTIES LABELS integration TIMEOUT 60)
-    # Starts the courtyard script's demonstration and uses the fan (240 frames), then runs the timed
-    # key interactions, including leaving (which cancels the demonstration) and re-entering rooms.
+    # Runs the courtyard's scripted smoke callback, then visits the other rooms and returns.
     add_test(NAME ActorDemoSmoke COMMAND ActorDemo --auto --frames 760)
     set_tests_properties(ActorDemoSmoke PROPERTIES LABELS integration TIMEOUT 60)
 endif()
