@@ -5,7 +5,7 @@
 #include "ScriptTestSupport.h"
 #include "TestAssets.h"
 #include "TestFramework.h"
-#include "TestPng.h"
+#include "TestImage.h"
 
 #include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
@@ -76,8 +76,8 @@ struct Fixture {
 
     Fixture()
     {
-        writeBytes("Objects/Fan/fan.png", test::pngHeader(64, 32));
-        writeBytes("Objects/lamp.png", test::pngHeader(8, 8));
+        writeBytes("Objects/Fan/fan.png", test::opaquePng(64, 32));
+        writeBytes("Objects/lamp.png", test::opaquePng(8, 8));
         writeText("Objects/Fan/fan.anim.json", fanAnimation);
         writeText("Rooms/Workshop.room.json", workshopRoom);
     }

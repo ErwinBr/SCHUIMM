@@ -118,7 +118,7 @@ struct NativeFunction {
 // every Program (and therefore every coroutine) that links the function.
 class NativeRegistry {
 public:
-    // Fails with InvalidArgument for an empty or invalid name, an Any or Entity return type, a
+    // Fails with InvalidArgument for an empty or invalid name, an Any return type, a
     // None parameter, an enum type naming no registered enum, a missing implementation, or a
     // name that is already registered.
     [[nodiscard]] Status add(NativeFunction function);

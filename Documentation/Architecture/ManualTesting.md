@@ -265,3 +265,11 @@ Notes:
 * **Linux over ssh**: `DISPLAY=:0 XAUTHORITY=/run/user/$UID/.mutter-Xwaylandauth.* EngineDemo --self-test`
   targets the logged-in GNOME session; `xvfb-run -a EngineDemo …` runs headless (no window
   manager, so fullscreen is unavailable and swap control is absent).
+
+
+## Headless entity picking
+
+Run the room and adventure suites with `ctest --preset macos-clang-debug -R '^(Room|Adventure)Tests$'`
+or the corresponding platform preset. The picking fixtures include transparent and partially
+transparent sprite pixels, a foreground prop, artwork-free areas, and a mirrored actor. They
+also exercise the scripting queries against an active room and with no room loaded.

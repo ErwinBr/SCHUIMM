@@ -1,10 +1,9 @@
 # Room resources and instances: JSON parsing and validation, asset verification, script
 # association, object handles and coroutine cleanup; actor resources, actor instances and actors
-# in rooms. Headless: scripts are compiled in-process into a scratch asset root, images are only
-# checked for existence or read for their headers (TestPng.h).
+# in rooms. Headless: scripts and image assets are prepared in a scratch asset root.
 schuimm_add_test(RoomTests
-    SOURCES ActorTests.cpp MovementTests.cpp ObjectAnimationTests.cpp RoomTests.cpp
-    LIBRARIES Schuimm::GameBuild Schuimm::ThirdParty::Json # GameBuild brings the room layer and the compiler
+    SOURCES ActorTests.cpp HitTestTests.cpp MovementTests.cpp ObjectAnimationTests.cpp RoomTests.cpp
+    LIBRARIES Schuimm::GameBuild Schuimm::ThirdParty::Json Schuimm::ThirdParty::ZLIB # GameBuild brings the room layer and the compiler
     LABELS unit)
 target_include_directories(RoomTests PRIVATE
     "${PROJECT_SOURCE_DIR}/Tests/Resource"

@@ -939,3 +939,22 @@ SCHUIMM_TEST(Room_DocumentedExampleIsValid)
     REQUIRE(fixture.said.size() == 1);
     CHECK_EQ(fixture.said[0], std::string("An old blender."));
 }
+
+SCHUIMM_TEST(RoomLoader_ValidatesObjectHitAreasAndInteractivity)
+{
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["interactive"] = "yes"; }), "objects[0].interactive:");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["objects"][0]["hit_area"] = {{"type", "rectangle"}, {"position", {0, 0}}, {"size", {0, 1}}};
+                }), "objects[0].hit_area.size: width and height must be positive");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["objects"][0]["hit_area"] = {{"type", "rectangle"}, {"position", {1e9, 0}}, {"size", {1, 1}}};
+                }), "objects[0].hit_area.position[0]:");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["objects"][0]["hit_area"] = {{"type", "polygon"},
+                                                 {"points", {{0, 0}, {4, 4}, {0, 5}, {5, 0}}}};
+                }), "intersect");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["objects"][0]["hit_area"] = {{"type", "polygon"}, {"points", {{0, 0}, {3, 0}, {4, 0}}}};
+                }), "area");
+    CHECK_ERROR(mutated([](Json& j) { j["props"][0]["interactive"] = true; }), "props[0].interactive:");
+}

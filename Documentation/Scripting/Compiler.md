@@ -327,5 +327,8 @@ arguments. Example:
 Build/macos-clang/bin/Debug/schuimmc Documentation/Scripting/Examples/counter.sch -o counter.schb --ir-opt --disasm
 ```
 
+The shared native interface can declare an `entity` result. A caller can store it in
+an `entity` variable or pass it to a function that accepts either actor or object references.
+
 The runner `schuimm-run` executes bytecode headlessly; see
 [Runtime.md](Runtime.md#running-scripts-headlessly-schuimm-run).

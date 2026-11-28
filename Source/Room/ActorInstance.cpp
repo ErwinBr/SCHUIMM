@@ -37,7 +37,7 @@ Status checkRange(float value, double minimum, double maximum, std::string_view 
 ActorConfiguration defaultActorConfiguration(const ActorResource& resource, Vec2 position)
 {
     return ActorConfiguration{position,        resource.defaultFacing, resource.defaultAnimation, resource.defaultScale,
-                              true,            std::nullopt};
+                              true,            std::nullopt, resource.interactive};
 }
 
 ActorConfiguration placementConfiguration(const ActorPlacement& placement, const ActorResource& resource)
@@ -47,6 +47,7 @@ ActorConfiguration placementConfiguration(const ActorPlacement& placement, const
     if (placement.animation) configuration.animation = *placement.animation;
     if (placement.scale) configuration.baseScale = *placement.scale;
     if (placement.visible) configuration.visible = *placement.visible;
+    if (placement.interactive) configuration.interactive = *placement.interactive;
     if (placement.walkSpeed) configuration.walkSpeed = *placement.walkSpeed;
     return configuration;
 }
@@ -88,6 +89,7 @@ ActorInstance::ActorInstance(std::string id, script::ObjectRef handle, std::shar
     , position_(configuration.position)
     , facing_(configuration.facing)
     , visible_(configuration.visible)
+    , interactive_(configuration.interactive)
     , baseScale_(configuration.baseScale)
     , perspectiveScaling_(resource_->perspectiveScale)
     , perspective_(perspective)

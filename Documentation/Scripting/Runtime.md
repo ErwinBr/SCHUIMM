@@ -208,7 +208,9 @@ extern func play_sound(name: string, volume: float)   # in the script
 * `ScriptType::Actor` and `ScriptType::Object` parameters and results carry `ObjectRef` handles
   (`arguments[0].asReference()`, `Value::fromActor(ref)`, `Value::fromObject(ref)`). An `Entity`
   parameter accepts either; `value.type()` tells which. This is how scripts reach entity state:
-  the engine resolves the handle to its own entity. A native cannot return `entity` or `any`.
+  the engine resolves the handle to its own entity. A native declared to return `entity`
+  can return either concrete reference type, including a null reference. `any` is valid only
+  as a native parameter.
 * An implementation returns `NativeResult::returnValue(v)`, `waitFor(nanoseconds)`,
   `yieldNow()`, `await(token, abandonCancels)` or `error(message)`. `waitFor`, `yieldNow` and
   `await` suspend the coroutine. This is how `wait` and `yield` are implemented, and how natives

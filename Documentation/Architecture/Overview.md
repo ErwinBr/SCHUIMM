@@ -123,7 +123,8 @@ on the platform, graphics and audio *interfaces*, which in turn depend on `schui
   `schuimm_resource` only. `schuimm_room` depends on `schuimm_resource`, `schuimm_animation`,
   `schuimm_navigation` and `schuimm_script_runtime`, but not on the compiler,
   graphics or audio. Rooms, actors and animations are parsed, validated and played headlessly:
-  images are checked for existence or read for their header size.
+  image headers establish sprite sizes. Room loading decodes the pixel data needed to prepare
+  compact, GPU-independent alpha masks for picking.
 * `schuimm_room_graphics` (room + graphics resources) is the one place where rooms meet the
   renderer. It turns a room's actor images into textures through `TextureCache` and its draw list
   into sprites.

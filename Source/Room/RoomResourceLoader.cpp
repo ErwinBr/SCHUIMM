@@ -1,10 +1,11 @@
 #include "Room/RoomResourceLoader.h"
 
+#include "Room/HitAreaLoader.h"
+
 #include "Core/Common/StringBuilder.h"
 
 #include "Resource/Json/JsonDecoder.h"
 #include "Navigation/NavigationMap.h"
-#include "Navigation/Polygon.h"
 #include "Room/ActorResource.h"
 
 #include <algorithm>
@@ -96,26 +97,6 @@ public:
     }
 
 private:
-    // --- Values ----------------------------------------------------------------------------------
-
-    // A simple polygon (Navigation/Polygon.h), validated on the stored float coordinates.
-    Status readPolygon(const Json& value, std::string_view path, std::vector<Vec2>& out) const
-    {
-        SCHUIMM_JSON_TRY(readArray(value, path));
-        if (value.size() > navigation::maxPolygonVertices) {
-            return fail(path, concat("a polygon has at most ", navigation::maxPolygonVertices, " points, found ",
-                                     value.size()));
-        }
-        out.resize(value.size());
-        for (std::size_t i = 0; i < value.size(); ++i) {
-            SCHUIMM_JSON_TRY(readPoint(value[i], element(path, i), out[i]));
-        }
-        if (const auto defect = navigation::findPolygonDefect(out)) {
-            return fail(path, navigation::describe(*defect, out.size()));
-        }
-        return {};
-    }
-
     // --- Sections --------------------------------------------------------------------------------
 
     Status readSize(const Json& value, std::string_view path, Extent2D& out) const
@@ -171,7 +152,7 @@ private:
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "sprite", "position", "pivot", "animation_resources", "animations",
-                                                 "default_animation"}));
+                                                 "default_animation", "interactive", "hit_area"}));
         RoomObjectDefinition object;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, object.id));
         const bool animated = optional(value, "animation_resources") != nullptr || optional(value, "animations") != nullptr ||
@@ -192,6 +173,12 @@ private:
             object.animation = std::move(config);
         }
         SCHUIMM_JSON_TRY(readPlacement(value, path, object.position, object.pivot));
+        if (const Json* interactive = optional(value, "interactive")) {
+            SCHUIMM_JSON_TRY(readBool(*interactive, member(path, "interactive"), object.interactive));
+        }
+        if (const Json* area = optional(value, "hit_area")) {
+            SCHUIMM_JSON_TRY(readHitArea(*this, *area, member(path, "hit_area"), object.hitArea));
+        }
         out.push_back(std::move(object));
         return {};
     }
@@ -322,7 +309,7 @@ private:
             const Json* points = nullptr;
             SCHUIMM_JSON_TRY(required(area, areaPath, "points", points));
             const std::string pointsPath = member(areaPath, "points");
-            SCHUIMM_JSON_TRY(readPolygon(*points, pointsPath, walkable.points));
+            SCHUIMM_JSON_TRY(readSimplePolygon(*this, *points, pointsPath, walkable.points));
             for (std::size_t p = 0; p < walkable.points.size(); ++p) {
                 const Vec2 point = walkable.points[p];
                 if (point.x < 0.0f || point.y < 0.0f || point.x > static_cast<float>(size.width) ||
@@ -345,7 +332,8 @@ private:
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path,
-                                   {"id", "actor", "position", "facing", "animation", "scale", "visible", "walk_speed"}));
+                                   {"id", "actor", "position", "facing", "animation", "scale", "visible", "walk_speed",
+                                    "interactive", "hit_area"}));
         std::string id;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, id));
         const Json* field = nullptr;
@@ -385,6 +373,14 @@ private:
             SCHUIMM_JSON_TRY(readBool(*visible, member(path, "visible"), stored));
             placement.visible = stored;
         }
+        if (const Json* interactive = optional(value, "interactive")) {
+            bool stored = true;
+            SCHUIMM_JSON_TRY(readBool(*interactive, member(path, "interactive"), stored));
+            placement.interactive = stored;
+        }
+        if (const Json* area = optional(value, "hit_area")) {
+            SCHUIMM_JSON_TRY(readHitArea(*this, *area, member(path, "hit_area"), placement.hitArea));
+        }
         out.push_back(std::move(placement));
         return {};
     }
@@ -417,7 +413,7 @@ private:
             SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, region.id));
             region.shape = RoomRegion::Shape::Polygon;
             SCHUIMM_JSON_TRY(required(value, path, "points", field));
-            SCHUIMM_JSON_TRY(readPolygon(*field, member(path, "points"), region.points));
+            SCHUIMM_JSON_TRY(readSimplePolygon(*this, *field, member(path, "points"), region.points));
         } else {
             return fail(member(path, "type"),
                         concat("unsupported region type '", type, "' (supported: rectangle, polygon)"));

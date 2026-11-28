@@ -5,7 +5,7 @@
 #include "ScriptTestSupport.h"
 #include "TestAssets.h"
 #include "TestFramework.h"
-#include "TestPng.h"
+#include "TestImage.h"
 
 #include "Adventure/AdventureInterface.h"
 #include "Adventure/GameBuild.h"
@@ -648,8 +648,8 @@ struct ActorRoomFixture {
     ActorRoomFixture()
     {
         setProgram({});
-        writeBytes("Actors/Hero/hero.png", test::pngHeader(256, 128));
-        writeBytes("Actors/Hero/glow.png", test::pngHeader(16, 16));
+        writeBytes("Actors/Hero/hero.png", test::opaquePng(256, 128));
+        writeBytes("Actors/Hero/glow.png", test::opaquePng(16, 16));
         writeText("Actors/Hero/hero.anim.json", heroAnimation);
         writeText("Actors/Hero/hero.actor.json", heroWithScript);
         writeText("Rooms/Hall.room.json", hallRoom);

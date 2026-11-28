@@ -72,6 +72,8 @@ its clips and images are in the same folder.
 | `default_animation` | identifier, **required** | must be one of `animations` |
 | `default_facing` | facing, **required** | the default animation must resolve with it |
 | `default_scale` | number | the base scale: default 1, from 0.001 to 1000 |
+| `interactive` | boolean | initial interactivity, defaults to `true` |
+| `hit_area` | object | optional [rectangle or polygon](Rooms.md#picking-entities) relative to the actor's ground point |
 | `perspective_scale` | boolean | default `true`: the room's scale map scales the actor ([Perspective](#perspective)) |
 | `movement` | object | how the actor walks ([Movement](#movement)); leave it out for decorative actors |
 
@@ -203,6 +205,8 @@ A room resource lists its actors in an optional `actors` array ([Rooms.md](Rooms
 | `scale` | number | base scale; default: the resource's `default_scale`; from 0.001 to 1000 |
 | `visible` | boolean | default `true` |
 | `walk_speed` | number | overrides the resource's `movement.speed` for this actor (it must be able to walk) |
+| `interactive` | boolean | overrides the actor resource's initial interactivity |
+| `hit_area` | object | overrides the actor resource's area for this placement |
 
 `RoomLibrary::load` loads each placement's actor resource (cached in its `ActorLibrary`) and
 checks that the placement's animation and facing resolve. Errors name the placement, for example

@@ -106,6 +106,8 @@ public:
     [[nodiscard]] Status setPosition(Vec2 position);
     [[nodiscard]] bool visible() const noexcept { return visible_; }
     void setVisible(bool visible) noexcept { visible_ = visible; }
+    [[nodiscard]] bool interactive() const noexcept { return interactive_; }
+    void setInteractive(bool interactive) noexcept { interactive_ = interactive; }
 
     // Free-form state for the game (not used by the engine).
     std::map<std::string, bool, std::less<>> flags;
@@ -138,6 +140,7 @@ private:
     script::ObjectRef handle_;
     Vec2 position_;
     bool visible_ = true;
+    bool interactive_;
     std::shared_ptr<const ObjectAnimationSet> animations_;
     std::string animation_;
     animation::AnimationPlayer player_;
@@ -260,6 +263,8 @@ public:
     [[nodiscard]] const navigation::NavigationMap* navigation() const noexcept { return room_.navigation.get(); }
     // The background, props, visible objects and visible actors, in drawing order (RoomDrawList.h).
     [[nodiscard]] RoomDrawList drawList() const;
+    // The foremost eligible entity at a room-space point, or a null entity reference.
+    [[nodiscard]] script::Value entityAt(Vec2 position) const;
 
     // The integration point for event dispatch: invokes the handler `event` of the object with
     // identifier `objectId`, with that object's handle as self (ScriptHost::dispatch).
@@ -308,6 +313,18 @@ public:
     [[nodiscard]] RoomEventListener* eventListener() const noexcept { return events_.listener; }
 
 private:
+    struct ScenePlacement {
+        RoomDrawKind kind;
+        float depth;
+        std::size_t sequence;
+        std::size_t index;
+    };
+
+    [[nodiscard]] std::vector<ScenePlacement> sceneOrder() const;
+    [[nodiscard]] std::optional<RoomSprite> spriteFor(const ScenePlacement& item) const;
+    [[nodiscard]] std::optional<RoomSprite> sizedSprite(const AssetPath& image, Vec2 position, Vec2 pivot) const;
+    [[nodiscard]] bool spriteCovers(const RoomSprite& sprite, Vec2 position) const;
+
     RoomInstance(LoadedRoom room, script::ScriptHost& host, std::shared_ptr<script::GlobalState> globals,
                  std::vector<std::unique_ptr<ActorInstance>> actors);
 

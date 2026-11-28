@@ -258,7 +258,13 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         return NativeResult::returnValue(Value::fromBool(resolve(a[0]).has_value()));
     };
 
-    // --- Position and visibility ---
+    natives["get_entity_at"] = [this](NativeContext&, Arguments a) {
+        const auto position = toVec2(a[0]);
+        if (!position) return NativeResult::error("the position is not finite");
+        return NativeResult::returnValue(room_ != nullptr ? room_->entityAt(*position) : Value::fromObject({}));
+    };
+
+    // --- Position, visibility and interactivity ---
     natives["get_position"] = [entityOrFail](NativeContext&, Arguments a) {
         auto e = entityOrFail(a[0]);
         if (!e) return failure(e.error());
@@ -284,6 +290,23 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
             e->actor->setVisible(a[1].asBool());
         } else {
             e->object->setVisible(a[1].asBool());
+        }
+        return NativeResult::returnValue();
+    };
+
+    natives["is_interactive"] = [entityOrFail](NativeContext&, Arguments a) {
+        auto e = entityOrFail(a[0]);
+        if (!e) return failure(e.error());
+        return NativeResult::returnValue(
+            Value::fromBool(e->actor != nullptr ? e->actor->interactive() : e->object->interactive()));
+    };
+    natives["set_interactive"] = [entityOrFail](NativeContext&, Arguments a) {
+        auto e = entityOrFail(a[0]);
+        if (!e) return failure(e.error());
+        if (e->actor != nullptr) {
+            e->actor->setInteractive(a[1].asBool());
+        } else {
+            e->object->setInteractive(a[1].asBool());
         }
         return NativeResult::returnValue();
     };

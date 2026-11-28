@@ -1,5 +1,7 @@
 #include "Room/ActorResourceLoader.h"
 
+#include "Room/HitAreaLoader.h"
+
 #include "Core/Common/StringBuilder.h"
 #include "Resource/Json/JsonDecoder.h"
 
@@ -30,7 +32,7 @@ public:
         SCHUIMM_JSON_TRY(readVersion(root, "actor resource", 1, actorResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "script", "animation_resources", "animations",
                                               "default_animation", "default_facing", "default_scale",
-                                              "perspective_scale", "movement"}));
+                                              "perspective_scale", "movement", "interactive", "hit_area"}));
         ActorResource actor;
         const Json* value = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "id", value));
@@ -60,6 +62,12 @@ public:
         }
         if (const Json* perspective = optional(root, "perspective_scale")) {
             SCHUIMM_JSON_TRY(readBool(*perspective, "perspective_scale", actor.perspectiveScale));
+        }
+        if (const Json* interactive = optional(root, "interactive")) {
+            SCHUIMM_JSON_TRY(readBool(*interactive, "interactive", actor.interactive));
+        }
+        if (const Json* area = optional(root, "hit_area")) {
+            SCHUIMM_JSON_TRY(readHitArea(*this, *area, "hit_area", actor.hitArea));
         }
         if (const Json* movement = optional(root, "movement")) {
             ActorMovementConfig config;

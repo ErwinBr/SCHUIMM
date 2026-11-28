@@ -5,7 +5,7 @@
 #include "ScriptTestSupport.h"
 #include "TestAssets.h"
 #include "TestFramework.h"
-#include "TestPng.h"
+#include "TestImage.h"
 
 #include "Adventure/AdventureInterface.h"
 #include "Adventure/AdventureRuntime.h"
@@ -172,7 +172,7 @@ struct Game {
 
     Game()
     {
-        write("Art/sheet.png", test::pngHeader(64, 64));
+        write("Art/sheet.png", test::opaquePng(64, 64));
         write("Art/cook.anim.json", cookAnimation);
         write("Actors/Cook.actor.json", cookActor);
         write("Actors/Cook.sch", cookScript);

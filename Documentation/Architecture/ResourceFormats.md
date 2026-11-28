@@ -61,6 +61,11 @@ During this development phase:
 - Existing prototype resources must not constrain architectural improvements.
 - Preserve strict resource validation and useful error diagnostics.
 
+Room objects, actor resources and actor placements can declare optional
+`interactive` and [`hit_area`](Rooms.md#picking-entities) fields. With neither field supplied,
+sprite-based entities are interactive and use the current frame's alpha for picking. Defaults
+and placement overrides are resolved when the room instance is created.
+
 ### Generated binary formats
 
 Compiled bytecode and other generated binary formats must retain explicit format-version

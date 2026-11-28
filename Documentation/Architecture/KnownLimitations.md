@@ -86,11 +86,11 @@ Deliberate scope limits (as of Milestone 2) and known platform caveats.
 ## Rooms
 
 See [Rooms.md](Rooms.md).
-* There is no interaction detection or room transition yet.
+* Entity picking is available at explicit room coordinates. Global input handlers and
+  mouse-over tracking are pending the next interaction stage. Room transitions remain pending.
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
-* Room object state (`RoomInstance` objects) is reachable from C++ only; there are no natives
-  over it yet, and no lookup from an arbitrary `ObjectRef` to its live room.
+* Entity references resolve against the active room. A reference expires when its room is destroyed.
 * A `RoomInstance` must be destroyed between frames, not while the `ScriptHost` updates (checked
   in every build; violating it stops the program). Coroutines it did not start are not cancelled when it is destroyed; their handles
   just become stale.

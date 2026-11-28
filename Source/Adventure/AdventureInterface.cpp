@@ -25,11 +25,15 @@ const script::NativeInterface& adventureInterface()
         add("get_actor", {String}, Actor, immediate, "The actor with this id in the active room; a null reference if none.");
         add("get_object", {String}, Object, immediate, "The room object with this id in the active room; a null reference if none.");
         add("is_valid", {Entity}, Bool, immediate, "Whether the reference names a live actor or object of the active room.");
-        // Position and visibility.
+        add("get_entity_at", {Vec2}, Entity, immediate,
+            "The foremost visible, interactive entity at this room position; a null reference if none.");
+        // Position, visibility and interactivity.
         add("get_position", {Entity}, Vec2, immediate, "Room coordinates: an actor's ground point, an object's anchor.");
         add("set_position", {Entity, Vec2}, None, immediate, "Places the entity (an actor stops walking).");
         add("is_visible", {Entity}, Bool, immediate, "Whether the entity is drawn.");
-        add("set_visible", {Entity, Bool}, None, immediate, "Shows or hides the entity; nothing else changes.");
+        add("set_visible", {Entity, Bool}, None, immediate, "Shows or hides the entity for rendering and hit testing.");
+        add("is_interactive", {Entity}, Bool, immediate, "Whether the entity can be hit tested when visible.");
+        add("set_interactive", {Entity, Bool}, None, immediate, "Changes hit-test eligibility independently of visibility.");
         // Direction.
         add("get_direction", {Actor}, direction, immediate, "The direction the actor faces.");
         add("set_direction", {Actor, direction}, None, immediate,

@@ -210,6 +210,9 @@ in a handler, or the result of an engine function. A script cannot make a refere
 | `object` | a room object |
 | `entity` | an actor or a room object |
 
+Functions can return `entity`, including native queries like `get_entity_at(position)`. Use
+`is_valid(target)` to check whether the result names a live entity.
+
 * `actor` and `object` widen implicitly to `entity`. An `entity` never narrows: it cannot be
   assigned to an `actor` or `object` variable or passed for such a parameter.
 * An `actor` and an `object` are different types; neither is assignable to the other.

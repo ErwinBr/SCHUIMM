@@ -1,6 +1,7 @@
 #include "Room/RoomLibrary.h"
 
 #include "Core/Common/StringBuilder.h"
+#include "Resource/Image/ImageLoader.h"
 #include "Room/ActorInstance.h"
 #include "Room/RoomResourceLoader.h"
 #include "Room/RoomScript.h"
@@ -8,7 +9,8 @@
 namespace schuimm::room {
 
 RoomLibrary::RoomLibrary(const AssetLocator& locator, std::shared_ptr<const script::Program> program)
-    : program_(std::move(program))
+    : locator_(locator)
+    , program_(std::move(program))
     , resources_(locator, loadRoomResource)
     , actors_(locator)
 {
@@ -61,6 +63,7 @@ Result<LoadedRoom> RoomLibrary::load(const AssetPath& room)
         scripted = scripted || loaded.actors[i]->script.has_value();
     }
     if (scripted) loaded.script = program_;
+    if (auto status = loadAlphaMasks(room, loaded); !status) return std::unexpected(status.error());
     return loaded;
 }
 
@@ -122,6 +125,61 @@ Status RoomLibrary::loadObjectAnimations(const AssetPath& room, LoadedRoom& load
     return {};
 }
 
+Status RoomLibrary::loadAlphaMasks(const AssetPath& room, LoadedRoom& loaded)
+{
+    std::erase_if(alphaMasks_, [](const auto& item) { return item.second.expired(); });
+    const auto add = [&](const AssetPath& path) -> Status {
+        if (loaded.alphaMasks.contains(path)) return {};
+        auto& cached = alphaMasks_[path];
+        auto mask = cached.lock();
+        if (!mask) {
+            auto image = loadImage(locator_, path);
+            if (!image) return makeError(image.error().code, concat(room.view(), ": ", image.error().message));
+            mask = std::make_shared<const AlphaMask>(*image);
+            cached = mask;
+        }
+        if (auto size = loaded.imageSizes.find(path); size != loaded.imageSizes.end() && size->second != mask->size()) {
+            return makeError(ErrorCode::InvalidData,
+                             concat(room.view(), ": image size changed while loading '", path.view(), "'"));
+        }
+        loaded.alphaMasks.emplace(path, std::move(mask));
+        return {};
+    };
+    const auto addAnimation = [&](const animation::AnimationResource& resource) -> Status {
+        for (const auto& clip : resource.clips) {
+            for (const auto& frame : clip.frames) {
+                if (auto status = add(frame.image); !status) return status;
+                const auto size = loaded.alphaMasks.at(frame.image)->size();
+                if (frame.source.x + frame.source.width > size.width || frame.source.y + frame.source.height > size.height) {
+                    return makeError(ErrorCode::InvalidData,
+                                     concat(room.view(), ": animation source rectangle exceeds '", frame.image.view(), "'"));
+                }
+            }
+        }
+        return {};
+    };
+    for (std::size_t i = 0; i < loaded.resource->objects.size(); ++i) {
+        const auto& definition = loaded.resource->objects[i];
+        if (definition.hitArea) continue;
+        if (definition.sprite) {
+            if (auto status = add(*definition.sprite); !status) return status;
+        }
+        if (const auto& animations = loaded.objectAnimations[i]) {
+            for (const auto& [path, resource] : animations->resources) {
+                if (auto status = addAnimation(*resource); !status) return status;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < loaded.actors.size(); ++i) {
+        const auto& actor = *loaded.actors[i];
+        if (actor.hitArea || loaded.resource->actors[i].hitArea) continue;
+        for (const auto& [name, animation] : actor.animationResources) {
+            if (auto status = addAnimation(*animation.resource); !status) return status;
+        }
+    }
+    return {};
+}
+
 Result<std::shared_ptr<const navigation::NavigationMap>> RoomLibrary::navigationFor(const AssetPath& room,
                                                                                    const RoomResource& resource)
 {
@@ -139,6 +197,7 @@ Result<std::shared_ptr<const navigation::NavigationMap>> RoomLibrary::navigation
 void RoomLibrary::unloadAll()
 {
     resources_.unloadAll();
+    alphaMasks_.clear();
     navigation_.clear();
     actors_.unloadAll();
 }

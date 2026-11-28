@@ -205,7 +205,7 @@ files.
 a null reference if there is no such entity (or no active room). References are the room's
 handles (`ObjectRef`).
 
-Every other function resolves its reference against the active room:
+Functions that take an entity reference resolve it against the active room:
 
 | Reference | Result |
 |---|---|
@@ -224,7 +224,9 @@ and fail for an entity that lacks the capability, such as `play_animation` on a 
 | `get_actor(id: string) -> actor`, `get_object(id: string) -> object` | immediate | null reference if missing |
 | `is_valid(target: entity) -> bool` | immediate | |
 | `get_position(target: entity) -> vec2` / `set_position(target, p)` | immediate | an actor's ground point, an object's anchor; validated (finite, within 2²⁰ px). Moving an actor stops its walk |
-| `is_visible` / `set_visible(target: entity, v: bool)` | immediate | drawing only: movement, animation and scripts go on |
+| `is_visible` / `set_visible(target: entity, v: bool)` | immediate | drawing and picking. Movement, animation and scripts continue |
+| `is_interactive(target: entity) -> bool` / `set_interactive(target: entity, interactive: bool)` | immediate | controls picking independently of drawing |
+| `get_entity_at(position: vec2) -> entity` | immediate | foremost eligible entity at this room-space point. Returns a null entity without a hit or an active room |
 | `get_direction(target: actor) -> Direction` / `set_direction(target, d)` | immediate | the current animation must have a clip for the direction; turning stops a walk |
 | `get_animation(target: entity) -> string` | immediate | the logical animation |
 | `play_animation(target: entity, name: string) -> operation` | background | see [Animation operations](#animation-operations) |
@@ -243,6 +245,16 @@ actor that cannot walk. They change nothing.
 
 `Direction` maps to the engine's `Facing` through an explicit table (`facingFromDirection`,
 `directionFromFacing`), never by ordinal.
+
+For example, a script can pick an entity at a known room position before making it
+temporarily unselectable:
+
+```python
+func disable_target(position: vec2):
+	var target: entity = get_entity_at(position)
+	if is_valid(target):
+		set_interactive(target, False)
+```
 
 ## walk_to
 

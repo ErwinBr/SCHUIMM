@@ -1,12 +1,12 @@
 // The adventure scripting API (Stage D of Milestone 4.4): interface/binding consistency, entity
 // references, state natives, walk_to and its outcomes, animation operations, camera, the update
-// order and room switching. Headless: images are PNG headers only; scripts are compiled
+// order and room switching. Headless: scripts are compiled
 // in-process with the adventure interface and run through a real ScriptHost.
 
 #include "ScriptTestSupport.h"
 #include "TestAssets.h"
 #include "TestFramework.h"
-#include "TestPng.h"
+#include "TestImage.h"
 
 #include "Adventure/AdventureContext.h"
 #include "Adventure/AdventureInterface.h"
@@ -104,7 +104,7 @@ struct Fixture {
 
     Fixture()
     {
-        writeBytes("Art/sheet.png", test::pngHeader(64, 64));
+        writeBytes("Art/sheet.png", test::opaquePng(64, 64));
         write("Art/walker.anim.json", walkerAnimation);
         write("Art/fan.anim.json", fanAnimation);
         write("Art/walker.actor.json", walkerActor);
@@ -926,4 +926,33 @@ SCHUIMM_TEST(Adventure_SpawnedCoroutinesAreReclaimed)
     // At most the coroutines alive at once (main and one batch of 100), never 20000.
     CHECK(largest <= std::size_t{256});
     CHECK_EQ(f.host.scheduler().size(), std::size_t{0}); // Every ended record was released.
+}
+
+SCHUIMM_TEST(Adventure_QueriesHitTargetsAndChangesInteractivity)
+{
+    Fixture f;
+    f.start("func main():\n"
+            "\tvar lamp = get_object(\"lamp\")\n"
+            "\tvar hero = get_actor(\"hero\")\n"
+            "\tvar hit: entity = get_entity_at(vec2(20.5, 20.5))\n"
+            "\tprint(hit == lamp)\n"
+            "\tprint(get_entity_at(vec2(100.5, 99.5)) == hero)\n"
+            "\tprint(is_interactive(hit))\n"
+            "\tset_interactive(hit, False)\n"
+            "\tprint(is_visible(hit))\n"
+            "\tprint(is_interactive(hit))\n"
+            "\tprint(is_valid(get_entity_at(vec2(20.5, 20.5))))\n"
+            "\tset_interactive(hit, True)\n"
+            "\tset_visible(hit, False)\n"
+            "\tprint(is_interactive(hit))\n"
+            "\tprint(is_valid(get_entity_at(vec2(20.5, 20.5))))\n");
+    f.frame();
+    CHECK(f.errors.empty());
+    CHECK_EQ(f.joined(), std::string("True\nTrue\nTrue\nTrue\nFalse\nFalse\nTrue\nFalse\n"));
+    f.adventure.setActiveRoom(nullptr);
+    f.output.clear();
+    f.start("func main():\n\tprint(is_valid(get_entity_at(vec2(20.5, 20.5))))\n");
+    f.frame();
+    CHECK(f.errors.empty());
+    CHECK_EQ(f.joined(), std::string("False\n"));
 }

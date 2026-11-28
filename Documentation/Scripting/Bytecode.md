@@ -68,6 +68,10 @@ exactly (no trailing bytes).
 | 9 | Sources | `count u32`, then per source file `path u32, role u8` |
 | 10 | Globals | `count u32`, then per global variable a *variable* |
 
+Native imports can declare an `entity` result using the existing type tag. At execution,
+the result is still a value tagged `actor` or `object`. Entity queries use the existing
+signature encoding and do not require a new bytecode format version.
+
 ### Variables
 
 A *variable* (a global variable, or an instance variable of a behaviour) is `name u32, type`,

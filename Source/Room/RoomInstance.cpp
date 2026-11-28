@@ -14,6 +14,23 @@ namespace schuimm::room {
 
 namespace {
 
+bool areaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale)
+{
+    const Vec2 local = (point - origin) / scale;
+    if (const auto* rectangle = std::get_if<RectF>(&area)) {
+        const auto x = static_cast<double>(local.x) - static_cast<double>(rectangle->x);
+        const auto y = static_cast<double>(local.y) - static_cast<double>(rectangle->y);
+        return x >= 0.0 && y >= 0.0 && x <= static_cast<double>(rectangle->width) && y <= static_cast<double>(rectangle->height);
+    }
+    if (!std::isfinite(local.x) || !std::isfinite(local.y)) return false;
+    return locatePoint(local, std::get<std::vector<Vec2>>(area)) != PointLocation::Outside;
+}
+
+RoomSprite frameSprite(ActorRenderState state)
+{
+    return {std::move(state.image), state.source, state.destination, state.flipX};
+}
+
 } // namespace
 
 Result<std::unique_ptr<RoomInstance>> RoomInstance::create(LoadedRoom room, script::ScriptHost& host,
@@ -148,6 +165,7 @@ RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef
     : definition_(&definition)
     , handle_(handle)
     , position_(definition.position)
+    , interactive_(definition.interactive)
     , animations_(std::move(animations))
 {
     if (animations_) {
@@ -165,6 +183,7 @@ RoomObject::RoomObject(const RoomObject& other)
     , handle_(other.handle_)
     , position_(other.position_)
     , visible_(other.visible_)
+    , interactive_(other.interactive_)
     , animations_(other.animations_)
     , animation_(other.animation_)
     , player_(other.player_)
@@ -326,7 +345,7 @@ Result<MovementRequest> RoomInstance::walkTo(ActorInstance& actor, Vec2 destinat
     if (this->actor(actor.handle()) != &actor) {
         return makeError(ErrorCode::InvalidArgument, concat("actor '", actor.id(), "' is not in room '", resource().id, "'"));
     }
-    if (!std::isfinite(destination.x) || !std::isfinite(destination.y)) {
+    if (!std::isfinite(static_cast<double>(destination.x)) || !std::isfinite(static_cast<double>(destination.y))) {
         return fail(ErrorCode::InvalidArgument, "the destination is not finite");
     }
     if (!actor.resource().movement) {
@@ -377,55 +396,117 @@ Result<MovementRequest> RoomInstance::walkTo(ActorInstance& actor, Vec2 destinat
 }
 
 
-RoomDrawList RoomInstance::drawList() const
+std::vector<RoomInstance::ScenePlacement> RoomInstance::sceneOrder() const
 {
-    const RoomResource& room = resource();
-    const auto sized = [this](const AssetPath& image, Vec2 position, Vec2 pivot) -> std::optional<RoomSprite> {
-        const auto size = room_.imageSizes.find(image);
-        if (size == room_.imageSizes.end()) return std::nullopt; // Not loaded through the library.
-        const Extent2D extent = size->second;
-        return RoomSprite{image, RectI{0, 0, extent.width, extent.height},
-                          RectF{position.x - pivot.x, position.y - pivot.y, static_cast<float>(extent.width),
-                                static_cast<float>(extent.height)},
-                          false};
-    };
-    RoomDrawList list;
-    if (room.background) list.background = sized(*room.background, {0, 0}, {0, 0});
-    list.items.reserve(room.props.size() + objects_.size() + actors_.size());
+    const auto& props = resource().props;
+    std::vector<ScenePlacement> order;
+    order.reserve(props.size() + objects_.size() + actors_.size());
     std::size_t sequence = 0;
-    for (std::size_t i = 0; i < room.props.size(); ++i, ++sequence) {
-        const RoomProp& prop = room.props[i];
-        if (auto sprite = sized(prop.sprite, prop.position, prop.pivot)) {
-            list.items.push_back(RoomDrawItem{RoomDrawKind::Prop, prop.position.y, sequence, i, std::move(*sprite)});
-        }
+    for (std::size_t i = 0; i < props.size(); ++i, ++sequence) {
+        order.push_back({RoomDrawKind::Prop, props[i].position.y, sequence, i});
     }
     for (std::size_t i = 0; i < objects_.size(); ++i, ++sequence) {
-        const RoomObject& object = objects_[i];
-        if (!object.visible()) continue;
-        if (object.isAnimated()) {
-            if (!object.player().hasClip()) continue;
-            // The current frame, its pivot on the object's position (as for actors, unscaled).
-            ActorRenderState state = makeActorRenderState(object.player().currentFrame(), object.position(), 1.0f, false);
-            list.items.push_back(RoomDrawItem{RoomDrawKind::Object, object.position().y, sequence, i,
-                                              RoomSprite{std::move(state.image), state.source, state.destination, false}});
-            continue;
-        }
-        if (!object.definition().sprite) continue;
-        if (auto sprite = sized(*object.definition().sprite, object.position(), object.definition().pivot)) {
-            list.items.push_back(RoomDrawItem{RoomDrawKind::Object, object.position().y, sequence, i, std::move(*sprite)});
-        }
+        if (objects_[i].visible()) order.push_back({RoomDrawKind::Object, objects_[i].position().y, sequence, i});
     }
     for (std::size_t i = 0; i < actors_.size(); ++i, ++sequence) {
-        const ActorInstance& actor = *actors_[i];
-        if (!actor.visible()) continue;
-        ActorRenderState state = actor.renderState();
-        list.items.push_back(RoomDrawItem{RoomDrawKind::Actor, actor.position().y, sequence, i,
-                                          RoomSprite{std::move(state.image), state.source, state.destination, state.flipX}});
+        if (actors_[i]->visible()) order.push_back({RoomDrawKind::Actor, actors_[i]->position().y, sequence, i});
     }
-    std::sort(list.items.begin(), list.items.end(), [](const RoomDrawItem& a, const RoomDrawItem& b) {
+    std::sort(order.begin(), order.end(), [](const ScenePlacement& a, const ScenePlacement& b) {
         return a.depth != b.depth ? a.depth < b.depth : a.sequence < b.sequence;
     });
+    return order;
+}
+
+std::optional<RoomSprite> RoomInstance::sizedSprite(const AssetPath& image, Vec2 position, Vec2 pivot) const
+{
+    const auto size = room_.imageSizes.find(image);
+    if (size == room_.imageSizes.end()) return std::nullopt; // Not loaded through the library.
+    const Extent2D extent = size->second;
+    return RoomSprite{image, RectI{0, 0, extent.width, extent.height},
+                      RectF{position.x - pivot.x, position.y - pivot.y, static_cast<float>(extent.width),
+                            static_cast<float>(extent.height)}, false};
+}
+
+std::optional<RoomSprite> RoomInstance::spriteFor(const ScenePlacement& item) const
+{
+    switch (item.kind) {
+    case RoomDrawKind::Prop: {
+        const RoomProp& prop = resource().props[item.index];
+        return sizedSprite(prop.sprite, prop.position, prop.pivot);
+    }
+    case RoomDrawKind::Object: {
+        const RoomObject& object = objects_[item.index];
+        if (object.player().hasClip()) {
+            return frameSprite(makeActorRenderState(object.player().currentFrame(), object.position(), 1.0f, false));
+        }
+        if (object.definition().sprite) {
+            return sizedSprite(*object.definition().sprite, object.position(), object.definition().pivot);
+        }
+        return std::nullopt;
+    }
+    case RoomDrawKind::Actor: return frameSprite(actors_[item.index]->renderState());
+    }
+    return std::nullopt;
+}
+
+RoomDrawList RoomInstance::drawList() const
+{
+    RoomDrawList list;
+    if (resource().background) list.background = sizedSprite(*resource().background, {0, 0}, {0, 0});
+    const auto order = sceneOrder();
+    list.items.reserve(order.size());
+    for (const ScenePlacement& item : order) {
+        if (auto sprite = spriteFor(item)) {
+            list.items.push_back({item.kind, item.depth, item.sequence, item.index, std::move(*sprite)});
+        }
+    }
     return list;
+}
+
+bool RoomInstance::spriteCovers(const RoomSprite& sprite, Vec2 position) const
+{
+    const auto& destination = sprite.destination;
+    const auto width = static_cast<double>(destination.width);
+    const auto height = static_cast<double>(destination.height);
+    const auto x = static_cast<double>(position.x) - static_cast<double>(destination.x);
+    const auto y = static_cast<double>(position.y) - static_cast<double>(destination.y);
+    if (x < 0.0 || y < 0.0 || x >= width || y >= height) return false;
+
+    const auto mask = room_.alphaMasks.find(sprite.image);
+    if (mask == room_.alphaMasks.end()) return false;
+    const auto& source = sprite.source;
+    const int column = static_cast<int>(x / width * source.width);
+    const int row = static_cast<int>(y / height * source.height);
+    return mask->second->covers(source.x + (sprite.flipX ? source.width - 1 - column : column), source.y + row);
+}
+
+script::Value RoomInstance::entityAt(Vec2 position) const
+{
+    if (!std::isfinite(position.x) || !std::isfinite(position.y)) return script::Value::fromObject({});
+    const auto hits = [&](const ScenePlacement& item, const std::optional<HitArea>& area, Vec2 origin, float scale) {
+        if (area) return areaCovers(*area, position, origin, scale);
+        const auto sprite = spriteFor(item);
+        return sprite && spriteCovers(*sprite, position);
+    };
+
+    const auto order = sceneOrder();
+    for (auto entry = order.rbegin(); entry != order.rend(); ++entry) {
+        const ScenePlacement& item = *entry;
+        if (item.kind == RoomDrawKind::Actor) {
+            const ActorInstance& actor = *actors_[item.index];
+            const auto& placement = resource().actors[item.index];
+            const auto& area = placement.hitArea ? placement.hitArea : room_.actors[item.index]->hitArea;
+            if (actor.interactive() && hits(item, area, actor.position(), actor.effectiveScale())) {
+                return script::Value::fromActor(actor.handle());
+            }
+        } else if (item.kind == RoomDrawKind::Object) {
+            const RoomObject& object = objects_[item.index];
+            if (object.interactive() && hits(item, object.definition().hitArea, object.position(), 1.0f)) {
+                return script::Value::fromObject(object.handle());
+            }
+        }
+    }
+    return script::Value::fromObject({});
 }
 
 Result<script::DispatchResult> RoomInstance::dispatch(std::string_view objectId, std::string_view event,
