@@ -1,4 +1,4 @@
-# Bytecode format (.schb), version 3.0
+# Bytecode format (.schb), version 4.0
 
 Compiled scripts are stored in a platform-independent binary format. It is written and read
 **byte by byte**: no C++ structure is ever serialised, so the format does not depend on
@@ -10,11 +10,11 @@ padding, alignment, endianness, compiler ABI or pointer size. Implementation:
 
 | Version | Meaning | Where |
 |---|---|---|
-| Format `major.minor` (3.0) | binary layout and instruction set | header bytes 4–7 |
-| Language `major.minor` (3.0) | source language the compiler accepted ([Language.md](Language.md)) | header bytes 8–11 |
+| Format `major.minor` (4.0) | binary layout and instruction set | header bytes 4–7 |
+| Language `major.minor` (4.0) | source language the compiler accepted ([Language.md](Language.md)) | header bytes 8–11 |
 | Compiler version (0.4.0) | informational: `major << 16 \| minor << 8 \| patch` | header bytes 12–15 |
 
-The runtime accepts format `3.x` with `x` ≤ its own minor version and language `3.x` likewise.
+The runtime accepts format `4.x` with `x` ≤ its own minor version and language `4.x` likewise.
 A newer minor may add opcodes or sections, so it is rejected rather than misread. The language
 version changes when the meaning of source code changes; the format version when the encoding
 changes. They are independent.
@@ -25,11 +25,11 @@ changes. They are independent.
 | 1.1 | section 7 (Objects), type `object`, opcodes `EqObject`/`NeObject` |
 | 2.0 | typed registers; section 8 (Enums); types `actor`, `entity`, `vec2`, enums, `coroutine`, `operation`; enum, vector and reference opcodes (`EqRef`/`NeRef` replace `EqObject`/`NeObject`); `Spawn` |
 | 3.0 | one module for the scripts of a whole game: section 9 (Sources), a source per function, section 7 Behaviours (room, actor and object declarations, with instance variables) replacing Objects; section 10 (Globals); `LoadNull`, `LoadGlobal`, `StoreGlobal`, `LoadInstance`, `StoreInstance`; the Debug section no longer holds the source name |
+| 4.0 | array type descriptors and variable initializers, array instructions, and a fixed-or-variadic prefix field on each native import |
 
-The compiler always writes the current version. Format 3.0 changed the encoding of functions
-and sections, so **1.x and 2.x files are rejected** ("recompile the script from its source");
-they are never reinterpreted. Language 2.0 added `var`, entity types, enums, `vec2` and native
-interfaces; language 3.0 compiles several source files into one program.
+The compiler always writes the current version. Recompile scripts from source to load games
+built with formats 1.x through 3.x. Language 4.0 adds typed arrays and overload resolution
+for native calls.
 
 ## Layout
 
@@ -59,7 +59,7 @@ exactly (no trailing bytes).
 |---|---|---|
 | 1 | Strings | `count u32`, then per string `length u32, bytes` (UTF-8, validated) |
 | 2 | Constants | `count u32`, then per constant `type u8` and `i64` (int, type 2), `f64` bits (float, type 3) or `string index u32` (string, type 4) |
-| 3 | Imports | `count u32`, then per native `name u32, return type, parameter count u8, parameter types…` |
+| 3 | Imports | `count u32`, then per native `name u32, return type, parameter count u8, parameter types…, variadic prefix u16` |
 | 4 | Functions | `count u32`, then per function `name u32, source u32, return type, parameter count u8, parameter types…, register count u16, register types…, code offset u32, code length u32, debug offset u32` |
 | 5 | Code | `count u32`, then `count` 8-byte instructions; each function owns `[code offset, code offset + code length)` |
 | 6 | Debug | `count u32`, then per instruction `line u32, column u32` |
@@ -67,6 +67,11 @@ exactly (no trailing bytes).
 | 8 | Enums | `count u32`, then per enum `name u32, qualifier u32, member count u32, member names u32…` |
 | 9 | Sources | `count u32`, then per source file `path u32, role u8` |
 | 10 | Globals | `count u32`, then per global variable a *variable* |
+
+An import identifies the resolved native call signature. The prefix field is `0xFFFF` for a
+fixed-arity signature. For a variadic signature it gives the number of fixed parameters.
+The remaining entries in the parameter-type list describe the supplied arguments. Each
+distinct call shape can have its own import.
 
 Native imports can declare an `entity` result using the existing type tag. At execution,
 the result is still a value tagged `actor` or `object`. Entity queries use the existing
@@ -83,7 +88,9 @@ A *variable* (a global variable, or an instance variable of a behaviour) is `nam
 then its initial value in the encoding of the type: bool `u8` (0 or 1), int `i64`, float `f64`,
 string `u32` (string index), vec2 two `f64`, enum `u32` (the member ordinal); the nullable types
 (`actor`, `object`, `entity`, `coroutine`, `operation`) start as null and have no value bytes.
-The type is not None or any. The name is debug information (`GlobalState::find`, the
+An array initializer starts with an element count `u32`, followed by the elements in the
+scalar encoding above. A null array element is encoded as a zero `u8`. The maximum initializer
+length is 65,535 elements. Variable types exclude None and any. The name is debug information (`GlobalState::find`, the
 disassembly); code refers to variables by index.
 
 The module only *describes* variables. Their storage belongs to the runtime: one `GlobalState`
@@ -119,6 +126,11 @@ recompiled.
 
 ### Typed registers
 
+A type descriptor starts with its `ScriptType` tag as a `u8`. An enum tag is followed by its
+`u16` enum index. An array tag is followed by the scalar element descriptor, including the
+index when the element type is an enum. Valid element kinds are booleans, integers, floats,
+strings, vectors, enums and nullable references.
+
 Every function lists the type of each of its registers. A register holds values of one type for
 the whole function; parameters occupy registers `0 … n−1` with exactly the parameter types. No
 register has type `any` or None (`any` exists only for native parameters).
@@ -127,7 +139,8 @@ The validator checks every instruction against these types, so a well-formed mod
 applies an instruction to a value of the wrong type. A register declared `entity` may hold an
 actor or an object reference: `Move`, call arguments and results, and `Return` accept a value
 whose type is *assignable* to the destination. Assignable means: the same type, `actor` or
-`object` into `entity`, or anything but None into an `any` parameter.
+`object` into `entity`, or anything but None into an `any` parameter. Arrays are assignable only with identical
+element descriptors.
 
 ### Behaviours
 
@@ -198,6 +211,16 @@ of consecutive registers starting at `c`.
 | `LoadInstance` | a, instance | `ra = ` instance variable `b` of the behaviour instance the coroutine runs for |
 | `StoreInstance` | instance, b | instance variable `a = rb` |
 | `LoadSelf` | a | `ra = ` the entity of the behaviour instance the coroutine runs for: an `actor` in actor handlers, an `object` in object handlers (room handlers and global functions have none) |
+| `ArrayNew` | a | Set `ra` to a fresh empty array of its register type. |
+| `ArrayGet` | a, b, c | Set `ra` to element `rc` of `rb`. |
+| `ArraySet` | a, b, c | Replace element `rb` of `ra` with `rc`. |
+| `ArrayLength` | a, b | Set `ra` to the integer length of `rb`. |
+| `ArrayAppend` | a, b | Append `rb` to `ra`. |
+| `ArrayInsert` | a, b, c | Insert `rc` before index `rb` in `ra`. |
+| `ArrayRemove` | a, b | Remove element `rb` from `ra`. |
+| `ArrayClear` | a | Clear `ra`. |
+| `ArrayCopy` | a, b | Set `ra` to a shallow copy of `rb`. |
+| `ArrayContains` | a, b, c | Set `ra` to whether `rb` contains `rc`. |
 
 The numeric opcode is the position in `SCHUIMM_SCRIPT_OPCODES` (`Opcode.h`). Opcodes are only
 ever appended within a format major version.
@@ -270,7 +293,7 @@ UndefinedBehaviorSanitizer.
 `disassemble(module)` (or `schuimmc --disasm`):
 
 ```text
-; SCHUIMM bytecode 3.0, language 3.0, source "counter.sch"
+; SCHUIMM bytecode 4.0, language 4.0, source "counter.sch"
 constants:
   k0 string "Welcome to SCHUIMM!"
   k1 int 0

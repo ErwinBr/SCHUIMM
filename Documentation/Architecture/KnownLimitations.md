@@ -127,8 +127,8 @@ See [Navigation.md](Navigation.md) and [Actors.md](Actors.md#movement).
 
 ## Scripting
 
-Language scope (version 3.0, see [Language.md](../Scripting/Language.md#12-limitations-version-30)):
-* no `break`/`continue`, `//=`, `%=`, lists, dictionaries, structures (besides `vec2`),
+Language scope (version 4.0, see [Language.md](../Scripting/Language.md#12-limitations-version-40)):
+* no `break`/`continue`, `//=`, `%=`, nested arrays, dictionaries, general structures,
   constants or exception handling (the files of a game form one program, without imports);
 * no joining of coroutines (`wait(coroutine)`), spawned blocks, closures or coroutine groups;
 * `str()` does not convert vectors, enums or references (only `print` shows them);
@@ -139,7 +139,7 @@ Language scope (version 3.0, see [Language.md](../Scripting/Language.md#12-limit
 * script-driven dynamic events accept zero explicit arguments;
 * a game is compiled in one run (no incremental build cache); natives are linked by exact
   signature, and engine enums by qualified name and members.
-* Format 3.0 does not read 1.x or 2.x bytecode: games are recompiled from source.
+* Format 4.0 requires games compiled with earlier bytecode formats to be recompiled from source.
 
 Runtime:
 * Coroutine state cannot be saved or restored (no save games of running scripts yet).
@@ -152,8 +152,7 @@ Runtime:
 * Register types are verified at load time, but whether a register is written before it is read
   is not; the VM therefore still checks operand tags per instruction. This costs a little speed
   but keeps execution memory-safe for any bytecode.
-* String values use a non-atomic reference count: scripts and their values belong to the game
-  thread.
+* String and array values use non-atomic reference counts and belong to the game thread.
 
 macOS 10.13: the scripting code avoids APIs newer than 10.13 and builds with
 `-Werror=unguarded-availability-new`. Because Apple Silicon builds are checked against macOS 11

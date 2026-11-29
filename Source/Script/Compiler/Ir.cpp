@@ -31,6 +31,7 @@ std::vector<BlockId> successors(const Terminator& terminator)
 
 std::string typeName(Type type, const IrModule& module)
 {
+    if (isArray(type)) return concat("array[", typeName(arrayElement(type), module), "]");
     if (isEnum(type) && enumIndexOf(type) < module.enums.size()) {
         return module.enums[enumIndexOf(type)].name;
     }

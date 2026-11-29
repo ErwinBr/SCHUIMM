@@ -164,6 +164,62 @@ struct Interpreter {
                 break;
             }
             case Opcode::Move: r[in.a] = r[in.b]; break;
+            case Opcode::ArrayNew:
+                r[in.a] = Value::fromArray(function.registerTypes[in.a].elementType());
+                break;
+            case Opcode::ArrayCopy:
+            case Opcode::ArrayLength:
+            case Opcode::ArrayContains:
+            case Opcode::ArrayGet: {
+                SCHUIMM_REQUIRE(in.b, Array);
+                const ArrayObject& array = r[in.b].asArray();
+                if (in.opcode == Opcode::ArrayCopy) {
+                    r[in.a] = array.copy();
+                } else if (in.opcode == Opcode::ArrayLength) {
+                    r[in.a] = Value::fromInt(static_cast<std::int64_t>(array.values().size()));
+                } else if (in.opcode == Opcode::ArrayContains) {
+                    if (!r[in.c].matches(array.elementType())) return typeMismatch();
+                    r[in.a] = Value::fromBool(array.contains(r[in.c]));
+                } else {
+                    SCHUIMM_REQUIRE(in.c, Int);
+                    const auto index = static_cast<std::uint64_t>(r[in.c].asInt());
+                    if (index >= array.values().size()) {
+                        return fail(ScriptErrorKind::Runtime,
+                                    concat("Array index ", r[in.c].asInt(), " out of bounds for length ", array.values().size()));
+                    }
+                    r[in.a] = array.values()[static_cast<std::size_t>(index)];
+                }
+                break;
+            }
+            case Opcode::ArrayClear:
+                SCHUIMM_REQUIRE(in.a, Array);
+                r[in.a].asArray().clear();
+                break;
+            case Opcode::ArrayAppend:
+                SCHUIMM_REQUIRE(in.a, Array);
+                if (!r[in.a].asArray().append(r[in.b])) return typeMismatch();
+                break;
+            case Opcode::ArraySet:
+            case Opcode::ArrayInsert:
+            case Opcode::ArrayRemove: {
+                SCHUIMM_REQUIRE(in.a, Array);
+                SCHUIMM_REQUIRE(in.b, Int);
+                ArrayObject& array = r[in.a].asArray();
+                const auto index = static_cast<std::uint64_t>(r[in.b].asInt());
+                const auto length = array.values().size();
+                if (index > length || (index == length && in.opcode != Opcode::ArrayInsert)) {
+                    return fail(ScriptErrorKind::Runtime, concat("Array index ", r[in.b].asInt(), " out of bounds for length ", length));
+                }
+                const auto at = static_cast<std::size_t>(index);
+                if (in.opcode == Opcode::ArrayRemove) {
+                    if (!array.remove(at)) return typeMismatch();
+                } else if (in.opcode == Opcode::ArrayInsert) {
+                    if (!array.insert(at, r[in.c])) return typeMismatch();
+                } else if (!array.set(at, r[in.c])) {
+                    return typeMismatch();
+                }
+                break;
+            }
             case Opcode::NegInt: {
                 SCHUIMM_REQUIRE(in.b, Int);
                 const IntResult value = negInt(r[in.b].asInt());
@@ -233,11 +289,7 @@ struct Interpreter {
             case Opcode::EqRef:
             case Opcode::NeRef: {
                 if (!r[in.b].matches(ScriptType::Entity) || !r[in.c].matches(ScriptType::Entity)) return typeMismatch();
-                // An actor and an object are never the same entity, even with equal ids; every null
-                // reference (None) equals every other one.
-                const bool bothNull = r[in.b].asReference().isNull() && r[in.c].asReference().isNull();
-                const bool same = bothNull ||
-                                  (r[in.b].type() == r[in.c].type() && r[in.b].asReference() == r[in.c].asReference());
+                const bool same = equalEntityReferences(r[in.b], r[in.c]);
                 r[in.a] = Value::fromBool(in.opcode == Opcode::EqRef ? same : !same);
                 break;
             }

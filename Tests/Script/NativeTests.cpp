@@ -24,7 +24,7 @@ SCHUIMM_TEST(Native_RegistrationIsValidated)
     CHECK(registry.add(native("play_sound", {ScriptType::String, ScriptType::Float}, ScriptType::None)).has_value());
     CHECK(registry.find("play_sound") != nullptr);
     CHECK(registry.find("missing") == nullptr);
-    CHECK(!registry.add(native("play_sound", {}, ScriptType::None)).has_value()); // duplicate
+    CHECK(!registry.add(native("play_sound", {ScriptType::String, ScriptType::Float}, ScriptType::Int)).has_value());
     CHECK(!registry.add(native("", {}, ScriptType::None)).has_value());
     CHECK(!registry.add(native("9lives", {}, ScriptType::None)).has_value());
     CHECK(!registry.add(native("has space", {}, ScriptType::None)).has_value());
@@ -181,4 +181,136 @@ SCHUIMM_TEST(Native_ExceptionsBecomeNativeErrors)
     CHECK_EQ(run.errors[1].message, std::string("odd(): threw an unknown exception"));
     CHECK_EQ(run.joined(), std::string("0\n1\n2\n")); // The other coroutine and later updates are unaffected.
     CHECK_EQ(run.stillActive, std::size_t{0});
+}
+
+SCHUIMM_TEST(Native_OverloadsPreferExactTypesAndLinkTheirResolvedSignatures)
+{
+    NativeInterface interface{"overloads", {}, {}};
+    interface.functions = {
+        {"select", {ScriptType::Int}, ScriptType::String},
+        {"select", {ScriptType::Float}, ScriptType::String},
+        {"select", {ScriptType::String, ScriptType::String}, ScriptType::String},
+        {"select", {ScriptType::Entity}, ScriptType::String},
+        {"select", {ScriptType::Actor}, ScriptType::String},
+        {"floating", {ScriptType::Float}, ScriptType::Bool},
+        {"empty_array", {NativeType::arrayOf(ScriptType::Float)}, ScriptType::Int},
+    };
+    auto conflict = interface;
+    auto duplicate = interface.functions.front();
+    duplicate.returnType = ScriptType::Bool;
+    conflict.functions.push_back(duplicate);
+    CHECK(checkInterface(conflict).contains("duplicate native signature"));
+
+    NativeRegistry registry;
+    REQUIRE(registry.bind(interface, {
+        {"select", [](NativeContext&, std::span<const Value> arguments) {
+            return NativeResult::returnValue(Value::fromString(toString(arguments[0].type())));
+        }},
+        {"floating", [](NativeContext&, std::span<const Value> arguments) {
+            return NativeResult::returnValue(Value::fromBool(arguments[0].is(ScriptType::Float)));
+        }},
+        {"empty_array", [](NativeContext&, std::span<const Value> arguments) {
+            return NativeResult::returnValue(Value::fromInt(static_cast<std::int64_t>(arguments[0].asArray().values().size())));
+        }},
+    }).has_value());
+    CHECK_EQ(registry.overloads("select").size(), std::size_t{5});
+    const auto run = runScript(R"(func main():
+	var actor_ref: actor
+	var object_ref: object
+	print(select(1))
+	print(select(1.0))
+	print(select("any", "text"))
+	print(select(actor_ref))
+	print(select(object_ref))
+	print(floating(1))
+	print(empty_array([]))
+	print(empty_array([1]))
+)", {.interfaces = {&interface}}, &registry);
+    if (!run.compiled) std::fprintf(stderr, "%s", run.diagnostics.c_str());
+    REQUIRE(run.compiled);
+    REQUIRE(run.errors.empty());
+    CHECK_EQ(run.joined(), std::string("int\nfloat\nstring\nactor\nobject\nTrue\n0\n1\n"));
+
+    const auto compiled = compileSource("func entry():\n\tselect(7)\n", CompileOptions{.interfaces = {&interface}});
+    REQUIRE(compiled.result.success);
+    NativeRegistry wrong;
+    REQUIRE(wrong.add(native("select", {ScriptType::Float}, ScriptType::String)).has_value());
+    const auto mismatch = Program::link(compiled.result.module, wrong);
+    REQUIRE(!mismatch.has_value());
+    CHECK(mismatch.error().message.contains("select(int)"));
+}
+
+SCHUIMM_TEST(Native_RejectsAmbiguousOverloadsAndInvalidArguments)
+{
+    NativeInterface interface{"overloads", {}, {}};
+    interface.functions = {
+        {"select", {ScriptType::Int, ScriptType::Float}, ScriptType::None},
+        {"select", {ScriptType::Float, ScriptType::Int}, ScriptType::None},
+        {"check_array", {NativeType::arrayOf(ScriptType::Int)}, ScriptType::None},
+        {"check_array", {NativeType::arrayOf(ScriptType::Bool)}, ScriptType::None},
+    };
+    const auto result = compileSource(R"(func main():
+	select(1, 1)
+	select(True, 1)
+	check_array([])
+)", CompileOptions{.interfaces = {&interface}});
+    CHECK(!result.result.success);
+    CHECK(result.has("Ambiguous native call to 'select'", 2));
+    CHECK(result.has("No native overload of 'select' accepts these arguments", 3));
+    CHECK(result.has("Ambiguous native call to 'check_array'", 4));
+}
+
+SCHUIMM_TEST(Native_VariadicCallsPreserveArgumentTypesThroughBytecodeAndSpawn)
+{
+    using enum ScriptType;
+    NativeInterface interface{"typed", {{"Mode", {"FIRST", "SECOND"}}}, {}};
+    NativeDeclaration fixed{"relay", {Int}, None};
+    NativeDeclaration variadic{"relay", {String}, None};
+    variadic.variadic = true;
+    NativeDeclaration enumArray{"array_echo", {NativeType::arrayOf({Enum, "Mode"})}, NativeType::arrayOf({Enum, "Mode"})};
+    interface.functions = {fixed, variadic, enumArray};
+    NativeRegistry registry;
+    std::vector<std::vector<ScriptType>> calls;
+    REQUIRE(registry.bind(interface, {
+        {"relay", [&](NativeContext&, std::span<const Value> args) {
+            auto& call = calls.emplace_back();
+            for (const Value& value : args) call.push_back(value.type());
+            return NativeResult::returnValue();
+        }},
+        {"array_echo", [](NativeContext&, std::span<const Value> args) {
+            return NativeResult::returnValue(args.front());
+        }},
+    }).has_value());
+    const auto run = runScript(R"(func main():
+	var target: actor
+	relay(9)
+	relay("empty tail")
+	relay("mixed", 10, True, Mode.SECOND, vec2(1, 2), [42], target)
+	spawn relay("spawn one", 2.5)
+	spawn relay("spawn two", False)
+	print(array_echo([Mode.SECOND])[0])
+)", {.interfaces = {&interface}}, &registry);
+    if (!run.compiled) std::fprintf(stderr, "%s", run.diagnostics.c_str());
+    REQUIRE(run.compiled);
+    REQUIRE(run.errors.empty());
+    CHECK_EQ(run.joined(), std::string("Mode.SECOND\n"));
+    const std::vector<std::vector<ScriptType>> expected{
+        {Int}, {String}, {String, Int, Bool, Enum, Vec2, Array, Actor}, {String, Float}, {String, Bool},
+    };
+    CHECK(calls == expected);
+
+    const auto compiled = compileSource("func main():\n\trelay(\"value\", 1)\n",
+                                        CompileOptions{.interfaces = {&interface}});
+    REQUIRE(compiled.result.success);
+    REQUIRE(compiled.result.module.imports.size() == 1);
+    auto invalid = compiled.result.module;
+    invalid.imports[0].variadicPrefix = std::uint8_t{3};
+    CHECK(!validateModule(invalid).has_value());
+    invalid = compiled.result.module;
+    invalid.imports[0].parameters[1] = Any;
+    CHECK(!validateModule(invalid).has_value());
+
+    const auto rejected = compileSource("func main():\n\trelay(\"bad\", None)\n", CompileOptions{.interfaces = {&interface}});
+    CHECK(!rejected.result.success);
+    CHECK(rejected.has("No native overload of 'relay' accepts these arguments"));
 }

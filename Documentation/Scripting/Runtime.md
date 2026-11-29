@@ -57,10 +57,10 @@ state is set when a coroutine is created:
 An ended coroutine releases both with its frames. Reading a variable without the matching state
 (only possible with hand-made coroutines) is an `InvalidBytecode` runtime error.
 
-## Values and strings
+## Values, strings and arrays
 
 `Value` is a 24-byte tagged union:
-- None, bool, int (`int64_t`), float (`double`), string;
+- None, bool, int (`int64_t`), float (`double`), string, array;
 - `vec2`: two doubles (`Value::fromVec2`, `vec2X()`, `vec2Y()`), a plain value;
 - enum: the enum's index in the module's enum table and the member ordinal
   (`Value::fromEnum`, `enumIndex()`, `enumOrdinal()`);
@@ -71,7 +71,8 @@ An ended coroutine releases both with its frames. Reading a variable without the
 
 `Value::matches(TypeRef)` decides whether a value fits a declared type: `any` takes everything
 but None, `entity` takes actor and object references, and an enum value must belong to the
-declared enum.
+declared enum. An array must have the exact declared element type.
+
 Strings are `StringObject`s: immutable, with an intrusive, **non-atomic** reference count; a
 string `Value` holds one reference, so registers contain a pointer, not a `std::string`.
 Ownership rules:
@@ -80,6 +81,13 @@ Ownership rules:
 * copying a `Value` adds a reference, destroying it releases one; the last release frees it;
 * strings reference nothing, so there are no cycles and no garbage collector is needed;
 * all script execution is on the game thread; string values must not cross threads.
+
+Arrays are `ArrayObject`s with a fixed `TypeRef` for the element type and a vector of
+`Value`s. They use the same game-thread ownership model as strings. Copying a `Value` shares
+the array by reference, including across call frames and coroutine suspension. The script's
+`copy()` operation and direct iteration create independent, shallow copies. Program
+initializers likewise create fresh mutable storage for each global state or behaviour instance.
+Arrays hold scalar values and cannot form ownership cycles.
 
 ## Virtual machine
 
@@ -150,7 +158,8 @@ Engine APIs are declared once, as a `NativeInterface` (`Script/Bytecode/NativeIn
 - its functions (`NativeDeclaration`):
   - a name;
   - typed parameters and result (`NativeType`, which names an enum of the interface for enum
-    types);
+    types and arrays of enums);
+  - a variadic flag for functions accepting typed arguments after their declared parameters;
   - an execution category: `Immediate`, `Suspending` or `Background`;
   - whether it is pure (no side effects; the optimizer may drop unused calls);
   - documentation.
@@ -162,15 +171,20 @@ implementations to it. Both work from the same declaration, so they cannot disag
 ```cpp
 std::unordered_map<std::string, NativeImplementation> implementations;
 implementations["describe_mood"] = [](NativeContext&, std::span<const Value> arguments) { ... };
-// ... one per declared function
+// ... one per declared function name
 REQUIRE(registry.bind(myInterface(), std::move(implementations)));
 ```
 
 `NativeRegistry::bind` fails, and registers nothing, if:
 - the interface is malformed (`checkInterface`);
 - a declaration has no implementation, or an implementation matches no declaration;
-- a function name is already registered;
+- a function with the same name, parameter types and arity mode is already registered;
 - an enum of that qualified name is registered with different members.
+
+`bind` uses the same callback for all declarations sharing a name. The callback can
+inspect the argument count and value types. `NativeRegistry::add` can register separate
+callbacks by signature. A variadic callback receives its fixed and trailing arguments in one
+span. The VM validates every argument against the resolved import signature.
 
 Enum values cross the boundary as ordinals:
 - an enum argument arrives as a `Value` whose `enumOrdinal()` is the member;
@@ -181,8 +195,7 @@ Enum values cross the boundary as ordinals:
 script sees: `print(any)`, `wait(float)`, `yield()`, `cancel(coroutine)`, the vector functions
 `length`, `distance`, `normalize` and `lerp` ([Language.md §6.2](Language.md#62-built-in-functions)),
 and the hidden `await_operation(operation)`. Hidden declarations cannot be called by name; the
-compiler turns `wait(op)` with an `operation` argument into a call of it. That is the only
-overload in the language.
+compiler turns `wait(op)` with an `operation` argument into a call of it.
 
 ### Single natives
 
@@ -237,8 +250,9 @@ extern func play_sound(name: string, volume: float)   # in the script
 
 ### Linking
 
-`Program::link` resolves every native import by name and compares its signature with the
-registered function, including the identity of enum types. It also checks every engine enum of
+`Program::link` selects a registered overload by name, arity mode, result type and declared
+parameter types, comparing enum types by qualified name. For variadic imports it checks the
+registered fixed prefix and uses the import's full call signature at execution. It also checks every engine enum of
 the module against the registry: same qualified name, same members in the same order.
 - A missing function or enum fails with `NotFound`.
 - A different signature, or an enum with other members, fails with `InvalidData` ("recompile the

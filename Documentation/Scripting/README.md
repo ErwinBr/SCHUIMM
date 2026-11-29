@@ -75,7 +75,9 @@ Language 2.0 (Milestone 4.4) added:
   completion tokens ([Language.md §9](Language.md#9-coroutines),
   [Runtime.md](Runtime.md#completion-tokens)).
 
-Bytecode is format 3.0: typed registers, and one module for all the scripts of a game.
+Language 4.0 adds [typed arrays](Language.md#37-arrays) and
+[overloaded and variadic native calls](Language.md#61-native-engine-functions).
+Bytecode format 4.0 records array types and resolved native signatures.
 
 | Document | Contents |
 |---|---|

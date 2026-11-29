@@ -5,10 +5,50 @@
 
 #include "Script/Bytecode/Semantics.h"
 
+#include <algorithm>
+#include <stdexcept>
+
 namespace schuimm::script {
+
+bool equalEntityReferences(const Value& left, const Value& right) noexcept
+{
+    if (!left.matches(ScriptType::Entity) || !right.matches(ScriptType::Entity)) return false;
+    const ObjectRef a = left.asReference();
+    const ObjectRef b = right.asReference();
+    return (a.isNull() && b.isNull()) || (left.type() == right.type() && a == b);
+}
 
 namespace {
 std::int64_t liveStrings = 0;
+std::int64_t liveArrays = 0;
+
+bool equalElements(const Value& left, const Value& right) noexcept
+{
+    if (left.matches(ScriptType::Entity)) return equalEntityReferences(left, right);
+    if (left.type() != right.type()) return false;
+    switch (left.type()) {
+    case ScriptType::Bool: return left.asBool() == right.asBool();
+    case ScriptType::Int: return left.asInt() == right.asInt();
+    case ScriptType::Float: return left.asFloat() == right.asFloat();
+    case ScriptType::String: return left.asString() == right.asString();
+    case ScriptType::Vec2: return left.vec2X() == right.vec2X() && left.vec2Y() == right.vec2Y();
+    case ScriptType::Enum: return left.enumIndex() == right.enumIndex() && left.enumOrdinal() == right.enumOrdinal();
+    case ScriptType::Coroutine: return left.asCoroutine() == right.asCoroutine();
+    case ScriptType::Operation: return left.asOperation() == right.asOperation();
+    default: return false;
+    }
+}
+
+std::string displayArray(const ArrayObject& array, const Module* module)
+{
+    std::string result = "[";
+    const auto elements = array.values();
+    for (std::size_t i = 0; i < elements.size(); ++i) {
+        if (i != 0) result += ", ";
+        result += module != nullptr ? toDisplayString(elements[i], *module) : toDisplayString(elements[i]);
+    }
+    return result + "]";
+}
 } // namespace
 
 StringObject::StringObject(std::string text)
@@ -30,6 +70,82 @@ void StringObject::release() noexcept
 
 std::int64_t StringObject::liveCount() noexcept { return liveStrings; }
 
+ArrayObject::ArrayObject(TypeRef element, std::vector<Value> values)
+    : element_(element)
+    , values_(std::move(values))
+{
+    ++liveArrays;
+}
+
+ArrayObject::~ArrayObject() { --liveArrays; }
+
+void ArrayObject::release() noexcept
+{
+    if (--references_ == 0) delete this;
+}
+
+std::int64_t ArrayObject::liveCount() noexcept { return liveArrays; }
+
+Value ArrayObject::copy() const { return Value::fromArray(element_, values_); }
+
+bool ArrayObject::contains(const Value& value) const noexcept
+{
+    return value.matches(element_) &&
+           std::any_of(values_.begin(), values_.end(), [&](const Value& candidate) { return equalElements(candidate, value); });
+}
+
+bool ArrayObject::set(std::size_t index, const Value& value)
+{
+    if (index >= values_.size() || !value.matches(element_)) return false;
+    values_[index] = value;
+    return true;
+}
+
+bool ArrayObject::append(const Value& value)
+{
+    if (!value.matches(element_)) return false;
+    values_.push_back(value);
+    return true;
+}
+
+bool ArrayObject::insert(std::size_t index, const Value& value)
+{
+    if (index > values_.size() || !value.matches(element_)) return false;
+    values_.insert(values_.begin() + static_cast<std::ptrdiff_t>(index), value);
+    return true;
+}
+
+bool ArrayObject::remove(std::size_t index)
+{
+    if (index >= values_.size()) return false;
+    values_.erase(values_.begin() + static_cast<std::ptrdiff_t>(index));
+    return true;
+}
+
+Value Value::fromArray(TypeRef element, std::vector<Value> values)
+{
+    if (!isArrayElement(element.kind) || element.elementKind != ScriptType::None ||
+        (element.kind != ScriptType::Enum && element.enumIndex != 0) ||
+        std::any_of(values.begin(), values.end(), [&](const Value& value) { return !value.matches(element); })) {
+        throw std::invalid_argument("Invalid script array element type or value");
+    }
+    Value result;
+    result.array_ = new ArrayObject(element, std::move(values));
+    result.type_ = ScriptType::Array;
+    return result;
+}
+
+bool Value::matches(TypeRef declared) const noexcept
+{
+    switch (declared.kind) {
+    case ScriptType::Any: return type_ != ScriptType::None;
+    case ScriptType::Entity: return type_ == ScriptType::Actor || type_ == ScriptType::Object;
+    case ScriptType::Enum: return type_ == ScriptType::Enum && enum_.index == declared.enumIndex;
+    case ScriptType::Array: return type_ == ScriptType::Array && array_->elementType() == declared.elementType();
+    default: return type_ == declared.kind;
+    }
+}
+
 void Value::copyPayload(const Value& other) noexcept
 {
     type_ = other.type_;
@@ -44,6 +160,7 @@ void Value::copyPayload(const Value& other) noexcept
     case ScriptType::Enum: enum_ = other.enum_; break;
     case ScriptType::Coroutine: coroutine_ = other.coroutine_; break;
     case ScriptType::Operation: operation_ = other.operation_; break;
+    case ScriptType::Array: array_ = other.array_; break;
     default: vec2_ = {0.0, 0.0}; break;
     }
 }
@@ -54,6 +171,8 @@ void Value::retainPayload() const noexcept
         string_->retain();
     } else if (type_ == ScriptType::Operation && operation_ != nullptr) {
         operation_->retain();
+    } else if (type_ == ScriptType::Array) {
+        array_->retain();
     }
 }
 
@@ -97,6 +216,8 @@ void Value::reset() noexcept
         string_->release();
     } else if (type_ == ScriptType::Operation && operation_ != nullptr) {
         operation_->release();
+    } else if (type_ == ScriptType::Array) {
+        array_->release();
     }
     type_ = ScriptType::None;
     vec2_ = {0.0, 0.0};
@@ -202,12 +323,14 @@ std::string toDisplayString(const Value& value)
     case ScriptType::Operation:
         return value.asOperation() != nullptr ? std::string("operation(") + toString(value.asOperation()->state()) + ")"
                                               : std::string("operation#null");
+    case ScriptType::Array: return displayArray(value.asArray(), nullptr);
     default: return "None";
     }
 }
 
 std::string toDisplayString(const Value& value, const Module& module)
 {
+    if (value.is(ScriptType::Array)) return displayArray(value.asArray(), &module);
     if (value.is(ScriptType::Enum) && value.enumIndex() < module.enums.size()) {
         const EnumEntry& entry = module.enums[value.enumIndex()];
         if (value.enumOrdinal() < entry.members.size()) {

@@ -17,6 +17,16 @@ constexpr std::uint32_t maxConstants = 0x10000;
 Opcode opcodeFor(IrOp op)
 {
     switch (op) {
+    case IrOp::ArrayNew: return Opcode::ArrayNew;
+    case IrOp::ArrayGet: return Opcode::ArrayGet;
+    case IrOp::ArraySet: return Opcode::ArraySet;
+    case IrOp::ArrayLength: return Opcode::ArrayLength;
+    case IrOp::ArrayAppend: return Opcode::ArrayAppend;
+    case IrOp::ArrayInsert: return Opcode::ArrayInsert;
+    case IrOp::ArrayRemove: return Opcode::ArrayRemove;
+    case IrOp::ArrayClear: return Opcode::ArrayClear;
+    case IrOp::ArrayCopy: return Opcode::ArrayCopy;
+    case IrOp::ArrayContains: return Opcode::ArrayContains;
     case IrOp::Move: return Opcode::Move;
     case IrOp::NegInt: return Opcode::NegInt;
     case IrOp::NegFloat: return Opcode::NegFloat;
@@ -139,13 +149,18 @@ private:
         VariableEntry entry;
         entry.nameIndex = intern(variable.name);
         entry.type = typeRef(variable.type);
-        const ConstantValue& value = variable.initial;
-        entry.initial.boolValue = value.boolValue;
-        entry.initial.intValue = value.intValue;
-        entry.initial.x = value.floatValue;
-        entry.initial.y = value.y;
-        entry.initial.ordinal = value.ordinal;
-        if (variable.type == Type::String) entry.initial.stringIndex = intern(value.text);
+        const auto scalar = [&](const ConstantValue& value) {
+            InitialValue initial;
+            initial.boolValue = value.boolValue;
+            initial.intValue = value.intValue;
+            initial.x = value.floatValue;
+            initial.y = value.y;
+            initial.ordinal = value.ordinal;
+            if (value.type == Type::String) initial.stringIndex = intern(value.text);
+            return initial;
+        };
+        entry.initial = scalar(variable.initial);
+        for (const ConstantValue& element : variable.initial.elements) entry.arrayInitial.push_back(scalar(element));
         return entry;
     }
 
@@ -184,21 +199,28 @@ private:
         return index;
     }
 
-    std::uint16_t nativeImport(std::uint32_t nativeIndex)
+    std::uint16_t nativeImport(std::uint32_t nativeIndex, const std::vector<Type>& arguments)
     {
-        if (const auto found = imports_.find(nativeIndex); found != imports_.end()) {
-            return found->second;
-        }
         const IrNative& native = ir_.natives[nativeIndex];
+        std::vector<Type> suffix;
+        if (native.variadic) {
+            suffix.assign(arguments.begin() + static_cast<std::ptrdiff_t>(native.parameters.size()), arguments.end());
+        }
+        const auto key = std::pair(nativeIndex, suffix);
+        if (const auto found = imports_.find(key); found != imports_.end()) return found->second;
+        if (module_.imports.size() >= 0x10000) {
+            fail("The script uses more than 65536 distinct native call signatures.");
+            return 0;
+        }
         NativeImport import;
         import.nameIndex = intern(native.name);
-        for (const Type type : native.parameters) {
-            import.parameters.push_back(typeRef(type));
-        }
+        for (const Type type : native.parameters) import.parameters.push_back(typeRef(type));
+        for (const Type type : suffix) import.parameters.push_back(typeRef(type));
+        if (native.variadic) import.variadicPrefix = static_cast<std::uint8_t>(native.parameters.size());
         import.returnType = typeRef(native.returnType);
         const auto index = static_cast<std::uint16_t>(module_.imports.size());
         module_.imports.push_back(std::move(import));
-        imports_.emplace(nativeIndex, index);
+        imports_.emplace(key, index);
         return index;
     }
 
@@ -224,6 +246,7 @@ private:
 
     TypeRef typeRef(Type type)
     {
+        if (isArray(type)) return TypeRef::arrayOf(typeRef(arrayElement(type)));
         if (isEnum(type)) {
             return TypeRef::enumType(enumIndex(enumIndexOf(type)));
         }
@@ -356,7 +379,7 @@ private:
                     }
                     const bool native = instruction.op == IrOp::CallNative;
                     const std::uint16_t callee =
-                        native ? nativeImport(instruction.callee) : static_cast<std::uint16_t>(instruction.callee);
+                        native ? nativeImport(instruction.callee, argumentTypes(arguments)) : static_cast<std::uint16_t>(instruction.callee);
                     const Opcode opcode = native ? Opcode::CallNative
                                                  : (instruction.op == IrOp::Spawn ? Opcode::Spawn : Opcode::Call);
                     emit(opcode, r(instruction.dest), callee, first, position);
@@ -376,6 +399,16 @@ private:
                     }
                     emit(instruction.op == IrOp::SetVec2X ? Opcode::SetVec2X : Opcode::SetVec2Y, dest,
                          r(instruction.operands[1]), 0, position);
+                    break;
+                }
+                case IrOp::ArraySet:
+                case IrOp::ArrayAppend:
+                case IrOp::ArrayInsert:
+                case IrOp::ArrayRemove:
+                case IrOp::ArrayClear: {
+                    const auto& args = instruction.operands;
+                    emit(opcodeFor(instruction.op), r(args[0]), args.size() > 1 ? r(args[1]) : 0,
+                         args.size() > 2 ? r(args[2]) : 0, position);
                     break;
                 }
                 default: {
@@ -420,7 +453,7 @@ private:
     Module module_;
     std::unordered_map<std::string, std::uint32_t> strings_;
     std::map<std::pair<int, std::uint64_t>, std::uint16_t> constants_;
-    std::unordered_map<std::uint32_t, std::uint16_t> imports_;
+    std::map<std::pair<std::uint32_t, std::vector<Type>>, std::uint16_t> imports_;
     std::unordered_map<std::uint32_t, std::uint16_t> enums_;
 };
 

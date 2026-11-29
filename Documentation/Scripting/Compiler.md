@@ -80,7 +80,7 @@ changed. There is no such cache yet: a game is compiled in one run.
 
 Hand-written, single pass. Indentation is measured in tabs at the start of each logical line
 and compared with the current level, producing `INDENT`/`DEDENT`. Blank and comment lines are
-skipped; inside parentheses line breaks and indentation are ignored. Every lexical error is
+skipped; inside parentheses and square brackets line breaks and indentation are ignored. Every lexical error is
 reported, the offending character is skipped, and lexing continues (an `Invalid` token stands in,
 so the parser does not report it again).
 
@@ -88,7 +88,7 @@ so the parser does not report it again).
 
 Recursive descent for declarations and statements; expressions use precedence climbing (a Pratt
 parser) with the binding powers of [Language.md §4.1](Language.md#41-precedence-and-associativity).
-Comparisons are parsed non-associatively.
+Comparisons and membership are parsed non-associatively. Array indexing is a postfix expression.
 
 **Error recovery:** a failed statement reports one error (further errors in the same statement
 are suppressed as likely consequences), then the parser skips to the end of the logical line,
@@ -106,8 +106,8 @@ Across all sources of the program (see [Project compilation](#project-compilatio
 
 1. Declare the native interfaces: the core interface and those in `CompileOptions::interfaces`
    (each at most once). Their functions become natives and their enums become engine enums,
-   qualified by the interface name. Two interfaces declaring the same function or enum name are
-   an error.
+   qualified by the interface name. Functions with the same name form an overload set.
+   Duplicate parameter signatures with the same arity mode and duplicate enum names are errors.
 2. Declare the script's enums. A name already used by an interface, function or other enum is
    an error, as are duplicate members and empty enums.
 3. Collect all function and `extern` signatures (functions may be called before their
@@ -134,11 +134,14 @@ Across all sources of the program (see [Project compilation](#project-compilatio
    - lookups; operator typing, including vectors, enums and references;
    - `Enum.MEMBER` and `vector.x`;
    - `spawn f(args)`: the call is checked as usual and the expression has type `coroutine`. A
-     spawned native gets a compiler-generated wrapper function, `spawn:<name>`, which calls it
+     spawned native gets a compiler-generated wrapper function, `spawn:<name>:<index>`, which calls it
      and returns its result (`SemanticModel::spawnWrappers`). The wrappers come after all other
      functions; `:` keeps their names apart from every identifier;
    - `wait(x)` with an `operation` argument resolves to the hidden core native
      `await_operation`;
+   - array literal typing from the surrounding context or a common element type, then
+     index, membership and mutation operands; a direct array loop introduces a local of the
+     element type;
    - call arity and argument types; `bool` conditions;
    - return types, and "every path returns" (a function with a result whose body can fall off
      the end).
@@ -151,7 +154,12 @@ ordinary `Call`/`Spawn` instructions.
 
 Compiler types (`Types.h`) are a `Type` enumeration with one value per built-in type. Enum types
 are `Type::EnumBase + i`, where `i` indexes `SemanticModel::enums()`: engine enums first, then the
-script's own.
+script's own. Array types encode the scalar element type.
+
+Native overload resolution compares argument conversions across the candidates and rejects
+ambiguous calls. Variadic calls record the concrete types of their additional arguments.
+Code generation interns each resolved call signature as a native import. Spawn wrappers use
+the same import signature and pass arguments through typed registers.
 
 The type checker depends only on interface *declarations* (`NativeInterface`, in the bytecode
 library). The compiler is independent of the adventure layer: the adventure API reaches it as an
@@ -249,6 +257,9 @@ nothing changes (at most 8 rounds). Each pass is a separate function with its ow
   An unused read may be removed; a store never is. Calls of natives are
   removed only when their result is unused and the native is declared pure (the core vector
   functions are).
+* Array reads are varying because another alias or a call may mutate the array. Mutations
+  are retained as side effects, and an unused indexed read is retained for its bounds check.
+  Direct array loops lower to a shallow copy and a counted traversal.
 * Enum, vector and reference operations are not folded; the pure ones may be removed when unused.
 * Code generation also omits jumps to the immediately following block, with or without the
   optimizer.

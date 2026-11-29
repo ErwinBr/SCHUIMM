@@ -52,6 +52,9 @@ let scripts replace an actor's pending approach and dispatch the selected event 
 Later milestones (adventure systems, editor) build on the interfaces described here, never on
 native APIs.
 
+Typed arrays and overloaded and variadic native calls are implemented in the standalone
+scripting libraries. [Language.md](../Scripting/Language.md)
+
 ## Project structure
 
 | Directory | Library target | Contents |

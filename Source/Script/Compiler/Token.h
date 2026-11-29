@@ -42,6 +42,8 @@ namespace schuimm::script {
     X(Dot, "'.'")                                                                                   \
     X(LeftParen, "'('")                                                                             \
     X(RightParen, "')'")                                                                            \
+    X(LeftBracket, "'['")                                                                          \
+    X(RightBracket, "']'")                                                                         \
     X(Comma, "','")                                                                                 \
     X(Colon, "':'")                                                                                 \
     X(Arrow, "'->'")                                                                                \

@@ -117,7 +117,17 @@ inline constexpr std::uint16_t noRegister = 0xFFFF;
     X(StoreGlobal, Global, Register, Unused, false)                                                 \
     X(LoadInstance, Register, Instance, Unused, false)                                              \
     X(StoreInstance, Instance, Register, Unused, false)                                             \
-    X(LoadSelf, Register, Unused, Unused, false)
+    X(LoadSelf, Register, Unused, Unused, false)                                                  \
+    X(ArrayNew, Register, Unused, Unused, false)                                                  \
+    X(ArrayGet, Register, Register, Register, false)                                              \
+    X(ArraySet, Register, Register, Register, false)                                              \
+    X(ArrayLength, Register, Register, Unused, false)                                             \
+    X(ArrayAppend, Register, Register, Unused, false)                                             \
+    X(ArrayInsert, Register, Register, Register, false)                                           \
+    X(ArrayRemove, Register, Register, Unused, false)                                             \
+    X(ArrayClear, Register, Unused, Unused, false)                                                \
+    X(ArrayCopy, Register, Register, Unused, false)                                               \
+    X(ArrayContains, Register, Register, Register, false)
 
 enum class Opcode : std::uint8_t {
 #define SCHUIMM_X(name, a, b, c, terminator) name,

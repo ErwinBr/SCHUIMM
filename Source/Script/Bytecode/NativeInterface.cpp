@@ -17,12 +17,14 @@ bool isIdentifier(std::string_view text) noexcept
     });
 }
 
-std::string typeName(const NativeType& type)
-{
-    return type.kind == ScriptType::Enum ? type.enumName : std::string(toString(type.kind));
-}
-
 } // namespace
+
+std::string formatNativeType(const NativeType& type)
+{
+    const ScriptType scalar = type.scalarKind();
+    const std::string text = scalar == ScriptType::Enum ? type.enumName : toString(scalar);
+    return type.kind == ScriptType::Array ? concat("array[", text, "]") : text;
+}
 
 const char* toString(NativeCategory category) noexcept
 {
@@ -59,9 +61,10 @@ std::string formatSignature(const NativeDeclaration& declaration)
 {
     std::string text = declaration.name + "(";
     for (std::size_t i = 0; i < declaration.parameters.size(); ++i) {
-        text += concat(i == 0 ? "" : ", ", typeName(declaration.parameters[i]));
+        text += concat(i == 0 ? "" : ", ", formatNativeType(declaration.parameters[i]));
     }
-    return concat(text, ") -> ", typeName(declaration.returnType));
+    if (declaration.variadic) text += declaration.parameters.empty() ? "..." : ", ...";
+    return concat(text, ") -> ", formatNativeType(declaration.returnType));
 }
 
 std::string checkInterface(const NativeInterface& interface)
@@ -80,7 +83,11 @@ std::string checkInterface(const NativeInterface& interface)
         }
     }
     const auto checkType = [&](const NativeType& type, const std::string& where) -> std::string {
-        if (type.kind == ScriptType::Enum) {
+        if (!scriptTypeFromByte(static_cast<std::uint8_t>(type.kind)) ||
+            (type.kind == ScriptType::Array ? !isArrayElement(type.elementKind) : type.elementKind != ScriptType::None)) {
+            return concat(where, " has an invalid type");
+        }
+        if (type.scalarKind() == ScriptType::Enum) {
             if (interface.findEnum(type.enumName) == nullptr) {
                 return concat(where, " uses enum '", type.enumName, "', which the interface does not declare");
             }
@@ -89,10 +96,16 @@ std::string checkInterface(const NativeInterface& interface)
         }
         return {};
     };
-    std::set<std::string_view> names;
-    for (const NativeDeclaration& declaration : interface.functions) {
+    for (std::size_t index = 0; index < interface.functions.size(); ++index) {
+        const NativeDeclaration& declaration = interface.functions[index];
         if (!isIdentifier(declaration.name)) return concat("function name '", declaration.name, "' is not an identifier");
-        if (!names.insert(declaration.name).second) return concat("duplicate function '", declaration.name, "'");
+        for (std::size_t previous = 0; previous < index; ++previous) {
+            const auto& other = interface.functions[previous];
+            if (declaration.name == other.name && declaration.parameters == other.parameters &&
+                declaration.variadic == other.variadic) {
+                return concat("duplicate native signature '", formatSignature(declaration), "'");
+            }
+        }
         if (declaration.parameters.size() > 255) return concat("function '", declaration.name, "' has too many parameters");
         for (std::size_t i = 0; i < declaration.parameters.size(); ++i) {
             const NativeType& parameter = declaration.parameters[i];

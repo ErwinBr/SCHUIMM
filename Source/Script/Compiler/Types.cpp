@@ -5,6 +5,7 @@ namespace schuimm::script {
 const char* toString(Type type) noexcept
 {
     if (isEnum(type)) return "enum";
+    if (isArray(type)) return "array";
     switch (type) {
     case Type::Error: return "<error>";
     case Type::None: return "None";
@@ -22,6 +23,7 @@ const char* toString(Type type) noexcept
     case Type::Null: return "None";
     case Type::Named: return "<unresolved>";
     case Type::EnumBase: return "enum";
+    case Type::ArrayBase: return "array";
     }
     return "?";
 }
@@ -29,6 +31,7 @@ const char* toString(Type type) noexcept
 TypeRef toTypeRef(Type type) noexcept
 {
     if (isEnum(type)) return TypeRef::enumType(static_cast<std::uint16_t>(enumIndexOf(type)));
+    if (isArray(type)) return TypeRef::arrayOf(toTypeRef(arrayElement(type)));
     switch (type) {
     case Type::Bool: return ScriptType::Bool;
     case Type::Int: return ScriptType::Int;

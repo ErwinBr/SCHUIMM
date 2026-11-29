@@ -70,7 +70,7 @@ public:
     std::vector<Token> run()
     {
         while (true) {
-            if (atLineStart_ && parenDepth_ == 0) {
+            if (atLineStart_ && delimiters_.empty()) {
                 handleIndentation();
                 atLineStart_ = false;
             }
@@ -84,8 +84,8 @@ public:
                 const SourceLocation at = location();
                 const bool leading = onlyWhitespaceBefore();
                 advance();
-                // Inside parentheses a continuation line may be indented with tabs as well.
-                if (!(parenDepth_ > 0 && leading)) {
+                // Inside parentheses or brackets a continuation line may be indented with tabs as well.
+                if (!(!delimiters_.empty() && leading)) {
                     error(at, 1, "Tab characters are only allowed for indentation at the start of a line.");
                 }
             } else if (c == '#') {
@@ -93,7 +93,7 @@ public:
             } else if (c == '\n' || c == '\r') {
                 const SourceLocation at = location();
                 consumeNewline();
-                if (parenDepth_ == 0) {
+                if (delimiters_.empty()) {
                     emitNewline(at);
                     atLineStart_ = true;
                 }
@@ -102,8 +102,8 @@ public:
             }
         }
         const SourceLocation end = location();
-        for (const SourceLocation& open : openParens_) {
-            error(open, 1, "Unclosed '('.");
+        for (const auto& [opening, at] : delimiters_) {
+            error(at, 1, opening == '(' ? "Unclosed '('." : "Unclosed '['.");
         }
         emitNewline(end);
         for (; indentLevel_ > 0; --indentLevel_) {
@@ -263,19 +263,19 @@ private:
         };
         switch (c) {
         case '(':
-            ++parenDepth_;
-            openParens_.push_back(start);
-            emit(TokenKind::LeftParen, start, position_);
+        case '[':
+            delimiters_.emplace_back(c, start);
+            emit(c == '(' ? TokenKind::LeftParen : TokenKind::LeftBracket, start, position_);
             return;
         case ')':
-            if (parenDepth_ == 0) {
-                error(start, 1, "Unmatched ')'.");
+        case ']':
+            if (delimiters_.empty() || delimiters_.back().first != (c == ')' ? '(' : '[')) {
+                error(start, 1, c == ')' ? "Unmatched ')'." : "Unmatched ']'.");
                 emit(TokenKind::Invalid, start, position_);
                 return;
             }
-            --parenDepth_;
-            openParens_.pop_back();
-            emit(TokenKind::RightParen, start, position_);
+            delimiters_.pop_back();
+            emit(c == ')' ? TokenKind::RightParen : TokenKind::RightBracket, start, position_);
             return;
         case ',': emit(TokenKind::Comma, start, position_); return;
         case '.': emit(TokenKind::Dot, start, position_); return;
@@ -508,12 +508,11 @@ private:
     const std::string& text_;
     Diagnostics& diagnostics_;
     std::vector<Token> tokens_;
-    std::vector<SourceLocation> openParens_;
+    std::vector<std::pair<char, SourceLocation>> delimiters_;
     std::size_t position_ = 0;
     std::size_t lineStart_ = 0;
     std::uint32_t line_ = 1;
     std::uint32_t indentLevel_ = 0;
-    int parenDepth_ = 0;
     bool atLineStart_ = true;
 };
 

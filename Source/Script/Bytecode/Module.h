@@ -13,12 +13,12 @@ namespace schuimm::script {
 // Versions. The bytecode *format* version describes the binary layout and instruction set; the
 // *language* version describes the source language the compiler accepts. They change
 // independently (see Bytecode.md).
-// Format 3.0: one module holds the scripts of a whole game (the Sources section, a source per
-// function) and its behaviours (room, actor and object declarations). Language 3.0: game-wide
-// declarations across source files. Earlier formats are rejected (recompile the sources).
-inline constexpr std::uint16_t bytecodeFormatMajor = 3;
+// Format 4.0 adds array types, initializers and instructions, and typed variadic import signatures.
+// Language 4.0 adds typed arrays and calls to overloaded and variadic natives. Earlier formats
+// are rejected (recompile the sources).
+inline constexpr std::uint16_t bytecodeFormatMajor = 4;
 inline constexpr std::uint16_t bytecodeFormatMinor = 0;
-inline constexpr std::uint16_t languageVersionMajor = 3;
+inline constexpr std::uint16_t languageVersionMajor = 4;
 inline constexpr std::uint16_t languageVersionMinor = 0;
 inline constexpr std::uint32_t compilerVersion = 0x000400; // 0.4.0 as (major << 16 | minor << 8 | patch)
 
@@ -60,6 +60,9 @@ struct NativeImport {
     std::uint32_t nameIndex = 0;
     std::vector<TypeRef> parameters;
     TypeRef returnType = ScriptType::None;
+    // For a variadic call the prefix selects the overload and parameters also holds the
+    // concrete types of the arguments supplied after it.
+    std::optional<std::uint8_t> variadicPrefix{};
 };
 
 inline constexpr std::uint32_t noString = 0xFFFFFFFFu;
@@ -127,6 +130,7 @@ struct VariableEntry {
     std::uint32_t nameIndex = 0;
     TypeRef type = ScriptType::Int;
     InitialValue initial;
+    std::vector<InitialValue> arrayInitial{};
 };
 
 // A handler of a behaviour: the event name and the function implementing it. An object

@@ -470,7 +470,7 @@ SCHUIMM_TEST(Bytecode_ObjectsRoundTrip)
     }
     CHECK(encodeModule(*read) == bytes);
     const std::string listing = disassemble(*read);
-    CHECK(listing.find("; SCHUIMM bytecode 3.0, language 3.0") != std::string::npos);
+    CHECK(listing.find("; SCHUIMM bytecode 4.0, language 4.0") != std::string::npos);
     CHECK(listing.find("  object blender: look_at -> f2 use -> f3\n  object cupboard: look_at -> f4\n") != std::string::npos);
     CHECK(listing.find("function f3 blender.use(object) -> bool") != std::string::npos);
     CHECK(listing.find("EqRef") != std::string::npos);
@@ -489,9 +489,9 @@ SCHUIMM_TEST(Bytecode_ObjectsRoundTrip)
 
 SCHUIMM_TEST(Bytecode_EarlierFormatsAreRejected)
 {
-    // Format 3.0 changed the encoding (sources, behaviours); 1.x and 2.x files are not read.
+    // Older formats are rejected before their sections are interpreted.
     std::vector<std::byte> bytes = encodeModule(objectModule());
-    for (const std::uint16_t major : {std::uint16_t{1}, std::uint16_t{2}})
+    for (const std::uint16_t major : {std::uint16_t{1}, std::uint16_t{2}, std::uint16_t{3}})
     for (const std::uint16_t minor : {std::uint16_t{0}, std::uint16_t{1}}) {
         putU16(bytes, 4, major);
         putU16(bytes, 6, minor);

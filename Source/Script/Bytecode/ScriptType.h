@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <compare>
 #include <optional>
 #include <string>
 
@@ -23,6 +24,7 @@ enum class ScriptType : std::uint8_t {
     Enum = 10,     // A value of a scoped enum; the enum is identified by TypeRef::enumIndex.
     Coroutine = 11, // Reference to one coroutine invocation.
     Operation = 12, // Reference to one engine operation (e.g. an animation playback).
+    Array = 13,     // Reference to mutable homogeneous storage.
 };
 
 [[nodiscard]] const char* toString(ScriptType type) noexcept;
@@ -41,6 +43,7 @@ enum class ScriptType : std::uint8_t {
 struct TypeRef {
     ScriptType kind = ScriptType::None;
     std::uint16_t enumIndex = 0;
+    ScriptType elementKind = ScriptType::None;
 
     constexpr TypeRef() noexcept = default;
     constexpr TypeRef(ScriptType type) noexcept // NOLINT(google-explicit-constructor): a plain kind.
@@ -54,8 +57,21 @@ struct TypeRef {
     }
 
     [[nodiscard]] static constexpr TypeRef enumType(std::uint16_t index) noexcept { return {ScriptType::Enum, index}; }
-    friend constexpr bool operator==(const TypeRef&, const TypeRef&) noexcept = default;
+    [[nodiscard]] static constexpr TypeRef arrayOf(TypeRef element) noexcept
+    {
+        TypeRef result{ScriptType::Array};
+        result.elementKind = element.kind;
+        result.enumIndex = element.enumIndex;
+        return result;
+    }
+    [[nodiscard]] constexpr TypeRef elementType() const noexcept { return {elementKind, enumIndex}; }
+    friend constexpr auto operator<=>(const TypeRef&, const TypeRef&) noexcept = default;
 };
+
+[[nodiscard]] constexpr bool isArrayElement(ScriptType type) noexcept
+{
+    return type >= ScriptType::Bool && type < ScriptType::Array && type != ScriptType::Any;
+}
 
 // Whether a value statically typed `from` may be stored where `to` is declared, without any
 // conversion instruction: identical types, an actor or object reference into entity, and
