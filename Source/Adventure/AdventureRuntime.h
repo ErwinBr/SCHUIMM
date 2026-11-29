@@ -32,6 +32,7 @@
 
 #include "Adventure/AdventureContext.h"
 #include "Adventure/GameResource.h"
+#include "Adventure/Inventory.h"
 #include "Core/Common/Error.h"
 #include "Graphics/Common/Camera2D.h"
 #include "GraphicsResources/TextureCache.h"
@@ -104,6 +105,8 @@ public:
                                                                 std::vector<script::Value> arguments = {});
     [[nodiscard]] Result<script::DispatchResult> dispatchActor(std::string_view actor, std::string_view event,
                                                                std::vector<script::Value> arguments = {});
+    [[nodiscard]] Result<script::DispatchResult> dispatchItem(std::string_view id, std::string_view event,
+                                                              std::vector<script::Value> arguments = {});
     // Starts global function `function` as a session coroutine: it survives room changes and
     // ends with the session.
     [[nodiscard]] Result<script::CoroutineHandle> start(std::string_view function, std::vector<script::Value> arguments = {});
@@ -149,6 +152,7 @@ private:
     std::shared_ptr<script::GlobalState> globals_;
     room::RoomLibrary library_;
     script::ExecutionOwner owner_;
+    Inventory inventory_;
     InputFunctions inputFunctions_;
     std::unique_ptr<room::RoomInstance> room_;
     Window* cursorWindow_ = nullptr;

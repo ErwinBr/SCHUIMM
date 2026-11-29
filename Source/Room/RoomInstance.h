@@ -8,7 +8,7 @@
 // mutable lives here, so instances are independent and the resource never changes.
 //
 // Object handles: every room object and every actor gets a script::ObjectRef from one
-// process-wide counter (ObjectHandles.h), so handles are unique across objects, actors and all
+// process-wide counter (Script/Runtime/EntityHandles.h), so handles are unique across objects, actors and all
 // instances and never reused (the ObjectRef contract in Script/Runtime/Value.h). After an
 // instance is destroyed its handles are stale: they never refer to another object or actor, not
 // even to the "same" actor of a new instance of the room.
@@ -99,6 +99,8 @@ public:
     // Passed to the object's handlers as self; never null, never reused.
     [[nodiscard]] script::ObjectRef handle() const noexcept { return handle_; }
     [[nodiscard]] const std::string& id() const noexcept { return definition_->id; }
+    [[nodiscard]] const std::string& name() const noexcept { return name_; }
+    void setName(std::string_view name) { name_ = name; }
 
     [[nodiscard]] Vec2 position() const noexcept { return position_; }
     // InvalidArgument (state unchanged) for non-finite coordinates or ones beyond
@@ -136,6 +138,7 @@ private:
     [[nodiscard]] Status requireAnimated(std::string_view operation) const;
     void reportPlaybackChange(std::uint64_t before) noexcept;
 
+    std::string name_;
     const RoomObjectDefinition* definition_;
     script::ObjectRef handle_;
     Vec2 position_;

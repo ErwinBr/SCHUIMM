@@ -28,6 +28,7 @@
 // live game; the compiler library itself depends on none of those.
 
 #include "Adventure/GameResource.h"
+#include "Adventure/ItemResource.h"
 #include "Core/Common/Error.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
@@ -55,6 +56,7 @@ struct GameSources {
     std::vector<std::unique_ptr<script::SourceFile>> files;
     std::vector<script::ProjectSource> sources; // One per file, with its role.
     std::vector<GameRoom> rooms;                // In the game resource's order.
+    std::vector<std::shared_ptr<const ItemResource>> items{}; // In the game resource's order.
 };
 
 // Errors: the locator's for a missing resource or source, the loaders' for an invalid one, and

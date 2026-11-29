@@ -84,6 +84,7 @@ public:
     [[nodiscard]] static Value fromString(std::string text);
     [[nodiscard]] static Value fromObject(ObjectRef object) noexcept; // A room-object reference.
     [[nodiscard]] static Value fromActor(ObjectRef actor) noexcept;
+    [[nodiscard]] static Value fromItem(ObjectRef item) noexcept;
     [[nodiscard]] static Value fromVec2(double x, double y) noexcept;
     [[nodiscard]] static Value fromEnum(std::uint16_t enumIndex, std::uint32_t ordinal) noexcept;
     [[nodiscard]] static Value fromCoroutine(CoroutineHandle handle) noexcept;

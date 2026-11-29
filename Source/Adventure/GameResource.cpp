@@ -27,7 +27,7 @@ public:
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "game resource", gameResourceVersion, gameResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors",
-                                               "default_cursor", "pixel_perfect"}));
+                                               "default_cursor", "pixel_perfect", "items"}));
         std::string id;
         std::optional<AssetPath> program;
         std::vector<AssetPath> globalScripts;
@@ -48,6 +48,9 @@ public:
         SCHUIMM_JSON_TRY(readPaths(*value, "rooms", ".json", "a room resource", rooms));
         if (rooms.empty()) return fail("rooms", "a game has at least one room");
         GameResource game{std::move(id), std::move(*program), std::move(globalScripts), std::move(rooms), {}, {}};
+        if (const Json* items = optional(root, "items")) {
+            SCHUIMM_JSON_TRY(readPaths(*items, "items", ".item.json", "an item resource", game.items));
+        }
         if (const Json* cursors = optional(root, "cursors")) {
             SCHUIMM_JSON_TRY(readCursors(*cursors, game.cursors));
         }
@@ -102,7 +105,8 @@ private:
             std::optional<AssetPath> asset;
             SCHUIMM_JSON_TRY(readAssetPath(value[i], at, asset));
             if (!asset) return fail(at, "expected an asset path, found null");
-            if (asset->extension() != extension) {
+            const auto filename = asset->fileName();
+            if (filename.size() <= extension.size() || !filename.ends_with(extension)) {
                 return fail(at, concat("must name ", what, " (", extension, "), found '", asset->view(), "'"));
             }
             if (!seen.insert(std::string(asset->view())).second) {

@@ -35,9 +35,7 @@ Result<std::shared_ptr<BehaviourInstance>> BehaviourInstance::create(std::shared
         return makeError(ErrorCode::InvalidArgument, concat("Script '", globals->program()->name(), "' has no behaviour ", behaviour));
     }
     const BehaviourKind kind = module.behaviours[behaviour].kind;
-    const ScriptType expected = kind == BehaviourKind::Actor    ? ScriptType::Actor
-                                : kind == BehaviourKind::Object ? ScriptType::Object
-                                                                : ScriptType::None;
+    const ScriptType expected = behaviourSelfType(kind);
     if (!self.is(expected) || (expected != ScriptType::None && self.asReference().isNull())) {
         return makeError(ErrorCode::InvalidArgument,
                          concat("A ", toString(kind), " behaviour instance needs ",

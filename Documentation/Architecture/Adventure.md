@@ -1,6 +1,6 @@
 # Adventure scripting API
 
-`Source/Adventure` connects scripts to the running game: actors, room objects, the camera and the
+`Source/Adventure` connects scripts to the running game, including actors, room objects, inventory items, the camera and the
 operations scripts wait for (walking, animation playback). It is the only place that knows those
 mechanics. The VM, the compiler and the scheduler stay generic. They see natives, enums and
 [completion tokens](../Scripting/Runtime.md#completion-tokens) only.
@@ -89,7 +89,7 @@ Consequences:
 ## Game sessions: AdventureRuntime
 
 A running game is one **game session**: the scripts of the whole game compiled into one program
-([Compiler.md](../Scripting/Compiler.md#project-compilation)), its global variables, and the room
+([Compiler.md](../Scripting/Compiler.md#project-compilation)), its global variables, persistent items and inventory, and the room
 the player is in. `AdventureRuntime` (`Adventure/AdventureRuntime.h`) owns it and fixes the order
 in which its parts are created and destroyed.
 
@@ -153,7 +153,7 @@ Who started a coroutine decides who owns it, not the file of the function it run
 |---|---|---|
 | `dispatchRoom`, `dispatchObject`, `RoomInstance::start` | the room instance | the room is destroyed |
 | `dispatchActor` | that actor | its room is destroyed |
-| `AdventureRuntime::start` | the session | the session ends |
+| `AdventureRuntime::start`, `dispatchItem`, item event handlers | the session | the session ends |
 
 A spawned coroutine has its spawner's owner. A room handler that spawns the global function
 `delayed_reward()` gives the room a coroutine that ends with the room. The same function started
@@ -175,13 +175,15 @@ The build compiles a game's scripts with `schuimmc --game Game.game.json --asset
 Game.schb` (`Adventure/GameBuild.h`):
 - the global scripts of the game resource;
 - the script of each listed room;
-- the script of each actor resource its placements use, each source once.
+- the script of each actor resource its placements use;
+- the script of each declared item resource. Each source participates once and has one role.
 
 After compiling, the build checks how the resources and scripts fit together, so a designer
 finds a mismatch before entering the room:
 - every object a room script declares is an object of each room using the script; each mismatch
   is an error at the declaration, and all of them are reported in one run;
-- every actor placement's initial animation and facing resolve in its actor resource.
+- every actor placement's initial animation and facing resolve in its actor resource;
+- each item with an associated script has an `item:` declaration in that source.
 
 ```text
 Rooms/Courtyard/Courtyard.sch:98:8: error: Room 'courtyard' (Rooms/Courtyard.room.json) has no object 'fann'.
@@ -211,20 +213,53 @@ files.
 ## Entity references
 
 `get_actor(id)` and `get_object(id)` look an entity up in the active room by its id. They return
-a null reference if there is no such entity (or no active room). References are the room's
-handles (`ObjectRef`).
+a null reference if there is no such entity (or no active room). `get_item(id)` looks up a
+declared item anywhere in the session. All three use opaque, process-unique handles
+(`ObjectRef`).
 
-Functions that take an entity reference resolve it against the active room:
+The engine resolves actor and object references against the room and item references against
+the session.
 
 | Reference | Result |
 |---|---|
 | null | script error "the actor reference is null" |
 | expired: its room is no longer active, or its entity is gone | script error "actor reference #12 has expired: it is not in the active room 'plaza'" |
-| a live actor or room object | the call proceeds |
+| a live actor, room object or item | the call proceeds if the entity supports the operation |
 
 `is_valid(e)` never fails; it is false for null and expired references. Functions declared for
-`actor` accept only actors, and the compiler enforces it. Functions for `entity` accept both,
-and fail for an entity that lacks the capability, such as `play_animation` on a static object.
+`actor` accept only actors, and the compiler enforces it. Use `as_actor(e)`, `as_object(e)` or
+`as_item(e)` to get a matching live reference. Each returns a typed null for a different
+entity kind or an expired reference. Room movement, position and animation operations require
+a suitable room entity.
+
+## Inventory and item behaviours
+
+The session creates one persistent instance per declared item resource. Its handle, display
+name, visibility, interactivity and private behaviour state last for the session, including
+when it is removed from inventory or the room changes. `has_event` and `trigger_event` use
+its `item:` behaviour. Item handlers and work they spawn have the session's execution owner.
+Procedural or visual changes to room objects are authored separately in script, so a room
+object and an item may have the same ID and independent state.
+
+| Function | Result or effect |
+|---|---|
+| `get_item(id: string) -> item` | Find the declared instance or return a null item. |
+| `add_inventory(target: item)` | Append a declared item. Adding an already possessed item has no effect. |
+| `remove_inventory(target: item)` | Remove a possessed item. Removing an absent item has no effect. |
+| `has_inventory(target: item) -> bool` | Check possession. |
+| `get_inventory_count() -> int` | Count possessed items. |
+| `get_inventory_item(index: int) -> item` | Fetch a zero-based entry. An invalid index raises a script error. |
+| `get_inventory() -> array[item]` | Return an independent, ordered snapshot. |
+| `set_inventory(items: array[item])` | Replace the inventory in the supplied order after checking every entry. |
+
+Replacement rejects null, stale and duplicate entries before changing inventory. The engine
+copies the supplied handles, so subsequent mutations to the array do not change inventory.
+Removing and reacquiring an item places it at the end. A new session starts with empty inventory.
+
+`get_name(target: entity)` and `set_name(target: entity, name: string)` read and write a
+display name. Authored IDs and behaviour binding remain stable. Room entity names reset on
+recreation. Item names can represent quantities that scripts compute, such as a coin balance
+kept in an `int` variable and displayed using `str()`.
 
 ## Functions
 
@@ -384,7 +419,8 @@ and skip attaching a cursor display.
 ## Dynamic entity events
 
 Actors take their handlers from their actor script's `actor:` block. Room objects take theirs
-from the corresponding named `object` block in the room script. The engine resolves the name
+from the corresponding named `object` block in the room script. Items take theirs from
+their associated script's `item:` block. The engine resolves the name
 at run time and runs the handler with the target as typed `self`, with access to its private
 instance variables.
 
@@ -407,7 +443,7 @@ boolean result or use `spawn trigger_event(target, "look_at")` to start an indep
 invocation.
 
 The scheduler runs each selected handler for the target's owner (the room for objects and
-the actor for actors). Called global helpers run with that same owner. The caller waits for
+the actor for actors, and the session for items). Called global helpers run with that same owner. The caller waits for
 the handler's completion token. Cancelling the caller cancels this invocation. Cancelling
 the handler, including during room destruction, cancels the waiting caller. A handler error
 fails the caller and retains both the target and caller stack frames. Work separately started
@@ -595,9 +631,7 @@ See the [game resource](../../Applications/ActorDemo/Assets/ActorDemo.game.json)
 two cursor images and their hotspots, and the [play checklist](ManualTesting.md#actordemo)
 for the courtyard and walker scenes.
 
-## Not in this milestone
-
-Inventory and persistent interface scenes are planned for Part II.
+Persistent interface scenes and item presentation follow the inventory foundation in Part II.
 
 ## Tests
 

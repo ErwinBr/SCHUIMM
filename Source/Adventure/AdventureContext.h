@@ -54,6 +54,8 @@
 namespace schuimm::adventure {
 
 struct GameResource;
+class Inventory;
+struct ItemInstance;
 
 // The script enum adventure.Direction and the engine's Facing, mapped by an explicit table (not
 // by ordinal).
@@ -98,10 +100,11 @@ public:
     [[nodiscard]] std::size_t pendingPlaybacks() const noexcept { return playbacks_.size(); }
     [[nodiscard]] std::size_t undelivered() const noexcept { return recorded_.size(); }
 
-    // An entity reference resolved against the active room: exactly one of actor/object is set.
+    // An entity reference resolved against the room or session. Exactly one pointer is set.
     struct Entity {
         room::ActorInstance* actor = nullptr;
         room::RoomObject* object = nullptr;
+        ItemInstance* item = nullptr;
     };
     // Null, expired (not in the active room) or no active room: an error message naming the
     // reference.
@@ -110,6 +113,9 @@ public:
 private:
     friend class AdventureRuntime;
 
+    [[nodiscard]] Result<Entity> resolveRoomEntity(const script::Value& reference) const;
+    [[nodiscard]] Result<ItemInstance*> resolveItem(const script::Value& reference) const;
+    void addInventoryNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void setCursorGame(const GameResource* game) noexcept;
 
     struct Walk {
@@ -183,6 +189,7 @@ private:
     void roomDestroyed() override;
 
     room::RoomInstance* room_ = nullptr;
+    Inventory* inventory_ = nullptr;
     Camera2D* camera_ = nullptr;
     AdventureInput input_;
     const GameResource* cursorGame_ = nullptr;

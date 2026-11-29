@@ -55,6 +55,9 @@ native APIs.
 Typed arrays and overloaded and variadic native calls are implemented in the standalone
 scripting libraries. [Language.md](../Scripting/Language.md)
 
+The game session owns one persistent instance per item resource and one ordered inventory
+of references to those items. [Inventory and item behaviours](Adventure.md#inventory-and-item-behaviours)
+
 ## Project structure
 
 | Directory | Library target | Contents |

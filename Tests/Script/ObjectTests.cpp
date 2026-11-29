@@ -267,7 +267,7 @@ SCHUIMM_TEST(Objects_DuplicatesAndNameClashes)
 SCHUIMM_TEST(Objects_SelfOnlyInsideHandlers)
 {
     const Compiled outside = compileSource("func main():\n\tprint(self)\n");
-    CHECK(outside.has("'self' is only available inside actor and object handlers", 2));
+    CHECK(outside.has("'self' is only available inside actor, object and item handlers", 2));
     CHECK(compileSource("object a:\n\tfunc f():\n\t\tself = 1\n").has("'self' cannot be assigned", 3));
     CHECK(compileSource("object a:\n\tfunc f(self: object):\n\t\tpass\n").has("for a parameter name", 2));
     CHECK(compileSource("object a:\n\tfunc f():\n\t\tself: int = 1\n").has("Expected the end of the line", 3));

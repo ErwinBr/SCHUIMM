@@ -23,9 +23,9 @@ void failInteraction(script::CompletionToken& completion, const Error& error)
 script::NativeResult AdventureContext::interact(script::NativeContext& context, const script::Value& character,
                                                 const script::Value& target, std::string_view event)
 {
-    const auto actor = resolve(character);
+    const auto actor = resolveRoomEntity(character);
     if (!actor) return script::NativeResult::error(actor.error().message);
-    const auto entity = resolve(target);
+    const auto entity = resolveRoomEntity(target);
     if (!entity) return script::NativeResult::error(entity.error().message);
     if (entity->actor == actor->actor) return script::NativeResult::error("an actor cannot approach itself");
     if (context.scheduler == nullptr) return script::NativeResult::error("starting an interaction requires a scheduler");
@@ -117,7 +117,7 @@ void AdventureContext::dispatchInteraction(const script::CompletionRef& completi
     Interaction& interaction = *found;
     interaction.dispatchQueued = false;
     const auto actor = room_ != nullptr ? room_->actor(interaction.actor) : nullptr;
-    const auto target = resolve(interaction.target);
+    const auto target = resolveRoomEntity(interaction.target);
     if (actor == nullptr || !target) {
         completion->cancel("destroyed");
         return;

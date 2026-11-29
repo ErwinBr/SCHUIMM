@@ -1,0 +1,102 @@
+#include "Adventure/ItemResource.h"
+
+#include "Core/Common/StringBuilder.h"
+#include "Resource/Image/ImageLoader.h"
+#include "Resource/Json/JsonDecoder.h"
+#include "Resource/ResourceCache.h"
+
+#include <map>
+
+namespace schuimm::adventure {
+namespace {
+
+using json::Json;
+
+struct ItemDefinition {
+    std::string id;
+    std::string name;
+    std::optional<AssetPath> sprite;
+    std::optional<Vec2> hotspot;
+    std::optional<AssetPath> script;
+};
+
+class Decoder : public json::Decoder {
+public:
+    using json::Decoder::Decoder;
+
+    Result<ItemDefinition> decodeRoot(const Json& root) const
+    {
+        int version = 0;
+        SCHUIMM_JSON_TRY(readVersion(root, "item resource", 1, 1, version));
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "sprite", "hotspot", "script"}));
+        ItemDefinition item;
+        const Json* field = nullptr;
+        SCHUIMM_JSON_TRY(required(root, "", "id", field));
+        SCHUIMM_JSON_TRY(readIdentifier(*field, "id", item.id));
+        item.name = item.id;
+        if (const Json* name = optional(root, "name")) {
+            SCHUIMM_JSON_TRY(readString(*name, "name", item.name));
+        }
+        SCHUIMM_JSON_TRY(required(root, "", "sprite", field));
+        SCHUIMM_JSON_TRY(readAssetPath(*field, "sprite", item.sprite));
+        if (const Json* hotspot = optional(root, "hotspot")) {
+            item.hotspot.emplace();
+            SCHUIMM_JSON_TRY(readPoint(*hotspot, "hotspot", *item.hotspot));
+        }
+        if (const Json* script = optional(root, "script")) {
+            SCHUIMM_JSON_TRY(readAssetPath(*script, "script", item.script));
+            if (item.script->extension() != ".sch") return fail("script", "must name a script source (.sch)");
+        }
+        return item;
+    }
+};
+
+} // namespace
+
+Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPath& asset,
+                                      ResourceCache<ImageInfo>& images)
+{
+    auto bytes = locator.readBytes(asset, 1u << 20);
+    if (!bytes) return makeError(bytes.error().code, concat(asset.view(), ": ", bytes.error().message));
+    const Decoder decoder(asset.view());
+    auto definition = json::decodeDocument<ItemDefinition>(decoder, *bytes, [&decoder](const Json& root) {
+        return decoder.decodeRoot(root);
+    });
+    if (!definition) return std::unexpected(definition.error());
+    auto image = images.load(ResourceId<ImageInfo>(*definition->sprite));
+    if (!image) {
+        return makeError(image.error().code, concat(asset.view(), ": sprite: ", image.error().message));
+    }
+    const float width = static_cast<float>((*image)->size.width);
+    const float height = static_cast<float>((*image)->size.height);
+    const Vec2 hotspot = definition->hotspot.value_or(Vec2{width * 0.5f, height * 0.5f});
+    if (hotspot.x < 0 || hotspot.y < 0 || hotspot.x >= width || hotspot.y >= height) {
+        return makeError(ErrorCode::InvalidData, concat(asset.view(), ": hotspot: must lie inside its ",
+                                                        (*image)->size.width, "x", (*image)->size.height, " image"));
+    }
+    return ItemResource{std::move(definition->id), std::move(definition->name), std::move(*definition->sprite),
+                        hotspot, std::move(definition->script)};
+}
+
+Result<std::vector<std::shared_ptr<const ItemResource>>> loadGameItems(const AssetLocator& locator,
+                                                                      std::span<const AssetPath> items)
+{
+    ResourceCache<ImageInfo> images(locator, loadImageInfo);
+    std::map<std::string_view, std::size_t, std::less<>> ids;
+    std::vector<std::shared_ptr<const ItemResource>> resources;
+    resources.reserve(items.size());
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        auto item = loadItemResource(locator, items[i], images);
+        if (!item) return std::unexpected(item.error());
+        auto resource = std::make_shared<const ItemResource>(std::move(*item));
+        const auto [first, inserted] = ids.try_emplace(resource->id, i);
+        if (!inserted) {
+            return makeError(ErrorCode::InvalidData, concat(items[i].view(), ": duplicate item id '", resource->id,
+                                                            "' already declared by ", items[first->second].view()));
+        }
+        resources.push_back(std::move(resource));
+    }
+    return resources;
+}
+
+} // namespace schuimm::adventure

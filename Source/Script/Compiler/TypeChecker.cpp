@@ -4,6 +4,7 @@
 #include "Script/Bytecode/Semantics.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <string_view>
 
@@ -124,7 +125,7 @@ private:
     [[nodiscard]] bool isReservedVariableName(const std::string& name) const
     {
         const auto intrinsic = intrinsicFromName(name);
-        return (intrinsic && *intrinsic < Intrinsic::ArrayLength) || typeFromName(name) || name == "range";
+        return (intrinsic && *intrinsic < Intrinsic::ArrayLength) || (name != "item" && typeFromName(name)) || name == "range";
     }
 
     [[nodiscard]] std::string quoted(Type type) const { return concat("'", model_.typeName(type), "'"); }
@@ -223,6 +224,7 @@ private:
         case ScriptType::Any: return Type::Any;
         case ScriptType::Object: return Type::Object;
         case ScriptType::Actor: return Type::Actor;
+        case ScriptType::Item: return Type::Item;
         case ScriptType::Entity: return Type::Entity;
         case ScriptType::Vec2: return Type::Vec2;
         case ScriptType::Coroutine: return Type::Coroutine;
@@ -576,25 +578,27 @@ private:
     {
         const SourceUnitInput& input = units_[u];
         std::unordered_map<std::string, SourceRange> objectNames;
-        const SourceRange* roomDeclaration = nullptr;
-        const SourceRange* actorDeclaration = nullptr;
+        std::array<const SourceRange*, behaviourKindCount> unnamed{};
         const char* const roleName = input.role == ScriptRole::Actor  ? "an actor"
+                                     : input.role == ScriptRole::Item ? "an item"
                                      : input.role == ScriptRole::Room ? "a room"
                                                                       : "a global";
         for (const auto& declaration : input.unit->behaviours) {
             const BehaviourDecl& object = *declaration;
-            if (object.kind == BehaviourKind::Room || object.kind == BehaviourKind::Actor) {
-                const bool room = object.kind == BehaviourKind::Room;
-                const ScriptRole expected = room ? ScriptRole::Room : ScriptRole::Actor;
-                const SourceRange*& previous = room ? roomDeclaration : actorDeclaration;
-                if (input.role != expected) {
-                    error(object.nameRange, concat("'", room ? "room" : "actor", ":' declarations belong in ",
-                                                   room ? "room" : "actor", " scripts; this is ", roleName, " script."),
-                          {room ? "A room's behaviour is declared in the script its room resource refers to."
-                                : "An actor's behaviour is declared in the script its actor resource refers to; room "
-                                  "scripts cannot declare actor handlers."});
+            if (object.kind != BehaviourKind::Object) {
+                const char* const kind = toString(object.kind);
+                const SourceRange*& previous = unnamed[static_cast<std::size_t>(object.kind)];
+                if (input.role != behaviourRole(object.kind)) {
+                    const char* note = object.kind == BehaviourKind::Room
+                        ? "A room's behaviour is declared in the script its room resource refers to."
+                        : object.kind == BehaviourKind::Actor
+                            ? "An actor's behaviour is declared in the script its actor resource refers to; room "
+                              "scripts cannot declare actor handlers."
+                            : "An item's behaviour is declared in the script its item resource refers to.";
+                    error(object.nameRange, concat("'", kind, ":' declarations belong in ", kind,
+                                                   " scripts; this is ", roleName, " script."), {note});
                 } else if (previous != nullptr) {
-                    error(object.nameRange, concat("A script has at most one '", room ? "room" : "actor", ":' declaration."),
+                    error(object.nameRange, concat("A script has at most one '", kind, ":' declaration."),
                           {concat("The first one is on line ", previous->begin.line, "; put all its handlers and "
                                   "variables there.")});
                 } else {
@@ -1063,7 +1067,7 @@ private:
             const BehaviourSemantics* behaviour =
                 current_ != nullptr && current_->isHandler() ? &model_.behaviours_[current_->behaviour] : nullptr;
             if (behaviour == nullptr) {
-                error(expression.range, "'self' is only available inside actor and object handlers.",
+                error(expression.range, "'self' is only available inside actor, object and item handlers.",
                       {"A global function runs for no entity: pass the actor or object it needs as a parameter, "
                        "e.g. 'func greet(character: actor):'."});
                 info.type = Type::Error;
@@ -1072,7 +1076,7 @@ private:
                       {"A room is not an entity; get its actors and objects with get_actor(\"id\") and get_object(\"id\")."});
                 info.type = Type::Error;
             } else {
-                info.type = behaviour->kind == BehaviourKind::Actor ? Type::Actor : Type::Object;
+                info.type = fromNativeKind(behaviourSelfType(behaviour->kind));
             }
             break;
         }
@@ -1285,8 +1289,10 @@ private:
                 const Expr& none = left == Type::Null ? *expression.left : *expression.right;
                 model_.expressions_[&none].type = left == Type::Null ? right : left;
             } else if (isReference(left) && isReference(right)) {
-                if ((left == Type::Actor && right == Type::Object) || (left == Type::Object && right == Type::Actor)) {
-                    incompatible({"An actor is never the same entity as a room object."});
+                if (left != right && left != Type::Entity && right != Type::Entity) {
+                    incompatible({left != Type::Item && right != Type::Item
+                                      ? "An actor is never the same entity as a room object."
+                                      : "References of different concrete entity types cannot identify the same entity."});
                 }
             } else if (left != right || !isEqualityType(left)) {
                 incompatible();

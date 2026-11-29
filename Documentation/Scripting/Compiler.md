@@ -29,7 +29,7 @@ A game's scripts form **one program**: every top-level declaration of every part
 file that lists them. The design choice (*Strategy A*): all sources compile into **one linked
 module**. That module has one function table and one enum table, so a call into another file is
 an ordinary `Call`, an enum has one identity everywhere, and the runtime needs no linker between
-scripts. Compiled code stays immutable; the mutable state of a game (later: its variables)
+scripts. Compiled code stays immutable; the mutable state of a game
 lives outside the program.
 
 `compileProject(sources, options)` takes `ProjectSource`s: a `SourceFile` (its name is the
@@ -117,9 +117,10 @@ Across all sources of the program (see [Project compilation](#project-compilatio
    unique among globals, functions, natives and enums of all sources; the type from the
    annotation or the initial value; the initial value a constant expression (checked
    syntactically first, then typed and evaluated into a `ConstantValue`) or the type's default.
-5. Collect the behaviours ([Language.md §8](Language.md#8-behaviours-rooms-actors-and-objects)):
+5. Collect the behaviours ([Language.md §8](Language.md#8-behaviours)):
    `room:` (room scripts, at most one), `actor:` (actor scripts, at most one) and object
-   declarations, only in room scripts, with names unique per source (they are not game-wide
+   declarations, only in room scripts, and `item:` in item scripts. Named object declarations
+   have names unique per source (they are not game-wide
    names) and per object its handlers (unique within the object). Handlers are appended to the
    function list after the global functions of all sources, each with the index of its
    behaviour; handler names are kept in the behaviour's scope only, never in the game-wide scope
@@ -146,7 +147,8 @@ Across all sources of the program (see [Project compilation](#project-compilatio
    - return types, and "every path returns" (a function with a result whose body can fall off
      the end).
 
-In an actor or object handler the `self` expression has type `actor` or `object` and compiles to
+In actor, object and item handlers the `self` expression has the concrete type of its
+entity and compiles to
 `LoadSelf` (the entity of the instance the handler runs for; it is not a parameter); it is an
 error in room handlers and global functions. A call inside a behaviour resolves to a handler of
 the same behaviour first, then to the game-wide functions and natives; such calls and spawns are
@@ -292,7 +294,7 @@ transformations, common subexpression elimination.
 
 ```bash
 schuimmc [options] input.sch...
-schuimmc [options] --global a.sch --room b.sch --actor c.sch ...
+schuimmc [options] --global a.sch --room b.sch --actor c.sch --item d.sch ...
 ```
 
 All inputs are compiled into one program ([Project compilation](#project-compilation)). An
@@ -318,7 +320,7 @@ library on top of it and the resource loaders.
 |---|---|
 | `-o FILE` | write the bytecode (without `-o` the file is only checked) |
 | `-O0` / `-O1` | disable / enable (default) the optimizer |
-| `--global FILE`, `--room FILE`, `--actor FILE` | an input with that role (repeatable) |
+| `--global FILE`, `--room FILE`, `--actor FILE`, `--item FILE` | an input with that role (repeatable) |
 | `--source-root DIR` | name each input by its path relative to `DIR` (`Rooms/Kitchen.sch`), the name resources use |
 | `--game ASSET`, `--assets DIR` | compile the game of game resource `ASSET`, an asset path below the absolute asset root `DIR` |
 | `--name NAME` | the source name of the only input, stored in diagnostics and debug information |
@@ -351,7 +353,7 @@ boolean signatures. The game build checks string literals passed to the resolved
 that the optimizer removes.
 
 The shared native interface can declare an `entity` result. A caller can store it in
-an `entity` variable or pass it to a function that accepts either actor or object references.
+an `entity` variable or pass it to a function that accepts actor, object or item references.
 
 The runner `schuimm-run` executes bytecode headlessly; see
 [Runtime.md](Runtime.md#running-scripts-headlessly-schuimm-run).

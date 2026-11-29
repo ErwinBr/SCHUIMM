@@ -36,6 +36,7 @@ AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& n
     , globals_(script::GlobalState::create(program))
     , library_(locator, std::move(program))
     , owner_(host.createOwner())
+    , inventory_(host, owner_)
     , inputFunctions_(std::move(inputFunctions))
 {
 }
@@ -67,8 +68,14 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
             return makeError(ErrorCode::InvalidData, inputHandlerSignatureError(signature));
         }
     }
+    auto items = loadGameItems(locator, resource->items);
+    if (!items) return makeError(items.error().code, concat(game.view(), ": ", items.error().message));
     std::unique_ptr<AdventureRuntime> runtime(
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
+    if (auto status = runtime->inventory_.initialize(*items, runtime->globals_); !status) {
+        return std::unexpected(status.error());
+    }
+    natives.context().inventory_ = &runtime->inventory_;
     natives.state_->session = true;
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
     natives.context().setCamera(camera);
@@ -79,9 +86,11 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
 AdventureRuntime::~AdventureRuntime()
 {
     SCHUIMM_VERIFY(!host_.isUpdating(), "an AdventureRuntime must not be destroyed while the ScriptHost updates");
+    if (!natives_.inSession()) return; // Creation failed before publishing the session.
     if (cursorWindow_ != nullptr) cursorWindow_->setNativeCursorHidden(false);
     host_.cancelOwner(owner_);
     leaveRoom();
+    natives_.context().inventory_ = nullptr;
     natives_.context().setCamera(nullptr);
     natives_.context().setCursorGame(nullptr);
     natives_.context().input() = {};
@@ -131,6 +140,16 @@ Result<script::DispatchResult> AdventureRuntime::dispatchActor(std::string_view 
 {
     if (!room_) return script::DispatchResult{};
     return room_->dispatchActor(actor, event, std::move(arguments));
+}
+
+Result<script::DispatchResult> AdventureRuntime::dispatchItem(std::string_view id, std::string_view event,
+                                                               std::vector<script::Value> arguments)
+{
+    const auto* item = inventory_.find(id);
+    if (item == nullptr) {
+        return makeError(ErrorCode::NotFound, concat("no inventory item with id '", id, "'"));
+    }
+    return inventory_.dispatch(*item, event, std::move(arguments));
 }
 
 Result<script::CoroutineHandle> AdventureRuntime::start(std::string_view function, std::vector<script::Value> arguments)

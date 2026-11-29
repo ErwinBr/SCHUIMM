@@ -158,6 +158,7 @@ Value Program::nullValue(TypeRef type) noexcept
 {
     switch (type.kind) {
     case ScriptType::Object: return Value::fromObject(ObjectRef{});
+    case ScriptType::Item: return Value::fromItem(ObjectRef{});
     case ScriptType::Coroutine: return Value::fromCoroutine(CoroutineHandle{});
     case ScriptType::Operation: return Value::fromOperation(CompletionRef{});
     default: return Value::fromActor(ObjectRef{}); // actor and entity

@@ -275,6 +275,13 @@ platform suites. The fixtures include a movable artwork-free object, a moving ac
 a perspective scale map and an offset outside navigation. Tests check the latest destination
 at arrival and cancellation without affecting a replacement walk.
 
+## Headless inventory
+
+`AdventureTests` builds scratch games from their authored resources and runs the resulting
+bytecode in a headless session. Its inventory cases exercise item discovery and hotspot
+validation, snapshot and replacement isolation, room changes, display names, stale references,
+and typed item handler dispatch from C++.
+
 ## Headless dynamic entity events
 
 Run `ctest --preset macos-clang-debug -R '^(Adventure|Script)Tests$'` or the equivalent

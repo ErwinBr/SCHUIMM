@@ -153,6 +153,11 @@ SCHUIMM_TEST(Bytecode_VersionChecks)
     putU16(bytes, 8, languageVersionMajor + 1);
     CHECK(failsWith(bytes, "language version", ErrorCode::Unsupported));
     bytes = sampleBytes();
+    putU16(bytes, 6, 0);
+    putU16(bytes, 10, 0);
+    fixCrc(bytes);
+    CHECK(readBytecode(bytes).has_value()); // The 4.0 layout is unchanged for existing types.
+    bytes = sampleBytes();
     bytes[0] = static_cast<std::byte>('X');
     CHECK(failsWith(bytes, "bad magic"));
     bytes = sampleBytes();
@@ -470,7 +475,7 @@ SCHUIMM_TEST(Bytecode_ObjectsRoundTrip)
     }
     CHECK(encodeModule(*read) == bytes);
     const std::string listing = disassemble(*read);
-    CHECK(listing.find("; SCHUIMM bytecode 4.0, language 4.0") != std::string::npos);
+    CHECK(listing.find("; SCHUIMM bytecode 4.1, language 4.1") != std::string::npos);
     CHECK(listing.find("  object blender: look_at -> f2 use -> f3\n  object cupboard: look_at -> f4\n") != std::string::npos);
     CHECK(listing.find("function f3 blender.use(object) -> bool") != std::string::npos);
     CHECK(listing.find("EqRef") != std::string::npos);

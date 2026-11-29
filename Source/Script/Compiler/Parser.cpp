@@ -338,6 +338,7 @@ private:
         if (!check(TokenKind::Identifier) || peekToken(1).kind != TokenKind::Colon) return std::nullopt;
         if (current().lexeme == "room") return BehaviourKind::Room;
         if (current().lexeme == "actor") return BehaviourKind::Actor;
+        if (current().lexeme == "item") return BehaviourKind::Item;
         return std::nullopt;
     }
 

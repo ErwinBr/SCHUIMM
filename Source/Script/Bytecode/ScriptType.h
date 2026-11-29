@@ -25,6 +25,7 @@ enum class ScriptType : std::uint8_t {
     Coroutine = 11, // Reference to one coroutine invocation.
     Operation = 12, // Reference to one engine operation (e.g. an animation playback).
     Array = 13,     // Reference to mutable homogeneous storage.
+    Item = 14,      // Reference to a persistent inventory item.
 };
 
 [[nodiscard]] const char* toString(ScriptType type) noexcept;
@@ -35,7 +36,7 @@ enum class ScriptType : std::uint8_t {
 // References to engine entities: actor and object values, and the entity type both widen to.
 [[nodiscard]] constexpr bool isEntityReference(ScriptType type) noexcept
 {
-    return type == ScriptType::Object || type == ScriptType::Actor || type == ScriptType::Entity;
+    return type == ScriptType::Object || type == ScriptType::Actor || type == ScriptType::Item || type == ScriptType::Entity;
 }
 
 // A type as it appears in signatures and register tables: the kind, and for Enum the index of
@@ -70,7 +71,7 @@ struct TypeRef {
 
 [[nodiscard]] constexpr bool isArrayElement(ScriptType type) noexcept
 {
-    return type >= ScriptType::Bool && type < ScriptType::Array && type != ScriptType::Any;
+    return type == ScriptType::Item || (type >= ScriptType::Bool && type < ScriptType::Array && type != ScriptType::Any);
 }
 
 // Whether a value statically typed `from` may be stored where `to` is declared, without any
@@ -85,7 +86,7 @@ struct TypeRef {
 [[nodiscard]] constexpr bool isAssignableType(TypeRef from, TypeRef to) noexcept
 {
     if (from == to) return true;
-    if (to.kind == ScriptType::Entity) return from.kind == ScriptType::Actor || from.kind == ScriptType::Object;
+    if (to.kind == ScriptType::Entity) return isEntityReference(from.kind);
     if (to.kind == ScriptType::Any) return from.kind != ScriptType::None;
     return false;
 }

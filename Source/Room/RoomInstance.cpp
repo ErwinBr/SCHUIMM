@@ -2,9 +2,9 @@
 
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
-#include "Room/ObjectHandles.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Room/RoomScript.h"
+#include "Script/Runtime/EntityHandles.h"
 
 #include <algorithm>
 #include <cmath>
@@ -92,7 +92,7 @@ RoomInstance::RoomInstance(LoadedRoom room, script::ScriptHost& host, std::share
     const auto& definitions = room_.resource->objects;
     objects_.reserve(definitions.size());
     for (std::size_t i = 0; i < definitions.size(); ++i) {
-        objects_.push_back(RoomObject(definitions[i], detail::allocateObjectHandle(),
+        objects_.push_back(RoomObject(definitions[i], script::allocateEntityHandle(),
                                       i < room_.objectAnimations.size() ? room_.objectAnimations[i] : nullptr));
         objects_.back().events_ = &events_; // After the copy into the vector (copies report nothing).
     }
@@ -162,7 +162,8 @@ std::shared_ptr<script::BehaviourInstance> RoomInstance::objectScript(std::strin
 
 RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef handle,
                        std::shared_ptr<const ObjectAnimationSet> animations)
-    : definition_(&definition)
+    : name_(definition.name.value_or(definition.id))
+    , definition_(&definition)
     , handle_(handle)
     , position_(definition.position)
     , interactive_(definition.interactive)
@@ -179,6 +180,7 @@ RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef
 
 RoomObject::RoomObject(const RoomObject& other)
     : flags(other.flags)
+    , name_(other.name_)
     , definition_(other.definition_)
     , handle_(other.handle_)
     , position_(other.position_)

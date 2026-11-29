@@ -139,7 +139,7 @@ bool Value::matches(TypeRef declared) const noexcept
 {
     switch (declared.kind) {
     case ScriptType::Any: return type_ != ScriptType::None;
-    case ScriptType::Entity: return type_ == ScriptType::Actor || type_ == ScriptType::Object;
+    case ScriptType::Entity: return isEntityReference(type_);
     case ScriptType::Enum: return type_ == ScriptType::Enum && enum_.index == declared.enumIndex;
     case ScriptType::Array: return type_ == ScriptType::Array && array_->elementType() == declared.elementType();
     default: return type_ == declared.kind;
@@ -155,7 +155,8 @@ void Value::copyPayload(const Value& other) noexcept
     case ScriptType::Float: float_ = other.float_; break;
     case ScriptType::String: string_ = other.string_; break;
     case ScriptType::Object:
-    case ScriptType::Actor: object_ = other.object_; break;
+    case ScriptType::Actor:
+    case ScriptType::Item: object_ = other.object_; break;
     case ScriptType::Vec2: vec2_ = other.vec2_; break;
     case ScriptType::Enum: enum_ = other.enum_; break;
     case ScriptType::Coroutine: coroutine_ = other.coroutine_; break;
@@ -271,6 +272,14 @@ Value Value::fromObject(ObjectRef object) noexcept
     return v;
 }
 
+Value Value::fromItem(ObjectRef item) noexcept
+{
+    Value v;
+    v.type_ = ScriptType::Item;
+    v.object_ = item.id;
+    return v;
+}
+
 Value Value::fromActor(ObjectRef actor) noexcept
 {
     Value v;
@@ -314,6 +323,7 @@ std::string toDisplayString(const Value& value)
     case ScriptType::String: return std::string(value.asString());
     case ScriptType::Object: return "object#" + std::to_string(value.asObject().id);
     case ScriptType::Actor: return "actor#" + std::to_string(value.asReference().id);
+    case ScriptType::Item: return "item#" + std::to_string(value.asReference().id);
     case ScriptType::Vec2: return "vec2(" + formatFloat(value.vec2X()) + ", " + formatFloat(value.vec2Y()) + ")";
     case ScriptType::Enum: return "enum#" + std::to_string(value.enumIndex()) + "." + std::to_string(value.enumOrdinal());
     case ScriptType::Coroutine:

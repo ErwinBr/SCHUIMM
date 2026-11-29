@@ -1,6 +1,7 @@
 #include "Adventure/AdventureContext.h"
 
 #include "Adventure/GameResource.h"
+#include "Adventure/Inventory.h"
 #include "Adventure/AdventureInterface.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Core/Common/StringBuilder.h"
@@ -53,7 +54,7 @@ Value vec2Value(Vec2 v) { return Value::fromVec2(static_cast<double>(v.x), stati
 
 std::string describe(const Value& value)
 {
-    return concat(value.is(script::ScriptType::Actor) ? "actor" : "object", " reference #", value.asReference().id);
+    return concat(toString(value.type()), " reference #", value.asReference().id);
 }
 
 NativeResult failure(const Error& error) { return NativeResult::error(error.message); }
@@ -173,8 +174,27 @@ void AdventureContext::playbackEnded(script::ObjectRef entity, bool isActor, std
     playbacks_.erase(playback);
 }
 
+Result<ItemInstance*> AdventureContext::resolveItem(const Value& reference) const
+{
+    if (inventory_ == nullptr) return makeError(ErrorCode::InvalidState, "there is no game-session inventory");
+    return inventory_->resolve(reference);
+}
+
 Result<AdventureContext::Entity> AdventureContext::resolve(const Value& reference) const
 {
+    if (reference.is(script::ScriptType::Item)) {
+        auto item = resolveItem(reference);
+        if (!item) return std::unexpected(item.error());
+        return Entity{.item = *item};
+    }
+    return resolveRoomEntity(reference);
+}
+
+Result<AdventureContext::Entity> AdventureContext::resolveRoomEntity(const Value& reference) const
+{
+    if (!reference.is(script::ScriptType::Actor) && !reference.is(script::ScriptType::Object)) {
+        return makeError(ErrorCode::InvalidArgument, "this operation requires a room actor or object");
+    }
     const script::ObjectRef handle = reference.asReference();
     const bool isActor = reference.is(script::ScriptType::Actor);
     if (handle.isNull()) {
@@ -203,8 +223,9 @@ const animation::AnimationPlayer& AdventureContext::playerOf(const Entity& entit
 
 const script::Function* AdventureContext::eventHandler(const Entity& entity, std::string_view event) const
 {
-    const auto instance = entity.actor != nullptr ? room_->actorScript(entity.actor->id())
-                                                  : room_->objectScript(entity.object->id());
+    const auto instance = entity.item != nullptr ? entity.item->behaviour
+                         : entity.actor != nullptr ? room_->actorScript(entity.actor->id())
+                                                   : room_->objectScript(entity.object->id());
     if (!instance) return nullptr;
     const auto& program = *instance->globals()->program();
     const auto index = program.findHandler(instance->behaviour(), event);
@@ -224,6 +245,7 @@ Result<script::DispatchResult> AdventureContext::dispatchEvent(const Entity& tar
     }
     if (scheduler == nullptr) return makeError(ErrorCode::InvalidState, "triggering an event requires a scheduler");
     if (!completion) completion = script::CompletionToken::create();
+    if (target.item != nullptr) return inventory_->dispatch(*target.item, event, {}, completion);
     return target.actor != nullptr ? room_->dispatchActor(target.actor->id(), event, {}, completion)
                                    : room_->dispatch(target.object->id(), event, {}, completion);
 }
@@ -241,7 +263,7 @@ NativeResult AdventureContext::triggerEvent(NativeContext& context, const Value&
 
 NativeResult AdventureContext::walkTo(const Value& actorValue, const Value& destinationValue)
 {
-    auto entity = resolve(actorValue);
+    auto entity = resolveRoomEntity(actorValue);
     if (!entity) return failure(entity.error());
     room::ActorInstance& actor = *entity->actor;
     const std::optional<Vec2> destination = toVec2(destinationValue);
@@ -313,9 +335,9 @@ Result<script::CompletionRef> AdventureContext::startApproach(room::ActorInstanc
 
 NativeResult AdventureContext::walkToEntity(const Value& actor, const Value& target)
 {
-    const auto entity = resolve(actor);
+    const auto entity = resolveRoomEntity(actor);
     if (!entity) return failure(entity.error());
-    const auto targetEntity = resolve(target);
+    const auto targetEntity = resolveRoomEntity(target);
     if (!targetEntity) return failure(targetEntity.error());
     auto operation = startApproach(*entity->actor, target, *targetEntity);
     if (!operation) return failure(operation.error());
@@ -338,7 +360,7 @@ void AdventureContext::refreshApproaches(bool confirmArrivals)
         Walk& walk = walks_[i];
         if (!walk.target) continue;
         auto* actor = room_->actor(walk.actor);
-        const auto target = resolve(*walk.target);
+        const auto target = resolveRoomEntity(*walk.target);
         if (actor == nullptr || !target || actor->movement().request != walk.request) {
             auto token = takeApproach(i, actor);
             token->recordCancelled(actor == nullptr || !target ? "destroyed" : "replaced");
@@ -387,7 +409,7 @@ void AdventureContext::prepareApproaches()
 
 NativeResult AdventureContext::playAnimation(const Value& entityValue, std::string_view name)
 {
-    auto entity = resolve(entityValue);
+    auto entity = resolveRoomEntity(entityValue);
     if (!entity) return failure(entity.error());
     const Status status = entity->actor != nullptr ? entity->actor->playAnimation(name) : entity->object->playAnimation(name);
     if (!status) return failure(status.error());
@@ -440,7 +462,8 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
 {
     using Arguments = std::span<const Value>;
     std::unordered_map<std::string, script::NativeImplementation> natives;
-    const auto entityOrFail = [this](const Value& value) { return resolve(value); };
+    const auto entityOrFail = [this](const Value& value) { return resolveRoomEntity(value); };
+    addInventoryNatives(natives);
 
     // --- Lookup ---
     natives["get_actor"] = [this](NativeContext&, Arguments a) {
@@ -510,8 +533,8 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     };
 
     // --- Entity events ---
-    natives["has_event"] = [this, entityOrFail](NativeContext&, Arguments a) {
-        const auto entity = entityOrFail(a[0]);
+    natives["has_event"] = [this](NativeContext&, Arguments a) {
+        const auto entity = resolve(a[0]);
         if (!entity) return failure(entity.error());
         return NativeResult::returnValue(Value::fromBool(eventHandler(*entity, a[1].asString()) != nullptr));
     };
@@ -552,15 +575,19 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         const Status status = e->actor != nullptr ? e->actor->setPosition(*position) : e->object->setPosition(*position);
         return status ? NativeResult::returnValue() : failure(status.error());
     };
-    natives["is_visible"] = [entityOrFail](NativeContext&, Arguments a) {
-        auto e = entityOrFail(a[0]);
+    natives["is_visible"] = [this](NativeContext&, Arguments a) {
+        auto e = resolve(a[0]);
         if (!e) return failure(e.error());
-        return NativeResult::returnValue(Value::fromBool(e->actor != nullptr ? e->actor->visible() : e->object->visible()));
+        const bool visible = e->item != nullptr ? e->item->visible
+                             : e->actor != nullptr ? e->actor->visible() : e->object->visible();
+        return NativeResult::returnValue(Value::fromBool(visible));
     };
-    natives["set_visible"] = [entityOrFail](NativeContext&, Arguments a) {
-        auto e = entityOrFail(a[0]);
+    natives["set_visible"] = [this](NativeContext&, Arguments a) {
+        auto e = resolve(a[0]);
         if (!e) return failure(e.error());
-        if (e->actor != nullptr) {
+        if (e->item != nullptr) {
+            e->item->visible = a[1].asBool();
+        } else if (e->actor != nullptr) {
             e->actor->setVisible(a[1].asBool());
         } else {
             e->object->setVisible(a[1].asBool());
@@ -568,16 +595,19 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         return NativeResult::returnValue();
     };
 
-    natives["is_interactive"] = [entityOrFail](NativeContext&, Arguments a) {
-        auto e = entityOrFail(a[0]);
+    natives["is_interactive"] = [this](NativeContext&, Arguments a) {
+        auto e = resolve(a[0]);
         if (!e) return failure(e.error());
-        return NativeResult::returnValue(
-            Value::fromBool(e->actor != nullptr ? e->actor->interactive() : e->object->interactive()));
+        const bool interactive = e->item != nullptr ? e->item->interactive
+                                 : e->actor != nullptr ? e->actor->interactive() : e->object->interactive();
+        return NativeResult::returnValue(Value::fromBool(interactive));
     };
-    natives["set_interactive"] = [entityOrFail](NativeContext&, Arguments a) {
-        auto e = entityOrFail(a[0]);
+    natives["set_interactive"] = [this](NativeContext&, Arguments a) {
+        auto e = resolve(a[0]);
         if (!e) return failure(e.error());
-        if (e->actor != nullptr) {
+        if (e->item != nullptr) {
+            e->item->interactive = a[1].asBool();
+        } else if (e->actor != nullptr) {
             e->actor->setInteractive(a[1].asBool());
         } else {
             e->object->setInteractive(a[1].asBool());

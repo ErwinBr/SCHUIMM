@@ -333,6 +333,7 @@ struct Validator {
 
     Status checkType(TypeRef type) const
     {
+        if (type.kind == ScriptType::Item && module.formatMinor == 0) return bad("item types require bytecode 4.1");
         if (type.kind == ScriptType::Array) {
             if (!isArrayElement(type.elementKind) || (type.elementKind != ScriptType::Enum && type.enumIndex != 0)) {
                 return bad("invalid array element type");
@@ -426,6 +427,10 @@ struct Validator {
         std::set<std::string_view> paths;
         for (std::size_t i = 0; i < module.sources.size(); ++i) {
             const SourceEntry& source = module.sources[i];
+            if (static_cast<std::uint8_t>(source.role) >= scriptRoleCount ||
+                (source.role == ScriptRole::Item && module.formatMinor == 0)) {
+                return invalid(concat("invalid script role for source ", i));
+            }
             if (source.pathIndex >= module.strings.size()) {
                 return invalid(concat("source ", i, " refers to a missing path"));
             }
@@ -450,11 +455,14 @@ struct Validator {
         std::set<std::pair<std::uint32_t, BehaviourKind>> unnamed;
         for (std::size_t b = 0; b < module.behaviours.size(); ++b) {
             const BehaviourEntry& behaviour = module.behaviours[b];
+            if (static_cast<std::uint8_t>(behaviour.kind) >= behaviourKindCount) {
+                return invalid(concat("invalid behaviour kind at index ", b));
+            }
             if (behaviour.source >= module.sources.size()) {
                 return invalid(concat("behaviour ", b, " refers to missing source ", behaviour.source));
             }
             const ScriptRole role = module.sources[behaviour.source].role;
-            const ScriptRole expected = behaviour.kind == BehaviourKind::Actor ? ScriptRole::Actor : ScriptRole::Room;
+            const ScriptRole expected = behaviourRole(behaviour.kind);
             if (role != expected) {
                 return invalid(concat("behaviour ", b, " (", toString(behaviour.kind), ") belongs to a ", toString(role),
                                       " script"));
@@ -796,8 +804,10 @@ struct Validator {
             const ScriptType left = types[in.b].kind;
             const ScriptType right = types[in.c].kind;
             if (!isEntityReference(left) || !isEntityReference(right)) return bad("operands must be entity references");
-            if ((left == Actor && right == Object) || (left == Object && right == Actor)) {
-                return bad("an actor reference is compared with an object reference");
+            if (left != right && left != Entity && right != Entity) {
+                return bad(left == Item || right == Item
+                               ? "entity references of different concrete types cannot be compared"
+                               : "an actor reference is compared with an object reference");
             }
             return {};
         }
@@ -844,7 +854,7 @@ struct Validator {
                 return bad(concat("self is used by a ", behaviour == noOwner ? "global function" : "room handler",
                                   ", which runs for no entity"));
             }
-            return expect(in.a, kind == BehaviourKind::Actor ? Actor : Object, "a");
+            return expect(in.a, behaviourSelfType(kind), "a");
         }
         case Opcode::StoreInstance:
             if (!isAssignableType(types[in.b], instanceVariable(in.a).type)) {

@@ -19,13 +19,14 @@ const char* toString(ScriptType type) noexcept
     case ScriptType::Coroutine: return "coroutine";
     case ScriptType::Operation: return "operation";
     case ScriptType::Array: return "array";
+    case ScriptType::Item: return "item";
     }
     return "?";
 }
 
 std::optional<ScriptType> scriptTypeFromByte(std::uint8_t value) noexcept
 {
-    if (value > static_cast<std::uint8_t>(ScriptType::Array)) {
+    if (value > static_cast<std::uint8_t>(ScriptType::Item)) {
         return std::nullopt;
     }
     return static_cast<ScriptType>(value);

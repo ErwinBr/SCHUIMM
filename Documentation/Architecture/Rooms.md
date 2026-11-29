@@ -14,10 +14,8 @@ Rooms are drawn (background, props, objects and actors in one depth order, see
 [Actors.md](Actors.md#rendering)). Actors walk through the walkable areas
 ([Navigation.md](Navigation.md)) and are scaled by the scale map ([Actors.md](Actors.md#perspective)).
 
-**Not implemented yet:**
-- interaction detection;
-- inventory, dialogue, room transitions;
-- saving game state.
+Room objects and game-session inventory items have separate identities and state.
+[Inventory and item behaviours](Adventure.md#inventory-and-item-behaviours)
 
 Room resources keep the authored data those systems will use.
 
@@ -95,7 +93,9 @@ property may be left out or set to `null` (the two mean the same).
 - `pivot`: point, default `[0, 0]`.
 - `blocks_picking`: boolean, defaults to `true`. Set it to `false` for click-through artwork.
 
-**Objects** (`objects[]`): `{ "id", "position", ... }` with one of three visuals:
+**Objects** (`objects[]`): `{ "id", "position", ... }` can include a string `name` for the
+initial display name, which defaults to the object ID. `set_name` changes the name for the
+current instance. Each object can have one of three visuals:
 - a **static sprite**: `sprite` (asset path) and `pivot`, as for props;
 - an **animation configuration**:
   - `animation_resources`: `{ name: .anim.json path }`;

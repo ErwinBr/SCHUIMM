@@ -6,7 +6,7 @@
 //
 // Identity (fixed at creation, never changes): the room-local identifier from the placement, a
 // runtime handle (script::ObjectRef, unique among all actors and room objects ever created, see
-// ObjectHandles.h) and the shared, immutable actor resource. An actor can be neither copied nor
+// Script/Runtime/EntityHandles.h) and the shared, immutable actor resource. An actor can be neither copied nor
 // moved: create() hands out a unique_ptr, so an identity is never duplicated, overwritten or
 // moved out of its room, and an actor's address is fixed for its whole lifetime.
 //
@@ -57,6 +57,7 @@ struct ActorConfiguration {
     bool visible = true;
     std::optional<float> walkSpeed; // Defaults to the resource's movement speed.
     bool interactive = true;
+    std::optional<std::string> name{};
 };
 
 // The configuration an actor starts with when nothing overrides it: the resource's defaults.
@@ -82,6 +83,8 @@ public:
 
     // --- Identity ------------------------------------------------------------------------------
     [[nodiscard]] const std::string& id() const noexcept { return id_; }
+    [[nodiscard]] const std::string& name() const noexcept { return name_; }
+    void setName(std::string_view name) { name_ = name; }
     [[nodiscard]] script::ObjectRef handle() const noexcept { return handle_; }
     [[nodiscard]] const ActorResource& resource() const noexcept { return *resource_; }
     [[nodiscard]] const std::shared_ptr<const ActorResource>& sharedResource() const noexcept { return resource_; }
@@ -172,6 +175,7 @@ private:
                   const ActorConfiguration& configuration, ResolvedActorClip clip, const ScaleMap* perspective);
 
     std::string id_;
+    std::string name_;
     script::ObjectRef handle_;
     std::shared_ptr<const ActorResource> resource_;
 

@@ -91,7 +91,21 @@ const script::NativeInterface& adventureInterface()
         // Lookup.
         add("get_actor", {String}, Actor, immediate, "The actor with this id in the active room; a null reference if none.");
         add("get_object", {String}, Object, immediate, "The room object with this id in the active room; a null reference if none.");
-        add("is_valid", {Entity}, Bool, immediate, "Whether the reference names a live actor or object of the active room.");
+        add("get_item", {String}, Item, immediate, "The declared item with this id, or a null reference.");
+        add("is_valid", {Entity}, Bool, immediate, "Whether the reference names a live entity in this session.");
+        add("as_actor", {Entity}, Actor, immediate, "Return the entity as an actor, or a null actor.");
+        add("as_object", {Entity}, Object, immediate, "Return the entity as a room object, or a null object.");
+        add("as_item", {Entity}, Item, immediate, "Return the entity as an item, or a null item.");
+        add("get_name", {Entity}, String, immediate, "Return the entity's current display name.");
+        add("set_name", {Entity, String}, None, immediate, "Change the display name while keeping the entity's authored id.");
+        add("add_inventory", {Item}, None, immediate, "Append an item unless it is already possessed.");
+        add("remove_inventory", {Item}, None, immediate, "Remove an item from inventory if possessed.");
+        add("has_inventory", {Item}, Bool, immediate, "Whether a declared item is possessed.");
+        add("get_inventory_count", {}, Int, immediate, "The number of items in the inventory.");
+        add("get_inventory_item", {Int}, Item, immediate, "The possessed item at the given zero-based index.");
+        const NativeType items = NativeType::arrayOf(Item);
+        add("get_inventory", {}, items, immediate, "Return an independent ordered copy of the inventory.");
+        add("set_inventory", {items}, None, immediate, "Replace inventory using the order of the supplied items.");
         add("get_entity_at", {Vec2}, Entity, immediate,
             "The foremost visible, interactive entity at this room position; a null reference if none.");
         // Input.

@@ -64,13 +64,14 @@ An ended coroutine releases both with its frames. Reading a variable without the
 - `vec2`: two doubles (`Value::fromVec2`, `vec2X()`, `vec2Y()`), a plain value;
 - enum: the enum's index in the module's enum table and the member ordinal
   (`Value::fromEnum`, `enumIndex()`, `enumOrdinal()`);
-- references: `actor` (`Value::fromActor`) or `object` (`Value::fromObject`), each holding an
+- references: `actor`, `object` and `item` (`Value::fromActor`, `Value::fromObject` and
+  `Value::fromItem`), each holding an
   `ObjectRef { std::uint64_t id; }`. That is an opaque handle chosen by the engine (see
   [Object handlers](#behaviour-handlers-and-dispatch)); it owns nothing, and id 0 is the null
-  reference. A register declared `entity` holds either kind.
+  reference. A register declared `entity` holds any of these kinds.
 
 `Value::matches(TypeRef)` decides whether a value fits a declared type: `any` takes everything
-but None, `entity` takes actor and object references, and an enum value must belong to the
+but None, `entity` takes actor, object and item references, and an enum value must belong to the
 declared enum. An array must have the exact declared element type.
 
 Strings are `StringObject`s: immutable, with an intrusive, **non-atomic** reference count; a
@@ -260,12 +261,9 @@ the module against the registry: same qualified name, same members in the same o
 
 ## Behaviour handlers and dispatch
 
-A behaviour declaration — `room:`, `actor:` or `object NAME:`
-([Language.md §8](Language.md#8-behaviours-rooms-actors-and-objects)) — compiles to ordinary
-functions plus an entry in the bytecode's Behaviours table. The engine — the room instance,
-later the adventure runtime — creates a `BehaviourInstance` per room, actor or object
-([Script state](#script-state-global-and-instance-variables)) and invokes a handler of it by
-event name:
+A behaviour declaration compiles to ordinary functions and an entry in the bytecode's
+Behaviours table. The engine creates a `BehaviourInstance` for each room, actor, object or item
+that has a behaviour and dispatches its handlers by event name. [Behaviour declarations](Language.md#8-behaviours)
 
 ```cpp
 // The instance's self is the engine's handle of the object.

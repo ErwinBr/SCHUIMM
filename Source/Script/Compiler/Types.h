@@ -27,6 +27,7 @@ enum class Type : std::uint32_t {
     Any,
     Object,    // A room object (the type of "self").
     Actor,
+    Item,
     Entity,    // An actor or a room object.
     Vec2,
     Coroutine,
@@ -59,7 +60,7 @@ inline constexpr std::uint32_t maxEnumTypes = 0x10000;
 }
 [[nodiscard]] constexpr bool isReference(Type type) noexcept
 {
-    return type == Type::Object || type == Type::Actor || type == Type::Entity;
+    return type == Type::Object || type == Type::Actor || type == Type::Item || type == Type::Entity;
 }
 
 // The spelling of a built-in type; "enum" for enum types (callers that know the enum names

@@ -154,10 +154,13 @@ private:
     Status readObject(const Json& value, const std::string& path, IdMap& ids, std::vector<RoomObjectDefinition>& out) const
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
-        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "sprite", "position", "pivot", "animation_resources", "animations",
+        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "name", "sprite", "position", "pivot", "animation_resources", "animations",
                                                  "default_animation", "interactive", "hit_area", "interaction"}));
         RoomObjectDefinition object;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, object.id));
+        if (const Json* name = optional(value, "name")) {
+            SCHUIMM_JSON_TRY(readString(*name, member(path, "name"), object.name.emplace()));
+        }
         const bool animated = optional(value, "animation_resources") != nullptr || optional(value, "animations") != nullptr ||
                               optional(value, "default_animation") != nullptr;
         if (const Json* sprite = optional(value, "sprite")) {
@@ -338,7 +341,7 @@ private:
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path,
-                                   {"id", "actor", "position", "facing", "animation", "scale", "visible", "walk_speed",
+                                   {"id", "name", "actor", "position", "facing", "animation", "scale", "visible", "walk_speed",
                                     "interactive", "hit_area"}));
         std::string id;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, id));
@@ -347,6 +350,9 @@ private:
         SCHUIMM_JSON_TRY(required(value, path, "actor", field));
         SCHUIMM_JSON_TRY(readAssetPath(*field, member(path, "actor"), actor));
         ActorPlacement placement{std::move(id), std::move(*actor), {}, {}, {}, {}, {}, {}};
+        if (const Json* name = optional(value, "name")) {
+            SCHUIMM_JSON_TRY(readString(*name, member(path, "name"), placement.name.emplace()));
+        }
         SCHUIMM_JSON_TRY(required(value, path, "position", field));
         SCHUIMM_JSON_TRY(readPoint(*field, member(path, "position"), placement.position));
         if (const Json* facing = optional(value, "facing")) {

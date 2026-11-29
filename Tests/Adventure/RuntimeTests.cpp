@@ -2291,3 +2291,266 @@ func replace():
     g.frames(2, 0.0);
     CHECK_EQ(g.joined(), std::string("My favourite coffee mug.\nTrue\n"));
 }
+
+SCHUIMM_TEST(Runtime_ItemDiscoveryValidatesResourcesAndBehaviour)
+{
+    Game g;
+    const auto gamePath = asset("Game.game.json");
+    const auto itemPath = "Items/Mug.item.json";
+    g.write(gamePath.view(), gameWithSettings(R"("items": ["Items/Mug.item.json"])"));
+    auto compile = [&] { return compileGame(*g.locator, gamePath); };
+    const auto missing = compile();
+    REQUIRE(!missing.has_value());
+    CHECK(missing.error().message.contains(itemPath));
+
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"../outside.png"})");
+    const auto invalidPath = compile();
+    REQUIRE(!invalidPath.has_value());
+    CHECK(invalidPath.error().message.contains("sprite"));
+
+    g.write("Art/broken-item.png", "invalid image");
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/broken-item.png"})");
+    const auto invalidImage = compile();
+    REQUIRE(!invalidImage.has_value());
+    CHECK(invalidImage.error().message.contains("sprite"));
+
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png","hotspot":[64,0]})");
+    const auto badHotspot = compile();
+    REQUIRE(!badHotspot.has_value());
+    CHECK(badHotspot.error().message.contains("hotspot"));
+
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png","script":"Items/Mug.sch"})");
+    const auto missingScript = compile();
+    REQUIRE(!missingScript.has_value());
+    CHECK(missingScript.error().message.contains("Items/Mug.sch"));
+
+    g.write("Items/Mug.sch", "func helper():\n\tpass\n");
+    const auto missingBehaviour = compile();
+    REQUIRE(missingBehaviour.has_value());
+    CHECK(!(*missingBehaviour)->result.success);
+    CHECK(script::formatDiagnostics((*missingBehaviour)->result).contains("requires an 'item:' declaration"));
+
+    g.write("Items/Mug.sch", "actor:\n\tfunc use():\n\t\tpass\n");
+    const auto wrongBehaviour = compile();
+    REQUIRE(wrongBehaviour.has_value());
+    CHECK(!(*wrongBehaviour)->result.success);
+    CHECK(script::formatDiagnostics((*wrongBehaviour)->result).contains("actor scripts; this is an item script"));
+
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png","script":"Actors/Cook.sch"})");
+    const auto conflict = compile();
+    REQUIRE(!conflict.has_value());
+    CHECK(conflict.error().message.contains("uses it as an actor script"));
+
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png"})");
+    g.write(gamePath.view(), gameWithSettings(R"("items": ["Items/Mug.item.json", "Items/Other.item.json"])"));
+    g.write("Items/Other.item.json", R"({"version":1,"id":"mug","sprite":"Art/sheet.png","hotspot":[4.5,7]})");
+    const auto duplicate = compile();
+    REQUIRE(!duplicate.has_value());
+    CHECK(duplicate.error().message.contains("duplicate item id 'mug'"));
+
+    g.write("Items/Other.item.json", R"({"version":1,"id":"other","name":"Other item","sprite":"Art/sheet.png","hotspot":[4.5,7]})");
+    const auto valid = compile();
+    REQUIRE(valid.has_value());
+    REQUIRE((*valid)->result.success);
+    const auto& items = (*valid)->sources.items;
+    REQUIRE(items.size() == 2);
+    CHECK_EQ(items[0]->name, std::string("mug"));
+    CHECK((items[0]->hotspot == Vec2{32.0f, 32.0f}));
+    CHECK_EQ(items[1]->name, std::string("Other item"));
+    CHECK((items[1]->hotspot == Vec2{4.5f, 7.0f}));
+}
+
+SCHUIMM_TEST(Runtime_InventoryIsOrderedAndReplacementsAreAtomic)
+{
+    Game g;
+    g.write("Game.game.json", gameWithSettings(R"("items": ["Items/Key.item.json", "Items/Mug.item.json"])"));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png"})");
+    g.write("Items/Mug.item.json", R"({"version":1,"id":"mug","sprite":"Art/sheet.png"})");
+    g.write("Scripts/Global.sch", concat(globalScript, R"(
+var remembered_item: item
+var saved: array[item]
+
+func fill():
+	var key = get_item("key")
+	var mug = get_item("mug")
+	remembered_item = key
+	print(get_inventory_count())
+	print(get_item("missing") == None)
+	remove_inventory(key)
+	add_inventory(key)
+	add_inventory(mug)
+	add_inventory(key)
+	print(get_inventory_count())
+	remove_inventory(key)
+	print(has_inventory(key))
+	add_inventory(key)
+	print(get_inventory_item(0) == mug)
+	print(get_inventory_item(1) == key)
+	saved = get_inventory()
+	clear(saved)
+	print(get_inventory_count())
+	var replacement: array[item] = [key]
+	set_inventory(replacement)
+	append(replacement, mug)
+	print(get_inventory_count())
+	print(get_inventory_item(0) == key)
+
+func reject_duplicate():
+	var mug = get_item("mug")
+	set_inventory([mug, mug])
+
+func reject_null():
+	set_inventory([get_item("mug"), None])
+
+func reject_stale(old: item):
+	print(is_valid(old))
+	print(as_item(old) == None)
+	set_inventory([get_item("mug"), old])
+
+func show_inventory():
+	print(get_inventory_count())
+	print(get_name(get_inventory_item(0)))
+
+func invalid_index():
+	print(get_inventory_item(-1))
+)"));
+    g.build();
+    g.newSession();
+    REQUIRE(g.runtime->start("fill").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("0\nTrue\n2\nFalse\nTrue\nTrue\n2\n1\nTrue\n"));
+    const auto old = *g.runtime->globals()->find("remembered_item");
+
+    REQUIRE(g.runtime->start("reject_duplicate").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("Inventory index 1: duplicate item 'mug'"));
+    g.errors.clear();
+    REQUIRE(g.runtime->start("reject_null").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("Inventory index 1: the item reference is null"));
+    g.errors.clear();
+    REQUIRE(g.runtime->start("show_inventory").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("1\nkey\n"));
+
+    g.newSession();
+    REQUIRE(g.runtime->start("fill").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("0\nTrue\n2\nFalse\nTrue\nTrue\n2\n1\nTrue\n"));
+    CHECK(old.asReference() != g.runtime->globals()->find("remembered_item")->asReference());
+    REQUIRE(g.runtime->start("reject_stale", {old}).has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("has expired: it is not in this game session"));
+    g.errors.clear();
+    REQUIRE(g.runtime->start("show_inventory").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\nTrue\n1\nkey\n"));
+    REQUIRE(g.runtime->start("invalid_index").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("Inventory index -1 out of bounds for length 1"));
+}
+
+SCHUIMM_TEST(Runtime_ItemBehaviourAndDisplayNamesSurviveRoomChanges)
+{
+    Game g;
+    g.write("Game.game.json", gameWithSettings(R"("items": ["Items/Key.item.json", "Items/Mug.item.json"])"));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","name":"Brass key","sprite":"Art/sheet.png","script":"Items/Item.sch"})");
+    g.write("Items/Mug.item.json", R"({"version":1,"id":"mug","name":"Inventory mug","sprite":"Art/sheet.png","script":"Items/Item.sch"})");
+    g.write("Items/Item.sch", R"(item:
+	var uses: int = 0
+
+	func record():
+		uses += 1
+		award_points(3)
+
+	func later():
+		record()
+		wait(0.4)
+		print("after room change " + get_name(self) + " " + str(uses))
+
+	func visit():
+		record()
+		print(get_name(self) + " " + str(uses))
+
+	func use_with(other: item):
+		print(get_name(self) + " and " + get_name(other))
+)");
+    auto kitchen = std::string(kitchenRoom);
+    kitchen.replace(kitchen.find(R"("id": "mug")"), std::string_view(R"("id": "mug")").size(), R"("id": "mug", "name": "Room mug")");
+    kitchen.replace(kitchen.find(R"("id": "cook")"), std::string_view(R"("id": "cook")").size(), R"("id": "cook", "name": "Kitchen cook")");
+    g.write("Rooms/Kitchen.room.json", kitchen);
+    g.write("Actors/Cook.actor.json", concat(cookActor.substr(0, cookActor.size() - 1), R"(, "name": "Cook resource"})"));
+    g.write("Scripts/Global.sch", concat(globalScript, R"(
+var remembered_item: item
+
+func setup_inventory():
+	var key = get_item("key")
+	var mug = get_item("mug")
+	var room_mug = get_object("mug")
+	remembered_item = key
+	var picked: entity = room_mug
+	print(as_object(picked) == room_mug)
+	print(as_item(picked) == None)
+	picked = mug
+	print(as_item(picked) == mug)
+	print(as_actor(picked) == None)
+	print(get_name(room_mug))
+	print(get_name(mug))
+	print(get_name(get_actor("cook")))
+	print(get_name(get_actor("cook_2")))
+	print(get_name(get_object("oven")))
+	set_name(room_mug, "Renamed room mug")
+	set_name(get_actor("cook"), "Renamed cook")
+	set_name(key, "Renamed key")
+	add_inventory(key)
+	add_inventory(mug)
+	remove_inventory(key)
+	set_visible(key, False)
+	print(is_visible(key))
+	print(is_valid(key))
+	print(get_inventory_count())
+
+func inspect_items():
+	print(get_inventory_item(0) == get_item("mug"))
+	print(remembered_item == get_item("key"))
+	print(get_name(remembered_item))
+	print(has_event(get_item("key"), "visit"))
+	print(trigger_event(get_item("key"), "visit"))
+	print(trigger_event(get_item("mug"), "visit"))
+	print(trigger_event(get_item("key"), "missing"))
+
+func inspect_room():
+	print(get_name(get_object("mug")))
+	print(get_name(get_actor("cook")))
+)"));
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->start("setup_inventory").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nTrue\nTrue\nRoom mug\nInventory mug\nKitchen cook\nCook resource\noven\nFalse\nTrue\n1\n"));
+    REQUIRE(g.runtime->activeRoom()->object("mug") != nullptr);
+    CHECK_EQ(g.runtime->activeRoom()->object("mug")->name(), std::string("Renamed room mug"));
+    CHECK_EQ(g.runtime->activeRoom()->actor("cook")->name(), std::string("Renamed cook"));
+    g.handled(g.runtime->dispatchItem("key", "later"));
+    g.frames();
+    g.enter("Rooms/Garden.room.json");
+    g.frames(8);
+    CHECK_EQ(g.joined(), std::string("after room change Renamed key 1\n"));
+    REQUIRE(g.runtime->start("inspect_items").has_value());
+    g.frames(8);
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nRenamed key\nTrue\nRenamed key 2\nTrue\nInventory mug 1\nTrue\nFalse\n"));
+    CHECK_EQ(g.global("score"), std::int64_t{9});
+    g.handled(g.runtime->dispatchItem("mug", "use_with", {*g.runtime->globals()->find("remembered_item")}));
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Inventory mug and Renamed key\n"));
+
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->start("inspect_room").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Room mug\nKitchen cook\n"));
+}

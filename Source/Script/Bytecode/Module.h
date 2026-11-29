@@ -14,12 +14,12 @@ namespace schuimm::script {
 // *language* version describes the source language the compiler accepts. They change
 // independently (see Bytecode.md).
 // Format 4.0 adds array types, initializers and instructions, and typed variadic import signatures.
-// Language 4.0 adds typed arrays and calls to overloaded and variadic natives. Earlier formats
-// are rejected (recompile the sources).
+// Language 4.0 adds typed arrays and calls to overloaded and variadic natives. Version 4.1
+// adds item references and item behaviours. Earlier major formats require recompilation.
 inline constexpr std::uint16_t bytecodeFormatMajor = 4;
-inline constexpr std::uint16_t bytecodeFormatMinor = 0;
+inline constexpr std::uint16_t bytecodeFormatMinor = 1;
 inline constexpr std::uint16_t languageVersionMajor = 4;
-inline constexpr std::uint16_t languageVersionMinor = 0;
+inline constexpr std::uint16_t languageVersionMinor = 1;
 inline constexpr std::uint32_t compilerVersion = 0x000400; // 0.4.0 as (major << 16 | minor << 8 | patch)
 
 struct Instruction {
@@ -74,8 +74,8 @@ inline constexpr std::uint32_t noSource = 0xFFFFFFFFu;
 //   Room    also the room's behaviour (room:) and its objects' behaviours (object NAME:);
 //   Actor   also the behaviour of the actors that use it (actor:).
 // A script compiled on its own is a Room script.
-enum class ScriptRole : std::uint8_t { Global, Room, Actor };
-inline constexpr std::uint8_t scriptRoleCount = 3;
+enum class ScriptRole : std::uint8_t { Global, Room, Actor, Item };
+inline constexpr std::uint8_t scriptRoleCount = 4;
 [[nodiscard]] const char* toString(ScriptRole role) noexcept;
 
 // A source file the module was compiled from: its path (the identity resources refer to it by,
@@ -140,9 +140,11 @@ struct HandlerEntry {
     std::uint32_t function = 0; // Index into Module::functions.
 };
 
-enum class BehaviourKind : std::uint8_t { Room, Actor, Object };
-inline constexpr std::uint8_t behaviourKindCount = 3;
+enum class BehaviourKind : std::uint8_t { Room, Actor, Object, Item };
+inline constexpr std::uint8_t behaviourKindCount = 4;
 [[nodiscard]] const char* toString(BehaviourKind kind) noexcept;
+[[nodiscard]] ScriptRole behaviourRole(BehaviourKind kind) noexcept;
+[[nodiscard]] ScriptType behaviourSelfType(BehaviourKind kind) noexcept;
 
 // A behaviour declaration: the handlers of a room ("room:"), of the actors using an actor script
 // ("actor:") or of one room object ("object NAME:", NAME being the object's id in the room

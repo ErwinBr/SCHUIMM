@@ -16,6 +16,7 @@ const char* toString(Type type) noexcept
     case Type::Any: return "any";
     case Type::Object: return "object";
     case Type::Actor: return "actor";
+    case Type::Item: return "item";
     case Type::Entity: return "entity";
     case Type::Vec2: return "vec2";
     case Type::Coroutine: return "coroutine";
@@ -40,6 +41,7 @@ TypeRef toTypeRef(Type type) noexcept
     case Type::Any: return ScriptType::Any;
     case Type::Object: return ScriptType::Object;
     case Type::Actor: return ScriptType::Actor;
+    case Type::Item: return ScriptType::Item;
     case Type::Entity: return ScriptType::Entity;
     case Type::Vec2: return ScriptType::Vec2;
     case Type::Coroutine: return ScriptType::Coroutine;
@@ -56,6 +58,7 @@ std::optional<Type> typeFromName(std::string_view name) noexcept
     if (name == "string") return Type::String;
     if (name == "entity") return Type::Entity;
     if (name == "actor") return Type::Actor;
+    if (name == "item") return Type::Item;
     if (name == "vec2") return Type::Vec2;
     if (name == "coroutine") return Type::Coroutine;
     if (name == "operation") return Type::Operation;
@@ -75,7 +78,7 @@ bool isAssignable(Type from, Type to) noexcept
     if (from == Type::Null) return isNullable(to);
     if (from == to) return from != Type::None;
     if (from == Type::Int && to == Type::Float) return true;
-    if (to == Type::Entity) return from == Type::Actor || from == Type::Object;
+    if (to == Type::Entity) return isReference(from);
     if (to == Type::Any) return from != Type::None;
     return false;
 }
