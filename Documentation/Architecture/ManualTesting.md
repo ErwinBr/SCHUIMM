@@ -275,6 +275,12 @@ platform suites. The fixtures include a movable artwork-free object, a moving ac
 a perspective scale map and an offset outside navigation. Tests check the latest destination
 at arrival and cancellation without affecting a replacement walk.
 
+## Headless interface scenes
+
+`AdventureTests` covers interface resource validation, deterministic startup, room changes
+during hidden-scene playback, stale handles, display names, local picking and draw order.
+The renderer double exercises virtual-screen positions, lazy texture creation and cursor order.
+
 ## Headless inventory
 
 `AdventureTests` builds scratch games from their authored resources and runs the resulting

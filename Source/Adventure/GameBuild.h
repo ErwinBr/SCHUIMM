@@ -33,7 +33,7 @@
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
 #include "Room/ActorResource.h"
-#include "Room/RoomResource.h"
+#include "Room/RoomLibrary.h"
 #include "Script/Compiler/Compiler.h"
 
 #include <memory>
@@ -56,6 +56,7 @@ struct GameSources {
     std::vector<std::unique_ptr<script::SourceFile>> files;
     std::vector<script::ProjectSource> sources; // One per file, with its role.
     std::vector<GameRoom> rooms;                // In the game resource's order.
+    std::vector<room::LoadedInterface> interfaces{};
     std::vector<std::shared_ptr<const ItemResource>> items{}; // In the game resource's order.
 };
 

@@ -31,11 +31,19 @@ public:
     [[nodiscard]] static Result<RoomTextures> prepare(TextureCache& textures, const LoadedRoom& room,
                                                       TextureSettings settings = {});
 
+    [[nodiscard]] static Result<RoomTextures> prepareScene(TextureCache& textures, const SceneArtwork& artwork,
+                                                           TextureSettings settings = {});
+
     // nullptr if `image` was not prepared.
     [[nodiscard]] const Texture* find(const AssetPath& image) const noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return textures_.size(); }
 
 private:
+    [[nodiscard]] static Result<RoomTextures> prepareArtwork(
+        TextureCache& textures, const std::map<AssetPath, Extent2D>& sizes,
+        std::span<const std::shared_ptr<const ObjectAnimationSet>> objectAnimations,
+        std::span<const std::shared_ptr<const ActorResource>> actors, TextureSettings settings);
+
     std::map<AssetPath, std::shared_ptr<const Texture>> textures_;
 };
 

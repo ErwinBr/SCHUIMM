@@ -85,6 +85,7 @@ public:
     [[nodiscard]] static Value fromObject(ObjectRef object) noexcept; // A room-object reference.
     [[nodiscard]] static Value fromActor(ObjectRef actor) noexcept;
     [[nodiscard]] static Value fromItem(ObjectRef item) noexcept;
+    [[nodiscard]] static Value fromInterface(ObjectRef scene) noexcept;
     [[nodiscard]] static Value fromVec2(double x, double y) noexcept;
     [[nodiscard]] static Value fromEnum(std::uint16_t enumIndex, std::uint32_t ordinal) noexcept;
     [[nodiscard]] static Value fromCoroutine(CoroutineHandle handle) noexcept;
@@ -148,8 +149,8 @@ private:
     };
 };
 
-// Compares two entity references, including typed nulls.
-[[nodiscard]] bool equalEntityReferences(const Value& left, const Value& right) noexcept;
+// Compares two entity references or two interface references, including typed nulls.
+[[nodiscard]] bool equalReferences(const Value& left, const Value& right) noexcept;
 
 // Mutable array storage shared by copies of a Value. Its fixed element type and the exclusion
 // of nested arrays prevent script-created ownership cycles.

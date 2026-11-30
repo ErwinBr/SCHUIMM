@@ -1,12 +1,14 @@
-# SCHUIMM Script — language specification (version 4.1)
+# SCHUIMM Script — language specification (version 4.2)
 
 SCHUIMM Script is a small, statically typed scripting language with Python-inspired syntax,
 made for 2D adventure games: readable scripts that call engine functions and wait without
 blocking the game. It is **not** Python; see [Differences from Python](#differences-from-python).
 
 This document describes the language as implemented by `schuimmc` and the SCHUIMM runtime.
-The language version (4.1) is recorded in every bytecode file and is independent of the bytecode
+The language version (4.2) is recorded in every bytecode file and is independent of the bytecode
 format version ([Bytecode.md](Bytecode.md)).
+
+Version 4.2 adds persistent interface handles and behaviours.
 
 Version 4.1 adds item references and item behaviours.
 
@@ -119,7 +121,7 @@ More examples: [Examples/](Examples/).
 * Reserved names (not keywords, but they cannot be redefined or used as variable or function
   names): the type names `int float bool string vec2 entity actor coroutine operation`, the
   conversion functions `int float str`, the constructor `vec2`, and `range`. Array operation
-  names (§3.7), `array` and `item` are also reserved as function names.
+  names (§3.7), `array`, `item` and `interface` are also reserved as function names.
 * The functions and enums of the native interfaces the script is compiled with (§6.1), such as
   `print`, `wait` and `length`, cannot be redeclared either.
 * `true`, `false`, `none` are ordinary (undefined) names; the compiler suggests `True`, `False`
@@ -159,6 +161,7 @@ More examples: [Examples/](Examples/).
 | `actor` | a reference to an actor (§3.3) |
 | `object` | a reference to a room object, e.g. `self` in a handler (§3.3, [§8.4](#85-self)) |
 | `item` | a reference to a persistent inventory item (§3.3) |
+| `interface` | a reference to a persistent interface scene (§3.3) |
 | `entity` | a reference to an actor, room object or item (§3.3) |
 | enum types | the members of a scoped enum, e.g. `Direction.NORTH` (§3.4) |
 | `coroutine` | a reference to one running invocation, made by `spawn` (§9.2) |
@@ -168,7 +171,7 @@ More examples: [Examples/](Examples/).
 
 `None` is also the return type of functions declared without `->`; a call of such a function has
 no value and can only be used as a statement. As a value, `None` is the *null* handle of the
-types `actor`, `object`, `item`, `entity`, `coroutine` and `operation` (§3.6).
+types `actor`, `object`, `item`, `interface`, `entity`, `coroutine` and `operation` (§3.6).
 
 ### 3.1 Type inference and annotations
 
@@ -231,6 +234,10 @@ Functions can return `entity`, including native queries like `get_entity_at(posi
 * A reference only names an entity. The entity's state belongs to the engine and is read and
   changed through engine functions. A reference to an entity that no longer exists does not move
   to another entity: an engine function given it reports an error.
+
+An `interface` handle refers to the scene container. It can be compared to another
+`interface` or `None`. Its objects use `object` references, which widen to `entity`.
+[Interface natives](../Architecture/Adventure.md#persistent-interface-scenes)
 
 Game sessions can use the engine enums `MouseButton` and `Key` in conventional
 [global input handlers](../Architecture/Adventure.md#global-input-handlers).
@@ -317,7 +324,7 @@ func remember(someone: actor):
 ### 3.7 Arrays
 
 An `array[T]` holds values of one element type. Elements may be numbers, booleans, strings,
-vectors, enum members, or actor, object, item, entity, coroutine and operation references. A literal
+vectors, enum members, or actor, object, item, interface, entity, coroutine and operation references. A literal
 takes its type from the surrounding context when a specific array type is expected. Otherwise,
 the compiler infers a common element type. Empty literals and literals containing only `None`
 need a type from context. For example, `var names: array[string] = []` declares an empty array
@@ -649,7 +656,7 @@ object oven:
   | `vec2` | `vec2(0, 0)` |
   | an enum | its first member |
   | `array[T]` | a new empty array |
-  | `actor`, `object`, `item`, `entity`, `coroutine`, `operation` | `None` |
+  | `actor`, `object`, `item`, `interface`, `entity`, `coroutine`, `operation` | `None` |
 
   The type is then required: `var count: int`. A variable without value and type
   (`var count`) is an error.
@@ -678,7 +685,7 @@ name.
 
 ## 8. Behaviours
 
-A **behaviour** declaration says what a room, actor, room object or inventory item does: its **handlers**
+A **behaviour** declaration says what a room, actor, object, inventory item or interface scene does: its **handlers**
 (the functions the engine runs for events such as entering the room, talking to an actor or
 using an object) and its private instance variables (§7.3).
 
@@ -686,7 +693,8 @@ using an object) and its private instance variables (§7.3).
 |---|---|---|---|
 | `room:` | a room script, at most once | the room | none |
 | `actor:` | an actor script, at most once | each actor that uses the script | the actor (type `actor`) |
-| `object NAME:` | a room script, once per object | the room object with id `NAME` | the object (type `object`) |
+| `object NAME:` | a room or interface script, once per object | the object with id `NAME` in that room or scene | the object (type `object`) |
+| `interface:` | an interface script, at most once | each interface that uses the script | the scene (type `interface`) |
 | `item:` | an item script, exactly once when the resource references the script | each item that uses the script | the item (type `item`) |
 
 ```python
@@ -735,7 +743,7 @@ room:                      actor:                      object NAME:
 ```
 
 * Behaviour declarations are top-level declarations, like `func`. They cannot be nested and
-  cannot appear inside a function. `room`, `actor` and `item` are contextual declaration names: only at the start of a
+  cannot appear inside a function. `room`, `actor`, `item` and `interface` are contextual declaration names: only at the start of a
   top-level line, followed by `:`, do they begin a declaration; elsewhere they are ordinary
   names.
 * The body is an indented block (one tab, §2.1) of `func` declarations (the handlers) and `var`
@@ -744,9 +752,8 @@ room:                      actor:                      object NAME:
   indented block of handler functions"); leave it out instead.
 * Handlers are ordinary functions: typed parameters, an optional return type, the usual
   statements, `wait()`/`yield()`, calls of global functions and natives.
-* Where they may appear is checked: `room:` and `object` only in room scripts, `actor:` only in
-  actor scripts, and `item:` only in item scripts. Each unnamed behaviour may occur once
-  per script.
+* Each unnamed behaviour belongs in a source of the corresponding role and may occur once
+  per script. Object declarations belong to room and interface scripts.
 * Object names follow the identifier rules (§2.3) and cannot be a reserved name. They must be
   unique in the file. They belong to their room: they are not game-wide names, so another room
   may have an object of the same name, and an object may be named like a function.
@@ -766,6 +773,9 @@ room:                      actor:                      object NAME:
 * An item's optional script belongs to its `.item.json` resource. Each item has its own
   `self` and private variables, even if it shares source with another item. Global declarations
   in the item source participate in the game-wide program.
+* Interface scripts can contain `interface:` handlers and `object NAME:` handlers for that
+  scene's objects. The optional scene handler `init()` is queued once at game startup in
+  manifest order after all persistent instances exist. [Startup and ownership](../Architecture/Adventure.md#persistent-interface-scenes)
 * A declaration **does not create anything**: not the room, not an actor, not an object, and
   it assigns no ids. It is a named scope of functions and variables, not a class: no
   constructors or inheritance, and its variables are private to its handlers (§7.3).
@@ -805,8 +815,8 @@ The engine API is `ScriptHost::dispatch` ([Runtime.md](Runtime.md#behaviour-hand
 
 ### 8.5 self
 
-* Inside actor, object or item handlers, `self` is the current entity and has that concrete
-  type. Each instance has its own handle, including objects recreated on another room visit.
+* Inside actor, object, item or interface handlers, `self` has the concrete type of the
+  current instance. Each instance has its own handle, including objects recreated on another room visit.
 * A room is not an entity: `room:` handlers have no `self` ("'self' is not available in room
   handlers"); they reach their actors and objects with engine functions such as `get_actor`.
 * Global functions have no `self`, even when declared in an actor script: a function's file is
@@ -980,7 +990,7 @@ Deliberate, so that scripts stay predictable and fast to check:
 * Function parameters require types; there are no default or keyword arguments.
 * `wait`/`yield` are functions provided by the engine, not keywords.
 
-## 12. Limitations (version 4.1)
+## 12. Limitations (version 4.2)
 
 * No nested arrays, array slicing, dictionaries or general structures.
 * No `break`/`continue`, `//=` or `%=`.
@@ -1001,12 +1011,12 @@ Deliberate, so that scripts stay predictable and fast to check:
 module      := (NEWLINE | variable | function | extern | behaviour | enum)* EOF
 variable    := "var" NAME [":" type] ["=" expr] NEWLINE        (no value: the type is required)
 function    := "func" NAME "(" [params] ")" ["->" type] ":" block
-behaviour   := ("room" | "actor" | "item" | "object" NAME) ":" NEWLINE INDENT (function | variable)+ DEDENT
+behaviour   := ("room" | "actor" | "item" | "interface" | "object" NAME) ":" NEWLINE INDENT (function | variable)+ DEDENT
 extern      := "extern" "func" NAME "(" [params] ")" ["->" type] NEWLINE
 enum        := "enum" NAME ":" NEWLINE INDENT (NAME NEWLINE)+ DEDENT
 params      := param ("," param)* [","]
 param       := NAME ":" type
-type        := "int" | "float" | "bool" | "string" | "vec2" | "actor" | "object" | "item" | "entity"
+type        := "int" | "float" | "bool" | "string" | "vec2" | "actor" | "object" | "item" | "interface" | "entity"
              | "coroutine" | "operation" | "None" | NAME            (NAME: an enum)
              | "array" "[" type "]"                            (one scalar element type)
 block       := NEWLINE INDENT statement+ DEDENT

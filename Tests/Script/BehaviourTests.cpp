@@ -197,7 +197,7 @@ SCHUIMM_TEST(Behaviours_SelfIsTypedByItsBehaviour)
     const Project room = check("room:\n\tfunc ready():\n\t\tprint(self)\n", ScriptRole::Room);
     CHECK(room.find("'self' is not available in room handlers") != nullptr);
     const Project global = check("func f():\n\tprint(self)\n", ScriptRole::Global);
-    CHECK(global.find("'self' is only available inside actor, object and item handlers") != nullptr);
+    CHECK(global.find("'self' is only available inside actor, object, item and interface handlers") != nullptr);
     CHECK(global.hasNote("pass the actor or object it needs as a parameter"));
 }
 

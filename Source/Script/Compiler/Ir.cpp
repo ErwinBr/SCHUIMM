@@ -42,7 +42,7 @@ std::string displayName(const IrFunction& function, const IrModule& module)
 {
     if (function.behaviour < module.behaviours.size()) {
         const IrBehaviour& behaviour = module.behaviours[function.behaviour];
-        return concat(behaviour.kind == BehaviourKind::Object ? behaviour.name : toString(behaviour.kind), ".", function.name);
+        return concat(namedBehaviour(behaviour.kind) ? behaviour.name : toString(behaviour.kind), ".", function.name);
     }
     return function.name;
 }
@@ -135,7 +135,7 @@ std::string dumpIr(const IrModule& module)
         out += "\n";
     }
     for (const IrBehaviour& behaviour : module.behaviours) {
-        out += behaviour.kind == BehaviourKind::Object ? concat("object ", behaviour.name, ":") : concat(toString(behaviour.kind), ":");
+        out += namedBehaviour(behaviour.kind) ? concat("object ", behaviour.name, ":") : concat(toString(behaviour.kind), ":");
         for (const IrHandler& handler : behaviour.handlers) {
             out += concat(" ", handler.name, "=f", handler.function);
         }

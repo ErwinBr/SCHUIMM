@@ -59,6 +59,7 @@ struct GameResource {
     std::optional<std::size_t> defaultCursor;
     bool pixelPerfect = false;
     std::vector<AssetPath> items{};
+    std::vector<AssetPath> interfaces{};
 
     [[nodiscard]] bool hasRoom(const AssetPath& room) const noexcept;
     [[nodiscard]] std::optional<std::size_t> findCursor(std::string_view cursorId) const noexcept;

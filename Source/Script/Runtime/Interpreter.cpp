@@ -288,8 +288,9 @@ struct Interpreter {
             SCHUIMM_COMPARE(GeString, String, asString, compareStrings(x, y) >= 0)
             case Opcode::EqRef:
             case Opcode::NeRef: {
-                if (!r[in.b].matches(ScriptType::Entity) || !r[in.c].matches(ScriptType::Entity)) return typeMismatch();
-                const bool same = equalEntityReferences(r[in.b], r[in.c]);
+                const bool interfaces = r[in.b].is(ScriptType::Interface) && r[in.c].is(ScriptType::Interface);
+                if (!interfaces && (!r[in.b].matches(ScriptType::Entity) || !r[in.c].matches(ScriptType::Entity))) return typeMismatch();
+                const bool same = equalReferences(r[in.b], r[in.c]);
                 r[in.a] = Value::fromBool(in.opcode == Opcode::EqRef ? same : !same);
                 break;
             }

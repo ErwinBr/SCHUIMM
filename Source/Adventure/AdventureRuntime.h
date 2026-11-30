@@ -32,6 +32,7 @@
 
 #include "Adventure/AdventureContext.h"
 #include "Adventure/GameResource.h"
+#include "Adventure/InterfaceScene.h"
 #include "Adventure/Inventory.h"
 #include "Core/Common/Error.h"
 #include "Graphics/Common/Camera2D.h"
@@ -121,6 +122,8 @@ public:
     [[nodiscard]] Status attachCursorDisplay(Window& window, TextureCache& textures, PresentationSettings presentation);
     // Draw last on the virtual scene after the script update. Leaves the renderer's view intact.
     void drawCursor(Renderer2D& renderer);
+    // Draw between the room and cursor passes, in virtual-screen coordinates.
+    [[nodiscard]] Status drawInterfaces(Renderer2D& renderer, TextureCache& textures);
 
     // Advances the active room by `deltaSeconds` and publishes the recorded operation outcomes
     // (the step before the ScriptHost update; see the frame order above).
@@ -153,6 +156,7 @@ private:
     room::RoomLibrary library_;
     script::ExecutionOwner owner_;
     Inventory inventory_;
+    std::vector<std::unique_ptr<InterfaceScene>> interfaces_;
     InputFunctions inputFunctions_;
     std::unique_ptr<room::RoomInstance> room_;
     Window* cursorWindow_ = nullptr;

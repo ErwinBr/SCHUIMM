@@ -77,7 +77,7 @@ Language 2.0 (Milestone 4.4) added:
 
 Language 4.0 adds [typed arrays](Language.md#37-arrays) and
 [overloaded and variadic native calls](Language.md#61-native-engine-functions).
-Language and bytecode 4.1 add persistent item references and item behaviour sources.
+Language and bytecode 4.2 support persistent item and interface references and their behaviour sources.
 
 | Document | Contents |
 |---|---|

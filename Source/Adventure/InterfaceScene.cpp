@@ -1,0 +1,256 @@
+#include "Adventure/InterfaceScene.h"
+
+#include "Adventure/AdventureContext.h"
+
+#include "Core/Common/StringBuilder.h"
+#include "RoomGraphics/RoomRenderer.h"
+#include "Script/Runtime/EntityHandles.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace schuimm::adventure {
+
+InterfaceScene::InterfaceScene(room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner)
+    : loaded_(std::move(loaded))
+    , host_(host)
+    , owner_(owner)
+    , handle_(script::allocateEntityHandle())
+    , position_(loaded_.resource->position)
+    , visible_(loaded_.resource->visible)
+    , modal_(loaded_.resource->modal)
+    , layer_(loaded_.resource->layer)
+{
+    const auto& definitions = loaded_.resource->objects;
+    objects_.reserve(definitions.size());
+    for (std::size_t i = 0; i < definitions.size(); ++i) {
+        objects_.push_back(room::RoomObject::create(definitions[i], loaded_.artwork.objectAnimations[i]));
+        objects_.back().setPlaybackEventSink(&events_);
+    }
+    objectScripts_.resize(objects_.size());
+}
+
+Result<std::unique_ptr<InterfaceScene>> InterfaceScene::create(
+    room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner,
+    const std::shared_ptr<script::GlobalState>& globals)
+{
+    const auto& program = *globals->program();
+    if (auto status = room::validateInterfaceScript(*loaded.resource, program.module()); !status) {
+        return std::unexpected(status.error());
+    }
+    std::unique_ptr<InterfaceScene> scene(new InterfaceScene(std::move(loaded), host, owner));
+    const auto& source = scene->loaded_.resource->script;
+    if (!source) return scene;
+    const auto bind = [&](script::BehaviourKind kind, std::string_view name, script::Value self,
+                          std::shared_ptr<script::BehaviourInstance>& binding) -> Status {
+        const auto index = program.findBehaviour(kind, source->view(), name);
+        if (!index) return {};
+        auto instance = script::BehaviourInstance::create(globals, *index, std::move(self));
+        if (!instance) return std::unexpected(instance.error());
+        binding = std::move(*instance);
+        return {};
+    };
+    if (auto status = bind(script::BehaviourKind::Interface, {}, script::Value::fromInterface(scene->handle_),
+                           scene->script_); !status) {
+        return std::unexpected(status.error());
+    }
+    for (std::size_t i = 0; i < scene->objects_.size(); ++i) {
+        const auto& object = scene->objects_[i];
+        if (auto status = bind(script::BehaviourKind::InterfaceObject, object.id(),
+                               script::Value::fromObject(object.handle()), scene->objectScripts_[i]); !status) {
+            return std::unexpected(status.error());
+        }
+    }
+    return scene;
+}
+
+InterfaceScene::~InterfaceScene()
+{
+    for (const auto& instance : objectScripts_) {
+        if (instance) instance->expire();
+    }
+    if (script_) script_->expire();
+}
+
+Status InterfaceScene::setPosition(Vec2 position)
+{
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
+        std::fabs(position.x) > room::maxActorCoordinate || std::fabs(position.y) > room::maxActorCoordinate) {
+        return makeError(ErrorCode::InvalidArgument, "interface position exceeds the coordinate range");
+    }
+    position_ = position;
+    return {};
+}
+
+room::RoomObject* InterfaceScene::object(std::string_view id) noexcept
+{
+    const auto found = std::ranges::find_if(objects_, [id](const auto& entry) { return entry.id() == id; });
+    return found == objects_.end() ? nullptr : &*found;
+}
+
+room::RoomObject* InterfaceScene::object(script::ObjectRef handle) noexcept
+{
+    const auto found = std::ranges::find(objects_, handle, &room::RoomObject::handle);
+    return found == objects_.end() ? nullptr : &*found;
+}
+
+std::shared_ptr<script::BehaviourInstance> InterfaceScene::behaviour(const room::RoomObject* object) const
+{
+    if (object == nullptr) return script_;
+    const auto found = std::ranges::find_if(objects_, [object](const auto& entry) { return &entry == object; });
+    return found == objects_.end() ? nullptr : objectScripts_[static_cast<std::size_t>(found - objects_.begin())];
+}
+
+Result<script::DispatchResult> InterfaceScene::dispatch(const room::RoomObject* object, std::string_view event,
+                                                         std::vector<script::Value> arguments,
+                                                         script::CompletionRef completion)
+{
+    const auto instance = behaviour(object);
+    if (!instance) return script::DispatchResult{};
+    return host_.dispatch(instance, event, std::move(arguments), owner_, std::move(completion));
+}
+
+void InterfaceScene::update(double seconds)
+{
+    const auto ticks = clock_.advance(seconds);
+    if (ticks == 0) return;
+    for (auto& object : objects_) object.update(ticks);
+}
+
+Status InterfaceScene::prepareTextures(TextureCache& textures)
+{
+    if (textures_) return {};
+    auto prepared = room::RoomTextures::prepareScene(textures, loaded_.artwork);
+    if (!prepared) return std::unexpected(prepared.error());
+    textures_.emplace(std::move(*prepared));
+    return {};
+}
+
+std::vector<room::ScenePlacement> InterfaceScene::sceneOrder() const
+{
+    auto order = room::scenePlacements(loaded_.resource->props, objects_);
+    room::sortScenePlacements(order);
+    return order;
+}
+
+std::optional<room::RoomSprite> InterfaceScene::sprite(const room::ScenePlacement& entry) const
+{
+    if (entry.kind == room::RoomDrawKind::Prop) {
+        const auto& prop = loaded_.resource->props[entry.index];
+        return room::makeStaticSceneSprite(loaded_.artwork.imageSizes, prop.sprite, prop.position, prop.pivot);
+    }
+    return objects_[entry.index].sprite(loaded_.artwork.imageSizes);
+}
+
+InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition) const
+{
+    if (!visible_ || !std::isfinite(screenPosition.x) || !std::isfinite(screenPosition.y)) return {};
+    const Vec2 local = screenPosition - position_;
+    const auto order = sceneOrder();
+    const auto spriteHits = [&](const room::ScenePlacement& entry) {
+        const auto frame = sprite(entry);
+        return frame && room::sceneSpriteCovers(*frame, local, loaded_.artwork.alphaMasks);
+    };
+    for (auto entry = order.rbegin(); entry != order.rend(); ++entry) {
+        if (entry->kind == room::RoomDrawKind::Prop) {
+            if (loaded_.resource->props[entry->index].blocksPicking && spriteHits(*entry)) return {.blocked = true};
+        } else {
+            const auto& object = objects_[entry->index];
+            if (!object.interactive()) continue;
+            const auto& area = object.definition().hitArea;
+            if (area ? room::sceneAreaCovers(*area, local, object.position(), 1.0f) : spriteHits(*entry)) {
+                return {object.handle()};
+            }
+        }
+    }
+    return {};
+}
+
+Status InterfaceScene::draw(Renderer2D& renderer) const
+{
+    if (!textures_) return makeError(ErrorCode::InvalidState, concat("interface textures not prepared for '", id(), "'"));
+    room::RoomDrawList list;
+    for (const auto& entry : sceneOrder()) {
+        auto frame = sprite(entry);
+        if (!frame) continue;
+        frame->destination.x += position_.x;
+        frame->destination.y += position_.y;
+        list.items.push_back({entry.kind, entry.depth, entry.sequence, entry.index, std::move(*frame)});
+    }
+    return room::drawRoom(renderer, list, *textures_);
+}
+
+InterfaceScene* AdventureContext::findInterface(std::string_view id) const noexcept
+{
+    if (interfaces_ == nullptr) return nullptr;
+    for (const auto& scene : *interfaces_) {
+        if (scene->id() == id) return scene.get();
+    }
+    return nullptr;
+}
+
+Result<InterfaceScene*> AdventureContext::resolveInterface(const script::Value& reference) const
+{
+    if (!reference.is(script::ScriptType::Interface) || reference.asReference().isNull()) {
+        return makeError(ErrorCode::InvalidArgument, "the interface reference is null or invalid");
+    }
+    if (interfaces_ != nullptr) {
+        for (const auto& scene : *interfaces_) {
+            if (scene->handle() == reference.asReference()) return scene.get();
+        }
+    }
+    return makeError(ErrorCode::NotFound, "the interface reference has expired");
+}
+
+void AdventureContext::setInterfaces(const std::vector<std::unique_ptr<InterfaceScene>>* scenes)
+{
+    if (interfaces_ != nullptr) {
+        for (const auto& scene : *interfaces_) scene->setEventListener(nullptr);
+    }
+    interfaces_ = scenes;
+    if (interfaces_ != nullptr) {
+        for (const auto& scene : *interfaces_) scene->setEventListener(this);
+    }
+}
+
+void AdventureContext::addInterfaceNatives(std::unordered_map<std::string, script::NativeImplementation>& natives)
+{
+    using script::NativeContext;
+    using script::NativeResult;
+    using script::Value;
+    using Arguments = std::span<const Value>;
+    natives["get_interface"] = [this](NativeContext&, Arguments args) {
+        const auto* scene = findInterface(args[0].asString());
+        return NativeResult::returnValue(Value::fromInterface(scene != nullptr ? scene->handle() : script::ObjectRef{}));
+    };
+    natives["get_interface_object"] = [this](NativeContext&, Arguments args) {
+        auto scene = resolveInterface(args[0]);
+        if (!scene) return NativeResult::error(scene.error().message);
+        const auto* object = (*scene)->object(args[1].asString());
+        return NativeResult::returnValue(Value::fromObject(object != nullptr ? object->handle() : script::ObjectRef{}));
+    };
+    natives["is_modal"] = [this](NativeContext&, Arguments args) {
+        const auto scene = resolveInterface(args[0]);
+        if (!scene) return NativeResult::error(scene.error().message);
+        return NativeResult::returnValue(Value::fromBool((*scene)->modal()));
+    };
+    natives["set_modal"] = [this](NativeContext&, Arguments args) {
+        const auto scene = resolveInterface(args[0]);
+        if (!scene) return NativeResult::error(scene.error().message);
+        (*scene)->setModal(args[1].asBool());
+        return NativeResult::returnValue();
+    };
+    natives["get_layer"] = [this](NativeContext&, Arguments args) {
+        const auto scene = resolveInterface(args[0]);
+        if (!scene) return NativeResult::error(scene.error().message);
+        return NativeResult::returnValue(Value::fromInt((*scene)->layer()));
+    };
+    natives["set_layer"] = [this](NativeContext&, Arguments args) {
+        const auto scene = resolveInterface(args[0]);
+        if (!scene) return NativeResult::error(scene.error().message);
+        (*scene)->setLayer(args[1].asInt());
+        return NativeResult::returnValue();
+    };
+}
+
+} // namespace schuimm::adventure

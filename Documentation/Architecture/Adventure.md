@@ -89,7 +89,7 @@ Consequences:
 ## Game sessions: AdventureRuntime
 
 A running game is one **game session**: the scripts of the whole game compiled into one program
-([Compiler.md](../Scripting/Compiler.md#project-compilation)), its global variables, persistent items and inventory, and the room
+([Compiler.md](../Scripting/Compiler.md#project-compilation)), its global variables, persistent items and inventory, persistent interface scenes, and the room
 the player is in. `AdventureRuntime` (`Adventure/AdventureRuntime.h`) owns it and fixes the order
 in which its parts are created and destroyed.
 
@@ -153,7 +153,7 @@ Who started a coroutine decides who owns it, not the file of the function it run
 |---|---|---|
 | `dispatchRoom`, `dispatchObject`, `RoomInstance::start` | the room instance | the room is destroyed |
 | `dispatchActor` | that actor | its room is destroyed |
-| `AdventureRuntime::start`, `dispatchItem`, item event handlers | the session | the session ends |
+| `AdventureRuntime::start`, item and interface handlers | the session | the session ends |
 
 A spawned coroutine has its spawner's owner. A room handler that spawns the global function
 `delayed_reward()` gives the room a coroutine that ends with the room. The same function started
@@ -176,14 +176,15 @@ Game.schb` (`Adventure/GameBuild.h`):
 - the global scripts of the game resource;
 - the script of each listed room;
 - the script of each actor resource its placements use;
-- the script of each declared item resource. Each source participates once and has one role.
+- the scripts of declared items and interfaces. Each source participates once and has one role.
 
 After compiling, the build checks how the resources and scripts fit together, so a designer
 finds a mismatch before entering the room:
 - every object a room script declares is an object of each room using the script; each mismatch
   is an error at the declaration, and all of them are reported in one run;
 - every actor placement's initial animation and facing resolve in its actor resource;
-- each item with an associated script has an `item:` declaration in that source.
+- each item with an associated script has an `item:` declaration in that source;
+- interface object declarations match the objects in each scene that uses the script. An optional interface `init` handler takes zero explicit arguments.
 
 ```text
 Rooms/Courtyard/Courtyard.sch:98:8: error: Room 'courtyard' (Rooms/Courtyard.room.json) has no object 'fann'.
@@ -260,6 +261,37 @@ Removing and reacquiring an item places it at the end. A new session starts with
 display name. Authored IDs and behaviour binding remain stable. Room entity names reset on
 recreation. Item names can represent quantities that scripts compute, such as a coin balance
 kept in an `int` variable and displayed using `str()`.
+
+## Persistent interface scenes
+
+The session constructs every interface scene and its objects before queuing any interface
+`init` handlers. The optional `interface: init()` handlers are queued in game declaration order
+before startup calls the host makes after session creation. They run on the ordinary scheduler
+and may suspend. This lets startup code inspect global variables, items and other interfaces.
+An `init` handler is queued once per session, even for an initially hidden scene.
+
+The scene has a virtual-screen origin. Its objects and props use local positions, so moving the
+scene offsets all of its artwork. A scene and its objects retain their identities, display names,
+private state and playback across room changes. Hiding a scene leaves its object visibility
+settings intact and its scripts and animations continue to advance.
+
+| Function | Result or effect |
+|---|---|
+| `get_interface(id: string) -> interface` | Look up a scene, or return a typed null. |
+| `get_interface_object(scene: interface, id: string) -> object` | Look up an object by its ID within that scene. |
+| `get_position` / `set_position` | Read or move the scene origin in virtual-screen coordinates. For an interface object the position is local to its scene. |
+| `is_visible` / `set_visible` | Read or change the visibility of the scene or object. |
+| `is_valid(scene: interface)` | Check whether a scene handle is live in this session. |
+| `is_modal` / `set_modal` | Read or change the scene's modality setting. |
+| `get_layer` / `set_layer` | Read or change the scene's signed integer drawing layer. |
+| `has_event` / `trigger_event` | Query or invoke handlers on a scene or one of its objects. |
+
+Draw the active room, call `AdventureRuntime::drawInterfaces`, then draw the cursor. The
+interface pass uses the virtual-screen view and restores the renderer's previous view.
+Higher layers draw later. Equal layers draw in manifest order, with later declarations in
+front. Props and objects use the room's Y-depth convention. Texture preparation happens when
+a visible scene first draws. The scene-local hit test follows the same order and uses room
+hit shapes and alpha masks. Unified picking applies scene modality in Stage D.
 
 ## Functions
 
@@ -631,7 +663,7 @@ See the [game resource](../../Applications/ActorDemo/Assets/ActorDemo.game.json)
 two cursor images and their hotspots, and the [play checklist](ManualTesting.md#actordemo)
 for the courtyard and walker scenes.
 
-Persistent interface scenes and item presentation follow the inventory foundation in Part II.
+Unified picking and item presentation follow in Stages D and E.
 
 ## Tests
 

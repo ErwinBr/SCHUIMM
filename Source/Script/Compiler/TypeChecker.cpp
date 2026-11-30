@@ -71,7 +71,7 @@ SourceRange noRange()
 
 bool isEqualityType(Type type) noexcept
 {
-    return type == Type::Bool || type == Type::String || type == Type::Vec2 || isEnum(type) || isReference(type);
+    return type == Type::Bool || type == Type::String || type == Type::Vec2 || isEnum(type) || isReference(type) || type == Type::Interface;
 }
 
 } // namespace
@@ -125,7 +125,7 @@ private:
     [[nodiscard]] bool isReservedVariableName(const std::string& name) const
     {
         const auto intrinsic = intrinsicFromName(name);
-        return (intrinsic && *intrinsic < Intrinsic::ArrayLength) || (name != "item" && typeFromName(name)) || name == "range";
+        return (intrinsic && *intrinsic < Intrinsic::ArrayLength) || (name != "item" && name != "interface" && typeFromName(name)) || name == "range";
     }
 
     [[nodiscard]] std::string quoted(Type type) const { return concat("'", model_.typeName(type), "'"); }
@@ -225,6 +225,7 @@ private:
         case ScriptType::Object: return Type::Object;
         case ScriptType::Actor: return Type::Actor;
         case ScriptType::Item: return Type::Item;
+        case ScriptType::Interface: return Type::Interface;
         case ScriptType::Entity: return Type::Entity;
         case ScriptType::Vec2: return Type::Vec2;
         case ScriptType::Coroutine: return Type::Coroutine;
@@ -581,6 +582,7 @@ private:
         std::array<const SourceRange*, behaviourKindCount> unnamed{};
         const char* const roleName = input.role == ScriptRole::Actor  ? "an actor"
                                      : input.role == ScriptRole::Item ? "an item"
+                                     : input.role == ScriptRole::Interface ? "an interface"
                                      : input.role == ScriptRole::Room ? "a room"
                                                                       : "a global";
         for (const auto& declaration : input.unit->behaviours) {
@@ -594,7 +596,7 @@ private:
                         : object.kind == BehaviourKind::Actor
                             ? "An actor's behaviour is declared in the script its actor resource refers to; room "
                               "scripts cannot declare actor handlers."
-                            : "An item's behaviour is declared in the script its item resource refers to.";
+                            : "Declare the behaviour in the script referenced by its resource.";
                     error(object.nameRange, concat("'", kind, ":' declarations belong in ", kind,
                                                    " scripts; this is ", roleName, " script."), {note});
                 } else if (previous != nullptr) {
@@ -604,8 +606,8 @@ private:
                 } else {
                     previous = &object.nameRange;
                 }
-            } else if (input.role != ScriptRole::Room) {
-                error(object.nameRange, concat("Object declarations belong in room scripts; this is ", roleName, " script."),
+            } else if (input.role != ScriptRole::Room && input.role != ScriptRole::Interface) {
+                error(object.nameRange, concat("Object declarations belong in room or interface scripts; this is ", roleName, " script."),
                       {"Declare the object's handlers in the script of the room that contains it."});
             }
             if (object.kind != BehaviourKind::Object) {
@@ -621,7 +623,8 @@ private:
             }
             const auto behaviourIndex = static_cast<std::uint32_t>(model_.behaviours_.size());
             BehaviourSemantics semantics;
-            semantics.kind = object.kind;
+            semantics.kind = object.kind == BehaviourKind::Object && input.role == ScriptRole::Interface
+                ? BehaviourKind::InterfaceObject : object.kind;
             semantics.source = u;
             semantics.declaration = &object;
             semantics.name = object.name;
@@ -665,7 +668,7 @@ private:
     // "object 'blender'", "the room declaration" (messages).
     [[nodiscard]] static std::string behaviourLabel(const BehaviourSemantics& behaviour)
     {
-        if (behaviour.kind == BehaviourKind::Object) return concat("object '", behaviour.name, "'");
+        if (namedBehaviour(behaviour.kind)) return concat("object '", behaviour.name, "'");
         return concat("the ", toString(behaviour.kind), " declaration");
     }
 
@@ -674,7 +677,7 @@ private:
     {
         if (current_ != nullptr && current_->isHandler()) {
             const BehaviourSemantics& behaviour = model_.behaviours_[current_->behaviour];
-            return concat(behaviour.kind == BehaviourKind::Object ? behaviour.name : toString(behaviour.kind), ".",
+            return concat(namedBehaviour(behaviour.kind) ? behaviour.name : toString(behaviour.kind), ".",
                           function.name);
         }
         return function.name;
@@ -1067,7 +1070,7 @@ private:
             const BehaviourSemantics* behaviour =
                 current_ != nullptr && current_->isHandler() ? &model_.behaviours_[current_->behaviour] : nullptr;
             if (behaviour == nullptr) {
-                error(expression.range, "'self' is only available inside actor, object and item handlers.",
+                error(expression.range, "'self' is only available inside actor, object, item and interface handlers.",
                       {"A global function runs for no entity: pass the actor or object it needs as a parameter, "
                        "e.g. 'func greet(character: actor):'."});
                 info.type = Type::Error;
@@ -1284,7 +1287,8 @@ private:
             info.type = Type::Bool;
             if (isNumeric(left) && isNumeric(right)) {
                 unifyNumeric(expression, left, right);
-            } else if ((left == Type::Null && isReference(right)) || (isReference(left) && right == Type::Null)) {
+            } else if ((left == Type::Null && (isReference(right) || right == Type::Interface)) ||
+                       ((isReference(left) || left == Type::Interface) && right == Type::Null)) {
                 // "target == None": None becomes the null reference of the other operand's type.
                 const Expr& none = left == Type::Null ? *expression.left : *expression.right;
                 model_.expressions_[&none].type = left == Type::Null ? right : left;

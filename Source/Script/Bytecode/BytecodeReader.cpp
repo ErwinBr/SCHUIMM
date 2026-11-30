@@ -316,7 +316,7 @@ struct Validator {
         if (index < owner.size() && owner[index] != noOwner) {
             const BehaviourEntry& behaviour = module.behaviours[owner[index]];
             const std::string prefix =
-                behaviour.kind == BehaviourKind::Object ? module.strings[behaviour.nameIndex] : toString(behaviour.kind);
+                namedBehaviour(behaviour.kind) ? module.strings[behaviour.nameIndex] : toString(behaviour.kind);
             return concat(prefix, ".", name);
         }
         return name;
@@ -333,6 +333,7 @@ struct Validator {
 
     Status checkType(TypeRef type) const
     {
+        if (type.kind == ScriptType::Interface && module.formatMinor < 2) return bad("interface types require bytecode 4.2");
         if (type.kind == ScriptType::Item && module.formatMinor == 0) return bad("item types require bytecode 4.1");
         if (type.kind == ScriptType::Array) {
             if (!isArrayElement(type.elementKind) || (type.elementKind != ScriptType::Enum && type.enumIndex != 0)) {
@@ -428,7 +429,8 @@ struct Validator {
         for (std::size_t i = 0; i < module.sources.size(); ++i) {
             const SourceEntry& source = module.sources[i];
             if (static_cast<std::uint8_t>(source.role) >= scriptRoleCount ||
-                (source.role == ScriptRole::Item && module.formatMinor == 0)) {
+                (source.role == ScriptRole::Item && module.formatMinor == 0) ||
+                (source.role == ScriptRole::Interface && module.formatMinor < 2)) {
                 return invalid(concat("invalid script role for source ", i));
             }
             if (source.pathIndex >= module.strings.size()) {
@@ -468,7 +470,7 @@ struct Validator {
                                       " script"));
             }
             std::string name;
-            if (behaviour.kind == BehaviourKind::Object) {
+            if (namedBehaviour(behaviour.kind)) {
                 if (behaviour.nameIndex >= module.strings.size()) {
                     return invalid(concat("object behaviour ", b, " refers to a missing name"));
                 }
@@ -803,6 +805,7 @@ struct Validator {
             if (auto s = expect(in.a, Bool, "a"); !s) return s;
             const ScriptType left = types[in.b].kind;
             const ScriptType right = types[in.c].kind;
+            if (left == Interface && right == Interface) return {};
             if (!isEntityReference(left) || !isEntityReference(right)) return bad("operands must be entity references");
             if (left != right && left != Entity && right != Entity) {
                 return bad(left == Item || right == Item

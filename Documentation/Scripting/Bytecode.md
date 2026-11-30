@@ -1,4 +1,4 @@
-# Bytecode format (.schb), version 4.1
+# Bytecode format (.schb), version 4.2
 
 Compiled scripts are stored in a platform-independent binary format. It is written and read
 **byte by byte**: no C++ structure is ever serialised, so the format does not depend on
@@ -10,8 +10,8 @@ padding, alignment, endianness, compiler ABI or pointer size. Implementation:
 
 | Version | Meaning | Where |
 |---|---|---|
-| Format `major.minor` (4.1) | binary layout and instruction set | header bytes 4–7 |
-| Language `major.minor` (4.1) | source language the compiler accepted ([Language.md](Language.md)) | header bytes 8–11 |
+| Format `major.minor` (4.2) | binary layout and instruction set | header bytes 4–7 |
+| Language `major.minor` (4.2) | source language the compiler accepted ([Language.md](Language.md)) | header bytes 8–11 |
 | Compiler version (0.4.0) | informational: `major << 16 \| minor << 8 \| patch` | header bytes 12–15 |
 
 The runtime accepts format `4.x` with `x` ≤ its own minor version and language `4.x` likewise.
@@ -27,6 +27,7 @@ changes. They are independent.
 | 3.0 | one module for the scripts of a whole game: section 9 (Sources), a source per function, section 7 Behaviours (room, actor and object declarations, with instance variables) replacing Objects; section 10 (Globals); `LoadNull`, `LoadGlobal`, `StoreGlobal`, `LoadInstance`, `StoreInstance`; the Debug section no longer holds the source name |
 | 4.0 | array type descriptors and variable initializers, array instructions, and a fixed-or-variadic prefix field on each native import |
 | 4.1 | persistent item reference, item source role and item behaviour kind |
+| 4.2 | interface reference, interface source role, interface scene and interface object behaviour kinds |
 
 The compiler always writes the current version. Recompile scripts from source to load games
 built with formats 1.x through 3.x. Language 4.0 adds typed arrays and overload resolution
@@ -103,14 +104,14 @@ initial values.
 
 A module holds the scripts of a game (or a single script compiled on its own). The Sources
 section lists the files it was compiled from: the path (the identity resources use to refer to a
-script, e.g. `Rooms/Kitchen/Kitchen.sch`) and the role, 0 global, 1 room, 2 actor, 3 item
+script, e.g. `Rooms/Kitchen/Kitchen.sch`) and the role, 0 global, 1 room, 2 actor, 3 item, 4 interface
 ([Language.md §1](Language.md#1-source-files)). Every function names its source, for errors and
 debug information; `0xFFFFFFFF` marks a compiler-generated function (`spawn:walk_to`). A module
 has at least one source, and paths are unique.
 
 A **type** is a kind byte, followed by `enum index u16` for kind 10 (an index into the Enums
 section). Kinds: 0 None, 1 bool, 2 int, 3 float, 4 string, 5 any (native parameters only),
-6 object, 7 actor, 8 entity, 9 vec2, 10 enum, 11 coroutine, 12 operation, 13 array, 14 item.
+6 object, 7 actor, 8 entity, 9 vec2, 10 enum, 11 coroutine, 12 operation, 13 array, 14 item, 15 interface.
 
 ### Enums
 
@@ -147,11 +148,13 @@ element descriptors.
 
 A behaviour is a declaration of handlers
 ([Language.md §8](Language.md#8-behaviours)): kind 0 for `room:`, 1
-for `actor:`, 2 for an object declaration named by the object identifier, and 3 for `item:`.
-Room, actor and item declarations are unnamed (name `0xFFFFFFFF`). Each entry gives its source, per handler the event name and the index of the
+for `actor:`, 2 for an object declaration in a room script, 3 for `item:`, 4 for `interface:`,
+and 5 for an object declaration in an interface script.
+Room, actor, item and interface scene declarations are unnamed (name `0xFFFFFFFF`).
+Each entry gives its source, per handler the event name and the index of the
 function implementing it, and its instance variables. The handler is an ordinary entry of the
 function table whose name is the handler name (`look_at`) and whose parameters are exactly the
-declared ones: `self` is not a parameter but the entity of the instance the coroutine runs for
+declared ones. The VM reads `self` from the instance the coroutine runs for
 (`LoadSelf`). The runtime starts handlers by behaviour instance and event name; functions of the
 same behaviour may also `Call` or `Spawn` them. Global functions are the functions no handler
 refers to.
@@ -195,7 +198,7 @@ of consecutive registers starting at `c`.
 | `CallNative` | a (opt), import, window | call an engine function |
 | `Return` | a (opt) | return `ra` (or nothing) |
 | `Unreachable` | — | runtime error (end of a function with a result) |
-| `EqRef`, `NeRef` | a, b, c | `ra = rb == rc` / `!=` for two references (`actor`, `object`, `item`, `entity`). The validator rejects comparisons between different concrete reference types |
+| `EqRef`, `NeRef` | a, b, c | `ra = rb == rc` / `!=` for two references (`actor`, `object`, `item`, `entity`, `interface`). The validator rejects comparisons between different concrete reference types |
 | `LoadEnum` | a, enum, ordinal | `ra = member ordinal of enum` (the ordinal must exist) |
 | `EqEnum`, `NeEnum` | a, b, c | equality of two values of the same enum |
 | `MakeVec2` | a, b, c | `ra = vec2(rb, rc)` from two floats |
@@ -251,7 +254,8 @@ checked too. Validation never trusts a size or index:
 * sources: at least one, paths exist and are unique; every function's source exists (or is
   `0xFFFFFFFF`);
 * behaviours: a known kind, an existing source of the matching role (room and object behaviours
-  in room scripts, actor behaviours in actor scripts and item behaviours in item scripts), at most one unnamed behaviour
+  in room scripts, actor behaviours in actor scripts, item behaviours in item scripts, and
+  interface and interface-object behaviours in interface scripts), at most one unnamed behaviour
   per source, object names unique per source (they do not share the namespace of functions),
   handler names unique per behaviour, every handler an existing function of the same name and
   source, no function the handler of two events;
@@ -262,7 +266,7 @@ checked too. Validation never trusts a size or index:
   variable indices exist in the function's own behaviour (a global function uses none), branch targets
   inside the function, argument windows (`c + parameter count`) inside the register file, no
   `Call` or `Spawn` of a handler except by a function of the same behaviour, and `LoadSelf` only
-  in actor, object and item handlers;
+  in actor, object, item and interface handlers;
 * register types of every instruction: operands and results have the types the opcode requires
   (`AddInt` on int registers, `JumpIfTrue` on a bool, `LoadEnum` into a register of that enum
   with an existing ordinal, `LoadGlobal` into a register of the global's type, a stored value
@@ -294,7 +298,7 @@ UndefinedBehaviorSanitizer.
 `disassemble(module)` (or `schuimmc --disasm`):
 
 ```text
-; SCHUIMM bytecode 4.1, language 4.1, source "counter.sch"
+; SCHUIMM bytecode 4.2, language 4.2, source "counter.sch"
 constants:
   k0 string "Welcome to SCHUIMM!"
   k1 int 0

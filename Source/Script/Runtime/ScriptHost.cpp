@@ -84,7 +84,7 @@ Result<DispatchResult> ScriptHost::dispatch(std::shared_ptr<BehaviourInstance> i
         const Program& program = instance->program();
         name = program.name();
         const BehaviourEntry& behaviour = program.module().behaviours[instance->behaviour()];
-        target = behaviour.kind == BehaviourKind::Object ? program.module().string(behaviour.nameIndex)
+        target = namedBehaviour(behaviour.kind) ? program.module().string(behaviour.nameIndex)
                                                          : std::string(toString(behaviour.kind));
     }
     auto result = scheduler_.dispatch(std::move(instance), event, std::move(arguments), owner, std::move(completion));

@@ -27,7 +27,7 @@ public:
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "game resource", gameResourceVersion, gameResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors",
-                                               "default_cursor", "pixel_perfect", "items"}));
+                                               "default_cursor", "pixel_perfect", "items", "interfaces"}));
         std::string id;
         std::optional<AssetPath> program;
         std::vector<AssetPath> globalScripts;
@@ -50,6 +50,10 @@ public:
         GameResource game{std::move(id), std::move(*program), std::move(globalScripts), std::move(rooms), {}, {}};
         if (const Json* items = optional(root, "items")) {
             SCHUIMM_JSON_TRY(readPaths(*items, "items", ".item.json", "an item resource", game.items));
+        }
+        if (const Json* interfaces = optional(root, "interfaces")) {
+            SCHUIMM_JSON_TRY(readPaths(*interfaces, "interfaces", ".interface.json", "an interface resource",
+                                      game.interfaces));
         }
         if (const Json* cursors = optional(root, "cursors")) {
             SCHUIMM_JSON_TRY(readCursors(*cursors, game.cursors));

@@ -68,7 +68,7 @@ An ended coroutine releases both with its frames. Reading a variable without the
   `Value::fromItem`), each holding an
   `ObjectRef { std::uint64_t id; }`. That is an opaque handle chosen by the engine (see
   [Object handlers](#behaviour-handlers-and-dispatch)); it owns nothing, and id 0 is the null
-  reference. A register declared `entity` holds any of these kinds.
+  reference. A register declared `entity` holds any of these kinds. An `interface` register holds a separate scene handle.
 
 `Value::matches(TypeRef)` decides whether a value fits a declared type: `any` takes everything
 but None, `entity` takes actor, object and item references, and an enum value must belong to the
@@ -262,7 +262,7 @@ the module against the registry: same qualified name, same members in the same o
 ## Behaviour handlers and dispatch
 
 A behaviour declaration compiles to ordinary functions and an entry in the bytecode's
-Behaviours table. The engine creates a `BehaviourInstance` for each room, actor, object or item
+Behaviours table. The engine creates a `BehaviourInstance` for each room, actor, object, item or interface
 that has a behaviour and dispatches its handlers by event name. [Behaviour declarations](Language.md#8-behaviours)
 
 ```cpp
@@ -341,6 +341,10 @@ Room resources and room instances, which own the objects and allocate their hand
 contract requires, are described in [Rooms.md](../Architecture/Rooms.md): `RoomInstance::dispatch`
 calls `ScriptHost::dispatch` with the object's handle. The adventure runtime (interaction,
 natives over object state) and `self.property` syntax are later milestones.
+
+Interface scenes and their objects own persistent behaviour state through the game session.
+Their coroutines use the same session execution owner as items. Linked calls into room-owned
+handlers keep the target's room ownership. [Coroutine ownership](../Architecture/Adventure.md#coroutine-ownership)
 
 ## Scheduler
 

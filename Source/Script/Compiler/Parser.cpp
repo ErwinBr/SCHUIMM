@@ -339,6 +339,7 @@ private:
         if (current().lexeme == "room") return BehaviourKind::Room;
         if (current().lexeme == "actor") return BehaviourKind::Actor;
         if (current().lexeme == "item") return BehaviourKind::Item;
+        if (current().lexeme == "interface") return BehaviourKind::Interface;
         return std::nullopt;
     }
 

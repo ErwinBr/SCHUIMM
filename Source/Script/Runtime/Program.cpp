@@ -159,6 +159,7 @@ Value Program::nullValue(TypeRef type) noexcept
     switch (type.kind) {
     case ScriptType::Object: return Value::fromObject(ObjectRef{});
     case ScriptType::Item: return Value::fromItem(ObjectRef{});
+    case ScriptType::Interface: return Value::fromInterface(ObjectRef{});
     case ScriptType::Coroutine: return Value::fromCoroutine(CoroutineHandle{});
     case ScriptType::Operation: return Value::fromOperation(CompletionRef{});
     default: return Value::fromActor(ObjectRef{}); // actor and entity
@@ -185,7 +186,7 @@ std::optional<std::uint32_t> Program::findBehaviour(BehaviourKind kind, std::str
         if (entry.kind != kind || (!source.empty() && module_.sourcePath(entry.source) != source)) {
             continue;
         }
-        if (kind == BehaviourKind::Object && module_.string(entry.nameIndex) != name) {
+        if (namedBehaviour(kind) && module_.string(entry.nameIndex) != name) {
             continue;
         }
         return static_cast<std::uint32_t>(b);
@@ -224,7 +225,7 @@ std::string Program::functionDisplayName(std::size_t index) const
         return name;
     }
     const BehaviourEntry& behaviour = module_.behaviours[owner_[index]];
-    if (behaviour.kind == BehaviourKind::Object) {
+    if (namedBehaviour(behaviour.kind)) {
         return concat(module_.string(behaviour.nameIndex), ".", name);
     }
     return concat(toString(behaviour.kind), ".", name);

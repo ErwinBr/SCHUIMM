@@ -188,9 +188,9 @@ std::string disassemble(const Module& module)
     if (!module.behaviours.empty()) {
         out += "behaviours:\n";
         for (const BehaviourEntry& behaviour : module.behaviours) {
-            const std::string name = behaviour.kind == BehaviourKind::Object ? module.strings[behaviour.nameIndex]
+            const std::string name = namedBehaviour(behaviour.kind) ? module.strings[behaviour.nameIndex]
                                                                               : std::string(toString(behaviour.kind));
-            out += concat("  ", behaviour.kind == BehaviourKind::Object ? "object " : "", name);
+            out += concat("  ", namedBehaviour(behaviour.kind) ? "object " : "", name);
             if (module.sources.size() > 1) out += concat(" (s", behaviour.source, ")");
             out += ":";
             for (const HandlerEntry& handler : behaviour.handlers) {

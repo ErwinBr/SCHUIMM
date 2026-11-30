@@ -55,6 +55,7 @@ namespace schuimm::adventure {
 
 struct GameResource;
 class Inventory;
+class InterfaceScene;
 struct ItemInstance;
 
 // The script enum adventure.Direction and the engine's Facing, mapped by an explicit table (not
@@ -105,6 +106,7 @@ public:
         room::ActorInstance* actor = nullptr;
         room::RoomObject* object = nullptr;
         ItemInstance* item = nullptr;
+        InterfaceScene* scene = nullptr;
     };
     // Null, expired (not in the active room) or no active room: an error message naming the
     // reference.
@@ -116,7 +118,12 @@ private:
     [[nodiscard]] Result<Entity> resolveRoomEntity(const script::Value& reference) const;
     [[nodiscard]] Result<ItemInstance*> resolveItem(const script::Value& reference) const;
     void addInventoryNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    [[nodiscard]] InterfaceScene* findInterface(std::string_view id) const noexcept;
+    [[nodiscard]] Result<InterfaceScene*> resolveInterface(const script::Value& reference) const;
+    [[nodiscard]] Result<Entity> resolveEventTarget(const script::Value& reference) const;
+    void addInterfaceNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void setCursorGame(const GameResource* game) noexcept;
+    void setInterfaces(const std::vector<std::unique_ptr<InterfaceScene>>* scenes);
 
     struct Walk {
         script::ObjectRef actor;
@@ -146,6 +153,7 @@ private:
     struct Playback {
         script::ObjectRef entity;
         bool actor = false;
+        bool persistent = false;
         std::uint64_t generation = 0;
         script::CompletionRef token;
     };
@@ -179,7 +187,7 @@ private:
     script::NativeResult playAnimation(const script::Value& entity, std::string_view name);
     // The player of an entity (actor or animated object).
     [[nodiscard]] static const animation::AnimationPlayer& playerOf(const Entity& entity) noexcept;
-    void cancelAll(const std::string& reason);
+    void cancelAll(const std::string& reason, bool includeInterfaces = false);
     void detach();
 
     // RoomEventListener: record outcomes as they happen.
@@ -190,6 +198,7 @@ private:
 
     room::RoomInstance* room_ = nullptr;
     Inventory* inventory_ = nullptr;
+    const std::vector<std::unique_ptr<InterfaceScene>>* interfaces_ = nullptr;
     Camera2D* camera_ = nullptr;
     AdventureInput input_;
     const GameResource* cursorGame_ = nullptr;

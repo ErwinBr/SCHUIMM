@@ -2554,3 +2554,221 @@ func inspect_room():
     g.frames();
     CHECK_EQ(g.joined(), std::string("Room mug\nKitchen cook\n"));
 }
+
+SCHUIMM_TEST(Runtime_InterfaceResourcesAndScriptsAreValidated)
+{
+    Game g;
+    const auto manifest = gameWithSettings(R"("interfaces": ["UI/Panel.interface.json"])");
+    g.write("Game.game.json", manifest);
+    const auto compile = [&] { return compileGame(*g.locator, asset("Game.game.json")); };
+    CHECK(!compile().has_value());
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","actors":[]})");
+    const auto actors = compile();
+    REQUIRE(!actors.has_value());
+    CHECK(actors.error().message.contains("actors"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","props":[
+        {"id":"box","sprite":"Art/missing.png","position":[0,0]}]})");
+    const auto art = compile();
+    REQUIRE(!art.has_value());
+    CHECK(art.error().message.contains("props[0].sprite"));
+
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"Rooms/Kitchen.sch"})");
+    const auto role = compile();
+    REQUIRE(!role.has_value());
+    CHECK(role.error().message.contains("as an interface script"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"UI/Panel.sch"})");
+    g.write("UI/Panel.sch", "object missing:\n\tfunc act():\n\t\tpass\n");
+    const auto missing = compile();
+    REQUIRE(missing.has_value());
+    CHECK(!(*missing)->result.success);
+    CHECK(script::formatDiagnostics((*missing)->result).contains("no object with id 'missing'"));
+    g.write("UI/Panel.sch", "interface:\n\tfunc init(value: int):\n\t\tpass\n");
+    const auto init = compile();
+    REQUIRE(init.has_value());
+    CHECK(!(*init)->result.success);
+    CHECK(script::formatDiagnostics((*init)->result).contains("init handler must take zero explicit arguments"));
+
+    g.write("UI/Panel.sch", "interface:\n\tfunc ping():\n\t\tpass\n");
+    g.write("UI/Other.interface.json", R"({"version":1,"id":"panel"})");
+    g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Other.interface.json"])"));
+    const auto duplicate = compile();
+    REQUIRE(!duplicate.has_value());
+    CHECK(duplicate.error().message.contains("duplicate interface id 'panel'"));
+}
+
+SCHUIMM_TEST(Runtime_InterfaceSceneStateAndPlaybackPersistAcrossRooms)
+{
+    Game g;
+    g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Other.interface.json"])"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"UI/Panel.sch","position":[10,20],"modal":true,"layer":20,
+       "objects":[{"id":"mug","name":"Panel button","position":[1,2],
+       "animation_resources":{"main":"Art/button.anim.json"},
+       "animations":{"idle":{"resource":"main","clip":"idle"},"flash":{"resource":"main","clip":"flash"}},
+       "default_animation":"idle"}]})");
+    g.write("UI/Other.interface.json", R"({"version":1,"id":"other","script":"UI/Other.sch","objects":[{"id":"mug","position":[1,2]}]})");
+    g.write("Art/button.anim.json", R"({"version":1,"clips":{
+       "idle":{"loop":true,"frames":[{"image":"Art/sheet.png","source":[0,0,8,8],"pivot":[0,0],"duration":30}]},
+       "flash":{"loop":false,"frames":[{"image":"Art/sheet.png","source":[8,0,8,8],"pivot":[0,0],"duration":30}]}}})");
+    g.write("UI/Panel.sch", R"(interface:
+	var visits = 0
+
+	func init():
+		print("panel init")
+		print(is_valid(get_interface("other")))
+		print(get_inventory_count())
+
+	func visit():
+		visits += 1
+		print(visits)
+		print(get_layer(self))
+		print(get_position(self))
+		print(is_modal(self))
+
+object mug:
+	var count = 0
+
+	func flash():
+		count += 1
+		wait(play_animation(self, "flash"))
+		print(get_name(self) + " " + str(count))
+)");
+    g.write("UI/Other.sch", "interface:\n\tfunc init():\n\t\tprint(\"other init\")\n");
+    g.write("Scripts/Global.sch", concat(globalScript, R"(
+var saved_scene: interface
+var saved_button: object
+var saved_scenes: array[interface]
+
+func begin_interface():
+	saved_scene = get_interface("panel")
+	saved_button = get_interface_object(saved_scene, "mug")
+	saved_scenes = [saved_scene, None]
+	print(saved_scene in saved_scenes)
+	print(saved_scene == saved_scenes[0])
+	print(get_interface("missing") == None)
+	print(saved_button != get_interface_object(get_interface("other"), "mug"))
+	print(saved_button != get_object("mug"))
+	print(is_visible(saved_scene))
+	print(has_event(saved_scene, "visit"))
+	print(trigger_event(saved_scene, "visit"))
+	set_position(saved_scene, vec2(11, 22))
+	set_layer(saved_scene, 9000000000)
+	set_modal(saved_scene, False)
+	set_visible(saved_scene, True)
+	set_visible(saved_button, False)
+	set_visible(saved_scene, False)
+	set_name(saved_button, "Renamed button")
+	print(trigger_event(saved_button, "flash"))
+
+func inspect_interface():
+	set_visible(saved_scene, True)
+	print(is_visible(saved_button))
+	print(as_object(saved_button) == saved_button)
+	print(get_position(saved_button))
+	print(trigger_event(saved_scene, "visit"))
+	print(trigger_event(saved_scene, "missing"))
+
+func check_stale(old_scene: interface, old_button: object):
+	print(is_valid(old_scene))
+	print(is_valid(old_button))
+)"));
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("panel init\nTrue\n0\nother init\n"));
+    REQUIRE(g.runtime->start("begin_interface").has_value());
+    g.frames(3);
+    g.enter("Rooms/Garden.room.json");
+    g.frames(14);
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nTrue\nTrue\nTrue\nFalse\nTrue\n1\n20\nvec2(10.0, 20.0)\nTrue\nTrue\nRenamed button 1\nTrue\n"));
+    REQUIRE(g.runtime->start("inspect_interface").has_value());
+    g.frames(8);
+    CHECK_EQ(g.joined(), std::string("False\nTrue\nvec2(1.0, 2.0)\n2\n9000000000\nvec2(11.0, 22.0)\nFalse\nTrue\nFalse\n"));
+    const auto oldScene = *g.runtime->globals()->find("saved_scene");
+    const auto oldButton = *g.runtime->globals()->find("saved_button");
+    g.newSession();
+    REQUIRE(g.runtime->start("check_stale", {oldScene, oldButton}).has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("panel init\nTrue\n0\nother init\nFalse\nFalse\n"));
+}
+
+SCHUIMM_TEST(Runtime_InterfaceDrawingUsesVirtualCoordinatesAndStableLayers)
+{
+    test::MockWindow window;
+    test::FakeRenderer renderer;
+    Camera2D camera;
+    Game g(R"(func change_layers():
+	set_layer(get_interface("first"), 9)
+	set_visible(get_interface("hidden"), True)
+	set_position(get_interface("second"), vec2(100, 25))
+)", &camera);
+    g.write("Game.game.json", gameWithSettings(R"(
+        "interfaces":["UI/First.interface.json","UI/Second.interface.json","UI/Hidden.interface.json"],
+        "cursors":[{"id":"arrow","image":"Art/cursor.png","hotspot":[0,0]}],"default_cursor":"arrow")"));
+    g.write("Art/cursor.png", test::opaquePng(4, 4));
+    g.write("Art/hidden.png", test::opaquePng(8, 8));
+    g.write("UI/First.interface.json", R"({"version":1,"id":"first","position":[10,5],"visible":true,"layer":1,
+                "objects":[{"id":"mug","position":[4,12],"sprite":"Art/sheet.png"}],
+                "props":[{"id":"panel","position":[2,8],"sprite":"Art/sheet.png"}]})");
+    g.write("UI/Second.interface.json", R"({"version":1,"id":"second","position":[20,5],"visible":true,"layer":1,
+                "objects":[{"id":"mug","position":[4,12],"sprite":"Art/sheet.png"}]})");
+    g.write("UI/Hidden.interface.json", R"({"version":1,"id":"hidden","position":[30,5],
+                "objects":[{"id":"mug","position":[4,12],"sprite":"Art/hidden.png"}]})");
+    g.build();
+    g.newSession(&camera);
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    window.windowSize = {640, 360};
+    window.pixelSize = {1280, 720};
+    window.pointer = Vec2{50, 40};
+    REQUIRE(g.runtime->attachCursorDisplay(window, textures, {.virtualResolution = {640, 360}}).has_value());
+    CHECK_EQ(renderer.texturesCreated, 1);
+    const auto view = Transform2D::translation({100, 50});
+    renderer.setView(view);
+    renderer.fillRect({1, 1, 2, 2}, Color::black(), 1000);
+    REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+    g.runtime->drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 5);
+    CHECK(renderer.sprites[1].destination == (RectF{12, 13, 64, 64}));
+    CHECK(renderer.sprites[2].destination == (RectF{14, 17, 64, 64}));
+    CHECK(renderer.sprites[3].destination == (RectF{24, 17, 64, 64}));
+    CHECK(renderer.sprites[4].destination == (RectF{50, 40, 4, 4}));
+    CHECK(renderer.view() == view);
+    CHECK(renderer.lastSpriteView == Transform2D::identity());
+    CHECK_EQ(renderer.texturesCreated, 2);
+
+    REQUIRE(g.runtime->start("change_layers").has_value());
+    g.frames();
+    renderer.sprites.clear();
+    REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+    REQUIRE(renderer.sprites.size() == 4);
+    CHECK(renderer.sprites[0].destination == (RectF{34, 17, 8, 8}));
+    CHECK(renderer.sprites[1].destination == (RectF{104, 37, 64, 64}));
+    CHECK(renderer.sprites[2].destination == (RectF{12, 13, 64, 64}));
+    CHECK(renderer.sprites[3].destination == (RectF{14, 17, 64, 64}));
+    CHECK_EQ(renderer.texturesCreated, 3);
+}
+
+SCHUIMM_TEST(Runtime_InterfaceLocalPickingUsesObjectAreasAndBlockingProps)
+{
+    Game g;
+    g.write("UI/Picking.interface.json", R"({"version":1,"id":"picking","position":[50,30],"visible":true,
+        "props":[{"id":"cover","sprite":"Art/sheet.png","position":[0,10]}],
+        "objects":[
+            {"id":"behind","position":[0,0],"sprite":"Art/sheet.png"},
+            {"id":"rectangle","position":[5,15],"hit_area":{"type":"rectangle","position":[0,0],"size":[10,10]}},
+            {"id":"triangle","position":[20,15],"hit_area":{"type":"polygon","points":[[0,0],[15,0],[0,15]]}}
+        ]})");
+    const std::array paths{asset("UI/Picking.interface.json")};
+    auto loaded = g.runtime->library().loadInterfaces(paths);
+    REQUIRE(loaded.has_value());
+    auto scene = InterfaceScene::create(std::move(loaded->front()), g.host, g.runtime->sessionOwner(), g.runtime->globals());
+    REQUIRE(scene.has_value());
+    CHECK((*scene)->pick({52, 32}).object == (*scene)->object("behind")->handle());
+    CHECK((*scene)->pick({52, 45}).blocked);
+    CHECK((*scene)->pick({57, 47}).object == (*scene)->object("rectangle")->handle());
+    CHECK((*scene)->pick({71, 46}).object == (*scene)->object("triangle")->handle());
+    (*scene)->setVisible(false);
+    CHECK((*scene)->pick({57, 47}).object.isNull());
+    CHECK(!(*scene)->pick({52, 45}).blocked);
+}

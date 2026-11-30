@@ -4,6 +4,7 @@
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace schuimm::adventure {
@@ -75,11 +76,22 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     if (auto status = runtime->inventory_.initialize(*items, runtime->globals_); !status) {
         return std::unexpected(status.error());
     }
+    auto loaded = runtime->library_.loadInterfaces(runtime->game_.interfaces);
+    if (!loaded) return std::unexpected(loaded.error());
+    for (auto& entry : *loaded) {
+        auto scene = InterfaceScene::create(std::move(entry), host, runtime->owner_, runtime->globals_);
+        if (!scene) return std::unexpected(scene.error());
+        runtime->interfaces_.push_back(std::move(*scene));
+    }
+    natives.context().setInterfaces(&runtime->interfaces_);
     natives.context().inventory_ = &runtime->inventory_;
     natives.state_->session = true;
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
     natives.context().setCamera(camera);
     natives.context().setCursorGame(&runtime->game_);
+    for (const auto& scene : runtime->interfaces_) {
+        if (auto init = scene->dispatch(nullptr, "init"); !init) return std::unexpected(init.error());
+    }
     return runtime;
 }
 
@@ -90,6 +102,8 @@ AdventureRuntime::~AdventureRuntime()
     if (cursorWindow_ != nullptr) cursorWindow_->setNativeCursorHidden(false);
     host_.cancelOwner(owner_);
     leaveRoom();
+    natives_.context().setInterfaces(nullptr);
+    natives_.context().cancelAll("destroyed", true);
     natives_.context().inventory_ = nullptr;
     natives_.context().setCamera(nullptr);
     natives_.context().setCursorGame(nullptr);
@@ -207,6 +221,30 @@ void AdventureRuntime::updateNativeCursor()
     }
 }
 
+Status AdventureRuntime::drawInterfaces(Renderer2D& renderer, TextureCache& textures)
+{
+    std::vector<InterfaceScene*> visible;
+    for (const auto& scene : interfaces_) {
+        if (!scene->visible()) continue;
+        if (auto status = scene->prepareTextures(textures); !status) return status;
+        visible.push_back(scene.get());
+    }
+    if (visible.empty()) return {};
+    std::stable_sort(visible.begin(), visible.end(), [](const auto* left, const auto* right) {
+        return left->layer() < right->layer();
+    });
+    const Transform2D saved = renderer.view();
+    renderer.resetView();
+    for (const auto* scene : visible) {
+        if (auto status = scene->draw(renderer); !status) {
+            renderer.setView(saved);
+            return status;
+        }
+    }
+    renderer.setView(saved);
+    return {};
+}
+
 void AdventureRuntime::drawCursor(Renderer2D& renderer)
 {
     if (cursorWindow_ == nullptr) return;
@@ -243,6 +281,7 @@ void AdventureRuntime::update(double deltaSeconds)
 {
     context().prepareApproaches();
     if (room_) room_->update(deltaSeconds);
+    for (const auto& scene : interfaces_) scene->update(deltaSeconds);
     context().publish();
     for (const auto& event : context().input().takeEvents()) {
         const auto index = static_cast<std::size_t>(event.handler);

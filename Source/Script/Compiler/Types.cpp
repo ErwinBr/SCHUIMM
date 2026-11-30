@@ -17,6 +17,7 @@ const char* toString(Type type) noexcept
     case Type::Object: return "object";
     case Type::Actor: return "actor";
     case Type::Item: return "item";
+    case Type::Interface: return "interface";
     case Type::Entity: return "entity";
     case Type::Vec2: return "vec2";
     case Type::Coroutine: return "coroutine";
@@ -42,6 +43,7 @@ TypeRef toTypeRef(Type type) noexcept
     case Type::Object: return ScriptType::Object;
     case Type::Actor: return ScriptType::Actor;
     case Type::Item: return ScriptType::Item;
+    case Type::Interface: return ScriptType::Interface;
     case Type::Entity: return ScriptType::Entity;
     case Type::Vec2: return ScriptType::Vec2;
     case Type::Coroutine: return ScriptType::Coroutine;
@@ -59,6 +61,7 @@ std::optional<Type> typeFromName(std::string_view name) noexcept
     if (name == "entity") return Type::Entity;
     if (name == "actor") return Type::Actor;
     if (name == "item") return Type::Item;
+    if (name == "interface") return Type::Interface;
     if (name == "vec2") return Type::Vec2;
     if (name == "coroutine") return Type::Coroutine;
     if (name == "operation") return Type::Operation;

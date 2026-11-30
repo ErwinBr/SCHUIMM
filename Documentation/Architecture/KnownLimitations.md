@@ -127,7 +127,7 @@ See [Navigation.md](Navigation.md) and [Actors.md](Actors.md#movement).
 
 ## Scripting
 
-Language scope (version 4.1, see [Language.md](../Scripting/Language.md#12-limitations-version-41)):
+Language scope (version 4.2, see [Language.md](../Scripting/Language.md#12-limitations-version-42)):
 * no `break`/`continue`, `//=`, `%=`, nested arrays, dictionaries, general structures,
   constants or exception handling (the files of a game form one program, without imports);
 * no joining of coroutines (`wait(coroutine)`), spawned blocks, closures or coroutine groups;
@@ -139,11 +139,11 @@ Language scope (version 4.1, see [Language.md](../Scripting/Language.md#12-limit
 * script-driven dynamic events accept zero explicit arguments;
 * a game is compiled in one run (no incremental build cache); natives are linked by exact
   signature, and engine enums by qualified name and members.
-* Format 4.1 reads 4.0 bytecode. Bytecode from earlier major versions requires recompilation.
+* Format 4.2 reads 4.0 and 4.1 bytecode. Bytecode from earlier major versions requires recompilation.
 
 Inventory supports one ordered collection per game session. Item quantities and currency
-are represented in script. Item presentation and interface scenes are planned for later
-stages of Part II.
+are represented in script. Unified room and interface picking and item presentation are
+planned for subsequent stages.
 
 Runtime:
 * Coroutine state cannot be saved or restored (no save games of running scripts yet).

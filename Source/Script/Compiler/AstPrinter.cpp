@@ -186,7 +186,8 @@ std::string dumpAst(const SourceUnit& unit, const SemanticModel* semantics)
     for (const auto& object : unit.behaviours) {
         printer.line(0, object->kind == BehaviourKind::Object ? concat("Object ", object->name)
                                                               : std::string(object->kind == BehaviourKind::Room ? "Room" :
-                                                                            object->kind == BehaviourKind::Actor ? "Actor" : "Item"));
+                                                                            object->kind == BehaviourKind::Actor ? "Actor" :
+                                                                            object->kind == BehaviourKind::Item ? "Item" : "Interface"));
         for (const auto& variable : object->variables) {
             printer.statement(*variable, 1);
         }

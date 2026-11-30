@@ -340,7 +340,10 @@ void ActorDemoListener::onRender(Application&, Renderer2D& renderer)
 {
     renderer.clear(Color::black());
     if (!room_) {
-        if (runtime_) runtime_->drawCursor(renderer);
+        if (runtime_) {
+            if (auto status = runtime_->drawInterfaces(renderer, *textures_); !status) exitCode_ = 1;
+            runtime_->drawCursor(renderer);
+        }
         return;
     }
     renderer.setView(camera_.viewTransform());
@@ -365,6 +368,7 @@ void ActorDemoListener::onRender(Application&, Renderer2D& renderer)
     }
     if (debug_) drawDebug(renderer);
     renderer.resetView();
+    if (auto status = runtime_->drawInterfaces(renderer, *textures_); !status) exitCode_ = 1;
     runtime_->drawCursor(renderer);
 }
 

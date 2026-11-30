@@ -1,6 +1,7 @@
 #include "Adventure/AdventureContext.h"
 
 #include "Adventure/GameResource.h"
+#include "Adventure/InterfaceScene.h"
 #include "Adventure/Inventory.h"
 #include "Adventure/AdventureInterface.h"
 #include "Core/Common/GeometryPredicates.h"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -74,19 +76,27 @@ std::uint32_t directionFromFacing(room::Facing facing) noexcept
     return 4; // SOUTH; unreachable: the table covers every facing.
 }
 
-AdventureContext::~AdventureContext() { detach(); }
+AdventureContext::~AdventureContext()
+{
+    detach();
+    cancelAll("destroyed", true);
+}
 
-void AdventureContext::cancelAll(const std::string& reason)
+void AdventureContext::cancelAll(const std::string& reason, bool includeInterfaces)
 {
     // Move the records out first: delivering notifies schedulers, whose abandon handlers may
     // reach the room and report events back here.
     std::vector<Walk> walks = std::move(walks_);
     std::vector<Interaction> interactions = std::move(interactions_);
-    std::vector<Playback> playbacks = std::move(playbacks_);
+    std::vector<Playback> playbacks;
+    auto firstCancelled = std::stable_partition(playbacks_.begin(), playbacks_.end(), [includeInterfaces](const Playback& p) {
+        return p.persistent && !includeInterfaces;
+    });
+    playbacks.insert(playbacks.end(), std::make_move_iterator(firstCancelled), std::make_move_iterator(playbacks_.end()));
+    playbacks_.erase(firstCancelled, playbacks_.end());
     std::vector<script::CompletionRef> recorded = std::move(recorded_);
     walks_.clear();
     interactions_.clear();
-    playbacks_.clear();
     recorded_.clear();
     for (Walk& walk : walks) walk.token->recordCancelled(reason);
     for (Playback& playback : playbacks) playback.token->recordCancelled(reason);
@@ -187,7 +197,20 @@ Result<AdventureContext::Entity> AdventureContext::resolve(const Value& referenc
         if (!item) return std::unexpected(item.error());
         return Entity{.item = *item};
     }
+    if (reference.is(script::ScriptType::Object) && interfaces_ != nullptr && !reference.asReference().isNull()) {
+        for (const auto& scene : *interfaces_) {
+            if (auto* object = scene->object(reference.asReference())) return Entity{.object = object, .scene = scene.get()};
+        }
+    }
     return resolveRoomEntity(reference);
+}
+
+Result<AdventureContext::Entity> AdventureContext::resolveEventTarget(const Value& reference) const
+{
+    if (!reference.is(script::ScriptType::Interface)) return resolve(reference);
+    auto scene = resolveInterface(reference);
+    if (!scene) return std::unexpected(scene.error());
+    return Entity{.scene = *scene};
 }
 
 Result<AdventureContext::Entity> AdventureContext::resolveRoomEntity(const Value& reference) const
@@ -223,7 +246,8 @@ const animation::AnimationPlayer& AdventureContext::playerOf(const Entity& entit
 
 const script::Function* AdventureContext::eventHandler(const Entity& entity, std::string_view event) const
 {
-    const auto instance = entity.item != nullptr ? entity.item->behaviour
+    const auto instance = entity.scene != nullptr ? entity.scene->behaviour(entity.object)
+                         : entity.item != nullptr ? entity.item->behaviour
                          : entity.actor != nullptr ? room_->actorScript(entity.actor->id())
                                                    : room_->objectScript(entity.object->id());
     if (!instance) return nullptr;
@@ -245,6 +269,7 @@ Result<script::DispatchResult> AdventureContext::dispatchEvent(const Entity& tar
     }
     if (scheduler == nullptr) return makeError(ErrorCode::InvalidState, "triggering an event requires a scheduler");
     if (!completion) completion = script::CompletionToken::create();
+    if (target.scene != nullptr) return target.scene->dispatch(target.object, event, {}, completion);
     if (target.item != nullptr) return inventory_->dispatch(*target.item, event, {}, completion);
     return target.actor != nullptr ? room_->dispatchActor(target.actor->id(), event, {}, completion)
                                    : room_->dispatch(target.object->id(), event, {}, completion);
@@ -252,7 +277,7 @@ Result<script::DispatchResult> AdventureContext::dispatchEvent(const Entity& tar
 
 NativeResult AdventureContext::triggerEvent(NativeContext& context, const Value& target, std::string_view event)
 {
-    const auto entity = resolve(target);
+    const auto entity = resolveEventTarget(target);
     if (!entity) return failure(entity.error());
     script::CompletionRef completion;
     const auto dispatched = dispatchEvent(*entity, event, completion, context.scheduler);
@@ -409,8 +434,9 @@ void AdventureContext::prepareApproaches()
 
 NativeResult AdventureContext::playAnimation(const Value& entityValue, std::string_view name)
 {
-    auto entity = resolveRoomEntity(entityValue);
+    auto entity = resolve(entityValue);
     if (!entity) return failure(entity.error());
+    if (entity->item != nullptr) return NativeResult::error("inventory items have no animations");
     const Status status = entity->actor != nullptr ? entity->actor->playAnimation(name) : entity->object->playAnimation(name);
     if (!status) return failure(status.error());
     const animation::AnimationPlayer& player = playerOf(*entity);
@@ -429,7 +455,7 @@ NativeResult AdventureContext::playAnimation(const Value& entityValue, std::stri
         token->setNotAwaitable(concat("animation '", name, "' loops, so its playback never completes; "
                                       "wait for a non-looping animation, or wait(seconds)"));
     }
-    playbacks_.push_back({handle, isActor, generation, token});
+    playbacks_.push_back({handle, isActor, entity->scene != nullptr, generation, token});
     return NativeResult::returnValue(Value::fromOperation(token));
 }
 
@@ -464,6 +490,14 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     std::unordered_map<std::string, script::NativeImplementation> natives;
     const auto entityOrFail = [this](const Value& value) { return resolveRoomEntity(value); };
     addInventoryNatives(natives);
+    addInterfaceNatives(natives);
+    const auto spatial = [this](const Value& value) -> Result<Entity> {
+        auto entity = resolve(value);
+        if (entity && entity->item != nullptr) {
+            return makeError(ErrorCode::InvalidArgument, "this operation requires an actor or object");
+        }
+        return entity;
+    };
 
     // --- Lookup ---
     natives["get_actor"] = [this](NativeContext&, Arguments a) {
@@ -475,7 +509,9 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         return NativeResult::returnValue(Value::fromObject(object != nullptr ? object->handle() : script::ObjectRef{}));
     };
     natives["is_valid"] = [this](NativeContext&, Arguments a) {
-        return NativeResult::returnValue(Value::fromBool(resolve(a[0]).has_value()));
+        const bool valid = a[0].is(script::ScriptType::Interface) ? resolveInterface(a[0]).has_value()
+                                                                  : resolve(a[0]).has_value();
+        return NativeResult::returnValue(Value::fromBool(valid));
     };
 
     natives["get_entity_at"] = [this](NativeContext&, Arguments a) {
@@ -534,7 +570,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
 
     // --- Entity events ---
     natives["has_event"] = [this](NativeContext&, Arguments a) {
-        const auto entity = resolve(a[0]);
+        const auto entity = resolveEventTarget(a[0]);
         if (!entity) return failure(entity.error());
         return NativeResult::returnValue(Value::fromBool(eventHandler(*entity, a[1].asString()) != nullptr));
     };
@@ -562,20 +598,35 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     };
 
     // --- Position, visibility and interactivity ---
-    natives["get_position"] = [entityOrFail](NativeContext&, Arguments a) {
-        auto e = entityOrFail(a[0]);
+    natives["get_position"] = [this, spatial](NativeContext&, Arguments a) {
+        if (a[0].is(script::ScriptType::Interface)) {
+            const auto scene = resolveInterface(a[0]);
+            return scene ? NativeResult::returnValue(vec2Value((*scene)->position())) : failure(scene.error());
+        }
+        auto e = spatial(a[0]);
         if (!e) return failure(e.error());
         return NativeResult::returnValue(vec2Value(e->actor != nullptr ? e->actor->position() : e->object->position()));
     };
-    natives["set_position"] = [entityOrFail](NativeContext&, Arguments a) {
-        auto e = entityOrFail(a[0]);
-        if (!e) return failure(e.error());
+    natives["set_position"] = [this, spatial](NativeContext&, Arguments a) {
         const std::optional<Vec2> position = toVec2(a[1]);
         if (!position) return NativeResult::error("the position is not finite");
+        if (a[0].is(script::ScriptType::Interface)) {
+            const auto scene = resolveInterface(a[0]);
+            if (!scene) return failure(scene.error());
+            const auto status = (*scene)->setPosition(*position);
+            return status ? NativeResult::returnValue() : failure(status.error());
+        }
+        auto e = spatial(a[0]);
+        if (!e) return failure(e.error());
         const Status status = e->actor != nullptr ? e->actor->setPosition(*position) : e->object->setPosition(*position);
         return status ? NativeResult::returnValue() : failure(status.error());
     };
     natives["is_visible"] = [this](NativeContext&, Arguments a) {
+        if (a[0].is(script::ScriptType::Interface)) {
+            const auto scene = resolveInterface(a[0]);
+            if (!scene) return failure(scene.error());
+            return NativeResult::returnValue(Value::fromBool((*scene)->visible()));
+        }
         auto e = resolve(a[0]);
         if (!e) return failure(e.error());
         const bool visible = e->item != nullptr ? e->item->visible
@@ -583,6 +634,12 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         return NativeResult::returnValue(Value::fromBool(visible));
     };
     natives["set_visible"] = [this](NativeContext&, Arguments a) {
+        if (a[0].is(script::ScriptType::Interface)) {
+            const auto scene = resolveInterface(a[0]);
+            if (!scene) return failure(scene.error());
+            (*scene)->setVisible(a[1].asBool());
+            return NativeResult::returnValue();
+        }
         auto e = resolve(a[0]);
         if (!e) return failure(e.error());
         if (e->item != nullptr) {
@@ -629,8 +686,8 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     };
 
     // --- Animation ---
-    natives["get_animation"] = [entityOrFail](NativeContext&, Arguments a) {
-        auto e = entityOrFail(a[0]);
+    natives["get_animation"] = [spatial](NativeContext&, Arguments a) {
+        auto e = spatial(a[0]);
         if (!e) return failure(e.error());
         if (e->object != nullptr && !e->object->isAnimated()) {
             return NativeResult::error(concat("object '", e->object->id(), "' has no animations"));
@@ -640,10 +697,10 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     natives["play_animation"] = [this](NativeContext&, Arguments a) { return playAnimation(a[0], a[1].asString()); };
     // Playback controls: stop ends the playback (its waiters are cancelled at the next publish);
     // pause and resume keep it, and none of them affects walking.
-    const auto control = [entityOrFail](void (room::ActorInstance::*actorControl)() noexcept,
+    const auto control = [spatial](void (room::ActorInstance::*actorControl)() noexcept,
                                         Status (room::RoomObject::*objectControl)()) {
-        return [entityOrFail, actorControl, objectControl](NativeContext&, Arguments a) {
-            auto e = entityOrFail(a[0]);
+        return [spatial, actorControl, objectControl](NativeContext&, Arguments a) {
+            auto e = spatial(a[0]);
             if (!e) return failure(e.error());
             if (e->actor != nullptr) {
                 (e->actor->*actorControl)();

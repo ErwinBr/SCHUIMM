@@ -89,6 +89,11 @@ namespace schuimm::room {
 // is no move constructor (an rvalue is copied), so the room's object keeps its state.
 class RoomObject {
 public:
+    [[nodiscard]] static RoomObject create(const RoomObjectDefinition& definition,
+                                           std::shared_ptr<const ObjectAnimationSet> animations);
+    void setPlaybackEventSink(const RoomEventSink* sink) noexcept { events_ = sink; }
+    [[nodiscard]] std::optional<RoomSprite> sprite(const std::map<AssetPath, Extent2D>& sizes) const;
+
     // A copy is a snapshot: it reports no events (RoomEvents.h).
     RoomObject(const RoomObject& other);
     RoomObject& operator=(const RoomObject&) = delete;
@@ -150,6 +155,21 @@ private:
     const RoomEventSink* events_ = nullptr; // The room's (set by RoomInstance); null for snapshots.
     std::uint64_t reportedGeneration_ = 0;
 };
+
+struct ScenePlacement {
+    RoomDrawKind kind;
+    float depth;
+    std::size_t sequence;
+    std::size_t index;
+};
+
+[[nodiscard]] std::vector<ScenePlacement> scenePlacements(std::span<const RoomProp> props,
+                                                          std::span<const RoomObject> objects,
+                                                          std::size_t additional = 0);
+void sortScenePlacements(std::vector<ScenePlacement>& placements);
+[[nodiscard]] bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale);
+[[nodiscard]] bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 point,
+                                     const std::map<AssetPath, std::shared_ptr<const AlphaMask>>& masks);
 
 // A view of a room's actors: ActorInstance& (or const ActorInstance&) in placement order, with
 // operator[], size(), empty() and range-for. Like std::span it is a pointer and a size (trivially
@@ -324,17 +344,9 @@ private:
     [[nodiscard]] Result<MovementRequest> planWalk(ActorInstance& actor, Vec2 destination,
                                                    navigation::DestinationPolicy policy, MovementRequestId request);
 
-    struct ScenePlacement {
-        RoomDrawKind kind;
-        float depth;
-        std::size_t sequence;
-        std::size_t index;
-    };
-
     [[nodiscard]] std::vector<ScenePlacement> sceneOrder() const;
     [[nodiscard]] std::optional<RoomSprite> spriteFor(const ScenePlacement& item) const;
     [[nodiscard]] std::optional<RoomSprite> sizedSprite(const AssetPath& image, Vec2 position, Vec2 pivot) const;
-    [[nodiscard]] bool spriteCovers(const RoomSprite& sprite, Vec2 position) const;
 
     RoomInstance(LoadedRoom room, script::ScriptHost& host, std::shared_ptr<script::GlobalState> globals,
                  std::vector<std::unique_ptr<ActorInstance>> actors);

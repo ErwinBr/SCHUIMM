@@ -222,10 +222,19 @@ SCHUIMM_TEST(Adventure_InterfaceAndBindingAgree)
     AdventureContext context;
     REQUIRE(context.bind(host.natives()).has_value());
     for (const script::NativeDeclaration& declaration : interface.functions) {
-        const auto bound = host.natives().find(declaration.name);
-        REQUIRE(bound != nullptr);
-        CHECK_EQ(bound->interfaceName, std::string("adventure"));
-        CHECK(bound->category == declaration.category);
+        auto parameters = declaration.parameters;
+        for (auto& type : parameters) {
+            if (type.scalarKind() == script::ScriptType::Enum) {
+                type.enumName = script::qualifiedEnumName(interface.name, type.enumName);
+            }
+        }
+        const auto overloads = host.natives().overloads(declaration.name);
+        const auto bound = std::ranges::find(overloads, parameters, [](const auto& function) -> const auto& {
+            return function->parameters;
+        });
+        REQUIRE(bound != overloads.end());
+        CHECK_EQ((*bound)->interfaceName, std::string("adventure"));
+        CHECK((*bound)->category == declaration.category);
     }
     CHECK(host.natives().findEnum("adventure.Direction") != nullptr);
     CHECK(!context.bind(host.natives()).has_value()); // The names are taken.

@@ -11,6 +11,7 @@
 #include "Room/ActorLibrary.h"
 #include "Room/ActorResource.h"
 #include "Room/AlphaMask.h"
+#include "Room/InterfaceResource.h"
 #include "Room/ObjectAnimation.h"
 #include "Room/RoomResource.h"
 #include "Script/Runtime/Program.h"
@@ -19,9 +20,21 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace schuimm::room {
+
+struct SceneArtwork {
+    std::map<AssetPath, Extent2D> imageSizes;
+    std::vector<std::shared_ptr<const ObjectAnimationSet>> objectAnimations;
+    std::map<AssetPath, std::shared_ptr<const AlphaMask>> alphaMasks;
+};
+
+struct LoadedInterface {
+    std::shared_ptr<const InterfaceResource> resource;
+    SceneArtwork artwork;
+};
 
 // A loaded, validated room: its resource, the game program holding its scripts (nullptr if
 // neither the room nor any of its actors has a script) and the actor resource of each actor
@@ -63,6 +76,9 @@ public:
     // actors()) and checks the room's and actors' scripts against the program.
     [[nodiscard]] Result<LoadedRoom> load(const AssetPath& room);
 
+    [[nodiscard]] Result<std::vector<LoadedInterface>> loadInterfaces(std::span<const AssetPath> paths);
+    [[nodiscard]] Result<SceneArtwork> loadSceneArtwork(const AssetPath& source, std::span<const RoomProp> props,
+                                                        std::span<const RoomObjectDefinition> objects);
     void unloadAll();
     [[nodiscard]] std::size_t resourceCount() const noexcept { return resources_.size(); }
     [[nodiscard]] const std::shared_ptr<const script::Program>& program() const noexcept { return program_; }
@@ -71,10 +87,12 @@ public:
     [[nodiscard]] const ActorLibrary& actors() const noexcept { return actors_; }
 
 private:
-    Status loadAlphaMasks(const AssetPath& room, LoadedRoom& loaded);
     Status loadActors(const AssetPath& room, LoadedRoom& loaded);
-    Status loadImageSizes(const AssetPath& room, LoadedRoom& loaded);
-    Status loadObjectAnimations(const AssetPath& room, LoadedRoom& loaded);
+    [[nodiscard]] Result<SceneArtwork> loadArtwork(const AssetPath& source, std::span<const RoomProp> props,
+                                                   std::span<const RoomObjectDefinition> objects,
+                                                   const std::optional<AssetPath>& background,
+                                                   std::span<const std::shared_ptr<const ActorResource>> actors,
+                                                   std::span<const ActorPlacement> placements);
     Result<std::shared_ptr<const navigation::NavigationMap>> navigationFor(const AssetPath& room,
                                                                           const RoomResource& resource);
 

@@ -119,7 +119,7 @@ Across all sources of the program (see [Project compilation](#project-compilatio
    syntactically first, then typed and evaluated into a `ConstantValue`) or the type's default.
 5. Collect the behaviours ([Language.md §8](Language.md#8-behaviours)):
    `room:` (room scripts, at most one), `actor:` (actor scripts, at most one) and object
-   declarations, only in room scripts, and `item:` in item scripts. Named object declarations
+   declarations, only in room scripts, and `item:` in item scripts. Interface scripts accept an `interface:` declaration and named object declarations. Named object declarations
    have names unique per source (they are not game-wide
    names) and per object its handlers (unique within the object). Handlers are appended to the
    function list after the global functions of all sources, each with the index of its
@@ -147,7 +147,7 @@ Across all sources of the program (see [Project compilation](#project-compilatio
    - return types, and "every path returns" (a function with a result whose body can fall off
      the end).
 
-In actor, object and item handlers the `self` expression has the concrete type of its
+In actor, object, item and interface handlers the `self` expression has the concrete type of its
 entity and compiles to
 `LoadSelf` (the entity of the instance the handler runs for; it is not a parameter); it is an
 error in room handlers and global functions. A call inside a behaviour resolves to a handler of
@@ -294,7 +294,7 @@ transformations, common subexpression elimination.
 
 ```bash
 schuimmc [options] input.sch...
-schuimmc [options] --global a.sch --room b.sch --actor c.sch --item d.sch ...
+schuimmc [options] --global a.sch --room b.sch --actor c.sch --item d.sch --interface-script e.sch ...
 ```
 
 All inputs are compiled into one program ([Project compilation](#project-compilation)). An
@@ -304,23 +304,18 @@ input without a role option is a room script.
 schuimmc --game ActorDemo.game.json --assets "$PWD/Applications/ActorDemo/Assets" -o ActorDemo.schb
 ```
 
-`--game` compiles a whole game: the game build (`Adventure/GameBuild.h`) reads the game
-resource below `--assets`, finds its global scripts, its rooms' scripts and their actors'
-scripts through the resources (each once, named by its asset path), and compiles them with the
-adventure interface. It then checks the relationships between them: an object a room script
-declares that its room does not define is an error at the declaration, and so is an actor
-placement whose initial animation does not resolve
-([Adventure.md](../Architecture/Adventure.md#the-game-build)). This is the entry point a future
-DevKit uses as a library
-(`adventure::compileGame(locator, game)`): it returns the program and the diagnostics, each with
-its file. The compiler library itself does not depend on resources; the game build is a separate
-library on top of it and the resource loaders.
+`--game` reads the game resource below `--assets` and compiles the sources with the adventure
+native interface. It discovers global, room, actor, item and interface scripts from the resource
+graph, compiling each source once by asset path. It also validates resource-to-script
+relationships, including the authored objects referenced by room and interface scripts.
+The `adventure::compileGame(locator, game)` entry point returns the program and file-specific
+diagnostics. [The game build](../Architecture/Adventure.md#the-game-build)
 
 | Option | |
 |---|---|
 | `-o FILE` | write the bytecode (without `-o` the file is only checked) |
 | `-O0` / `-O1` | disable / enable (default) the optimizer |
-| `--global FILE`, `--room FILE`, `--actor FILE`, `--item FILE` | an input with that role (repeatable) |
+| `--global FILE`, `--room FILE`, `--actor FILE`, `--item FILE`, `--interface-script FILE` | an input with that role (repeatable) |
 | `--source-root DIR` | name each input by its path relative to `DIR` (`Rooms/Kitchen.sch`), the name resources use |
 | `--game ASSET`, `--assets DIR` | compile the game of game resource `ASSET`, an asset path below the absolute asset root `DIR` |
 | `--name NAME` | the source name of the only input, stored in diagnostics and debug information |

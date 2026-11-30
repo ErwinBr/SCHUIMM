@@ -122,7 +122,7 @@ public:
             BehaviourEntry out;
             out.kind = behaviour.kind;
             out.source = behaviour.source;
-            out.nameIndex = behaviour.kind == BehaviourKind::Object ? intern(behaviour.name) : noString;
+            out.nameIndex = namedBehaviour(behaviour.kind) ? intern(behaviour.name) : noString;
             for (const IrHandler& handler : behaviour.handlers) {
                 out.handlers.push_back({intern(handler.name), handler.function});
             }
