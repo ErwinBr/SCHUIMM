@@ -390,7 +390,7 @@ SCHUIMM_TEST(Interface_CoreInterfaceIsWellFormed)
     // Malformed interfaces.
     NativeInterface bad = testInterface();
     bad.functions.push_back(bad.functions[0]);
-    CHECK(contains(checkInterface(bad), "duplicate function 'mood_of'"));
+    CHECK(contains(checkInterface(bad), "duplicate native signature 'mood_of"));
     bad = testInterface();
     bad.functions[1].parameters[0].enumName = "Weather";
     CHECK(contains(checkInterface(bad), "enum 'Weather', which the interface does not declare"));

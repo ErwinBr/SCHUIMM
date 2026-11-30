@@ -10,6 +10,7 @@
 #include <cstring>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <string_view>
 
 namespace schuimm::script {
@@ -155,7 +156,7 @@ bool plausibleCount(const ByteReader& reader, std::uint32_t count, std::size_t m
     return bytes && *bytes <= reader.remaining();
 }
 
-// A type: its kind byte, followed by a u16 enum index for enum types.
+// Arrays add one scalar element tag followed by an enum index when applicable.
 bool readType(ByteReader& reader, TypeRef& out, std::string& problem)
 {
     std::uint8_t raw = 0;
@@ -167,6 +168,20 @@ bool readType(ByteReader& reader, TypeRef& out, std::string& problem)
     if (!type) {
         problem = concat("unknown type ", static_cast<unsigned>(raw), " at offset ", reader.offset() - 1);
         return false;
+    }
+    if (*type == ScriptType::Array) {
+        std::uint8_t element = 0;
+        if (!reader.u8(element) || !isArrayElement(static_cast<ScriptType>(element))) {
+            problem = concat("invalid array element type at offset ", reader.offset());
+            return false;
+        }
+        std::uint16_t index = 0;
+        if (static_cast<ScriptType>(element) == ScriptType::Enum && !reader.u16(index)) {
+            problem = concat("truncated array enum type at offset ", reader.offset());
+            return false;
+        }
+        out = TypeRef::arrayOf({static_cast<ScriptType>(element), index});
+        return true;
     }
     std::uint16_t index = 0;
     if (*type == ScriptType::Enum && !reader.u16(index)) {
@@ -191,18 +206,11 @@ Result<std::vector<TypeRef>> readTypes(ByteReader& reader, const char* what)
     return types;
 }
 
-// A variable entry: name, type and the initial value in the encoding of the type.
-bool readVariable(ByteReader& reader, VariableEntry& variable, std::string& problem)
+bool readScalarInitial(ByteReader& reader, ScriptType type, InitialValue& initial, bool arrayElement, std::string& problem)
 {
-    if (!reader.u32(variable.nameIndex)) {
-        problem = concat("truncated variable at offset ", reader.offset());
-        return false;
-    }
-    if (!readType(reader, variable.type, problem)) return false;
-    InitialValue& initial = variable.initial;
     std::uint64_t bits = 0;
     bool ok = true;
-    switch (variable.type.kind) {
+    switch (type) {
     case ScriptType::Bool: {
         std::uint8_t value = 0;
         ok = reader.u8(value);
@@ -229,11 +237,43 @@ bool readVariable(ByteReader& reader, VariableEntry& variable, std::string& prob
         std::memcpy(&initial.y, &bits, sizeof bits);
         break;
     case ScriptType::Enum: ok = reader.u32(initial.ordinal); break;
-    default: break;
+    default:
+        if (arrayElement) {
+            std::uint8_t marker = 0;
+            ok = reader.u8(marker);
+            if (ok && marker != 0) {
+                problem = "invalid null array element";
+                return false;
+            }
+        }
+        break;
     }
     if (!ok) {
         problem = concat("truncated variable value at offset ", reader.offset());
         return false;
+    }
+    return true;
+}
+
+bool readVariable(ByteReader& reader, VariableEntry& variable, std::string& problem)
+{
+    if (!reader.u32(variable.nameIndex)) {
+        problem = concat("truncated variable at offset ", reader.offset());
+        return false;
+    }
+    if (!readType(reader, variable.type, problem)) return false;
+    if (variable.type.kind != ScriptType::Array) {
+        return readScalarInitial(reader, variable.type.kind, variable.initial, false, problem);
+    }
+    std::uint32_t count = 0;
+    if (!reader.u32(count) || count > format::maxArrayInitializer || !plausibleCount(reader, count, 1)) {
+        problem = concat("invalid array initializer size at offset ", reader.offset());
+        return false;
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        InitialValue initial;
+        if (!readScalarInitial(reader, variable.type.elementKind, initial, true, problem)) return false;
+        variable.arrayInitial.push_back(initial);
     }
     return true;
 }
@@ -276,7 +316,7 @@ struct Validator {
         if (index < owner.size() && owner[index] != noOwner) {
             const BehaviourEntry& behaviour = module.behaviours[owner[index]];
             const std::string prefix =
-                behaviour.kind == BehaviourKind::Object ? module.strings[behaviour.nameIndex] : toString(behaviour.kind);
+                namedBehaviour(behaviour.kind) ? module.strings[behaviour.nameIndex] : toString(behaviour.kind);
             return concat(prefix, ".", name);
         }
         return name;
@@ -284,6 +324,7 @@ struct Validator {
 
     [[nodiscard]] std::string typeName(TypeRef type) const
     {
+        if (type.kind == ScriptType::Array) return concat("array[", typeName(type.elementType()), "]");
         if (type.kind == ScriptType::Enum && type.enumIndex < module.enums.size()) {
             return module.strings[module.enums[type.enumIndex].nameIndex];
         }
@@ -292,6 +333,18 @@ struct Validator {
 
     Status checkType(TypeRef type) const
     {
+        if (type.kind == ScriptType::Interface && module.formatMinor < 2) return bad("interface types require bytecode 4.2");
+        if (type.kind == ScriptType::Item && module.formatMinor == 0) return bad("item types require bytecode 4.1");
+        if (type.kind == ScriptType::Array) {
+            if (!isArrayElement(type.elementKind) || (type.elementKind != ScriptType::Enum && type.enumIndex != 0)) {
+                return bad("invalid array element type");
+            }
+            return checkType(type.elementType());
+        }
+        if (!scriptTypeFromByte(static_cast<std::uint8_t>(type.kind)) ||
+            type.elementKind != ScriptType::None || (type.kind != ScriptType::Enum && type.enumIndex != 0)) {
+            return bad("invalid type descriptor");
+        }
         if (type.kind == ScriptType::Enum && type.enumIndex >= module.enums.size()) {
             return bad(concat("enum type ", type.enumIndex, " does not exist"));
         }
@@ -343,12 +396,24 @@ struct Validator {
             if (auto status = checkType(type); !status) {
                 return invalid(concat(kind, " variable '", name, "': ", status.error().message));
             }
-            if (type.kind == ScriptType::String && variable.initial.stringIndex >= module.strings.size()) {
-                return invalid(concat(kind, " variable '", name, "' starts with missing string ", variable.initial.stringIndex));
-            }
-            if (type.kind == ScriptType::Enum && variable.initial.ordinal >= module.enums[type.enumIndex].members.size()) {
-                return invalid(concat(kind, " variable '", name, "' starts with member ", variable.initial.ordinal,
-                                      ", which its enum does not have"));
+            const auto checkInitial = [&](TypeRef valueType, const InitialValue& initial) -> Status {
+                if (valueType.kind == ScriptType::String && initial.stringIndex >= module.strings.size()) {
+                    return invalid(concat(kind, " variable '", name, "' starts with missing string ", initial.stringIndex));
+                }
+                if (valueType.kind == ScriptType::Enum && initial.ordinal >= module.enums[valueType.enumIndex].members.size()) {
+                    return invalid(concat(kind, " variable '", name, "' starts with member ", initial.ordinal,
+                                          ", which its enum does not have"));
+                }
+                return {};
+            };
+            if (type.kind == ScriptType::Array) {
+                if (variable.arrayInitial.size() > format::maxArrayInitializer) return invalid("array initializer is too large");
+                for (const InitialValue& element : variable.arrayInitial) {
+                    if (auto status = checkInitial(type.elementType(), element); !status) return status;
+                }
+            } else {
+                if (!variable.arrayInitial.empty()) return invalid("scalar variable has an array initializer");
+                if (auto status = checkInitial(type, variable.initial); !status) return status;
             }
         }
         return {};
@@ -363,6 +428,11 @@ struct Validator {
         std::set<std::string_view> paths;
         for (std::size_t i = 0; i < module.sources.size(); ++i) {
             const SourceEntry& source = module.sources[i];
+            if (static_cast<std::uint8_t>(source.role) >= scriptRoleCount ||
+                (source.role == ScriptRole::Item && module.formatMinor == 0) ||
+                (source.role == ScriptRole::Interface && module.formatMinor < 2)) {
+                return invalid(concat("invalid script role for source ", i));
+            }
             if (source.pathIndex >= module.strings.size()) {
                 return invalid(concat("source ", i, " refers to a missing path"));
             }
@@ -387,17 +457,20 @@ struct Validator {
         std::set<std::pair<std::uint32_t, BehaviourKind>> unnamed;
         for (std::size_t b = 0; b < module.behaviours.size(); ++b) {
             const BehaviourEntry& behaviour = module.behaviours[b];
+            if (static_cast<std::uint8_t>(behaviour.kind) >= behaviourKindCount) {
+                return invalid(concat("invalid behaviour kind at index ", b));
+            }
             if (behaviour.source >= module.sources.size()) {
                 return invalid(concat("behaviour ", b, " refers to missing source ", behaviour.source));
             }
             const ScriptRole role = module.sources[behaviour.source].role;
-            const ScriptRole expected = behaviour.kind == BehaviourKind::Actor ? ScriptRole::Actor : ScriptRole::Room;
+            const ScriptRole expected = behaviourRole(behaviour.kind);
             if (role != expected) {
                 return invalid(concat("behaviour ", b, " (", toString(behaviour.kind), ") belongs to a ", toString(role),
                                       " script"));
             }
             std::string name;
-            if (behaviour.kind == BehaviourKind::Object) {
+            if (namedBehaviour(behaviour.kind)) {
                 if (behaviour.nameIndex >= module.strings.size()) {
                     return invalid(concat("object behaviour ", b, " refers to a missing name"));
                 }
@@ -475,7 +548,7 @@ struct Validator {
         if (auto status = checkEnums(); !status) {
             return status;
         }
-        std::set<std::string_view> names;
+        std::set<std::tuple<std::string_view, std::vector<TypeRef>, std::optional<std::uint8_t>>> imports;
         for (std::size_t i = 0; i < module.imports.size(); ++i) {
             const NativeImport& import = module.imports[i];
             if (import.nameIndex >= module.strings.size()) {
@@ -484,7 +557,13 @@ struct Validator {
             if (auto status = checkSignature(import.parameters, import.returnType, true); !status) {
                 return invalid(concat("native import '", module.strings[import.nameIndex], "': ", status.error().message));
             }
-            if (!names.insert(module.strings[import.nameIndex]).second) {
+            if (import.variadicPrefix) {
+                if (*import.variadicPrefix > import.parameters.size()) return invalid("native variadic prefix exceeds the call arity");
+                for (std::size_t arg = *import.variadicPrefix; arg < import.parameters.size(); ++arg) {
+                    if (import.parameters[arg].kind == ScriptType::Any) return invalid("variadic arguments must have concrete types");
+                }
+            }
+            if (!imports.emplace(module.strings[import.nameIndex], import.parameters, import.variadicPrefix).second) {
                 return invalid(concat("duplicate native import '", module.strings[import.nameIndex], "'"));
             }
         }
@@ -497,7 +576,7 @@ struct Validator {
         if (auto status = checkBehaviours(); !status) {
             return status;
         }
-        names.clear();
+        std::set<std::string_view> names;
         for (std::size_t i = 0; i < module.functions.size(); ++i) {
             const Function& function = module.functions[i];
             if (function.nameIndex >= module.strings.size()) {
@@ -726,9 +805,12 @@ struct Validator {
             if (auto s = expect(in.a, Bool, "a"); !s) return s;
             const ScriptType left = types[in.b].kind;
             const ScriptType right = types[in.c].kind;
+            if (left == Interface && right == Interface) return {};
             if (!isEntityReference(left) || !isEntityReference(right)) return bad("operands must be entity references");
-            if ((left == Actor && right == Object) || (left == Object && right == Actor)) {
-                return bad("an actor reference is compared with an object reference");
+            if (left != right && left != Entity && right != Entity) {
+                return bad(left == Item || right == Item
+                               ? "entity references of different concrete types cannot be compared"
+                               : "an actor reference is compared with an object reference");
             }
             return {};
         }
@@ -775,7 +857,7 @@ struct Validator {
                 return bad(concat("self is used by a ", behaviour == noOwner ? "global function" : "room handler",
                                   ", which runs for no entity"));
             }
-            return expect(in.a, kind == BehaviourKind::Actor ? Actor : Object, "a");
+            return expect(in.a, behaviourSelfType(kind), "a");
         }
         case Opcode::StoreInstance:
             if (!isAssignableType(types[in.b], instanceVariable(in.a).type)) {
@@ -783,6 +865,38 @@ struct Validator {
                                   typeName(instanceVariable(in.a).type)));
             }
             return {};
+        case Opcode::ArrayNew:
+        case Opcode::ArrayClear:
+            return types[in.a].kind == Array ? Status{} : bad("array operand required");
+        case Opcode::ArrayCopy:
+            if (types[in.b].kind != Array) return bad("array operand required");
+            return expect(in.a, types[in.b], "a");
+        case Opcode::ArrayLength:
+            if (types[in.b].kind != Array) return bad("array operand required");
+            return expect(in.a, Int, "a");
+        case Opcode::ArrayGet:
+            if (types[in.b].kind != Array) return bad("array operand required");
+            if (auto status = expect(in.c, Int, "c"); !status) return status;
+            return expect(in.a, types[in.b].elementType(), "a");
+        case Opcode::ArrayContains:
+            if (types[in.b].kind != Array || !isAssignableType(types[in.c], types[in.b].elementType())) {
+                return bad("array membership requires a compatible element");
+            }
+            return expect(in.a, Bool, "a");
+        case Opcode::ArrayAppend:
+            if (types[in.a].kind != Array || !isAssignableType(types[in.b], types[in.a].elementType())) {
+                return bad("array append requires a compatible element");
+            }
+            return {};
+        case Opcode::ArraySet:
+        case Opcode::ArrayInsert:
+            if (types[in.a].kind != Array || !isAssignableType(types[in.c], types[in.a].elementType())) {
+                return bad("array assignment or insertion requires a compatible element");
+            }
+            return expect(in.b, Int, "b");
+        case Opcode::ArrayRemove:
+            if (types[in.a].kind != Array) return bad("array operand required");
+            return expect(in.b, Int, "b");
         case Opcode::Call:
         case Opcode::CallNative:
         case Opcode::Spawn:
@@ -1004,6 +1118,12 @@ Result<Module> readBytecode(std::span<const std::byte> data)
             auto parameters = readTypes(r, "native import");
             if (!parameters) return std::unexpected(parameters.error());
             import.parameters = std::move(*parameters);
+            std::uint16_t prefix = 0;
+            if (!r.u16(prefix)) return invalid("truncated native signature");
+            if (prefix != format::fixedNativeSignature) {
+                if (prefix > import.parameters.size()) return invalid("native variadic prefix exceeds the call arity");
+                import.variadicPrefix = static_cast<std::uint8_t>(prefix);
+            }
         }
         if (auto s = checkEnd(r, "import"); !s) return std::unexpected(s.error());
     }

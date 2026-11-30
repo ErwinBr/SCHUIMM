@@ -2,9 +2,9 @@
 
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
-#include "Room/ObjectHandles.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Room/RoomScript.h"
+#include "Script/Runtime/EntityHandles.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,9 +12,7 @@
 
 namespace schuimm::room {
 
-namespace {
-
-bool areaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale)
+bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale)
 {
     const Vec2 local = (point - origin) / scale;
     if (const auto* rectangle = std::get_if<RectF>(&area)) {
@@ -25,6 +23,8 @@ bool areaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale)
     if (!std::isfinite(local.x) || !std::isfinite(local.y)) return false;
     return locatePoint(local, std::get<std::vector<Vec2>>(area)) != PointLocation::Outside;
 }
+
+namespace {
 
 RoomSprite frameSprite(ActorRenderState state)
 {
@@ -92,9 +92,9 @@ RoomInstance::RoomInstance(LoadedRoom room, script::ScriptHost& host, std::share
     const auto& definitions = room_.resource->objects;
     objects_.reserve(definitions.size());
     for (std::size_t i = 0; i < definitions.size(); ++i) {
-        objects_.push_back(RoomObject(definitions[i], detail::allocateObjectHandle(),
-                                      i < room_.objectAnimations.size() ? room_.objectAnimations[i] : nullptr));
-        objects_.back().events_ = &events_; // After the copy into the vector (copies report nothing).
+        objects_.push_back(RoomObject::create(definitions[i],
+                                              i < room_.objectAnimations.size() ? room_.objectAnimations[i] : nullptr));
+        objects_.back().setPlaybackEventSink(&events_); // After the copy into the vector (copies report nothing).
     }
     objectScripts_.resize(objects_.size());
     actorScripts_.resize(actors_.size());
@@ -160,9 +160,16 @@ std::shared_ptr<script::BehaviourInstance> RoomInstance::objectScript(std::strin
     return nullptr;
 }
 
+RoomObject RoomObject::create(const RoomObjectDefinition& definition,
+                              std::shared_ptr<const ObjectAnimationSet> animations)
+{
+    return RoomObject(definition, script::allocateEntityHandle(), std::move(animations));
+}
+
 RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef handle,
                        std::shared_ptr<const ObjectAnimationSet> animations)
-    : definition_(&definition)
+    : name_(definition.name.value_or(definition.id))
+    , definition_(&definition)
     , handle_(handle)
     , position_(definition.position)
     , interactive_(definition.interactive)
@@ -179,6 +186,7 @@ RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef
 
 RoomObject::RoomObject(const RoomObject& other)
     : flags(other.flags)
+    , name_(other.name_)
     , definition_(other.definition_)
     , handle_(other.handle_)
     , position_(other.position_)
@@ -416,35 +424,63 @@ Result<MovementRequest> RoomInstance::planWalk(ActorInstance& actor, Vec2 destin
 }
 
 
-std::vector<RoomInstance::ScenePlacement> RoomInstance::sceneOrder() const
+std::vector<ScenePlacement> scenePlacements(std::span<const RoomProp> props, std::span<const RoomObject> objects,
+                                             std::size_t additional)
 {
-    const auto& props = resource().props;
     std::vector<ScenePlacement> order;
-    order.reserve(props.size() + objects_.size() + actors_.size());
-    std::size_t sequence = 0;
-    for (std::size_t i = 0; i < props.size(); ++i, ++sequence) {
-        order.push_back({RoomDrawKind::Prop, props[i].position.y, sequence, i});
+    order.reserve(props.size() + objects.size() + additional);
+    for (std::size_t i = 0; i < props.size(); ++i) {
+        order.push_back({RoomDrawKind::Prop, props[i].position.y, i, i});
     }
-    for (std::size_t i = 0; i < objects_.size(); ++i, ++sequence) {
-        if (objects_[i].visible()) order.push_back({RoomDrawKind::Object, objects_[i].position().y, sequence, i});
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        if (objects[i].visible()) {
+            order.push_back({RoomDrawKind::Object, objects[i].position().y, props.size() + i, i});
+        }
     }
-    for (std::size_t i = 0; i < actors_.size(); ++i, ++sequence) {
-        if (actors_[i]->visible()) order.push_back({RoomDrawKind::Actor, actors_[i]->position().y, sequence, i});
-    }
-    std::sort(order.begin(), order.end(), [](const ScenePlacement& a, const ScenePlacement& b) {
-        return a.depth != b.depth ? a.depth < b.depth : a.sequence < b.sequence;
+    return order;
+}
+
+void sortScenePlacements(std::vector<ScenePlacement>& placements)
+{
+    std::ranges::sort(placements, [](const ScenePlacement& a, const ScenePlacement& b) {
+        return sceneDepthBefore(a.depth, a.sequence, b.depth, b.sequence);
     });
+}
+
+std::vector<ScenePlacement> RoomInstance::sceneOrder() const
+{
+    auto order = scenePlacements(resource().props, objects_, actors_.size());
+    const auto firstActor = resource().props.size() + objects_.size();
+    for (std::size_t i = 0; i < actors_.size(); ++i) {
+        if (actors_[i]->visible()) order.push_back({RoomDrawKind::Actor, actors_[i]->position().y, firstActor + i, i});
+    }
+    sortScenePlacements(order);
     return order;
 }
 
 std::optional<RoomSprite> RoomInstance::sizedSprite(const AssetPath& image, Vec2 position, Vec2 pivot) const
 {
-    const auto size = room_.imageSizes.find(image);
-    if (size == room_.imageSizes.end()) return std::nullopt; // Not loaded through the library.
+    return makeStaticSceneSprite(room_.imageSizes, image, position, pivot);
+}
+
+std::optional<RoomSprite> makeStaticSceneSprite(const std::map<AssetPath, Extent2D>& sizes,
+                                                const AssetPath& image, Vec2 position, Vec2 pivot)
+{
+    const auto size = sizes.find(image);
+    if (size == sizes.end()) return std::nullopt; // Not loaded through the library.
     const Extent2D extent = size->second;
     return RoomSprite{image, RectI{0, 0, extent.width, extent.height},
                       RectF{position.x - pivot.x, position.y - pivot.y, static_cast<float>(extent.width),
                             static_cast<float>(extent.height)}, false};
+}
+
+std::optional<RoomSprite> RoomObject::sprite(const std::map<AssetPath, Extent2D>& sizes) const
+{
+    if (player().hasClip()) {
+        return frameSprite(makeActorRenderState(player().currentFrame(), position(), 1.0f, false));
+    }
+    if (definition().sprite) return makeStaticSceneSprite(sizes, *definition().sprite, position(), definition().pivot);
+    return std::nullopt;
 }
 
 std::optional<RoomSprite> RoomInstance::spriteFor(const ScenePlacement& item) const
@@ -454,19 +490,17 @@ std::optional<RoomSprite> RoomInstance::spriteFor(const ScenePlacement& item) co
         const RoomProp& prop = resource().props[item.index];
         return sizedSprite(prop.sprite, prop.position, prop.pivot);
     }
-    case RoomDrawKind::Object: {
-        const RoomObject& object = objects_[item.index];
-        if (object.player().hasClip()) {
-            return frameSprite(makeActorRenderState(object.player().currentFrame(), object.position(), 1.0f, false));
-        }
-        if (object.definition().sprite) {
-            return sizedSprite(*object.definition().sprite, object.position(), object.definition().pivot);
-        }
-        return std::nullopt;
-    }
+    case RoomDrawKind::Object: return objects_[item.index].sprite(room_.imageSizes);
     case RoomDrawKind::Actor: return frameSprite(actors_[item.index]->renderState());
+    case RoomDrawKind::Item: return std::nullopt;
     }
     return std::nullopt;
+}
+
+Extent2D RoomInstance::imageSize(const AssetPath& path) const noexcept
+{
+    const auto size = room_.imageSizes.find(path);
+    return size != room_.imageSizes.end() ? size->second : Extent2D{};
 }
 
 RoomDrawList RoomInstance::drawList() const
@@ -483,7 +517,14 @@ RoomDrawList RoomInstance::drawList() const
     return list;
 }
 
-bool RoomInstance::spriteCovers(const RoomSprite& sprite, Vec2 position) const
+bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position,
+                       const std::map<AssetPath, std::shared_ptr<const AlphaMask>>& masks)
+{
+    const auto mask = masks.find(sprite.image);
+    return mask != masks.end() && sceneSpriteCovers(sprite, position, *mask->second);
+}
+
+bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position, const AlphaMask& mask)
 {
     const auto& destination = sprite.destination;
     const auto width = static_cast<double>(destination.width);
@@ -492,12 +533,10 @@ bool RoomInstance::spriteCovers(const RoomSprite& sprite, Vec2 position) const
     const auto y = static_cast<double>(position.y) - static_cast<double>(destination.y);
     if (x < 0.0 || y < 0.0 || x >= width || y >= height) return false;
 
-    const auto mask = room_.alphaMasks.find(sprite.image);
-    if (mask == room_.alphaMasks.end()) return false;
     const auto& source = sprite.source;
     const int column = static_cast<int>(x / width * source.width);
     const int row = static_cast<int>(y / height * source.height);
-    return mask->second->covers(source.x + (sprite.flipX ? source.width - 1 - column : column), source.y + row);
+    return mask.covers(source.x + (sprite.flipX ? source.width - 1 - column : column), source.y + row);
 }
 
 script::Value RoomInstance::entityAt(Vec2 position) const
@@ -505,10 +544,10 @@ script::Value RoomInstance::entityAt(Vec2 position) const
     if (!std::isfinite(position.x) || !std::isfinite(position.y)) return script::Value::fromObject({});
     const auto spriteHits = [&](const ScenePlacement& item) {
         const auto sprite = spriteFor(item);
-        return sprite && spriteCovers(*sprite, position);
+        return sprite && sceneSpriteCovers(*sprite, position, room_.alphaMasks);
     };
     const auto hits = [&](const ScenePlacement& item, const std::optional<HitArea>& area, Vec2 origin, float scale) {
-        return area ? areaCovers(*area, position, origin, scale) : spriteHits(item);
+        return area ? sceneAreaCovers(*area, position, origin, scale) : spriteHits(item);
     };
 
     const auto order = sceneOrder();

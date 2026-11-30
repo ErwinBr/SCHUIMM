@@ -1,0 +1,28 @@
+#pragma once
+
+#include "Core/Common/Error.h"
+#include "Resource/AssetLocator.h"
+#include "Room/RoomResource.h"
+
+#include <cstdint>
+
+namespace schuimm::script { struct Module; }
+
+namespace schuimm::room {
+
+struct InterfaceResource {
+    std::string id;
+    std::optional<AssetPath> script;
+    Vec2 position{};
+    bool visible = false;
+    bool modal = false;
+    std::int64_t layer = 0;
+    std::vector<RoomProp> props;
+    std::vector<RoomObjectDefinition> objects;
+};
+
+[[nodiscard]] Result<InterfaceResource> loadInterfaceResource(const AssetLocator& locator, const AssetPath& path);
+
+[[nodiscard]] Status validateInterfaceScript(const InterfaceResource& scene, const script::Module& program);
+
+} // namespace schuimm::room

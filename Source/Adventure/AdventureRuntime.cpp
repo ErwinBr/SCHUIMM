@@ -36,6 +36,7 @@ AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& n
     , globals_(script::GlobalState::create(program))
     , library_(locator, std::move(program))
     , owner_(host.createOwner())
+    , inventory_(host, owner_)
     , inputFunctions_(std::move(inputFunctions))
 {
 }
@@ -67,22 +68,45 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
             return makeError(ErrorCode::InvalidData, inputHandlerSignatureError(signature));
         }
     }
+    auto items = loadGameItems(locator, resource->items);
+    if (!items) return makeError(items.error().code, concat(game.view(), ": ", items.error().message));
     std::unique_ptr<AdventureRuntime> runtime(
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
+    if (auto status = runtime->inventory_.initialize(*items, runtime->globals_, runtime->library_); !status) {
+        return std::unexpected(status.error());
+    }
+    auto loaded = runtime->library_.loadInterfaces(runtime->game_.interfaces);
+    if (!loaded) return std::unexpected(loaded.error());
+    for (auto& entry : *loaded) {
+        auto scene = InterfaceScene::create(std::move(entry), host, runtime->owner_, runtime->globals_,
+                                            runtime->game_.pixelPerfect);
+        if (!scene) return std::unexpected(scene.error());
+        runtime->interfaces_.push_back(std::move(*scene));
+    }
+    natives.context().setInterfaces(&runtime->interfaces_);
+    natives.context().inventory_ = &runtime->inventory_;
     natives.state_->session = true;
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
     natives.context().setCamera(camera);
     natives.context().setCursorGame(&runtime->game_);
+    for (const auto& scene : runtime->interfaces_) {
+        if (auto init = scene->dispatch(nullptr, "init"); !init) return std::unexpected(init.error());
+    }
     return runtime;
 }
 
 AdventureRuntime::~AdventureRuntime()
 {
     SCHUIMM_VERIFY(!host_.isUpdating(), "an AdventureRuntime must not be destroyed while the ScriptHost updates");
+    if (!natives_.inSession()) return; // Creation failed before publishing the session.
     if (cursorWindow_ != nullptr) cursorWindow_->setNativeCursorHidden(false);
     host_.cancelOwner(owner_);
     leaveRoom();
+    natives_.context().setInterfaces(nullptr);
+    natives_.context().cancelAll("destroyed", true);
+    natives_.context().inventory_ = nullptr;
     natives_.context().setCamera(nullptr);
+    natives_.context().cursorTextureCache_ = nullptr;
     natives_.context().setCursorGame(nullptr);
     natives_.context().input() = {};
     natives_.state_->session = false;
@@ -133,6 +157,16 @@ Result<script::DispatchResult> AdventureRuntime::dispatchActor(std::string_view 
     return room_->dispatchActor(actor, event, std::move(arguments));
 }
 
+Result<script::DispatchResult> AdventureRuntime::dispatchItem(std::string_view id, std::string_view event,
+                                                               std::vector<script::Value> arguments)
+{
+    const auto* item = inventory_.find(id);
+    if (item == nullptr) {
+        return makeError(ErrorCode::NotFound, concat("no inventory item with id '", id, "'"));
+    }
+    return inventory_.dispatch(*item, event, std::move(arguments));
+}
+
 Result<script::CoroutineHandle> AdventureRuntime::start(std::string_view function, std::vector<script::Value> arguments)
 {
     return host_.start(globals_, function, std::move(arguments), owner_);
@@ -151,7 +185,9 @@ void AdventureRuntime::configureInput(Extent2D window, Extent2D framebuffer, Pre
 void AdventureRuntime::collectInput(const WindowEvent& event)
 {
     SCHUIMM_VERIFY(!host_.isUpdating(), "native events are collected before the ScriptHost update");
-    context().input().collect(event, context().camera(), room_ != nullptr);
+    context().input().collect(event, context().camera(), room_ != nullptr, [this](Vec2 screen) {
+        return context().entityAtScreen(screen);
+    });
     if (cursorWindow_ != nullptr) {
         const auto* focus = std::get_if<FocusChangedEvent>(&event);
         const auto* minimized = std::get_if<MinimizedChangedEvent>(&event);
@@ -174,7 +210,11 @@ Status AdventureRuntime::attachCursorDisplay(Window& window, TextureCache& textu
         if (!texture) return std::unexpected(texture.error());
         loaded.push_back(std::move(*texture));
     }
+    if (auto* item = inventory_.find(context().cursorItem_)) {
+        if (auto status = item->prepareTexture(textures); !status) return status;
+    }
     cursorTextures_ = std::move(loaded);
+    context().cursorTextureCache_ = &textures;
     cursorWindow_ = &window;
     configureInput(window.size(), window.framebufferSize(), presentation, window.isFocused(), window.isMinimized());
     return {};
@@ -183,9 +223,35 @@ Status AdventureRuntime::attachCursorDisplay(Window& window, TextureCache& textu
 void AdventureRuntime::updateNativeCursor()
 {
     if (cursorWindow_ != nullptr) {
-        const bool hideNative = context().cursor_.has_value() || !context().cursorVisible_;
+        const bool hideNative = context().cursor_.has_value() || !context().cursorItem_.isNull() ||
+                                !context().cursorVisible_;
         cursorWindow_->setNativeCursorHidden(hideNative && context().input().screenPosition().has_value());
     }
+}
+
+Status AdventureRuntime::drawInterfaces(Renderer2D& renderer, TextureCache& textures)
+{
+    const auto visible = context().visibleInterfaces();
+    if (visible.empty()) return {};
+    std::vector<std::vector<ItemInstance*>> items;
+    items.reserve(visible.size());
+    for (auto* scene : visible) {
+        if (auto status = scene->prepareTextures(textures); !status) return status;
+        auto& presented = items.emplace_back(inventory_.presentedItems(scene->handle()));
+        for (auto* item : presented) {
+            if (auto status = item->prepareTexture(textures); !status) return status;
+        }
+    }
+    const Transform2D saved = renderer.view();
+    renderer.resetView();
+    for (std::size_t i = 0; i < visible.size(); ++i) {
+        if (auto status = visible[i]->draw(renderer, items[i]); !status) {
+            renderer.setView(saved);
+            return status;
+        }
+    }
+    renderer.setView(saved);
+    return {};
 }
 
 void AdventureRuntime::drawCursor(Renderer2D& renderer)
@@ -193,16 +259,24 @@ void AdventureRuntime::drawCursor(Renderer2D& renderer)
     if (cursorWindow_ == nullptr) return;
     updateNativeCursor();
     auto position = context().input().screenPosition();
-    const auto selected = context().cursor_;
-    if (!position || !selected || !context().cursorVisible_) return;
+    if (!position || !context().cursorVisible_) return;
 
-    const auto& texture = *cursorTextures_[*selected];
-    const auto size = texture.size();
+    const Texture* texture = nullptr;
+    Vec2 hotspot;
+    if (const auto selected = context().cursor_) {
+        texture = cursorTextures_[*selected].get();
+        hotspot = game_.cursors[*selected].hotspot;
+    } else if (const auto* item = inventory_.find(context().cursorItem_)) {
+        texture = item->texture.get();
+        hotspot = item->resource->hotspot;
+    }
+    if (texture == nullptr) return;
+    const auto size = texture->size();
     if (game_.pixelPerfect) *position = {std::round(position->x), std::round(position->y)};
-    const Vec2 topLeft = *position - game_.cursors[*selected].hotspot;
+    const Vec2 topLeft = *position - hotspot;
     const Transform2D previousView = renderer.view();
     renderer.resetView();
-    renderer.drawTexture(texture, {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)});
+    renderer.drawTexture(*texture, {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)});
     renderer.setView(previousView);
 }
 
@@ -224,8 +298,10 @@ void AdventureRuntime::update(double deltaSeconds)
 {
     context().prepareApproaches();
     if (room_) room_->update(deltaSeconds);
+    for (const auto& scene : interfaces_) scene->update(deltaSeconds);
     context().publish();
-    for (const auto& event : context().input().takeEvents()) {
+    if (inventory_.takeChange()) queueInput(InputHandler::InventoryChanged, {});
+    for (auto& event : context().input().takeEvents()) {
         const auto index = static_cast<std::size_t>(event.handler);
         if (!inputFunctions_[index]) continue;
         const auto& signature = inputHandlers()[index];
@@ -234,6 +310,8 @@ void AdventureRuntime::update(double deltaSeconds)
         for (const auto& parameter : signature.parameters) {
             if (parameter.kind == script::ScriptType::Enum) {
                 arguments.push_back(script::Value::fromEnum(0, event.ordinal));
+            } else if (parameter.kind == script::ScriptType::Entity) {
+                arguments.push_back(std::move(event.target));
             } else {
                 arguments.push_back(script::Value::fromVec2(static_cast<double>(event.value.x),
                                                            static_cast<double>(event.value.y)));

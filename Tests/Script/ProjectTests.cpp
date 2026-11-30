@@ -158,7 +158,7 @@ SCHUIMM_TEST(Project_ScriptRolesLimitDeclarations)
     const std::string object = "object door:\n\tfunc use():\n\t\tpass\n";
     CHECK(compileFiles({{"Rooms/Hall.sch", object, ScriptRole::Room}}).result.success);
     const Project global = compileFiles({{"Scripts/Global.sch", object, ScriptRole::Global}});
-    CHECK(global.find("Object declarations belong in room scripts; this is a global script") != nullptr);
+    CHECK(global.find("Object declarations belong in room or interface scripts; this is a global script") != nullptr);
     const Project actor = compileFiles({{"Actors/Cook.sch", object, ScriptRole::Actor}});
     CHECK(actor.find("this is an actor script") != nullptr);
 }

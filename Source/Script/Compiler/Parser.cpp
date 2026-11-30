@@ -25,6 +25,7 @@ const char* toString(BinaryOp op) noexcept
     case BinaryOp::GreaterEqual: return ">=";
     case BinaryOp::And: return "and";
     case BinaryOp::Or: return "or";
+    case BinaryOp::In: return "in";
     }
     return "?";
 }
@@ -66,6 +67,7 @@ BinaryInfo binaryInfo(TokenKind kind) noexcept
     switch (kind) {
     case TokenKind::KwOr: return {PrecOr, BinaryOp::Or};
     case TokenKind::KwAnd: return {PrecAnd, BinaryOp::And};
+    case TokenKind::KwIn: return {PrecComparison, BinaryOp::In};
     case TokenKind::EqualEqual: return {PrecComparison, BinaryOp::Equal};
     case TokenKind::NotEqual: return {PrecComparison, BinaryOp::NotEqual};
     case TokenKind::Less: return {PrecComparison, BinaryOp::Less};
@@ -234,6 +236,22 @@ private:
     // A built-in type, or a name the type checker resolves (an enum).
     std::optional<TypeSyntax> parseType()
     {
+        if (!check(TokenKind::Identifier) || current().lexeme != "array") return parseScalarType();
+        const auto start = advance().range;
+        if (!expect(TokenKind::LeftBracket, "after 'array'")) return std::nullopt;
+        if (check(TokenKind::Identifier) && current().lexeme == "array") {
+            error(current(), "Nested arrays are not supported.");
+            return std::nullopt;
+        }
+        auto type = parseScalarType();
+        if (!type || !expect(TokenKind::RightBracket, "after the element type")) return std::nullopt;
+        type->array = true;
+        type->range = join(start, previous().range);
+        return type;
+    }
+
+    std::optional<TypeSyntax> parseScalarType()
+    {
         const Token& token = current();
         TypeSyntax type;
         type.range = token.range;
@@ -320,6 +338,8 @@ private:
         if (!check(TokenKind::Identifier) || peekToken(1).kind != TokenKind::Colon) return std::nullopt;
         if (current().lexeme == "room") return BehaviourKind::Room;
         if (current().lexeme == "actor") return BehaviourKind::Actor;
+        if (current().lexeme == "item") return BehaviourKind::Item;
+        if (current().lexeme == "interface") return BehaviourKind::Interface;
         return std::nullopt;
     }
 
@@ -637,6 +657,15 @@ private:
         }
         if (check(TokenKind::Assign)) {
             const Expr& target = *statement->value;
+            if (target.kind == ExprKind::Index) {
+                statement->kind = StmtKind::IndexAssign;
+                statement->indexTarget = std::move(statement->value);
+                advance();
+                statement->value = parseExpression();
+                if (!statement->value) return recover(std::move(statement));
+                statement->range = join(target.range, statement->value->range);
+                return endOfStatement(std::move(statement));
+            }
             if (target.kind == ExprKind::Member && target.left->kind == ExprKind::Name) {
                 // "v.x = value": a component of a vec2 variable.
                 auto assignment = std::make_unique<Stmt>();
@@ -843,10 +872,14 @@ private:
         if (!expect(TokenKind::KwIn, "after the loop variable")) {
             return recover(std::move(statement));
         }
-        if (!(check(TokenKind::Identifier) && current().lexeme == "range")) {
-            error(current(), "A for loop iterates over range(...).",
-                  {"Write 'for i in range(10):', 'range(start, end)' or 'range(start, end, step)'."});
-            return recover(std::move(statement));
+        if (!check(TokenKind::Identifier) || current().lexeme != "range") {
+            statement->value = parseExpression();
+            if (!statement->value || !expect(TokenKind::Colon, "after the iterable")) {
+                return recover(std::move(statement));
+            }
+            statement->range = join(first.range, previous().range);
+            statement->body = parseBlock("for loop");
+            return statement;
         }
         advance();
         if (!expect(TokenKind::LeftParen, "after 'range'")) {
@@ -914,7 +947,18 @@ private:
     std::unique_ptr<Expr> parsePrefix()
     {
         auto expression = parsePrimary();
-        while (expression && check(TokenKind::Dot)) {
+        while (expression && (check(TokenKind::Dot) || check(TokenKind::LeftBracket))) {
+            if (match(TokenKind::LeftBracket)) {
+                auto index = parseExpression();
+                if (!index || !expect(TokenKind::RightBracket, "after the index")) return nullptr;
+                auto access = std::make_unique<Expr>();
+                access->kind = ExprKind::Index;
+                access->range = join(expression->range, previous().range);
+                access->left = std::move(expression);
+                access->right = std::move(index);
+                expression = std::move(access);
+                continue;
+            }
             advance();
             const Token& member = current();
             if (!expect(TokenKind::Identifier, "after '.'")) {
@@ -1000,6 +1044,18 @@ private:
             expression->left = std::move(call);
             return expression;
         }
+        case TokenKind::LeftBracket:
+            advance();
+            expression->kind = ExprKind::ArrayLiteral;
+            while (!check(TokenKind::RightBracket)) {
+                auto element = parseExpression();
+                if (!element) return nullptr;
+                expression->arguments.push_back(std::move(element));
+                if (!match(TokenKind::Comma)) break;
+            }
+            if (!expect(TokenKind::RightBracket, "to close the array literal")) return nullptr;
+            expression->range = join(token.range, previous().range);
+            return expression;
         case TokenKind::LeftParen: {
             advance();
             auto inner = parseExpression();

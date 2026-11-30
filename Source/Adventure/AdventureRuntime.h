@@ -32,6 +32,8 @@
 
 #include "Adventure/AdventureContext.h"
 #include "Adventure/GameResource.h"
+#include "Adventure/InterfaceScene.h"
+#include "Adventure/Inventory.h"
 #include "Core/Common/Error.h"
 #include "Graphics/Common/Camera2D.h"
 #include "GraphicsResources/TextureCache.h"
@@ -104,11 +106,15 @@ public:
                                                                 std::vector<script::Value> arguments = {});
     [[nodiscard]] Result<script::DispatchResult> dispatchActor(std::string_view actor, std::string_view event,
                                                                std::vector<script::Value> arguments = {});
+    [[nodiscard]] Result<script::DispatchResult> dispatchItem(std::string_view id, std::string_view event,
+                                                              std::vector<script::Value> arguments = {});
     // Starts global function `function` as a session coroutine: it survives room changes and
     // ends with the session.
     [[nodiscard]] Result<script::CoroutineHandle> start(std::string_view function, std::vector<script::Value> arguments = {});
 
-    // Configure the initial native viewport, then forward drained events in window queue order.
+    // Set the initial viewport here or through attachCursorDisplay before the first ScriptHost
+    // update so queued interface init handlers can query its virtual resolution.
+    // Then forward drained events in window queue order.
     void configureInput(Extent2D window, Extent2D framebuffer, PresentationSettings presentation, bool focused,
                         bool minimized);
     void collectInput(const WindowEvent& event);
@@ -118,6 +124,8 @@ public:
     [[nodiscard]] Status attachCursorDisplay(Window& window, TextureCache& textures, PresentationSettings presentation);
     // Draw last on the virtual scene after the script update. Leaves the renderer's view intact.
     void drawCursor(Renderer2D& renderer);
+    // Draw between the room and cursor passes, in virtual-screen coordinates.
+    [[nodiscard]] Status drawInterfaces(Renderer2D& renderer, TextureCache& textures);
 
     // Advances the active room by `deltaSeconds` and publishes the recorded operation outcomes
     // (the step before the ScriptHost update; see the frame order above).
@@ -149,11 +157,13 @@ private:
     std::shared_ptr<script::GlobalState> globals_;
     room::RoomLibrary library_;
     script::ExecutionOwner owner_;
+    Inventory inventory_;
+    std::vector<std::unique_ptr<InterfaceScene>> interfaces_;
     InputFunctions inputFunctions_;
     std::unique_ptr<room::RoomInstance> room_;
     Window* cursorWindow_ = nullptr;
     std::vector<TextureCache::Handle> cursorTextures_;
-    // Only an identity for notification deduplication. Entity queries always look in the active room.
+    // Process-unique identity of the last unified hover notification.
     script::ObjectRef lastMouseOver_;
 };
 

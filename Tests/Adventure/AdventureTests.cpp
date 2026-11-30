@@ -222,10 +222,19 @@ SCHUIMM_TEST(Adventure_InterfaceAndBindingAgree)
     AdventureContext context;
     REQUIRE(context.bind(host.natives()).has_value());
     for (const script::NativeDeclaration& declaration : interface.functions) {
-        const auto bound = host.natives().find(declaration.name);
-        REQUIRE(bound != nullptr);
-        CHECK_EQ(bound->interfaceName, std::string("adventure"));
-        CHECK(bound->category == declaration.category);
+        auto parameters = declaration.parameters;
+        for (auto& type : parameters) {
+            if (type.scalarKind() == script::ScriptType::Enum) {
+                type.enumName = script::qualifiedEnumName(interface.name, type.enumName);
+            }
+        }
+        const auto overloads = host.natives().overloads(declaration.name);
+        const auto bound = std::ranges::find(overloads, parameters, [](const auto& function) -> const auto& {
+            return function->parameters;
+        });
+        REQUIRE(bound != overloads.end());
+        CHECK_EQ((*bound)->interfaceName, std::string("adventure"));
+        CHECK((*bound)->category == declaration.category);
     }
     CHECK(host.natives().findEnum("adventure.Direction") != nullptr);
     CHECK(!context.bind(host.natives()).has_value()); // The names are taken.
@@ -942,6 +951,202 @@ SCHUIMM_TEST(Adventure_DemoPointAndClickInputsAndRoomReplacement)
     }
     CHECK_EQ(runtime.library().resourceCount(), std::size_t{2});
     CHECK(host.scheduler().slotCapacity() <= 6);
+    CHECK_EQ(host.statistics().failed, std::size_t{0});
+}
+
+SCHUIMM_TEST(Adventure_DemoInventoryWorkflowPersistsAcrossRooms)
+{
+    const std::string root = test::makeScratchDirectory("demo_inventory");
+    copyTree(SCHUIMM_ACTOR_DEMO_ASSET_DIR, root);
+    const auto locator = AssetLocator::create(root).value();
+    const auto gamePath = AssetPath::parse("ActorDemo.game.json").value();
+    const auto courtyard = AssetPath::parse("Rooms/Courtyard.room.json").value();
+    const auto hall = AssetPath::parse("Rooms/Hall.room.json").value();
+    compileDemoGame(locator, gamePath);
+
+    Logger logger{LogLevel::Off};
+    script::ScriptHost host{logger};
+    std::vector<std::string> output;
+    host.setOutputCallback([&](std::string_view, std::string_view line) { output.emplace_back(line); });
+    auto natives = AdventureNatives::bind(host.natives());
+    REQUIRE(natives.has_value());
+    Camera2D camera({960, 540});
+    camera.setPosition({480, 270});
+    const auto makeSession = [&] {
+        auto result = AdventureRuntime::create(host, *natives, locator, gamePath, &camera);
+        REQUIRE(result.has_value());
+        auto runtime = std::move(*result);
+        runtime->configureInput({960, 540}, {960, 540}, {.virtualResolution = {960, 540}}, true, false);
+        REQUIRE(runtime->enterRoom(courtyard).has_value());
+        REQUIRE(runtime->dispatchRoom("init").has_value());
+        return runtime;
+    };
+    const auto arraysAtStart = script::ArrayObject::liveCount();
+    const auto tokensAtStart = script::CompletionToken::liveCount();
+    auto runtime = makeSession();
+    const auto frames = [&](int count = 3) {
+        for (int i = 0; i < count; ++i) {
+            runtime->update(1.0 / 60.0);
+            host.update(1.0 / 60.0);
+        }
+    };
+    const auto saw = [&output](std::string_view line) {
+        return std::find(output.begin(), output.end(), line) != output.end();
+    };
+    const auto runUntil = [&](std::string_view line) {
+        for (int i = 0; i < 600 && !saw(line); ++i) frames(1);
+        REQUIRE(saw(line));
+        frames();
+    };
+    const auto click = [&](Vec2 point, MouseButton button = MouseButton::Left) {
+        runtime->collectInput(MouseButtonEvent{button, true, point});
+        runtime->collectInput(MouseButtonEvent{button, false, point});
+        frames();
+    };
+    const auto key = [&](Key code) {
+        runtime->collectInput(KeyEvent{code, true});
+        runtime->collectInput(KeyEvent{code, false});
+        frames();
+    };
+    const auto pick = [&](Vec2 point) { return runtime->context().entityAtScreen(point).asReference(); };
+    const auto query = [&](std::string_view name, std::initializer_list<script::Value> args = {}) {
+        const auto native = host.natives().find(name);
+        REQUIRE(native != nullptr);
+        script::NativeContext context;
+        auto result = native->implementation(context, args);
+        REQUIRE(result.kind == script::NativeResult::Kind::Return);
+        return result.value;
+    };
+    const auto inventoryCount = [&] { return query("get_inventory_count").asInt(); };
+    const auto brass = query("get_item", {script::Value::fromString("brass_key")});
+    const auto tethered = query("get_item", {script::Value::fromString("tethered_key")});
+    const auto coinRef = query("get_item", {script::Value::fromString("coins")});
+    const auto coinName = [&]() -> std::string { return std::string(query("get_name", {coinRef}).asString()); };
+    const Vec2 chest{860, 490};
+    const Vec2 firstItem{45, 120};
+    const Vec2 secondItem{98, 120};
+    const Vec2 save{48, 156};
+    const Vec2 load{92, 156};
+    const Vec2 spend{146, 156};
+
+    frames();
+    auto* room = runtime->activeRoom();
+    auto* hero = room->actor("hero");
+    REQUIRE(hero != nullptr);
+    CHECK_EQ(inventoryCount(), 0);
+    const auto walkButton = pick({40, 30});
+    CHECK(!walkButton.isNull());
+
+    // The outer edge of the plaque is selectable. The column hides its center.
+    CHECK(pick({621, 246}) == room->object("plaque")->handle());
+    CHECK(pick({640, 246}).isNull());
+    click({640, 246});
+    CHECK(hero->movement().requested == (Vec2{640, 246}));
+
+    // The coin is topmost over the bar and transparent between its controls.
+    runtime->collectInput(MouseMovedEvent{{70, 48}});
+    key(Key::Q);
+    CHECK(!pick({40, 30}).isNull());
+    CHECK(pick({40, 30}) != walkButton);
+    CHECK(pick(chest) == room->object("chest")->handle());
+    key(Key::Q);
+    CHECK(pick({40, 30}) == walkButton);
+
+    click({129, 30}); // Use.
+    click({187, 482});
+    runUntil("picked up: brass key");
+    CHECK(!room->object("key_pickup")->visible());
+    click({216, 454});
+    runUntil("picked up: cord");
+    CHECK(!room->object("cord_pickup")->visible());
+    CHECK_EQ(inventoryCount(), 2);
+
+    key(Key::B);
+    CHECK(pick(chest).isNull());
+    const auto movement = hero->movement().request;
+    click(chest); // Empty modal space closes the bag and consumes the click.
+    CHECK_EQ(hero->movement().request, movement);
+    CHECK(pick(chest) == room->object("chest")->handle());
+
+    key(Key::B);
+    CHECK(pick(firstItem) == brass.asReference());
+    click(firstItem);
+    CHECK(query("get_cursor_item").asReference() == brass.asReference());
+    CHECK(query("get_cursor").asString().empty());
+    CHECK_EQ(inventoryCount(), 2);
+    key(Key::B);
+    CHECK(pick(firstItem).isNull()); // The selected key is hidden while still possessed.
+    click(firstItem, MouseButton::Right);
+    CHECK(query("get_cursor_item").asReference().isNull());
+    CHECK(pick(firstItem) == brass.asReference());
+
+    click(firstItem);
+    key(Key::B);
+    click(secondItem);
+    runUntil("The cord is tied to the brass key.");
+    CHECK_EQ(inventoryCount(), 1);
+    CHECK(pick(firstItem) == tethered.asReference());
+    click(firstItem);
+    CHECK(query("get_cursor_item").asReference() == tethered.asReference());
+    click(chest);
+    CHECK(hero->movement().requested == (Vec2{818, 505}));
+    CHECK(hero->isWalking());
+    CHECK(!saw("The brass latch clicks open."));
+    CHECK(query("get_cursor_item").asReference().isNull());
+    runUntil("purse: 3 coins");
+    CHECK(hero->position() == (Vec2{818, 505}));
+    CHECK_EQ(inventoryCount(), 2);
+    CHECK_EQ(coinName(), std::string("3 coins"));
+
+    key(Key::B);
+    click(save);
+    REQUIRE(runtime->enterRoom(hall).has_value());
+    frames();
+    CHECK(pick(firstItem) == tethered.asReference());
+    CHECK_EQ(inventoryCount(), 2);
+    CHECK_EQ(coinName(), std::string("3 coins"));
+    click(spend);
+    click(spend);
+    CHECK_EQ(coinName(), std::string("1 coin"));
+    click(spend);
+    CHECK_EQ(inventoryCount(), 1);
+    click(load);
+    CHECK_EQ(inventoryCount(), 2);
+    CHECK_EQ(coinName(), std::string("3 coins"));
+    key(Key::B);
+    CHECK(pick({40, 30}) == walkButton);
+
+    const auto arrays = script::ArrayObject::liveCount();
+    for (int visit = 0; visit < 12; ++visit) {
+        REQUIRE(runtime->enterRoom(courtyard).has_value());
+        REQUIRE(runtime->dispatchRoom("init").has_value());
+        frames();
+        CHECK(!runtime->activeRoom()->object("key_pickup")->visible());
+        REQUIRE(runtime->enterRoom(hall).has_value());
+        key(Key::B);
+        for (int coin = 0; coin < 3; ++coin) click(spend);
+        click(load);
+        click(firstItem);
+        click(firstItem, MouseButton::Right);
+        CHECK_EQ(inventoryCount(), 2);
+        CHECK_EQ(host.activeCount(), std::size_t{0});
+        CHECK_EQ(script::ArrayObject::liveCount(), arrays);
+        CHECK_EQ(script::CompletionToken::liveCount(), tokensAtStart);
+        CHECK_EQ(runtime->library().resourceCount(), std::size_t{2});
+    }
+    CHECK(host.scheduler().slotCapacity() <= 8);
+
+    for (int session = 0; session < 3; ++session) {
+        runtime.reset();
+        CHECK_EQ(script::ArrayObject::liveCount(), arraysAtStart);
+        CHECK_EQ(script::CompletionToken::liveCount(), tokensAtStart);
+        runtime = makeSession();
+        frames();
+        CHECK_EQ(inventoryCount(), 0);
+        CHECK(!runtime->context().resolve(brass).has_value());
+        CHECK(runtime->activeRoom()->object("key_pickup")->visible());
+        CHECK(pick({40, 30}) != walkButton);
+    }
     CHECK_EQ(host.statistics().failed, std::size_t{0});
 }
 

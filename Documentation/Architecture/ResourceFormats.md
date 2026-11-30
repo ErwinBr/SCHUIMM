@@ -12,8 +12,7 @@ Script sources (`.sch`) are text; the compiled game program is a generated binar
 
 ## The game resource
 
-`*.game.json` (`Adventure/GameResource.h`) declares a game's scripts, rooms and optional
-software cursors.
+`*.game.json` (`Adventure/GameResource.h`) declares a game's scripts, rooms, inventory item resources, interface scenes and optional software cursors.
 
 ```json
 {
@@ -23,6 +22,8 @@ software cursors.
   "program": "Scripts/Game.schb",
   "global_scripts": ["Scripts/Global.sch", "Scripts/Interface.sch"],
   "rooms": ["Rooms/Kitchen/Kitchen.room.json", "Rooms/Garden/Garden.room.json"],
+  "items": ["Items/Key/Key.item.json"],
+  "interfaces": ["Interface/Inventory.interface.json"],
   "cursors": [
     {"id": "default", "image": "Interface/Cursors/default.png", "hotspot": [0, 0]},
     {"id": "look", "image": "Interface/Cursors/look.png", "hotspot": [8, 8]}
@@ -38,19 +39,74 @@ software cursors.
 | `program` | asset path, **required** | the compiled program (`.schb`): the build writes it, the runtime loads it |
 | `global_scripts` | array of asset paths | script sources (`.sch`) with game-wide declarations only; no duplicates |
 | `rooms` | array of asset paths, **required** | the game's room resources (`.json`), at least one, no duplicates; the runtime enters only these |
+| `items` | array of asset paths | item resources (`.item.json`) in declaration order, with unique paths and IDs |
+| `interfaces` | array of asset paths | persistent scene resources (`.interface.json`) in declaration order, with unique paths and scene IDs |
 | `cursors` | array of objects | each static cursor has a unique `id`, an `image` asset path and a `hotspot` |
 | `default_cursor` | identifier | starts the session with this declared cursor; omission starts with the native cursor |
-| `pixel_perfect` | boolean | rounds the room camera translation and software cursor artwork to whole virtual pixels. Defaults to `false` |
+| `pixel_perfect` | boolean | aligns the room camera translation, software cursor anchor and interface artwork to whole virtual pixels. Interface picking follows the aligned placements. Defaults to `false` |
 
 A cursor hotspot is a pair of integer pixels measured right and down from the image's
 top-left corner. Both coordinates must lie inside the image. The game loader decodes each
 referenced image and checks its hotspot against the decoded dimensions.
 
-Room scripts and actor scripts are not listed: the build finds them through the rooms (their
-`script`) and their actor placements (the actor resources' `script`), each source once
-([Adventure.md](Adventure.md#the-game-build)). One file serves both sides: the build reads the
-sources and writes `program`. The shipped runtime reads the compiled program, room list and
-cursor definitions.
+The build discovers room, actor, item and interface scripts through their resources, with one role per
+source. The shipped runtime loads the compiled program and item definitions. [The game build](Adventure.md#the-game-build)
+
+## Inventory item resources
+
+`*.item.json` defines one logical item. The game session creates its instance at startup.
+
+```json
+{
+  "version": 1,
+  "id": "key",
+  "name": "Brass key",
+  "sprite": "Items/Key/key.png",
+  "hotspot": [32, 24],
+  "script": "Items/Key/Key.sch"
+}
+```
+
+| Property | Type | Rules |
+|---|---|---|
+| `version` | integer, **required** | must be `1` |
+| `id` | identifier, **required** | unique among the game's items |
+| `name` | string | initial display name, defaults to `id` |
+| `sprite` | asset path, **required** | static image artwork |
+| `hotspot` | point | artwork-local coordinates inside the image, defaults to its centre |
+| `script` | asset path | an optional `.sch` source containing one `item:` declaration |
+
+The build and session loader validate image headers and dimensions through the image metadata
+cache. The hotspot is the common anchor for interface placement and item cursors.
+The session prepares CPU alpha masks through the scene artwork cache. The first visible
+draw or graphical cursor selection prepares the GPU texture.
+
+## Interface scene resources
+
+`*.interface.json` describes a persistent scene in virtual-screen coordinates.
+
+```json
+{
+  "version": 1,
+  "id": "inventory",
+  "script": "Interface/Inventory.sch",
+  "position": [0, 0],
+  "visible": false,
+  "modal": true,
+  "layer": 20,
+  "props": [
+    {"id": "panel", "sprite": "Interface/inventory_panel.png", "position": [200, 100]}
+  ],
+  "objects": [
+    {"id": "close_button", "sprite": "Interface/close.png", "position": [780, 120]}
+  ]
+}
+```
+
+Only `version` and `id` are required. Position defaults to `[0, 0]`, visibility and
+modality to `false`, and layer to `0`. The optional script is an interface source. The
+prop and object lists share an ID namespace within the scene. Their artwork, names, hit
+areas and animations follow the room definitions. Scene origins use the game's virtual screen. Props and objects are positioned relative to that origin. [Room property definitions](Rooms.md#properties)
 
 ## Pre-release resource format and compatibility policy
 

@@ -9,6 +9,9 @@
 var courtyard_visits: int = 0
 var fan_repaired: bool = False
 var courtyard_demonstrations: int = 0
+var key_taken: bool = False
+var cord_taken: bool = False
+var chest_unlocked: bool = False
 
 
 # Also called by the garden's script, while the courtyard does not exist.
@@ -39,6 +42,10 @@ func left_of(target: entity, gap: float) -> vec2:
 # The host dispatches ready() on entry and exit() before leaving. The interface script invokes
 # the walkthrough on demo_control, which owns it alongside the other courtyard behaviour.
 room:
+	func init():
+		set_visible(get_object("key_pickup"), not key_taken)
+		set_visible(get_object("cord_pickup"), not cord_taken)
+
 	func ready():
 		courtyard_visits += 1
 		courtyard_demonstrations = 0
@@ -126,6 +133,43 @@ object fan:
 object chest:
 	func look_at():
 		print("A wooden chest with a brass latch.")
+
+	func use_with(tool: item):
+		if tool != get_item("brass_key") and tool != get_item("tethered_key"):
+			print("The brass latch needs a key.")
+		elif chest_unlocked:
+			print("The chest is already open.")
+		else:
+			chest_unlocked = True
+			print("The brass latch clicks open.")
+			change_money(3)
+
+
+object key_pickup:
+	func look_at():
+		print("A brass key lies on the path.")
+
+	func use():
+		key_taken = True
+		add_inventory(get_item("brass_key"))
+		set_visible(self, False)
+		print("picked up: brass key")
+
+
+object cord_pickup:
+	func look_at():
+		print("Someone left a coil of cord.")
+
+	func use():
+		cord_taken = True
+		add_inventory(get_item("cord"))
+		set_visible(self, False)
+		print("picked up: cord")
+
+
+object plaque:
+	func look_at():
+		print("The plaque reads: COURTYARD.")
 
 
 object window:

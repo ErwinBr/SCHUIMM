@@ -5,11 +5,13 @@
 #include "Resource/Json/JsonDecoder.h"
 #include "Room/ActorResource.h"
 #include "Room/HitAreaLoader.h"
+#include "Room/InterfaceResource.h"
 #include "Room/InteractionPointLoader.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -57,19 +59,7 @@ public:
             SCHUIMM_JSON_TRY(readBackground(*background, "background", room.background));
         }
 
-        IdMap itemIds; // Props and objects share one namespace.
-        if (const Json* props = optional(root, "props")) {
-            SCHUIMM_JSON_TRY(readArray(*props, "props"));
-            for (std::size_t i = 0; i < props->size(); ++i) {
-                SCHUIMM_JSON_TRY(readProp((*props)[i], element("props", i), itemIds, room.props));
-            }
-        }
-        if (const Json* objects = optional(root, "objects")) {
-            SCHUIMM_JSON_TRY(readArray(*objects, "objects"));
-            for (std::size_t i = 0; i < objects->size(); ++i) {
-                SCHUIMM_JSON_TRY(readObject((*objects)[i], element("objects", i), itemIds, room.objects));
-            }
-        }
+        SCHUIMM_JSON_TRY(readVisuals(root, room.props, room.objects));
         if (const Json* scaleMap = optional(root, "scale_map")) {
             ScaleMap map;
             SCHUIMM_JSON_TRY(readScaleMap(*scaleMap, "scale_map", room.size, map));
@@ -95,7 +85,60 @@ public:
         return room;
     }
 
+    Result<InterfaceResource> decodeInterface(const Json& root) const
+    {
+        int version = 0;
+        SCHUIMM_JSON_TRY(readVersion(root, "interface resource", 1, 1, version));
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "script", "position", "visible", "modal", "layer",
+                                              "props", "objects"}));
+        InterfaceResource scene;
+        const Json* field = nullptr;
+        SCHUIMM_JSON_TRY(required(root, "", "id", field));
+        SCHUIMM_JSON_TRY(readIdentifier(*field, "id", scene.id));
+        if (const Json* script = optional(root, "script")) {
+            SCHUIMM_JSON_TRY(readAssetPath(*script, "script", scene.script));
+            if (scene.script->extension() != ".sch") return fail("script", "must name a script source (.sch)");
+        }
+        if (const Json* position = optional(root, "position")) {
+            SCHUIMM_JSON_TRY(readPoint(*position, "position", scene.position));
+        }
+        if (const Json* visible = optional(root, "visible")) {
+            SCHUIMM_JSON_TRY(readBool(*visible, "visible", scene.visible));
+        }
+        if (const Json* modal = optional(root, "modal")) {
+            SCHUIMM_JSON_TRY(readBool(*modal, "modal", scene.modal));
+        }
+        if (const Json* layer = optional(root, "layer")) {
+            if (!layer->is_number_integer() ||
+                (layer->is_number_unsigned() && layer->get<std::uint64_t>() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))) {
+                return fail("layer", "expected a signed 64-bit integer");
+            }
+            scene.layer = layer->get<std::int64_t>();
+        }
+        SCHUIMM_JSON_TRY(readVisuals(root, scene.props, scene.objects, true));
+        return scene;
+    }
+
 private:
+    Status readVisuals(const Json& root, std::vector<RoomProp>& propsOut,
+                       std::vector<RoomObjectDefinition>& objectsOut, bool interfaceScene = false) const
+    {
+        IdMap itemIds; // Props and objects share one namespace.
+        if (const Json* props = optional(root, "props")) {
+            SCHUIMM_JSON_TRY(readArray(*props, "props"));
+            for (std::size_t i = 0; i < props->size(); ++i) {
+                SCHUIMM_JSON_TRY(readProp((*props)[i], element("props", i), itemIds, propsOut));
+            }
+        }
+        if (const Json* objects = optional(root, "objects")) {
+            SCHUIMM_JSON_TRY(readArray(*objects, "objects"));
+            for (std::size_t i = 0; i < objects->size(); ++i) {
+                SCHUIMM_JSON_TRY(readObject((*objects)[i], element("objects", i), itemIds, objectsOut, interfaceScene));
+            }
+        }
+        return {};
+    }
+
     // --- Sections --------------------------------------------------------------------------------
 
     Status readSize(const Json& value, std::string_view path, Extent2D& out) const
@@ -151,13 +194,17 @@ private:
         return {};
     }
 
-    Status readObject(const Json& value, const std::string& path, IdMap& ids, std::vector<RoomObjectDefinition>& out) const
+    Status readObject(const Json& value, const std::string& path, IdMap& ids, std::vector<RoomObjectDefinition>& out,
+                      bool interfaceScene) const
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
-        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "sprite", "position", "pivot", "animation_resources", "animations",
+        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "name", "sprite", "position", "pivot", "animation_resources", "animations",
                                                  "default_animation", "interactive", "hit_area", "interaction"}));
         RoomObjectDefinition object;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, object.id));
+        if (const Json* name = optional(value, "name")) {
+            SCHUIMM_JSON_TRY(readString(*name, member(path, "name"), object.name.emplace()));
+        }
         const bool animated = optional(value, "animation_resources") != nullptr || optional(value, "animations") != nullptr ||
                               optional(value, "default_animation") != nullptr;
         if (const Json* sprite = optional(value, "sprite")) {
@@ -183,6 +230,7 @@ private:
             SCHUIMM_JSON_TRY(readHitArea(*this, *area, member(path, "hit_area"), object.hitArea));
         }
         if (const Json* interaction = optional(value, "interaction")) {
+            if (interfaceScene) return fail(member(path, "interaction"), "interface objects have no interaction approach");
             SCHUIMM_JSON_TRY(readInteractionPoint(*this, *interaction, member(path, "interaction"), object.interaction));
         }
         out.push_back(std::move(object));
@@ -338,7 +386,7 @@ private:
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path,
-                                   {"id", "actor", "position", "facing", "animation", "scale", "visible", "walk_speed",
+                                   {"id", "name", "actor", "position", "facing", "animation", "scale", "visible", "walk_speed",
                                     "interactive", "hit_area"}));
         std::string id;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, id));
@@ -347,6 +395,9 @@ private:
         SCHUIMM_JSON_TRY(required(value, path, "actor", field));
         SCHUIMM_JSON_TRY(readAssetPath(*field, member(path, "actor"), actor));
         ActorPlacement placement{std::move(id), std::move(*actor), {}, {}, {}, {}, {}, {}};
+        if (const Json* name = optional(value, "name")) {
+            SCHUIMM_JSON_TRY(readString(*name, member(path, "name"), placement.name.emplace()));
+        }
         SCHUIMM_JSON_TRY(required(value, path, "position", field));
         SCHUIMM_JSON_TRY(readPoint(*field, member(path, "position"), placement.position));
         if (const Json* facing = optional(value, "facing")) {
@@ -482,6 +533,16 @@ Result<RoomResource> loadRoomResource(const AssetLocator& locator, const AssetPa
     if (!room) return room;
     SCHUIMM_JSON_TRY(verifyRoomAssets(*room, locator, asset.view()));
     return room;
+}
+
+Result<InterfaceResource> loadInterfaceResource(const AssetLocator& locator, const AssetPath& path)
+{
+    auto bytes = locator.readBytes(path, maxRoomFileBytes);
+    if (!bytes) return std::unexpected(bytes.error());
+    const Decoder decoder(path.view());
+    return json::decodeDocument<InterfaceResource>(decoder, *bytes, [&decoder](const Json& root) {
+        return decoder.decodeInterface(root);
+    });
 }
 
 } // namespace schuimm::room

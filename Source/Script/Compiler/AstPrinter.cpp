@@ -11,7 +11,8 @@ namespace {
 
 std::string syntaxName(const TypeSyntax& type)
 {
-    return type.type == Type::Named ? type.name : std::string(toString(type.type));
+    const std::string name = type.type == Type::Named ? type.name : toString(type.type);
+    return type.array ? concat("array[", name, "]") : name;
 }
 
 class Printer {
@@ -68,6 +69,15 @@ public:
             line(depth, concat("Member .", e.text, typeSuffix(e)));
             expression(*e.left, depth + 1);
             return;
+        case ExprKind::Index:
+            line(depth, concat("Index", typeSuffix(e)));
+            expression(*e.left, depth + 1);
+            expression(*e.right, depth + 1);
+            return;
+        case ExprKind::ArrayLiteral:
+            line(depth, concat("Array", typeSuffix(e)));
+            for (const auto& element : e.arguments) expression(*element, depth + 1);
+            return;
         case ExprKind::Call:
             line(depth, concat("Call ", e.text, typeSuffix(e)));
             for (const auto& argument : e.arguments) {
@@ -90,6 +100,11 @@ public:
         case StmtKind::Pass: line(depth, "Pass"); return;
         case StmtKind::Expression:
             line(depth, "ExprStmt");
+            expression(*s.value, depth + 1);
+            return;
+        case StmtKind::IndexAssign:
+            line(depth, "IndexAssign");
+            expression(*s.indexTarget, depth + 1);
             expression(*s.value, depth + 1);
             return;
         case StmtKind::Assign: {
@@ -120,7 +135,8 @@ public:
             block(*s.body, depth + 1);
             return;
         case StmtKind::For:
-            line(depth, concat("For ", s.name, " in range"));
+            line(depth, concat("For ", s.name, s.value ? " in array" : " in range"));
+            if (s.value) expression(*s.value, depth + 1);
             for (const auto& argument : s.rangeArguments) {
                 expression(*argument, depth + 1);
             }
@@ -169,7 +185,9 @@ std::string dumpAst(const SourceUnit& unit, const SemanticModel* semantics)
     }
     for (const auto& object : unit.behaviours) {
         printer.line(0, object->kind == BehaviourKind::Object ? concat("Object ", object->name)
-                                                              : std::string(object->kind == BehaviourKind::Room ? "Room" : "Actor"));
+                                                              : std::string(object->kind == BehaviourKind::Room ? "Room" :
+                                                                            object->kind == BehaviourKind::Actor ? "Actor" :
+                                                                            object->kind == BehaviourKind::Item ? "Item" : "Interface"));
         for (const auto& variable : object->variables) {
             printer.statement(*variable, 1);
         }
@@ -197,6 +215,14 @@ std::string formatExpression(const Expr& e)
         return concat("(", formatExpression(*e.left), " ", toString(e.binaryOp), " ", formatExpression(*e.right), ")");
     case ExprKind::Member: return concat(formatExpression(*e.left), ".", e.text);
     case ExprKind::Spawn: return "spawn " + formatExpression(*e.left);
+    case ExprKind::Index: return concat(formatExpression(*e.left), "[", formatExpression(*e.right), "]");
+    case ExprKind::ArrayLiteral: {
+        std::string text = "[";
+        for (std::size_t i = 0; i < e.arguments.size(); ++i) {
+            text += (i == 0 ? "" : ", ") + formatExpression(*e.arguments[i]);
+        }
+        return text + "]";
+    }
     case ExprKind::Call: {
         std::string text = e.text + "(";
         for (std::size_t i = 0; i < e.arguments.size(); ++i) {

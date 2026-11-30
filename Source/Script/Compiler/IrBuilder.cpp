@@ -1,6 +1,7 @@
 #include "Script/Compiler/IrBuilder.h"
 
 #include "Core/Common/Assert.h"
+#include "Core/Common/StringBuilder.h"
 
 #include <utility>
 
@@ -110,6 +111,10 @@ private:
     VReg loadDefault(Type type, SourcePosition position)
     {
         const VReg dest = temporary(type);
+        if (isArray(type)) {
+            emit(IrOp::ArrayNew, dest, {}, position);
+            return dest;
+        }
         if (isEnum(type)) {
             IrInstruction& load = emit(IrOp::LoadEnum, dest, {}, position);
             load.callee = enumIndexOf(type);
@@ -147,6 +152,13 @@ private:
         switch (s.kind) {
         case StmtKind::Pass: return;
         case StmtKind::Expression: expression(*s.value, true); return;
+        case StmtKind::IndexAssign: {
+            const VReg array = expression(*s.indexTarget->left);
+            const VReg index = expression(*s.indexTarget->right);
+            const VReg value = expression(*s.value);
+            emit(IrOp::ArraySet, noVReg, {array, index, value}, position);
+            return;
+        }
         case StmtKind::Assign: {
             const StatementInfo& info = semantics_.statement(s);
             if (!s.value) {
@@ -207,7 +219,10 @@ private:
             current_ = exit;
             return;
         }
-        case StmtKind::For: forLoop(s); return;
+        case StmtKind::For:
+            if (s.value) arrayLoop(s);
+            else forLoop(s);
+            return;
         case StmtKind::Return: {
             VReg value = noVReg;
             if (s.value && semantics_.expression(*s.value).type != Type::None) {
@@ -220,6 +235,34 @@ private:
             return;
         }
         }
+    }
+
+    void arrayLoop(const Stmt& loop)
+    {
+        const SourcePosition position = positionOf(loop.range);
+        const auto array = expression(*loop.value);
+        const auto snapshot = temporary(semantics_.expression(*loop.value).type);
+        emit(IrOp::ArrayCopy, snapshot, {array}, position);
+        const auto length = temporary(Type::Int);
+        emit(IrOp::ArrayLength, length, {snapshot}, position);
+        const auto counter = loadInt(0, position);
+        const auto one = loadInt(1, position);
+        const auto test = newBlock();
+        const auto body = newBlock();
+        const auto exit = newBlock();
+        jump(test, position);
+        current_ = test;
+        const auto more = temporary(Type::Bool);
+        emit(IrOp::LtInt, more, {counter, length}, position);
+        branch(more, body, exit, position);
+        current_ = body;
+        emit(IrOp::ArrayGet, semantics_.statement(loop).variable, {snapshot, counter}, position);
+        block(*loop.body);
+        if (!terminated()) {
+            emit(IrOp::AddIntSat, counter, {counter, one}, position);
+            jump(test, position);
+        }
+        current_ = exit;
     }
 
     // for i in range(start, end, step): the bounds and the step are evaluated once, left to
@@ -371,9 +414,31 @@ private:
             emit(op, dest, {operand}, position);
             return dest;
         }
+        case ExprKind::ArrayLiteral: {
+            const auto array = loadDefault(info.type, position);
+            for (const auto& element : e.arguments) {
+                const auto value = expression(*element);
+                emit(IrOp::ArrayAppend, noVReg, {array, value}, positionOf(element->range));
+            }
+            return array;
+        }
+        case ExprKind::Index: {
+            const auto array = expression(*e.left);
+            const auto index = expression(*e.right);
+            const auto dest = temporary(info.type);
+            emit(IrOp::ArrayGet, dest, {array, index}, position);
+            return dest;
+        }
         case ExprKind::Binary:
             if (e.binaryOp == BinaryOp::And || e.binaryOp == BinaryOp::Or) {
                 return shortCircuit(e, position);
+            }
+            if (e.binaryOp == BinaryOp::In) {
+                const auto item = expression(*e.left);
+                const auto array = expression(*e.right);
+                const auto dest = temporary(Type::Bool);
+                emit(IrOp::ArrayContains, dest, {array, item}, position);
+                return dest;
             }
             return binary(e, info, position);
         case ExprKind::Call: return call(e, info, discard, position);
@@ -421,7 +486,7 @@ private:
         case Type::String: return static_cast<IrOp>(static_cast<int>(IrOp::EqString) + index);
         case Type::Vec2: return op == BinaryOp::Equal ? IrOp::EqVec2 : IrOp::NeVec2;
         default:
-            if (isReference(type)) return op == BinaryOp::Equal ? IrOp::EqRef : IrOp::NeRef;
+            if (isReference(type) || type == Type::Interface) return op == BinaryOp::Equal ? IrOp::EqRef : IrOp::NeRef;
             if (isEnum(type)) return op == BinaryOp::Equal ? IrOp::EqEnum : IrOp::NeEnum;
             return op == BinaryOp::Equal ? IrOp::EqBool : IrOp::NeBool;
         }
@@ -493,10 +558,16 @@ private:
                 if (from == Type::String) return argument;
                 op = from == Type::Int ? IrOp::IntToString : (from == Type::Float ? IrOp::FloatToString : IrOp::BoolToString);
                 break;
+            case Intrinsic::ArrayLength: op = IrOp::ArrayLength; break;
+            case Intrinsic::ArrayCopy: op = IrOp::ArrayCopy; break;
+            case Intrinsic::ArrayAppend: op = IrOp::ArrayAppend; break;
+            case Intrinsic::ArrayInsert: op = IrOp::ArrayInsert; break;
+            case Intrinsic::ArrayRemove: op = IrOp::ArrayRemove; break;
+            case Intrinsic::ArrayClear: op = IrOp::ArrayClear; break;
             case Intrinsic::MakeVec2: break;
             }
-            const VReg dest = temporary(info.type);
-            emit(op, dest, {argument}, position);
+            const VReg dest = info.type == Type::None ? noVReg : temporary(info.type);
+            emit(op, dest, std::move(arguments), position);
             return dest;
         }
         (void)discard; // A result is always stored when the callee has one (the bytecode requires it).
@@ -525,7 +596,7 @@ IrModule buildIr(const SemanticModel& semantics)
         module.globals.push_back({variable.name, variable.type, variable.initial});
     }
     for (const NativeSignature& native : semantics.natives()) {
-        module.natives.push_back({native.name, native.parameters, native.returnType, native.pure});
+        module.natives.push_back({native.name, native.parameters, native.returnType, native.pure, native.variadic});
     }
     for (const EnumInfo& declaration : semantics.enums()) {
         module.enums.push_back({declaration.name, declaration.qualifier, declaration.members});
@@ -535,15 +606,15 @@ IrModule buildIr(const SemanticModel& semantics)
         FunctionBuilder(semantics, function, module.functions.back()).build();
     }
     // Spawn wrappers: "spawn:walk_to(params) -> result" calls the native and returns its result.
-    for (const std::uint32_t nativeIndex : semantics.spawnWrappers()) {
-        const NativeSignature& native = semantics.natives()[nativeIndex];
+    for (const auto& signature : semantics.spawnWrappers()) {
+        const NativeSignature& native = semantics.natives()[signature.native];
         IrFunction wrapper;
-        wrapper.name = "spawn:" + native.name;
-        wrapper.parameters = native.parameters;
+        wrapper.name = concat("spawn:", native.name, ":", module.functions.size());
+        wrapper.parameters = signature.parameters;
         wrapper.returnType = native.returnType;
-        wrapper.registerTypes = native.parameters;
+        wrapper.registerTypes = signature.parameters;
         std::vector<VReg> arguments;
-        for (std::size_t p = 0; p < native.parameters.size(); ++p) {
+        for (std::size_t p = 0; p < signature.parameters.size(); ++p) {
             arguments.push_back(static_cast<VReg>(p));
         }
         VReg result = noVReg;
@@ -556,7 +627,7 @@ IrModule buildIr(const SemanticModel& semantics)
         call.op = IrOp::CallNative;
         call.dest = result;
         call.operands = std::move(arguments);
-        call.callee = nativeIndex;
+        call.callee = signature.native;
         block.instructions.push_back(std::move(call));
         block.terminator = {TerminatorKind::Return, result, 0, 0, {}};
         wrapper.blocks.push_back(std::move(block));

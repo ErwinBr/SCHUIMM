@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "id": "inventory",
+  "position": [
+    14,
+    57
+  ],
+  "visible": false,
+  "modal": true,
+  "layer": 20,
+  "props": [
+    {
+      "id": "frame",
+      "sprite": "Interface/inventory-panel.png",
+      "position": [
+        0,
+        0
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "lip",
+      "sprite": "Interface/tray-lip.png",
+      "position": [
+        18,
+        76
+      ],
+      "pivot": [
+        0,
+        7
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "id": "close",
+      "sprite": "Interface/close.png",
+      "position": [
+        197,
+        7
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "save",
+      "sprite": "Interface/save.png",
+      "position": [
+        17,
+        91
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "load",
+      "sprite": "Interface/load.png",
+      "position": [
+        65,
+        91
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "spend",
+      "sprite": "Interface/spend.png",
+      "position": [
+        113,
+        91
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    }
+  ],
+  "script": "Scripts/Inventory.sch"
+}

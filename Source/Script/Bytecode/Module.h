@@ -13,13 +13,13 @@ namespace schuimm::script {
 // Versions. The bytecode *format* version describes the binary layout and instruction set; the
 // *language* version describes the source language the compiler accepts. They change
 // independently (see Bytecode.md).
-// Format 3.0: one module holds the scripts of a whole game (the Sources section, a source per
-// function) and its behaviours (room, actor and object declarations). Language 3.0: game-wide
-// declarations across source files. Earlier formats are rejected (recompile the sources).
-inline constexpr std::uint16_t bytecodeFormatMajor = 3;
-inline constexpr std::uint16_t bytecodeFormatMinor = 0;
-inline constexpr std::uint16_t languageVersionMajor = 3;
-inline constexpr std::uint16_t languageVersionMinor = 0;
+// Format 4.0 adds array types, initializers and instructions, and typed variadic import signatures.
+// Language 4.0 adds typed arrays and calls to overloaded and variadic natives. Version 4.1
+// adds item references and item behaviours. Earlier major formats require recompilation.
+inline constexpr std::uint16_t bytecodeFormatMajor = 4;
+inline constexpr std::uint16_t bytecodeFormatMinor = 2;
+inline constexpr std::uint16_t languageVersionMajor = 4;
+inline constexpr std::uint16_t languageVersionMinor = 2;
 inline constexpr std::uint32_t compilerVersion = 0x000400; // 0.4.0 as (major << 16 | minor << 8 | patch)
 
 struct Instruction {
@@ -60,6 +60,9 @@ struct NativeImport {
     std::uint32_t nameIndex = 0;
     std::vector<TypeRef> parameters;
     TypeRef returnType = ScriptType::None;
+    // For a variadic call the prefix selects the overload and parameters also holds the
+    // concrete types of the arguments supplied after it.
+    std::optional<std::uint8_t> variadicPrefix{};
 };
 
 inline constexpr std::uint32_t noString = 0xFFFFFFFFu;
@@ -71,8 +74,8 @@ inline constexpr std::uint32_t noSource = 0xFFFFFFFFu;
 //   Room    also the room's behaviour (room:) and its objects' behaviours (object NAME:);
 //   Actor   also the behaviour of the actors that use it (actor:).
 // A script compiled on its own is a Room script.
-enum class ScriptRole : std::uint8_t { Global, Room, Actor };
-inline constexpr std::uint8_t scriptRoleCount = 3;
+enum class ScriptRole : std::uint8_t { Global, Room, Actor, Item, Interface };
+inline constexpr std::uint8_t scriptRoleCount = 5;
 [[nodiscard]] const char* toString(ScriptRole role) noexcept;
 
 // A source file the module was compiled from: its path (the identity resources refer to it by,
@@ -127,6 +130,7 @@ struct VariableEntry {
     std::uint32_t nameIndex = 0;
     TypeRef type = ScriptType::Int;
     InitialValue initial;
+    std::vector<InitialValue> arrayInitial{};
 };
 
 // A handler of a behaviour: the event name and the function implementing it. An object
@@ -136,9 +140,15 @@ struct HandlerEntry {
     std::uint32_t function = 0; // Index into Module::functions.
 };
 
-enum class BehaviourKind : std::uint8_t { Room, Actor, Object };
-inline constexpr std::uint8_t behaviourKindCount = 3;
+enum class BehaviourKind : std::uint8_t { Room, Actor, Object, Item, Interface, InterfaceObject };
+inline constexpr std::uint8_t behaviourKindCount = 6;
 [[nodiscard]] const char* toString(BehaviourKind kind) noexcept;
+[[nodiscard]] constexpr bool namedBehaviour(BehaviourKind kind) noexcept
+{
+    return kind == BehaviourKind::Object || kind == BehaviourKind::InterfaceObject;
+}
+[[nodiscard]] ScriptRole behaviourRole(BehaviourKind kind) noexcept;
+[[nodiscard]] ScriptType behaviourSelfType(BehaviourKind kind) noexcept;
 
 // A behaviour declaration: the handlers of a room ("room:"), of the actors using an actor script
 // ("actor:") or of one room object ("object NAME:", NAME being the object's id in the room

@@ -8,7 +8,7 @@
 // mutable lives here, so instances are independent and the resource never changes.
 //
 // Object handles: every room object and every actor gets a script::ObjectRef from one
-// process-wide counter (ObjectHandles.h), so handles are unique across objects, actors and all
+// process-wide counter (Script/Runtime/EntityHandles.h), so handles are unique across objects, actors and all
 // instances and never reused (the ObjectRef contract in Script/Runtime/Value.h). After an
 // instance is destroyed its handles are stale: they never refer to another object or actor, not
 // even to the "same" actor of a new instance of the room.
@@ -89,6 +89,11 @@ namespace schuimm::room {
 // is no move constructor (an rvalue is copied), so the room's object keeps its state.
 class RoomObject {
 public:
+    [[nodiscard]] static RoomObject create(const RoomObjectDefinition& definition,
+                                           std::shared_ptr<const ObjectAnimationSet> animations);
+    void setPlaybackEventSink(const RoomEventSink* sink) noexcept { events_ = sink; }
+    [[nodiscard]] std::optional<RoomSprite> sprite(const std::map<AssetPath, Extent2D>& sizes) const;
+
     // A copy is a snapshot: it reports no events (RoomEvents.h).
     RoomObject(const RoomObject& other);
     RoomObject& operator=(const RoomObject&) = delete;
@@ -99,6 +104,8 @@ public:
     // Passed to the object's handlers as self; never null, never reused.
     [[nodiscard]] script::ObjectRef handle() const noexcept { return handle_; }
     [[nodiscard]] const std::string& id() const noexcept { return definition_->id; }
+    [[nodiscard]] const std::string& name() const noexcept { return name_; }
+    void setName(std::string_view name) { name_ = name; }
 
     [[nodiscard]] Vec2 position() const noexcept { return position_; }
     // InvalidArgument (state unchanged) for non-finite coordinates or ones beyond
@@ -136,6 +143,7 @@ private:
     [[nodiscard]] Status requireAnimated(std::string_view operation) const;
     void reportPlaybackChange(std::uint64_t before) noexcept;
 
+    std::string name_;
     const RoomObjectDefinition* definition_;
     script::ObjectRef handle_;
     Vec2 position_;
@@ -147,6 +155,22 @@ private:
     const RoomEventSink* events_ = nullptr; // The room's (set by RoomInstance); null for snapshots.
     std::uint64_t reportedGeneration_ = 0;
 };
+
+struct ScenePlacement {
+    RoomDrawKind kind;
+    float depth;
+    std::size_t sequence;
+    std::size_t index;
+};
+
+[[nodiscard]] std::vector<ScenePlacement> scenePlacements(std::span<const RoomProp> props,
+                                                          std::span<const RoomObject> objects,
+                                                          std::size_t additional = 0);
+void sortScenePlacements(std::vector<ScenePlacement>& placements);
+[[nodiscard]] bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale);
+[[nodiscard]] bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 point, const AlphaMask& mask);
+[[nodiscard]] bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 point,
+                                     const std::map<AssetPath, std::shared_ptr<const AlphaMask>>& masks);
 
 // A view of a room's actors: ActorInstance& (or const ActorInstance&) in placement order, with
 // operator[], size(), empty() and range-for. Like std::span it is a pointer and a size (trivially
@@ -265,6 +289,7 @@ public:
     [[nodiscard]] const navigation::NavigationMap* navigation() const noexcept { return room_.navigation.get(); }
     // The background, props, visible objects and visible actors, in drawing order (RoomDrawList.h).
     [[nodiscard]] RoomDrawList drawList() const;
+    [[nodiscard]] Extent2D imageSize(const AssetPath& path) const noexcept;
     // The foremost eligible entity at a room-space point. A prop can occlude the point,
     // in which case this returns the same null entity reference as a miss.
     [[nodiscard]] script::Value entityAt(Vec2 position) const;
@@ -321,17 +346,9 @@ private:
     [[nodiscard]] Result<MovementRequest> planWalk(ActorInstance& actor, Vec2 destination,
                                                    navigation::DestinationPolicy policy, MovementRequestId request);
 
-    struct ScenePlacement {
-        RoomDrawKind kind;
-        float depth;
-        std::size_t sequence;
-        std::size_t index;
-    };
-
     [[nodiscard]] std::vector<ScenePlacement> sceneOrder() const;
     [[nodiscard]] std::optional<RoomSprite> spriteFor(const ScenePlacement& item) const;
     [[nodiscard]] std::optional<RoomSprite> sizedSprite(const AssetPath& image, Vec2 position, Vec2 pivot) const;
-    [[nodiscard]] bool spriteCovers(const RoomSprite& sprite, Vec2 position) const;
 
     RoomInstance(LoadedRoom room, script::ScriptHost& host, std::shared_ptr<script::GlobalState> globals,
                  std::vector<std::unique_ptr<ActorInstance>> actors);

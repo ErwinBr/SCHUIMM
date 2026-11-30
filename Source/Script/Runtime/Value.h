@@ -6,12 +6,15 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <span>
+#include <vector>
 
 namespace schuimm::script {
 
 struct Module;
 class CompletionRef;
 class CompletionToken;
+class ArrayObject;
 
 // Immutable runtime string with an intrusive, non-atomic reference count. Strings are created
 // by the VM (concatenation, str()) and by Program for constants; a string is freed when its last
@@ -57,7 +60,7 @@ struct ObjectRef {
     friend bool operator==(const ObjectRef&, const ObjectRef&) = default;
 };
 
-// A register value: a 24-byte tagged union. Copying a string or operation Value adds a reference.
+// A register value: a 24-byte tagged union. Copying a string, operation or array Value adds a reference.
 //
 //   vec2         two doubles (the script float), a value: copies are independent;
 //   enum         the enum's index in the module's enum table, and the ordinal of the member;
@@ -81,10 +84,13 @@ public:
     [[nodiscard]] static Value fromString(std::string text);
     [[nodiscard]] static Value fromObject(ObjectRef object) noexcept; // A room-object reference.
     [[nodiscard]] static Value fromActor(ObjectRef actor) noexcept;
+    [[nodiscard]] static Value fromItem(ObjectRef item) noexcept;
+    [[nodiscard]] static Value fromInterface(ObjectRef scene) noexcept;
     [[nodiscard]] static Value fromVec2(double x, double y) noexcept;
     [[nodiscard]] static Value fromEnum(std::uint16_t enumIndex, std::uint32_t ordinal) noexcept;
     [[nodiscard]] static Value fromCoroutine(CoroutineHandle handle) noexcept;
     [[nodiscard]] static Value fromOperation(const CompletionRef& operation) noexcept;
+    [[nodiscard]] static Value fromArray(TypeRef element, std::vector<Value> values = {});
     // Takes over one reference of `string`.
     [[nodiscard]] static Value adoptString(StringObject* string) noexcept;
 
@@ -104,21 +110,14 @@ public:
     [[nodiscard]] CoroutineHandle asCoroutine() const noexcept { return coroutine_; }
     // The token of an operation value (null for the null operation); the Value keeps it alive.
     [[nodiscard]] CompletionToken* asOperation() const noexcept { return operation_; }
+    [[nodiscard]] ArrayObject& asArray() const noexcept { return *array_; }
     void setVec2X(double x) noexcept { vec2_.x = x; }
     void setVec2Y(double y) noexcept { vec2_.y = y; }
     [[nodiscard]] const StringObject* stringObject() const noexcept { return type_ == ScriptType::String ? string_ : nullptr; }
 
     // Whether the value fits a declared parameter, register or return type: Any is anything but
     // None, entity is an actor or object reference, and an enum value must belong to the enum.
-    [[nodiscard]] bool matches(TypeRef declared) const noexcept
-    {
-        switch (declared.kind) {
-        case ScriptType::Any: return type_ != ScriptType::None;
-        case ScriptType::Entity: return type_ == ScriptType::Actor || type_ == ScriptType::Object;
-        case ScriptType::Enum: return type_ == ScriptType::Enum && enum_.index == declared.enumIndex;
-        default: return type_ == declared.kind;
-        }
-    }
+    [[nodiscard]] bool matches(TypeRef declared) const noexcept;
 
     void reset() noexcept;
 
@@ -146,7 +145,41 @@ private:
         EnumPayload enum_;
         CoroutineHandle coroutine_;
         CompletionToken* operation_;
+        ArrayObject* array_;
     };
+};
+
+// Compares two entity references or two interface references, including typed nulls.
+[[nodiscard]] bool equalReferences(const Value& left, const Value& right) noexcept;
+
+// Mutable array storage shared by copies of a Value. Its fixed element type and the exclusion
+// of nested arrays prevent script-created ownership cycles.
+class ArrayObject {
+public:
+    ArrayObject(const ArrayObject&) = delete;
+    ArrayObject& operator=(const ArrayObject&) = delete;
+
+    [[nodiscard]] TypeRef elementType() const noexcept { return element_; }
+    [[nodiscard]] std::span<const Value> values() const noexcept { return values_; }
+    [[nodiscard]] Value copy() const;
+    [[nodiscard]] bool contains(const Value& value) const noexcept;
+    bool set(std::size_t index, const Value& value);
+    bool append(const Value& value);
+    bool insert(std::size_t index, const Value& value);
+    bool remove(std::size_t index);
+    void clear() noexcept { values_.clear(); }
+    [[nodiscard]] static std::int64_t liveCount() noexcept;
+
+private:
+    friend class Value;
+    ArrayObject(TypeRef element, std::vector<Value> values);
+    ~ArrayObject();
+    void retain() noexcept { ++references_; }
+    void release() noexcept;
+
+    TypeRef element_;
+    std::vector<Value> values_;
+    std::uint32_t references_ = 1;
 };
 
 // The text print() produces: 42, 1.5, True, the string itself, vec2(1, 2.5), actor#7, object#7,

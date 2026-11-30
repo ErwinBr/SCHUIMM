@@ -32,13 +32,14 @@ const std::array<InputHandlerSignature, static_cast<std::size_t>(InputHandler::C
 {
     using enum script::ScriptType;
     const static std::array<InputHandlerSignature, static_cast<std::size_t>(InputHandler::Count)> signatures{{
-        {"mouse_pressed", {{Enum, "MouseButton"}, Vec2}, true},
-        {"mouse_released", {{Enum, "MouseButton"}, Vec2}, true},
+        {"mouse_pressed", {{Enum, "MouseButton"}, Vec2, Entity}, true},
+        {"mouse_released", {{Enum, "MouseButton"}, Vec2, Entity}, true},
         {"mouse_moved", {Vec2}, false},
         {"mouse_scrolled", {Vec2}, true},
         {"key_pressed", {{Enum, "Key"}}, true},
         {"key_released", {{Enum, "Key"}}, true},
         {"mouse_over_changed", {Entity}, false},
+        {"inventory_changed", {}, false},
     }};
     return signatures;
 }
@@ -83,34 +84,52 @@ const script::NativeInterface& adventureInterface()
         result.enums.push_back(inputEnum<Key>("Key", keyCount));
         const NativeType direction(Enum, "Direction");
         const auto add = [&](std::string name, std::vector<NativeType> parameters, NativeType returnType,
-                             NativeCategory category, std::string documentation) {
+                             NativeCategory category, std::string documentation, bool variadic = false) {
             result.functions.push_back({std::move(name), std::move(parameters), std::move(returnType), category, false,
-                                        std::move(documentation), false});
+                                        std::move(documentation), false, variadic});
         };
         const NativeCategory immediate = NativeCategory::Immediate;
         // Lookup.
         add("get_actor", {String}, Actor, immediate, "The actor with this id in the active room; a null reference if none.");
         add("get_object", {String}, Object, immediate, "The room object with this id in the active room; a null reference if none.");
-        add("is_valid", {Entity}, Bool, immediate, "Whether the reference names a live actor or object of the active room.");
+        add("get_item", {String}, Item, immediate, "The declared item with this id, or a null reference.");
+        add("is_valid", {Entity}, Bool, immediate, "Whether the reference names a live entity in this session.");
+        add("as_actor", {Entity}, Actor, immediate, "Return the entity as an actor, or a null actor.");
+        add("as_object", {Entity}, Object, immediate, "Return the entity as a room object, or a null object.");
+        add("as_item", {Entity}, Item, immediate, "Return the entity as an item, or a null item.");
+        add("get_name", {Entity}, String, immediate, "Return the entity's current display name.");
+        add("set_name", {Entity, String}, None, immediate, "Change the display name while keeping the entity's authored id.");
+        add("add_inventory", {Item}, None, immediate, "Append an item unless it is already possessed.");
+        add("remove_inventory", {Item}, None, immediate, "Remove an item from inventory if possessed.");
+        add("has_inventory", {Item}, Bool, immediate, "Whether a declared item is possessed.");
+        add("get_inventory_count", {}, Int, immediate, "The number of items in the inventory.");
+        add("get_inventory_item", {Int}, Item, immediate, "The possessed item at the given zero-based index.");
+        const NativeType items = NativeType::arrayOf(Item);
+        add("get_inventory", {}, items, immediate, "Return an independent ordered copy of the inventory.");
+        add("set_inventory", {items}, None, immediate, "Replace inventory using the order of the supplied items.");
         add("get_entity_at", {Vec2}, Entity, immediate,
             "The foremost visible, interactive entity at this room position; a null reference if none.");
+        add("get_entity_at_screen", {Vec2}, Entity, immediate,
+            "The foremost eligible interface or room entity at a virtual-screen point, or a null reference.");
         // Input.
         add("get_mouse_position", {}, Vec2, immediate, "The mouse position in room coordinates.");
         add("get_mouse_screen_position", {}, Vec2, immediate, "The mouse position in virtual screen coordinates.");
         add("screen_to_room", {Vec2}, Vec2, immediate, "Converts a virtual screen point to room coordinates.");
         add("room_to_screen", {Vec2}, Vec2, immediate, "Converts a room point to virtual screen coordinates.");
-        add("get_mouse_over", {}, Entity, immediate, "The entity currently under the pointer, or a null reference.");
+        add("get_mouse_over", {}, Entity, immediate, "The foremost eligible interface or room entity at the pointer, or a null reference.");
         add("is_mouse_down", {{Enum, "MouseButton"}}, Bool, immediate, "Whether the mouse button is down in the viewport.");
         add("is_key_down", {{Enum, "Key"}}, Bool, immediate, "Whether the physical key is down.");
         add("set_cursor", {String}, None, immediate, "Selects a game cursor or the native cursor with an empty identifier.");
+        add("set_cursor", {Item}, None, immediate, "Selects an item's artwork and hotspot as the cursor.");
+        add("get_cursor_item", {}, Item, immediate, "The current item cursor, or a null item.");
         add("get_cursor", {}, String, immediate, "The selected game cursor id, or an empty string for the native cursor.");
         add("set_cursor_visible", {Bool}, None, immediate, "Shows or hides the current cursor in the focused viewport.");
         add("is_cursor_visible", {}, Bool, immediate, "The visibility setting for the focused viewport.");
         add("has_event", {Entity, String}, Bool, immediate, "Whether the entity implements the named event.");
         add("trigger_event", {Entity, String}, Bool, NativeCategory::Suspending,
-            "Invokes the named entity event and waits for it to finish. Returns false when no handler exists.");
+            "Invokes the named entity event with typed arguments and waits for it to finish.", true);
         add("interact", {Actor, Entity, String}, Bool, NativeCategory::Suspending,
-            "Approaches a target, invokes its named event, and waits for it to finish.");
+            "Approaches a room target when applicable, then invokes its event with typed arguments.", true);
         add("is_approaching", {Actor}, Bool, immediate, "Whether the actor has a pending interaction approach.");
         add("is_interacting", {Actor}, Bool, immediate, "Whether an interaction event is executing for the actor.");
         add("cancel_interaction", {Actor}, None, immediate, "Cancels the actor's pending and executing interactions.");
@@ -150,6 +169,28 @@ const script::NativeInterface& adventureInterface()
         add("set_camera_position", {Vec2}, None, immediate, "Moves the camera at once (kept inside its bounds).");
         add("get_camera_zoom", {}, Float, immediate, "The camera zoom.");
         add("set_camera_zoom", {Float}, None, immediate, "Sets the zoom at once (clamped to the camera's limits).");
+        add("get_screen_width", {}, Int, immediate, "Width of the configured virtual screen.");
+        add("get_screen_height", {}, Int, immediate, "Height of the configured virtual screen.");
+        add("get_screen_size", {}, Vec2, immediate, "Dimensions of the configured virtual screen.");
+        add("get_width", {Entity}, Int, immediate, "Width of the current unscaled artwork.");
+        add("get_height", {Entity}, Int, immediate, "Height of the current unscaled artwork.");
+        add("get_size", {Entity}, Vec2, immediate, "Dimensions of the current unscaled artwork.");
+        add("get_hotspot", {Entity}, Vec2, immediate, "The artwork-local anchor of the current artwork.");
+        add("set_interface", {Item, Interface}, None, immediate, "Place the item in a scene, or detach it with None.");
+        add("get_interface", {Item}, Interface, immediate, "The item's assigned interface, or None.");
+        add("get_interface", {String}, Interface, immediate, "Find a persistent interface scene by id.");
+        add("get_interface_object", {Interface, String}, Object, immediate, "Find an object in the given interface.");
+        add("is_valid", {Interface}, Bool, immediate, "Whether the interface is live in this session.");
+        add("get_position", {Interface}, Vec2, immediate, "Origin of the scene in virtual screen coordinates.");
+        add("set_position", {Interface, Vec2}, None, immediate, "Set the virtual-screen origin of the interface.");
+        add("is_visible", {Interface}, Bool, immediate, "Read the interface visibility.");
+        add("set_visible", {Interface, Bool}, None, immediate, "Change the interface visibility.");
+        add("is_modal", {Interface}, Bool, immediate, "Read the interface modality.");
+        add("set_modal", {Interface, Bool}, None, immediate, "Change the interface modality.");
+        add("get_layer", {Interface}, Int, immediate, "Read the interface drawing layer.");
+        add("set_layer", {Interface, Int}, None, immediate, "Change the interface drawing layer.");
+        add("has_event", {Interface, String}, Bool, immediate, "Whether the interface implements the given handler.");
+        add("trigger_event", {Interface, String}, Bool, NativeCategory::Suspending, "Invoke an interface handler with typed arguments and await it.", true);
         return result;
     }();
     return interface;

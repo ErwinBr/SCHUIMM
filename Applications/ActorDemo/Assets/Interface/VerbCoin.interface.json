@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "id": "verb_coin",
+  "position": [
+    0,
+    0
+  ],
+  "visible": false,
+  "modal": false,
+  "layer": 15,
+  "props": [
+    {
+      "id": "frame",
+      "blocks_picking": false,
+      "sprite": "Interface/coin-frame.png",
+      "position": [
+        0,
+        0
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "id": "walk",
+      "sprite": "Interface/walk.png",
+      "position": [
+        8,
+        8
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "look",
+      "sprite": "Interface/look.png",
+      "position": [
+        54,
+        8
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "use",
+      "sprite": "Interface/use.png",
+      "position": [
+        8,
+        35
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "talk",
+      "sprite": "Interface/talk.png",
+      "position": [
+        54,
+        35
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    }
+  ]
+}

@@ -1,6 +1,9 @@
 #include "Room/RoomScript.h"
+#include "Room/InterfaceResource.h"
 
 #include "Core/Common/StringBuilder.h"
+
+#include <algorithm>
 
 namespace schuimm::room {
 
@@ -58,6 +61,37 @@ Status validateActorScript(const ActorResource& actor, const script::Program* pr
 {
     if (!actor.script) return {};
     return requireSource(*actor.script, script::ScriptRole::Actor, program, "script");
+}
+
+Status validateInterfaceScript(const InterfaceResource& scene, const script::Module& program)
+{
+    if (!scene.script) return {};
+    auto source = std::ranges::find_if(program.sources, [&program, &scene](const script::SourceEntry& entry) {
+        return program.string(entry.pathIndex) == scene.script->view();
+    });
+    const auto fail = [&scene](std::string message) {
+        return makeError(ErrorCode::InvalidData, concat("Interface '", scene.id, "' (", scene.script->view(), "): ", message));
+    };
+    if (source == program.sources.end() || source->role != script::ScriptRole::Interface) {
+        return fail("the program has no matching interface script. Recompile the game.");
+    }
+    const auto index = static_cast<std::uint32_t>(source - program.sources.begin());
+    for (const auto& behaviour : program.behaviours) {
+        if (behaviour.source != index) continue;
+        if (behaviour.kind == script::BehaviourKind::InterfaceObject) {
+            const auto& name = program.string(behaviour.nameIndex);
+            if (std::ranges::find(scene.objects, name, &RoomObjectDefinition::id) == scene.objects.end()) {
+                return fail(concat("no object with id '", name, "'"));
+            }
+        } else if (behaviour.kind == script::BehaviourKind::Interface) {
+            for (const auto& handler : behaviour.handlers) {
+                if (program.string(handler.nameIndex) == "init" && !program.functions[handler.function].parameters.empty()) {
+                    return fail("the init handler must take zero explicit arguments");
+                }
+            }
+        }
+    }
+    return {};
 }
 
 } // namespace schuimm::room

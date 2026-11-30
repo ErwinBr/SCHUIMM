@@ -42,8 +42,6 @@ Result<LoadedRoom> RoomLibrary::load(const AssetPath& room)
     auto resource = resources_.load(ResourceId<RoomResource>(room));
     if (!resource) return std::unexpected(resource.error());
     LoadedRoom loaded{*resource, nullptr, {}, nullptr, {}, {}};
-    if (auto status = loadImageSizes(room, loaded); !status) return std::unexpected(status.error());
-    if (auto status = loadObjectAnimations(room, loaded); !status) return std::unexpected(status.error());
     if (auto status = loadActors(room, loaded); !status) return std::unexpected(status.error());
     if (auto navigation = navigationFor(room, *loaded.resource); !navigation) {
         return std::unexpected(navigation.error());
@@ -63,7 +61,12 @@ Result<LoadedRoom> RoomLibrary::load(const AssetPath& room)
         scripted = scripted || loaded.actors[i]->script.has_value();
     }
     if (scripted) loaded.script = program_;
-    if (auto status = loadAlphaMasks(room, loaded); !status) return std::unexpected(status.error());
+    auto artwork = loadArtwork(room, loaded.resource->props, loaded.resource->objects,
+                               loaded.resource->background, loaded.actors, placements);
+    if (!artwork) return std::unexpected(artwork.error());
+    loaded.imageSizes = std::move(artwork->imageSizes);
+    loaded.objectAnimations = std::move(artwork->objectAnimations);
+    loaded.alphaMasks = std::move(artwork->alphaMasks);
     return loaded;
 }
 
@@ -85,33 +88,68 @@ Status RoomLibrary::loadActors(const AssetPath& room, LoadedRoom& loaded)
     return {};
 }
 
-Status RoomLibrary::loadImageSizes(const AssetPath& room, LoadedRoom& loaded)
+Result<std::vector<LoadedInterface>> RoomLibrary::loadInterfaces(std::span<const AssetPath> paths)
 {
-    const RoomResource& resource = *loaded.resource;
-    const auto add = [&](const AssetPath& image, std::string_view path) -> Status {
-        if (loaded.imageSizes.contains(image)) return {};
-        auto size = actors_.imageSize(image);
-        if (!size) return makeError(size.error().code, concat(room.view(), ": ", path, ": ", size.error().message));
-        loaded.imageSizes.emplace(image, *size);
-        return {};
-    };
-    if (resource.background) {
-        if (auto status = add(*resource.background, "background.image"); !status) return status;
+    std::vector<LoadedInterface> scenes;
+    std::map<std::string, AssetPath, std::less<>> ids;
+    for (const auto& path : paths) {
+        auto resource = loadInterfaceResource(locator_, path);
+        if (!resource) return std::unexpected(resource.error());
+        const auto [previous, inserted] = ids.try_emplace(resource->id, path);
+        if (!inserted) {
+            return makeError(ErrorCode::InvalidData, concat(path.view(), ": duplicate interface id '", resource->id,
+                                                            "' already declared by ", previous->second.view()));
+        }
+        auto artwork = loadSceneArtwork(path, resource->props, resource->objects);
+        if (!artwork) return std::unexpected(artwork.error());
+        scenes.push_back({std::make_shared<const InterfaceResource>(std::move(*resource)), std::move(*artwork)});
     }
-    for (std::size_t i = 0; i < resource.props.size(); ++i) {
-        if (auto status = add(resource.props[i].sprite, concat("props[", i, "].sprite")); !status) return status;
-    }
-    for (std::size_t i = 0; i < resource.objects.size(); ++i) {
-        if (!resource.objects[i].sprite) continue;
-        if (auto status = add(*resource.objects[i].sprite, concat("objects[", i, "].sprite")); !status) return status;
-    }
-    return {};
+    return scenes;
 }
 
-Status RoomLibrary::loadObjectAnimations(const AssetPath& room, LoadedRoom& loaded)
+Result<SceneArtwork> RoomLibrary::loadSceneArtwork(const AssetPath& source, std::span<const RoomProp> props,
+                                                  std::span<const RoomObjectDefinition> objects)
 {
-    const auto& objects = loaded.resource->objects;
-    loaded.objectAnimations.assign(objects.size(), nullptr);
+    return loadArtwork(source, props, objects, {}, {}, {});
+}
+
+Result<std::shared_ptr<const AlphaMask>> RoomLibrary::loadAlphaMask(const AssetPath& path)
+{
+    if (const auto found = alphaMasks_.find(path); found != alphaMasks_.end()) {
+        if (auto mask = found->second.lock()) return mask;
+    }
+    auto image = loadImage(locator_, path);
+    if (!image) return std::unexpected(image.error());
+    auto mask = std::make_shared<const AlphaMask>(*image);
+    alphaMasks_[path] = mask;
+    return mask;
+}
+
+Result<SceneArtwork> RoomLibrary::loadArtwork(const AssetPath& room, std::span<const RoomProp> props,
+                                              std::span<const RoomObjectDefinition> objects,
+                                              const std::optional<AssetPath>& background,
+                                              std::span<const std::shared_ptr<const ActorResource>> actors,
+                                              std::span<const ActorPlacement> placements)
+{
+    SceneArtwork artwork;
+    const auto add = [&](const AssetPath& image, std::string_view path) -> Status {
+        if (artwork.imageSizes.contains(image)) return {};
+        auto size = actors_.imageSize(image);
+        if (!size) return makeError(size.error().code, concat(room.view(), ": ", path, ": ", size.error().message));
+        artwork.imageSizes.emplace(image, *size);
+        return {};
+    };
+    if (background) {
+        if (auto status = add(*background, "background.image"); !status) return std::unexpected(status.error());
+    }
+    for (std::size_t i = 0; i < props.size(); ++i) {
+        if (auto status = add(props[i].sprite, concat("props[", i, "].sprite")); !status) return std::unexpected(status.error());
+    }
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        if (!objects[i].sprite) continue;
+        if (auto status = add(*objects[i].sprite, concat("objects[", i, "].sprite")); !status) return std::unexpected(status.error());
+    }
+    artwork.objectAnimations.assign(objects.size(), nullptr);
     const AnimationLoader load = [this](const AssetPath& path) { return actors_.loadAnimation(path); };
     for (std::size_t i = 0; i < objects.size(); ++i) {
         if (!objects[i].animation) continue;
@@ -120,36 +158,25 @@ Status RoomLibrary::loadObjectAnimations(const AssetPath& room, LoadedRoom& load
             return makeError(set.error().code, concat(room.view(), ": objects[", i, "] ('", objects[i].id, "'): ",
                                                       set.error().message));
         }
-        loaded.objectAnimations[i] = std::move(*set);
+        artwork.objectAnimations[i] = std::move(*set);
     }
-    return {};
-}
-
-Status RoomLibrary::loadAlphaMasks(const AssetPath& room, LoadedRoom& loaded)
-{
     std::erase_if(alphaMasks_, [](const auto& item) { return item.second.expired(); });
-    const auto add = [&](const AssetPath& path) -> Status {
-        if (loaded.alphaMasks.contains(path)) return {};
-        auto& cached = alphaMasks_[path];
-        auto mask = cached.lock();
-        if (!mask) {
-            auto image = loadImage(locator_, path);
-            if (!image) return makeError(image.error().code, concat(room.view(), ": ", image.error().message));
-            mask = std::make_shared<const AlphaMask>(*image);
-            cached = mask;
-        }
-        if (auto size = loaded.imageSizes.find(path); size != loaded.imageSizes.end() && size->second != mask->size()) {
+    const auto addMask = [&](const AssetPath& path) -> Status {
+        if (artwork.alphaMasks.contains(path)) return {};
+        auto mask = loadAlphaMask(path);
+        if (!mask) return makeError(mask.error().code, concat(room.view(), ": ", mask.error().message));
+        if (auto size = artwork.imageSizes.find(path); size != artwork.imageSizes.end() && size->second != (*mask)->size()) {
             return makeError(ErrorCode::InvalidData,
                              concat(room.view(), ": image size changed while loading '", path.view(), "'"));
         }
-        loaded.alphaMasks.emplace(path, std::move(mask));
+        artwork.alphaMasks.emplace(path, std::move(*mask));
         return {};
     };
     const auto addAnimation = [&](const animation::AnimationResource& resource) -> Status {
         for (const auto& clip : resource.clips) {
             for (const auto& frame : clip.frames) {
-                if (auto status = add(frame.image); !status) return status;
-                const auto size = loaded.alphaMasks.at(frame.image)->size();
+                if (auto status = addMask(frame.image); !status) return std::unexpected(status.error());
+                const auto size = artwork.alphaMasks.at(frame.image)->size();
                 if (frame.source.x + frame.source.width > size.width || frame.source.y + frame.source.height > size.height) {
                     return makeError(ErrorCode::InvalidData,
                                      concat(room.view(), ": animation source rectangle exceeds '", frame.image.view(), "'"));
@@ -158,31 +185,31 @@ Status RoomLibrary::loadAlphaMasks(const AssetPath& room, LoadedRoom& loaded)
         }
         return {};
     };
-    for (const RoomProp& prop : loaded.resource->props) {
+    for (const RoomProp& prop : props) {
         if (prop.blocksPicking) {
-            if (auto status = add(prop.sprite); !status) return status;
+            if (auto status = addMask(prop.sprite); !status) return std::unexpected(status.error());
         }
     }
-    for (std::size_t i = 0; i < loaded.resource->objects.size(); ++i) {
-        const auto& definition = loaded.resource->objects[i];
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        const auto& definition = objects[i];
         if (definition.hitArea) continue;
         if (definition.sprite) {
-            if (auto status = add(*definition.sprite); !status) return status;
+            if (auto status = addMask(*definition.sprite); !status) return std::unexpected(status.error());
         }
-        if (const auto& animations = loaded.objectAnimations[i]) {
+        if (const auto& animations = artwork.objectAnimations[i]) {
             for (const auto& [path, resource] : animations->resources) {
-                if (auto status = addAnimation(*resource); !status) return status;
+                if (auto status = addAnimation(*resource); !status) return std::unexpected(status.error());
             }
         }
     }
-    for (std::size_t i = 0; i < loaded.actors.size(); ++i) {
-        const auto& actor = *loaded.actors[i];
-        if (actor.hitArea || loaded.resource->actors[i].hitArea) continue;
+    for (std::size_t i = 0; i < actors.size(); ++i) {
+        const auto& actor = *actors[i];
+        if (actor.hitArea || placements[i].hitArea) continue;
         for (const auto& [name, animation] : actor.animationResources) {
-            if (auto status = addAnimation(*animation.resource); !status) return status;
+            if (auto status = addAnimation(*animation.resource); !status) return std::unexpected(status.error());
         }
     }
-    return {};
+    return artwork;
 }
 
 Result<std::shared_ptr<const navigation::NavigationMap>> RoomLibrary::navigationFor(const AssetPath& room,

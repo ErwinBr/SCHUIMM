@@ -52,6 +52,18 @@ let scripts replace an actor's pending approach and dispatch the selected event 
 Later milestones (adventure systems, editor) build on the interfaces described here, never on
 native APIs.
 
+Typed arrays and overloaded and variadic native calls are implemented in the standalone
+scripting libraries. [Language.md](../Scripting/Language.md)
+
+The game session owns one persistent instance per item resource and one ordered inventory
+of references to those items. Placed items join the interface draw and picking order and
+can supply cursor artwork. [Inventory and item behaviours](Adventure.md#inventory-and-item-behaviours)
+
+The session owns persistent interface scenes with their own scripts, objects, screen-space
+origins, visibility and drawing layers. They render between the room and cursor. Unified input
+picks in reverse draw order and captures button targets when the native transition arrives.
+[Persistent interface scenes](Adventure.md#persistent-interface-scenes)
+
 ## Project structure
 
 | Directory | Library target | Contents |
@@ -83,7 +95,7 @@ native APIs.
 | `Source/Platform/<OS>` | `schuimm_platform` | exactly one native backend, chosen at configure time |
 | `Source/Graphics/OpenGL` | `schuimm_graphics_opengl` | OpenGL 3.3 core `GraphicsDevice`, batched `Renderer2D`, render targets |
 | `Applications/EngineDemo` | `EngineDemo` | composition root, demo scene and assets, demo scripts, self-test |
-| `Applications/ActorDemo` | `ActorDemo` | script-authored point-and-click controls, software cursors, picking, approaches and events, with actor animation and room lifetime |
+| `Applications/ActorDemo` | `ActorDemo` | script-authored point-and-click controls, persistent interfaces, inventory and item cursors, with actor animation and room lifetime |
 | `Applications/ScriptCompiler` | `schuimmc` | command-line script compiler with debug dumps |
 | `Applications/ScriptRunner` | `schuimm-run` | headless bytecode runner (runtime only) |
 | `ThirdParty` | `schuimm_zlib`, `schuimm_png`, `schuimm_freetype`, `schuimm_miniaudio`, `schuimm_json` | vendored libraries (the C libraries and the header-only nlohmann/json), each used privately by one engine library ([README](../../ThirdParty/README.md)) |

@@ -77,6 +77,8 @@ struct RoomObjectDefinition {
     std::optional<HitArea> hitArea = std::nullopt;
     InteractionPoint interaction{};
 
+    std::optional<std::string> name{};
+
     friend bool operator==(const RoomObjectDefinition&, const RoomObjectDefinition&) = default;
 };
 
@@ -137,6 +139,8 @@ struct ActorPlacement {
 
     std::optional<bool> interactive = std::nullopt;
     std::optional<HitArea> hitArea = std::nullopt;
+
+    std::optional<std::string> name{};
 
     friend bool operator==(const ActorPlacement&, const ActorPlacement&) = default;
 };

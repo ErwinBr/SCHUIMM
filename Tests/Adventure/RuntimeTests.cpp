@@ -935,14 +935,14 @@ SCHUIMM_TEST(Runtime_InputPreservesTransitionsAndCapturedRoomPositions)
     Camera2D camera({200, 100});
     camera.setPosition({100, 90});
     camera.setZoom(2.0f);
-    Game g(R"(func mouse_pressed(button: MouseButton, position: vec2):
+    Game g(R"(func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	print(button)
 	print(position)
 	if button == MouseButton.LEFT:
 		wait(0.3)
 		print(position)
 
-func mouse_released(button: MouseButton, position: vec2):
+func mouse_released(button: MouseButton, position: vec2, target: entity):
 	print(is_mouse_down(button))
 	print(position)
 
@@ -994,10 +994,10 @@ func pointer_probe():
 
 SCHUIMM_TEST(Runtime_InputTracksFocusViewportAndRoomLifetime)
 {
-    Game g(R"(func mouse_pressed(button: MouseButton, position: vec2):
+    Game g(R"(func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	print("pressed")
 
-func mouse_released(button: MouseButton, position: vec2):
+func mouse_released(button: MouseButton, position: vec2, target: entity):
 	print("released")
 
 func probe():
@@ -1037,10 +1037,10 @@ func probe():
     REQUIRE(resizedPosition.has_value());
     CHECK_EQ(resizedPosition->y, 40.0f);
     runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {100, 90}});
-    runtime.leaveRoom(); // Input captured for the old room can't start a room action later.
+    runtime.leaveRoom(); // The queued button still runs after the old room expires.
     REQUIRE(runtime.start("probe").has_value());
     g.frames();
-    CHECK_EQ(g.joined(), std::string("False\nTrue\nvec2(0.0, 0.0)\nvec2(100.0, 40.0)\nvec2(5.0, 6.0)\nFalse\n"));
+    CHECK_EQ(g.joined(), std::string("False\nTrue\nvec2(0.0, 0.0)\nvec2(100.0, 40.0)\nvec2(5.0, 6.0)\nFalse\npressed\n"));
 
     runtime.collectInput(MinimizedChangedEvent{true});
     CHECK(!runtime.context().input().screenPosition());
@@ -1202,7 +1202,10 @@ SCHUIMM_TEST(Runtime_GameBuildValidatesConventionalInputSignatures)
 {
     Game g;
     g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
-func mouse_pressed(button: Key, position: vec2):
+func mouse_pressed(button: Key, position: vec2, target: entity):
+	pass
+
+func mouse_released(button: MouseButton, position: vec2):
 	pass
 
 func mouse_over_changed(target: actor):
@@ -1215,7 +1218,8 @@ func key_released(key: Key) -> int:
     REQUIRE(built.has_value());
     CHECK(!(*built)->result.success);
     const auto diagnostics = script::formatDiagnostics((*built)->result);
-    CHECK(diagnostics.find("mouse_pressed(MouseButton, vec2) -> None") != std::string::npos);
+    CHECK(diagnostics.find("mouse_pressed(MouseButton, vec2, entity) -> None") != std::string::npos);
+    CHECK(diagnostics.find("mouse_released(MouseButton, vec2, entity) -> None") != std::string::npos);
     CHECK(diagnostics.find("mouse_over_changed(entity) -> None") != std::string::npos);
     CHECK(diagnostics.find("key_released(Key) -> None") != std::string::npos);
 }
@@ -1944,7 +1948,7 @@ func check_first():
 SCHUIMM_TEST(Runtime_ClicksReplacePendingInteractionsBeforeAndAtArrival)
 {
     for (const double elapsed : {0.1, 4.0}) {
-        Game g(R"(func mouse_pressed(button: MouseButton, position: vec2):
+        Game g(R"(func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	var character: actor = get_actor("cook")
 	if button == MouseButton.LEFT:
 		interact(character, get_object("oven"), "look_at")
@@ -2290,4 +2294,1044 @@ func replace():
     g.errors.clear();
     g.frames(2, 0.0);
     CHECK_EQ(g.joined(), std::string("My favourite coffee mug.\nTrue\n"));
+}
+
+SCHUIMM_TEST(Runtime_ItemDiscoveryValidatesResourcesAndBehaviour)
+{
+    Game g;
+    const auto gamePath = asset("Game.game.json");
+    const auto itemPath = "Items/Mug.item.json";
+    g.write(gamePath.view(), gameWithSettings(R"("items": ["Items/Mug.item.json"])"));
+    auto compile = [&] { return compileGame(*g.locator, gamePath); };
+    const auto missing = compile();
+    REQUIRE(!missing.has_value());
+    CHECK(missing.error().message.contains(itemPath));
+
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"../outside.png"})");
+    const auto invalidPath = compile();
+    REQUIRE(!invalidPath.has_value());
+    CHECK(invalidPath.error().message.contains("sprite"));
+
+    g.write("Art/broken-item.png", "invalid image");
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/broken-item.png"})");
+    const auto invalidImage = compile();
+    REQUIRE(!invalidImage.has_value());
+    CHECK(invalidImage.error().message.contains("sprite"));
+
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png","hotspot":[64,0]})");
+    const auto badHotspot = compile();
+    REQUIRE(!badHotspot.has_value());
+    CHECK(badHotspot.error().message.contains("hotspot"));
+
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png","script":"Items/Mug.sch"})");
+    const auto missingScript = compile();
+    REQUIRE(!missingScript.has_value());
+    CHECK(missingScript.error().message.contains("Items/Mug.sch"));
+
+    g.write("Items/Mug.sch", "func helper():\n\tpass\n");
+    const auto missingBehaviour = compile();
+    REQUIRE(missingBehaviour.has_value());
+    CHECK(!(*missingBehaviour)->result.success);
+    CHECK(script::formatDiagnostics((*missingBehaviour)->result).contains("requires an 'item:' declaration"));
+
+    g.write("Items/Mug.sch", "actor:\n\tfunc use():\n\t\tpass\n");
+    const auto wrongBehaviour = compile();
+    REQUIRE(wrongBehaviour.has_value());
+    CHECK(!(*wrongBehaviour)->result.success);
+    CHECK(script::formatDiagnostics((*wrongBehaviour)->result).contains("actor scripts; this is an item script"));
+
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png","script":"Actors/Cook.sch"})");
+    const auto conflict = compile();
+    REQUIRE(!conflict.has_value());
+    CHECK(conflict.error().message.contains("uses it as an actor script"));
+
+    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png"})");
+    g.write(gamePath.view(), gameWithSettings(R"("items": ["Items/Mug.item.json", "Items/Other.item.json"])"));
+    g.write("Items/Other.item.json", R"({"version":1,"id":"mug","sprite":"Art/sheet.png","hotspot":[4.5,7]})");
+    const auto duplicate = compile();
+    REQUIRE(!duplicate.has_value());
+    CHECK(duplicate.error().message.contains("duplicate item id 'mug'"));
+
+    g.write("Items/Other.item.json", R"({"version":1,"id":"other","name":"Other item","sprite":"Art/sheet.png","hotspot":[4.5,7]})");
+    const auto valid = compile();
+    REQUIRE(valid.has_value());
+    REQUIRE((*valid)->result.success);
+    const auto& items = (*valid)->sources.items;
+    REQUIRE(items.size() == 2);
+    CHECK_EQ(items[0]->name, std::string("mug"));
+    CHECK((items[0]->hotspot == Vec2{32.0f, 32.0f}));
+    CHECK_EQ(items[1]->name, std::string("Other item"));
+    CHECK((items[1]->hotspot == Vec2{4.5f, 7.0f}));
+}
+
+SCHUIMM_TEST(Runtime_InventoryIsOrderedAndReplacementsAreAtomic)
+{
+    Game g;
+    g.write("Game.game.json", gameWithSettings(R"("items": ["Items/Key.item.json", "Items/Mug.item.json"])"));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png"})");
+    g.write("Items/Mug.item.json", R"({"version":1,"id":"mug","sprite":"Art/sheet.png"})");
+    g.write("Scripts/Global.sch", concat(globalScript, R"(
+var remembered_item: item
+var saved: array[item]
+
+func fill():
+	var key = get_item("key")
+	var mug = get_item("mug")
+	remembered_item = key
+	print(get_inventory_count())
+	print(get_item("missing") == None)
+	remove_inventory(key)
+	add_inventory(key)
+	add_inventory(mug)
+	add_inventory(key)
+	print(get_inventory_count())
+	remove_inventory(key)
+	print(has_inventory(key))
+	add_inventory(key)
+	print(get_inventory_item(0) == mug)
+	print(get_inventory_item(1) == key)
+	saved = get_inventory()
+	clear(saved)
+	print(get_inventory_count())
+	var replacement: array[item] = [key]
+	set_inventory(replacement)
+	append(replacement, mug)
+	print(get_inventory_count())
+	print(get_inventory_item(0) == key)
+
+func reject_duplicate():
+	var mug = get_item("mug")
+	set_inventory([mug, mug])
+
+func reject_null():
+	set_inventory([get_item("mug"), None])
+
+func reject_stale(old: item):
+	print(is_valid(old))
+	print(as_item(old) == None)
+	set_inventory([get_item("mug"), old])
+
+func show_inventory():
+	print(get_inventory_count())
+	print(get_name(get_inventory_item(0)))
+
+func invalid_index():
+	print(get_inventory_item(-1))
+)"));
+    g.build();
+    g.newSession();
+    REQUIRE(g.runtime->start("fill").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("0\nTrue\n2\nFalse\nTrue\nTrue\n2\n1\nTrue\n"));
+    const auto old = *g.runtime->globals()->find("remembered_item");
+
+    REQUIRE(g.runtime->start("reject_duplicate").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("Inventory index 1: duplicate item 'mug'"));
+    g.errors.clear();
+    REQUIRE(g.runtime->start("reject_null").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("Inventory index 1: the item reference is null"));
+    g.errors.clear();
+    REQUIRE(g.runtime->start("show_inventory").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("1\nkey\n"));
+
+    g.newSession();
+    REQUIRE(g.runtime->start("fill").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("0\nTrue\n2\nFalse\nTrue\nTrue\n2\n1\nTrue\n"));
+    CHECK(old.asReference() != g.runtime->globals()->find("remembered_item")->asReference());
+    REQUIRE(g.runtime->start("reject_stale", {old}).has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("has expired: it is not in this game session"));
+    g.errors.clear();
+    REQUIRE(g.runtime->start("show_inventory").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\nTrue\n1\nkey\n"));
+    REQUIRE(g.runtime->start("invalid_index").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("Inventory index -1 out of bounds for length 1"));
+}
+
+SCHUIMM_TEST(Runtime_ItemBehaviourAndDisplayNamesSurviveRoomChanges)
+{
+    Game g;
+    g.write("Game.game.json", gameWithSettings(R"("items": ["Items/Key.item.json", "Items/Mug.item.json"])"));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","name":"Brass key","sprite":"Art/sheet.png","script":"Items/Item.sch"})");
+    g.write("Items/Mug.item.json", R"({"version":1,"id":"mug","name":"Inventory mug","sprite":"Art/sheet.png","script":"Items/Item.sch"})");
+    g.write("Items/Item.sch", R"(item:
+	var uses: int = 0
+
+	func record():
+		uses += 1
+		award_points(3)
+
+	func later():
+		record()
+		wait(0.4)
+		print("after room change " + get_name(self) + " " + str(uses))
+
+	func visit():
+		record()
+		print(get_name(self) + " " + str(uses))
+
+	func use_with(other: item):
+		print(get_name(self) + " and " + get_name(other))
+)");
+    auto kitchen = std::string(kitchenRoom);
+    kitchen.replace(kitchen.find(R"("id": "mug")"), std::string_view(R"("id": "mug")").size(), R"("id": "mug", "name": "Room mug")");
+    kitchen.replace(kitchen.find(R"("id": "cook")"), std::string_view(R"("id": "cook")").size(), R"("id": "cook", "name": "Kitchen cook")");
+    g.write("Rooms/Kitchen.room.json", kitchen);
+    g.write("Actors/Cook.actor.json", concat(cookActor.substr(0, cookActor.size() - 1), R"(, "name": "Cook resource"})"));
+    g.write("Scripts/Global.sch", concat(globalScript, R"(
+var remembered_item: item
+
+func setup_inventory():
+	var key = get_item("key")
+	var mug = get_item("mug")
+	var room_mug = get_object("mug")
+	remembered_item = key
+	var picked: entity = room_mug
+	print(as_object(picked) == room_mug)
+	print(as_item(picked) == None)
+	picked = mug
+	print(as_item(picked) == mug)
+	print(as_actor(picked) == None)
+	print(get_name(room_mug))
+	print(get_name(mug))
+	print(get_name(get_actor("cook")))
+	print(get_name(get_actor("cook_2")))
+	print(get_name(get_object("oven")))
+	set_name(room_mug, "Renamed room mug")
+	set_name(get_actor("cook"), "Renamed cook")
+	set_name(key, "Renamed key")
+	add_inventory(key)
+	add_inventory(mug)
+	remove_inventory(key)
+	set_visible(key, False)
+	print(is_visible(key))
+	print(is_valid(key))
+	print(get_inventory_count())
+
+func inspect_items():
+	print(get_inventory_item(0) == get_item("mug"))
+	print(remembered_item == get_item("key"))
+	print(get_name(remembered_item))
+	print(has_event(get_item("key"), "visit"))
+	print(trigger_event(get_item("key"), "visit"))
+	print(trigger_event(get_item("mug"), "visit"))
+	print(trigger_event(get_item("key"), "missing"))
+
+func inspect_room():
+	print(get_name(get_object("mug")))
+	print(get_name(get_actor("cook")))
+)"));
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->start("setup_inventory").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nTrue\nTrue\nRoom mug\nInventory mug\nKitchen cook\nCook resource\noven\nFalse\nTrue\n1\n"));
+    REQUIRE(g.runtime->activeRoom()->object("mug") != nullptr);
+    CHECK_EQ(g.runtime->activeRoom()->object("mug")->name(), std::string("Renamed room mug"));
+    CHECK_EQ(g.runtime->activeRoom()->actor("cook")->name(), std::string("Renamed cook"));
+    g.handled(g.runtime->dispatchItem("key", "later"));
+    g.frames();
+    g.enter("Rooms/Garden.room.json");
+    g.frames(8);
+    CHECK_EQ(g.joined(), std::string("after room change Renamed key 1\n"));
+    REQUIRE(g.runtime->start("inspect_items").has_value());
+    g.frames(8);
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nRenamed key\nTrue\nRenamed key 2\nTrue\nInventory mug 1\nTrue\nFalse\n"));
+    CHECK_EQ(g.global("score"), std::int64_t{9});
+    g.handled(g.runtime->dispatchItem("mug", "use_with", {*g.runtime->globals()->find("remembered_item")}));
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Inventory mug and Renamed key\n"));
+
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->start("inspect_room").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Room mug\nKitchen cook\n"));
+}
+
+SCHUIMM_TEST(Runtime_InterfaceResourcesAndScriptsAreValidated)
+{
+    Game g;
+    const auto manifest = gameWithSettings(R"("interfaces": ["UI/Panel.interface.json"])");
+    g.write("Game.game.json", manifest);
+    const auto compile = [&] { return compileGame(*g.locator, asset("Game.game.json")); };
+    CHECK(!compile().has_value());
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","actors":[]})");
+    const auto actors = compile();
+    REQUIRE(!actors.has_value());
+    CHECK(actors.error().message.contains("actors"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","props":[
+        {"id":"box","sprite":"Art/missing.png","position":[0,0]}]})");
+    const auto art = compile();
+    REQUIRE(!art.has_value());
+    CHECK(art.error().message.contains("props[0].sprite"));
+
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"Rooms/Kitchen.sch"})");
+    const auto role = compile();
+    REQUIRE(!role.has_value());
+    CHECK(role.error().message.contains("as an interface script"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"UI/Panel.sch"})");
+    g.write("UI/Panel.sch", "object missing:\n\tfunc act():\n\t\tpass\n");
+    const auto missing = compile();
+    REQUIRE(missing.has_value());
+    CHECK(!(*missing)->result.success);
+    CHECK(script::formatDiagnostics((*missing)->result).contains("no object with id 'missing'"));
+    g.write("UI/Panel.sch", "interface:\n\tfunc init(value: int):\n\t\tpass\n");
+    const auto init = compile();
+    REQUIRE(init.has_value());
+    CHECK(!(*init)->result.success);
+    CHECK(script::formatDiagnostics((*init)->result).contains("init handler must take zero explicit arguments"));
+
+    g.write("UI/Panel.sch", "interface:\n\tfunc ping():\n\t\tpass\n");
+    g.write("UI/Other.interface.json", R"({"version":1,"id":"panel"})");
+    g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Other.interface.json"])"));
+    const auto duplicate = compile();
+    REQUIRE(!duplicate.has_value());
+    CHECK(duplicate.error().message.contains("duplicate interface id 'panel'"));
+}
+
+SCHUIMM_TEST(Runtime_InterfaceSceneStateAndPlaybackPersistAcrossRooms)
+{
+    Game g;
+    g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Other.interface.json"])"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"UI/Panel.sch","position":[10,20],"modal":true,"layer":20,
+       "objects":[{"id":"mug","name":"Panel button","position":[1,2],
+       "animation_resources":{"main":"Art/button.anim.json"},
+       "animations":{"idle":{"resource":"main","clip":"idle"},"flash":{"resource":"main","clip":"flash"}},
+       "default_animation":"idle"}]})");
+    g.write("UI/Other.interface.json", R"({"version":1,"id":"other","script":"UI/Other.sch","objects":[{"id":"mug","position":[1,2]}]})");
+    g.write("Art/button.anim.json", R"({"version":1,"clips":{
+       "idle":{"loop":true,"frames":[{"image":"Art/sheet.png","source":[0,0,8,8],"pivot":[0,0],"duration":30}]},
+       "flash":{"loop":false,"frames":[{"image":"Art/sheet.png","source":[8,0,8,8],"pivot":[0,0],"duration":30}]}}})");
+    g.write("UI/Panel.sch", R"(interface:
+	var visits = 0
+
+	func init():
+		print("panel init")
+		print(is_valid(get_interface("other")))
+		print(get_inventory_count())
+
+	func visit():
+		visits += 1
+		print(visits)
+		print(get_layer(self))
+		print(get_position(self))
+		print(is_modal(self))
+
+object mug:
+	var count = 0
+
+	func flash():
+		count += 1
+		wait(play_animation(self, "flash"))
+		print(get_name(self) + " " + str(count))
+)");
+    g.write("UI/Other.sch", "interface:\n\tfunc init():\n\t\tprint(\"other init\")\n");
+    g.write("Scripts/Global.sch", concat(globalScript, R"(
+var saved_scene: interface
+var saved_button: object
+var saved_scenes: array[interface]
+
+func begin_interface():
+	saved_scene = get_interface("panel")
+	saved_button = get_interface_object(saved_scene, "mug")
+	saved_scenes = [saved_scene, None]
+	print(saved_scene in saved_scenes)
+	print(saved_scene == saved_scenes[0])
+	print(get_interface("missing") == None)
+	print(saved_button != get_interface_object(get_interface("other"), "mug"))
+	print(saved_button != get_object("mug"))
+	print(is_visible(saved_scene))
+	print(has_event(saved_scene, "visit"))
+	print(trigger_event(saved_scene, "visit"))
+	set_position(saved_scene, vec2(11, 22))
+	set_layer(saved_scene, 9000000000)
+	set_modal(saved_scene, False)
+	set_visible(saved_scene, True)
+	set_visible(saved_button, False)
+	set_visible(saved_scene, False)
+	set_name(saved_button, "Renamed button")
+	print(trigger_event(saved_button, "flash"))
+
+func inspect_interface():
+	set_visible(saved_scene, True)
+	print(is_visible(saved_button))
+	print(as_object(saved_button) == saved_button)
+	print(get_position(saved_button))
+	print(trigger_event(saved_scene, "visit"))
+	print(trigger_event(saved_scene, "missing"))
+
+func check_stale(old_scene: interface, old_button: object):
+	print(is_valid(old_scene))
+	print(is_valid(old_button))
+)"));
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("panel init\nTrue\n0\nother init\n"));
+    REQUIRE(g.runtime->start("begin_interface").has_value());
+    g.frames(3);
+    g.enter("Rooms/Garden.room.json");
+    g.frames(14);
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nTrue\nTrue\nTrue\nFalse\nTrue\n1\n20\nvec2(10.0, 20.0)\nTrue\nTrue\nRenamed button 1\nTrue\n"));
+    REQUIRE(g.runtime->start("inspect_interface").has_value());
+    g.frames(8);
+    CHECK_EQ(g.joined(), std::string("False\nTrue\nvec2(1.0, 2.0)\n2\n9000000000\nvec2(11.0, 22.0)\nFalse\nTrue\nFalse\n"));
+    const auto oldScene = *g.runtime->globals()->find("saved_scene");
+    const auto oldButton = *g.runtime->globals()->find("saved_button");
+    g.newSession();
+    REQUIRE(g.runtime->start("check_stale", {oldScene, oldButton}).has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("panel init\nTrue\n0\nother init\nFalse\nFalse\n"));
+}
+
+SCHUIMM_TEST(Runtime_RoomlessInterfaceReceivesPointerEventsAndInitialViewport)
+{
+    Camera2D camera({200, 100});
+    camera.setPosition({350, 240});
+    Game g(R"(func mouse_moved(position: vec2):
+	print(position)
+	print(get_name(get_mouse_over()))
+
+func mouse_scrolled(delta: vec2):
+	print(delta)
+
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	print(position)
+	print(get_name(target))
+)", &camera);
+    g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Title.interface.json"])"));
+    g.write("UI/Title.interface.json", R"({"version":1,"id":"title","visible":true,"script":"UI/Title.sch",
+        "objects":[{"id":"start","name":"Start","position":[90,20],
+        "hit_area":{"type":"rectangle","position":[0,0],"size":[20,20]}}]})");
+    g.write("UI/Title.sch", R"(interface:
+	func init():
+		print(get_screen_width())
+		print(get_screen_size())
+)");
+    g.build();
+    g.newSession(&camera);
+    auto& runtime = *g.runtime;
+    REQUIRE(runtime.activeRoom() == nullptr);
+    CHECK(g.joined().empty());
+    runtime.configureInput({300, 300}, {600, 600}, {.virtualResolution = {200, 100}}, true, false);
+    g.frames(1);
+    CHECK_EQ(g.joined(), std::string("200\nvec2(200.0, 100.0)\n"));
+
+    runtime.collectInput(MouseMovedEvent{{150, 10}}); // Letterbox.
+    runtime.collectInput(MouseWheelEvent{{0, 3}, std::nullopt});
+    g.frames(1);
+    CHECK(g.joined().empty());
+
+    runtime.collectInput(MouseMovedEvent{{150, 120}});
+    runtime.collectInput(MouseWheelEvent{{0, 2}, std::nullopt});
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {150, 120}});
+    g.frames(1);
+    CHECK_EQ(g.joined(), std::string("vec2(100.0, 30.0)\nStart\nvec2(0.0, 2.0)\nvec2(100.0, 30.0)\nStart\n"));
+}
+
+SCHUIMM_TEST(Runtime_InterfaceDrawingUsesVirtualCoordinatesAndStableLayers)
+{
+    test::MockWindow window;
+    test::FakeRenderer renderer;
+    Camera2D camera;
+    Game g(R"(func change_layers():
+	set_layer(get_interface("first"), 9)
+	set_visible(get_interface("hidden"), True)
+	set_position(get_interface("second"), vec2(100, 25))
+)", &camera);
+    g.write("Game.game.json", gameWithSettings(R"(
+        "interfaces":["UI/First.interface.json","UI/Second.interface.json","UI/Hidden.interface.json"],
+        "cursors":[{"id":"arrow","image":"Art/cursor.png","hotspot":[0,0]}],"default_cursor":"arrow")"));
+    g.write("Art/cursor.png", test::opaquePng(4, 4));
+    g.write("Art/hidden.png", test::opaquePng(8, 8));
+    g.write("UI/First.interface.json", R"({"version":1,"id":"first","position":[10,5],"visible":true,"layer":1,
+                "objects":[{"id":"mug","position":[4,12],"sprite":"Art/sheet.png"}],
+                "props":[{"id":"panel","position":[2,8],"sprite":"Art/sheet.png"}]})");
+    g.write("UI/Second.interface.json", R"({"version":1,"id":"second","position":[20,5],"visible":true,"layer":1,
+                "objects":[{"id":"mug","position":[4,12],"sprite":"Art/sheet.png"}]})");
+    g.write("UI/Hidden.interface.json", R"({"version":1,"id":"hidden","position":[30,5],
+                "objects":[{"id":"mug","position":[4,12],"sprite":"Art/hidden.png"}]})");
+    g.build();
+    g.newSession(&camera);
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    window.windowSize = {640, 360};
+    window.pixelSize = {1280, 720};
+    window.pointer = Vec2{50, 40};
+    REQUIRE(g.runtime->attachCursorDisplay(window, textures, {.virtualResolution = {640, 360}}).has_value());
+    CHECK_EQ(renderer.texturesCreated, 1);
+    const auto view = Transform2D::translation({100, 50});
+    renderer.setView(view);
+    renderer.fillRect({1, 1, 2, 2}, Color::black(), 1000);
+    REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+    g.runtime->drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 5);
+    CHECK(renderer.sprites[1].destination == (RectF{12, 13, 64, 64}));
+    CHECK(renderer.sprites[2].destination == (RectF{14, 17, 64, 64}));
+    CHECK(renderer.sprites[3].destination == (RectF{24, 17, 64, 64}));
+    CHECK(renderer.sprites[4].destination == (RectF{50, 40, 4, 4}));
+    CHECK(renderer.view() == view);
+    CHECK(renderer.lastSpriteView == Transform2D::identity());
+    CHECK_EQ(renderer.texturesCreated, 2);
+
+    REQUIRE(g.runtime->start("change_layers").has_value());
+    g.frames();
+    renderer.sprites.clear();
+    REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+    REQUIRE(renderer.sprites.size() == 4);
+    CHECK(renderer.sprites[0].destination == (RectF{34, 17, 8, 8}));
+    CHECK(renderer.sprites[1].destination == (RectF{104, 37, 64, 64}));
+    CHECK(renderer.sprites[2].destination == (RectF{12, 13, 64, 64}));
+    CHECK(renderer.sprites[3].destination == (RectF{14, 17, 64, 64}));
+    CHECK_EQ(renderer.texturesCreated, 3);
+}
+
+SCHUIMM_TEST(Runtime_PixelPerfectSnapsInterfaceDrawingAndPickingTogether)
+{
+    test::FakeRenderer renderer;
+    Game g(R"(func arrange():
+	var panel = get_interface("panel")
+	var key = get_item("key")
+	add_inventory(key)
+	set_interface(key, panel)
+	set_position(key, vec2(30.25, 0.25))
+)");
+    g.write("Art/tile.png", test::opaquePng(4, 4));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","name":"Key","sprite":"Art/tile.png","hotspot":[0.75,0.75]})");
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","visible":true,"position":[10.25,20.25],
+       "props":[{"id":"trim","sprite":"Art/tile.png","position":[0,0],"pivot":[0.75,0.75]}],
+       "objects":[{"id":"under","position":[-1,-1],"hit_area":{"type":"rectangle","position":[0,0],"size":[8,8]}},
+         {"id":"painted","sprite":"Art/tile.png","position":[10,0.25],"pivot":[0.75,0.75]},
+         {"id":"shaped","sprite":"Art/tile.png","position":[20,0.25],"pivot":[0.75,0.75],
+          "hit_area":{"type":"rectangle","position":[-0.75,-0.75],"size":[4,4]}},
+         {"id":"invisible","position":[40.5,0.5],"hit_area":{"type":"rectangle","position":[0,0],"size":[4,4]}}]})");
+
+    for (const bool pixelPerfect : {false, true}) {
+        g.write("Game.game.json", gameWithSettings(concat(R"("interfaces":["UI/Panel.interface.json"],
+            "items":["Items/Key.item.json"],"pixel_perfect":)", pixelPerfect ? "true" : "false")));
+        g.build();
+        renderer.sprites.clear();
+        ResourceCache<Image> images(*g.locator, loadImage);
+        TextureCache textures(renderer, images);
+        g.newSession();
+        REQUIRE(g.runtime->start("arrange").has_value());
+        g.frames(1);
+        REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+        REQUIRE(renderer.sprites.size() == 4);
+        const float artY = pixelPerfect ? 20.0f : 19.75f;
+        CHECK(renderer.sprites[0].destination == (pixelPerfect ? RectF{10, 20, 4, 4} : RectF{9.5f, 19.5f, 4, 4}));
+        CHECK(renderer.sprites[1].destination == (RectF{pixelPerfect ? 20.0f : 19.5f, artY, 4, 4}));
+        CHECK(renderer.sprites[2].destination == (RectF{pixelPerfect ? 30.0f : 29.5f, artY, 4, 4}));
+        CHECK(renderer.sprites[3].destination == (RectF{pixelPerfect ? 40.0f : 39.75f, artY, 4, 4}));
+
+        const auto pick = [&](Vec2 point) { return g.runtime->context().entityAtScreen(point); };
+        CHECK(pick({9.75f, 20.5f}).asReference().isNull() != pixelPerfect); // Opaque trim over the object.
+        CHECK(pick({19.75f, 20.5f}).asReference().isNull() == pixelPerfect); // Sprite alpha.
+        CHECK(pick({29.75f, 20.5f}).asReference().isNull() == pixelPerfect); // Authored hit area with fractional pivot.
+        CHECK(pick({39.875f, 20.5f}).asReference().isNull() == pixelPerfect); // Item with fractional hotspot.
+        CHECK(pick({50.875f, 21.5f}).asReference().isNull() == pixelPerfect); // Artwork-free area.
+        CHECK(pick({40.25f, 20.5f}).is(script::ScriptType::Item));
+        g.runtime.reset(); // Release textures before the renderer.
+    }
+}
+
+SCHUIMM_TEST(Runtime_InterfaceLocalPickingUsesObjectAreasAndBlockingProps)
+{
+    Game g;
+    g.write("UI/Picking.interface.json", R"({"version":1,"id":"picking","position":[50,30],"visible":true,
+        "props":[{"id":"cover","sprite":"Art/sheet.png","position":[0,10]}],
+        "objects":[
+            {"id":"behind","position":[0,0],"sprite":"Art/sheet.png"},
+            {"id":"rectangle","position":[5,15],"hit_area":{"type":"rectangle","position":[0,0],"size":[10,10]}},
+            {"id":"triangle","position":[20,15],"hit_area":{"type":"polygon","points":[[0,0],[15,0],[0,15]]}}
+        ]})");
+    const std::array paths{asset("UI/Picking.interface.json")};
+    auto loaded = g.runtime->library().loadInterfaces(paths);
+    REQUIRE(loaded.has_value());
+    auto scene = InterfaceScene::create(std::move(loaded->front()), g.host, g.runtime->sessionOwner(), g.runtime->globals());
+    REQUIRE(scene.has_value());
+    CHECK((*scene)->pick({52, 32}).target.asReference() == (*scene)->object("behind")->handle());
+    CHECK((*scene)->pick({52, 45}).blocked);
+    CHECK((*scene)->pick({57, 47}).target.asReference() == (*scene)->object("rectangle")->handle());
+    CHECK((*scene)->pick({71, 46}).target.asReference() == (*scene)->object("triangle")->handle());
+    (*scene)->setVisible(false);
+    CHECK((*scene)->pick({57, 47}).target.asReference().isNull());
+    CHECK(!(*scene)->pick({52, 45}).blocked);
+}
+
+SCHUIMM_TEST(Runtime_UnifiedPickingAgreesWithLayersAndOcclusion)
+{
+    Game g(R"(func mouse_over_changed(target: entity):
+	if is_valid(target):
+		print(get_name(target))
+	else:
+		print("empty")
+
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	if is_valid(target):
+		print(get_name(target))
+	else:
+		print(position)
+
+func probe_positions():
+	print(get_name(get_entity_at(vec2(22, 12))))
+	print(get_name(get_entity_at_screen(vec2(22, 12))))
+	print(get_name(get_mouse_over()))
+
+func raise_bottom():
+	set_layer(get_interface("bottom"), 11)
+
+func restore_bottom():
+	set_layer(get_interface("bottom"), 10)
+
+func move_top():
+	set_position(get_interface("top"), vec2(40, 30))
+
+func enable_modal():
+	var scene = get_interface("top")
+	set_modal(scene, True)
+	set_name(get_object("mug"), "Renamed room mug")
+
+func hide_top():
+	set_visible(get_interface("top"), False)
+)");
+    g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Bottom.interface.json","UI/Top.interface.json"])"));
+    const auto png = test::testAssetLocator().readBytes(asset("Images/rgba_4x2.png"));
+    REQUIRE(png.has_value());
+    g.write("Art/coverage.png", *png);
+    g.write("UI/Bottom.interface.json", R"({"version":1,"id":"bottom","visible":true,"layer":10,
+      "objects":[{"id":"target","name":"Bottom","position":[0,0],
+                  "hit_area":{"type":"rectangle","position":[0,0],"size":[120,90]}}]})");
+    g.write("UI/Top.interface.json", R"({"version":1,"id":"top","visible":true,"layer":10,"position":[20,10],
+      "objects":[{"id":"target","name":"Top","position":[0,0],
+                  "hit_area":{"type":"rectangle","position":[0,0],"size":[8,8]}}],
+      "props":[{"id":"cover","sprite":"Art/coverage.png","position":[0,10]},
+               {"id":"window","sprite":"Art/coverage.png","position":[10,10],"blocks_picking":false}]})");
+    g.write("Rooms/Kitchen.room.json", R"({"version":1,"id":"kitchen","size":{"width":200,"height":150},
+      "script":"Rooms/Kitchen.sch","objects":[
+       {"id":"mug","name":"Room mug","position":[0,0],"hit_area":{"type":"rectangle","position":[0,0],"size":[200,150]}},
+       {"id":"oven","position":[0,0]}]})");
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    auto& runtime = *g.runtime;
+    runtime.configureInput({200, 150}, {400, 300}, {.virtualResolution = {200, 150}}, true, false);
+    const auto pickName = [&](Vec2 point) -> std::string {
+        const auto hit = runtime.context().resolve(runtime.context().entityAtScreen(point));
+        return hit && hit->object != nullptr ? hit->object->name() : "";
+    };
+    CHECK_EQ(pickName({22, 12}), std::string("Top"));
+    CHECK(pickName({20.5f, 20.5f}).empty());             // Opaque blocking prop.
+    CHECK_EQ(pickName({22.5f, 20.5f}), std::string("Bottom")); // Transparent pixel in the same prop.
+    CHECK_EQ(pickName({30.5f, 20.5f}), std::string("Bottom")); // Opaque pixel in a click-through prop.
+    CHECK_EQ(pickName({150, 22}), std::string("Room mug"));
+    runtime.collectInput(MouseMovedEvent{{22, 12}});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Top\n"));
+    REQUIRE(runtime.start("probe_positions").has_value());
+    g.frames(2);
+    CHECK_EQ(g.joined(), std::string("Room mug\nTop\nTop\n"));
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {20.5f, 20.5f}});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("vec2(20.5, 20.5)\nempty\n"));
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, false, {22, 12}});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Top\n"));
+
+    REQUIRE(runtime.start("raise_bottom").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("Bottom\n"));
+    REQUIRE(runtime.start("restore_bottom").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("Top\n"));
+    REQUIRE(runtime.start("move_top").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("Bottom\n"));
+    CHECK_EQ(pickName({42, 32}), std::string("Top"));
+    REQUIRE(runtime.start("enable_modal").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("empty\n"));
+    CHECK(pickName({150, 22}).empty()); // Empty modal space blocks the room too.
+    CHECK_EQ(pickName({42, 32}), std::string("Top"));
+    REQUIRE(runtime.start("hide_top").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("Bottom\n"));
+    CHECK_EQ(pickName({150, 22}), std::string("Renamed room mug"));
+    runtime.leaveRoom();
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {22, 12}});
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("Bottom\n")); // The button is delivered without an active room.
+}
+
+SCHUIMM_TEST(Runtime_MouseButtonsCaptureTargetsBeforeTheSceneChanges)
+{
+    Camera2D camera({200, 100});
+    camera.setPosition({100, 90});
+    camera.setZoom(2.0f);
+    Game g(R"(var old_mug: object
+var panel_button: object
+
+func remember():
+	old_mug = get_object("mug")
+	panel_button = get_interface_object(get_interface("panel"), "mug")
+
+func hide_panel():
+	set_visible(get_interface("panel"), False)
+
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	print("press")
+	print(position)
+	print(target == old_mug)
+	print(is_valid(target))
+	print(target == get_object("mug"))
+	wait(0.25)
+	print(position)
+	print(target == old_mug)
+
+func mouse_released(button: MouseButton, position: vec2, target: entity):
+	print("release")
+	print(position)
+	print(target == panel_button)
+	print(is_valid(target))
+	print(is_valid(get_mouse_over()))
+)", &camera);
+    g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Panel.interface.json"])"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","visible":true,"position":[118,48],
+      "objects":[{"id":"mug","position":[0,0],
+                  "hit_area":{"type":"rectangle","position":[0,0],"size":[5,5]}}]})");
+    g.write("Rooms/Kitchen.room.json", R"({"version":1,"id":"kitchen","size":{"width":400,"height":300},
+      "script":"Rooms/Kitchen.sch","objects":[
+       {"id":"mug","position":[100,90],"hit_area":{"type":"rectangle","position":[-4,-4],"size":[8,8]}},
+       {"id":"oven","position":[0,0]}]})");
+    g.build();
+    g.newSession(&camera);
+    g.enter("Rooms/Kitchen.room.json");
+    auto& runtime = *g.runtime;
+    runtime.configureInput({300, 300}, {600, 600}, {.virtualResolution = {200, 100}}, true, false);
+    REQUIRE(runtime.start("remember").has_value());
+    g.frames();
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {150, 150}});
+    camera.setPosition({130, 80});
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, false, {180, 150}});
+    camera.setPosition({160, 105});
+    g.enter("Rooms/Kitchen.room.json");
+    runtime.collectInput(MouseMovedEvent{{0, 10}}); // Letterboxed, without altering the earlier events.
+    REQUIRE(runtime.start("hide_panel").has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("press\nvec2(100.0, 90.0)\nTrue\nFalse\nFalse\n"
+                                     "release\nvec2(140.0, 80.0)\nTrue\nTrue\nFalse\n"));
+    g.frames(1, 0.5);
+    CHECK_EQ(g.joined(), std::string("vec2(100.0, 90.0)\nTrue\n"));
+}
+
+SCHUIMM_TEST(Runtime_ItemsDrawPickAndUseTheirOwnCursorArtwork)
+{
+    test::MockWindow window;
+    test::FakeRenderer renderer;
+    Game g(R"(
+func place_item():
+	var tool = get_item("key")
+	set_interface(tool, get_interface("panel"))
+	set_position(tool, vec2(10, 10))
+	print(get_interface(tool) == get_interface("panel"))
+	print(get_screen_size())
+	print(get_screen_width())
+	print(get_screen_height())
+	print(get_width(tool))
+	print(get_height(tool))
+	print(get_hotspot(tool))
+	print(get_size(get_actor("cook")))
+	print(get_hotspot(get_actor("cook")))
+	print(get_size(get_object("mug")))
+	print(get_animation(tool) == "")
+	pause_animation(tool)
+	resume_animation(tool)
+	stop_animation(tool)
+	wait(play_animation(tool, "any"))
+	print("wait finished")
+
+func acquire():
+	add_inventory(get_item("key"))
+
+func select_item():
+	var tool = get_item("key")
+	set_cursor(tool)
+	set_visible(tool, False)
+	set_interactive(tool, False)
+	remove_inventory(tool)
+	print(get_cursor() == "")
+	print(get_cursor_item() == tool)
+	print(get_position(tool))
+
+func restore_item():
+	var tool = get_item("key")
+	add_inventory(tool)
+	set_visible(tool, True)
+	set_interactive(tool, True)
+	print(get_position(tool))
+
+func move_item():
+	set_interface(get_item("key"), get_interface("other"))
+
+func detach_item():
+	set_interface(get_item("key"), None)
+	print(get_interface(get_item("key")) == None)
+	var named_cursor = "plain"
+	set_cursor(named_cursor)
+	print(get_cursor_item() == None)
+	print(get_cursor())
+
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	if is_valid(as_item(target)):
+		print(get_name(target))
+)");
+    g.write("Game.game.json", gameWithSettings(R"(
+      "items":["Items/Key.item.json"],
+      "interfaces":["UI/Panel.interface.json","UI/Other.interface.json"],
+      "cursors":[{"id":"plain","image":"Art/plain.png","hotspot":[0,0]}],"default_cursor":"plain","pixel_perfect":true)"));
+    const auto png = test::testAssetLocator().readBytes(asset("Images/rgba_4x2.png"));
+    REQUIRE(png.has_value());
+    g.write("Art/key.png", *png);
+    g.write("Art/plain.png", test::opaquePng(2, 2));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","name":"Brass key","sprite":"Art/key.png","hotspot":[1,1]})");
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","position":[20,15],"visible":true,
+        "objects":[{"id":"under","position":[0,0],"hit_area":{"type":"rectangle","position":[0,0],"size":[60,60]}}]})");
+    g.write("UI/Other.interface.json", R"({"version":1,"id":"other","position":[100,50],"visible":true})");
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    auto& runtime = *g.runtime;
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    window.windowSize = {200, 150};
+    window.pixelSize = {400, 300};
+    window.pointer = Vec2{40.4f, 30.6f};
+    REQUIRE(runtime.attachCursorDisplay(window, textures, {.virtualResolution = {200, 150}}).has_value());
+    const auto run = [&](std::string_view name) { REQUIRE(runtime.start(name).has_value()); g.frames(); };
+    run("place_item");
+    CHECK_EQ(g.joined(), std::string("True\nvec2(200.0, 150.0)\n200\n150\n4\n2\nvec2(1.0, 1.0)\n"
+                                     "vec2(16.0, 32.0)\nvec2(8.0, 32.0)\nvec2(0.0, 0.0)\nTrue\nwait finished\n"));
+    REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
+    CHECK(renderer.sprites.empty());
+    CHECK_EQ(renderer.texturesCreated, 1);
+    const auto pick = [&](Vec2 point) { return runtime.context().entityAtScreen(point); };
+    CHECK(pick({29.5f, 24.5f}).is(script::ScriptType::Object));
+
+    run("acquire");
+    REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
+    REQUIRE(renderer.sprites.size() == 1);
+    CHECK(renderer.sprites[0].destination == (RectF{29, 24, 4, 2}));
+    CHECK_EQ(renderer.texturesCreated, 2);
+    CHECK(pick({29.5f, 24.5f}).is(script::ScriptType::Item));
+    CHECK(pick({31.5f, 24.5f}).is(script::ScriptType::Object)); // Transparent item pixel.
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {29.5f, 24.5f}});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Brass key\n"));
+
+    run("select_item");
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nvec2(10.0, 10.0)\n"));
+    runtime.collectInput(MouseMovedEvent{{40.4f, 30.6f}});
+    renderer.sprites.clear();
+    REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
+    CHECK(renderer.sprites.empty());
+    runtime.drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 1);
+    CHECK(renderer.sprites[0].destination == (RectF{39, 30, 4, 2}));
+    CHECK_EQ(renderer.texturesCreated, 2);
+    CHECK(pick({40.5f, 30.5f}).is(script::ScriptType::Object)); // Cursor artwork has no hit area.
+
+    run("restore_item");
+    CHECK_EQ(g.joined(), std::string("vec2(10.0, 10.0)\n"));
+    CHECK(pick({29.5f, 24.5f}).is(script::ScriptType::Item));
+    renderer.sprites.clear();
+    REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
+    runtime.drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 2);
+    CHECK(renderer.sprites[0].texture == renderer.sprites[1].texture);
+
+    run("move_item");
+    CHECK(pick({29.5f, 24.5f}).is(script::ScriptType::Object));
+    CHECK(pick({109.5f, 59.5f}).is(script::ScriptType::Item));
+    run("detach_item");
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nplain\n"));
+    CHECK(pick({109.5f, 59.5f}).asReference().isNull());
+}
+
+SCHUIMM_TEST(Runtime_InventoryChangesCoalesceAndUseTheNextSchedulerUpdate)
+{
+    Game g(R"(var notifications: int = 0
+
+func inventory_changed():
+	notifications += 1
+	print(get_name(get_inventory_item(0)))
+	if notifications == 1:
+		set_name(get_inventory_item(0), "Updated key")
+
+func acquire():
+	var key = get_item("key")
+	add_inventory(key)
+	add_inventory(key)
+	add_inventory(get_item("rope"))
+
+func no_changes():
+	var key = get_item("key")
+	set_name(key, "Updated key")
+	set_position(key, vec2(100, 100))
+	set_visible(key, False)
+	set_interactive(key, False)
+	set_inventory(get_inventory())
+
+func reorder():
+	set_inventory([get_item("rope"), get_item("key")])
+
+func remove_key():
+	remove_inventory(get_item("key"))
+	remove_inventory(get_item("key"))
+	set_name(get_item("key"), "Unpossessed")
+)");
+    g.write("Game.game.json", gameWithSettings(R"("items":["Items/Key.item.json","Items/Rope.item.json"])"));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png"})");
+    g.write("Items/Rope.item.json", R"({"version":1,"id":"rope","sprite":"Art/sheet.png"})");
+    g.build();
+    g.newSession();
+    REQUIRE(g.runtime->start("acquire").has_value());
+    g.frames();
+    CHECK_EQ(g.global("notifications"), 0);
+    CHECK(g.joined().empty());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("key\n"));
+    CHECK_EQ(g.global("notifications"), 1);
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Updated key\n"));
+    REQUIRE(g.runtime->start("no_changes").has_value());
+    g.frames(3);
+    CHECK(g.joined().empty());
+    CHECK_EQ(g.global("notifications"), 2);
+    REQUIRE(g.runtime->start("reorder").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("rope\n"));
+    REQUIRE(g.runtime->start("remove_key").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("rope\n"));
+    CHECK_EQ(g.global("notifications"), 4);
+}
+
+SCHUIMM_TEST(Runtime_TypedEventsCaptureArgumentsAcrossApproaches)
+{
+    Game g(R"(var chosen: item
+var payload = [1]
+var shared_payload: array[int]
+var evaluations: int = 0
+
+func choose() -> item:
+	evaluations += 1
+	return chosen
+
+func approach():
+	chosen = get_item("key")
+	shared_payload = payload
+	print(interact(get_actor("cook"), get_object("oven"), "receive", choose(), payload, 3, Verb.LOOK))
+
+func change_selection():
+	chosen = get_item("rope")
+	payload = [99]
+	append(shared_payload, 2)
+
+func persistent_targets():
+	var cook = get_actor("cook")
+	var target = get_item("key")
+	var scene = get_interface("panel")
+	var button = get_interface_object(scene, "button")
+	walk_to_entity(cook, target)
+	walk_to_entity(cook, button)
+	print(interact(cook, target, "use_on", get_object("oven")))
+	print(interact(cook, button, "click", target))
+	print(trigger_event(scene, "notice", 9))
+	print(trigger_event(scene, "missing", target, True))
+
+func reject_downcast():
+	var target: entity = get_item("key")
+	var oven = get_object("oven")
+	print(has_event(oven, "receive"))
+	trigger_event(oven, "receive", target, [2], 3, Verb.LOOK)
+
+func reject_array():
+	interact(get_actor("cook"), get_object("oven"), "receive", get_item("key"), [2.5], 3, Verb.LOOK)
+)");
+    g.write("Game.game.json", gameWithSettings(R"(
+        "items":["Items/Key.item.json","Items/Rope.item.json"],"interfaces":["UI/Panel.interface.json"])"));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png","script":"Items/Key.sch"})");
+    g.write("Items/Rope.item.json", R"({"version":1,"id":"rope","sprite":"Art/sheet.png"})");
+    g.write("Items/Key.sch", R"(item:
+	func use_on(other: entity):
+		print(get_name(other))
+		print(is_interacting(get_actor("cook")))
+)");
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"UI/Panel.sch",
+               "objects":[{"id":"button","position":[0,0]}]})");
+    g.write("UI/Panel.sch", R"(interface:
+	func notice(value: float):
+		print(value)
+
+object button:
+	func click(tool: item):
+		print(get_name(tool))
+)");
+    g.write("Rooms/Kitchen.sch", concat(kitchenScript, R"(
+
+	func receive(tool: item, values: array[int], amount: float, verb: Verb):
+		print(get_name(tool))
+		print(values)
+		print(amount)
+		print(verb)
+)"));
+    g.build();
+    g.newSession();
+    enterApproachRoom(g);
+    REQUIRE(g.runtime->start("approach").has_value());
+    g.frames(1, 0.0);
+    auto* actor = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(actor != nullptr);
+    CHECK(actor->isWalking());
+    REQUIRE(g.runtime->start("change_selection").has_value());
+    g.frames(1, 0.0);
+    g.frames(1, 4.0);
+    g.frames(4, 0.0);
+    CHECK_EQ(g.joined(), std::string("key\n[1, 2]\n3.0\nVerb.LOOK\nTrue\n"));
+    CHECK_EQ(g.global("evaluations"), 1);
+
+    const auto position = actor->position();
+    const auto direction = actor->facing();
+    const auto request = actor->movement().request;
+    REQUIRE(g.runtime->start("persistent_targets").has_value());
+    g.frames(12, 0.0);
+    CHECK_EQ(g.joined(), std::string("oven\nTrue\nTrue\nkey\nTrue\n9.0\nTrue\nFalse\n"));
+    CHECK(actor->position() == position);
+    CHECK(actor->facing() == direction);
+    CHECK_EQ(actor->movement().request, request);
+
+    REQUIRE(g.runtime->start("reject_downcast").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("argument 1 expects item, got entity"));
+    CHECK(g.output == std::vector<std::string>{"True"});
+    g.errors.clear();
+    g.output.clear();
+    REQUIRE(g.runtime->start("reject_array").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("argument 2 expects array[int], got array[float]"));
+    CHECK_EQ(actor->movement().request, request);
 }

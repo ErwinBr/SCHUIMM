@@ -30,7 +30,7 @@ public:
     {
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "actor resource", 1, actorResourceVersion, version));
-        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "script", "animation_resources", "animations",
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "script", "animation_resources", "animations",
                                               "default_animation", "default_facing", "default_scale",
                                               "perspective_scale", "movement", "interactive", "hit_area", "interaction"}));
         ActorResource actor;
@@ -38,6 +38,9 @@ public:
         SCHUIMM_JSON_TRY(required(root, "", "id", value));
         SCHUIMM_JSON_TRY(readIdentifier(*value, "id", actor.id));
 
+        if (const Json* name = optional(root, "name")) {
+            SCHUIMM_JSON_TRY(readString(*name, "name", actor.displayName.emplace()));
+        }
         if (const Json* script = optional(root, "script")) {
             SCHUIMM_JSON_TRY(readAssetPath(*script, "script", actor.script));
             if (actor.script->extension() != ".sch") {

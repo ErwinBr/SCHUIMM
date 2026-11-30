@@ -61,9 +61,9 @@ bool isIdentifier(std::string_view name) noexcept
     });
 }
 
-std::string typeName(const NativeType& type)
+bool sameParameters(const NativeFunction& a, const NativeFunction& b)
 {
-    return type.kind == ScriptType::Enum ? type.enumName : std::string(toString(type.kind));
+    return a.parameters == b.parameters && a.variadic == b.variadic;
 }
 
 } // namespace
@@ -72,9 +72,10 @@ std::string formatSignature(const NativeFunction& function)
 {
     std::string text = function.name + "(";
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
-        text += concat(i == 0 ? "" : ", ", typeName(function.parameters[i]));
+        text += concat(i == 0 ? "" : ", ", formatNativeType(function.parameters[i]));
     }
-    return concat(text, ") -> ", typeName(function.returnType));
+    if (function.variadic) text += function.parameters.empty() ? "..." : ", ...";
+    return concat(text, ") -> ", formatNativeType(function.returnType));
 }
 
 Status NativeRegistry::add(NativeFunction function)
@@ -95,7 +96,11 @@ Status NativeRegistry::add(NativeFunction function)
         return invalid("too many parameters");
     }
     const auto knownEnum = [&](const NativeType& type) {
-        return type.kind != ScriptType::Enum ? type.enumName.empty() : enums_.count(type.enumName) != 0;
+        if (!scriptTypeFromByte(static_cast<std::uint8_t>(type.kind)) ||
+            (type.kind == ScriptType::Array ? !isArrayElement(type.elementKind) : type.elementKind != ScriptType::None)) {
+            return false;
+        }
+        return type.scalarKind() == ScriptType::Enum ? enums_.count(type.enumName) != 0 : type.enumName.empty();
     };
     for (const NativeType& type : function.parameters) {
         if (type.kind == ScriptType::None) {
@@ -108,11 +113,12 @@ Status NativeRegistry::add(NativeFunction function)
     if (!knownEnum(function.returnType)) {
         return invalid("the return type names an unregistered enum");
     }
-    if (functions_.count(function.name) != 0) {
-        return invalid("a function with this name is already registered");
+    const auto registered = overloads(function.name);
+    if (std::any_of(registered.begin(), registered.end(), [&](const auto& other) { return sameParameters(function, *other); })) {
+        return invalid("a native with this signature is already registered");
     }
     auto shared = std::make_shared<const NativeFunction>(std::move(function));
-    functions_.emplace(shared->name, std::move(shared));
+    functions_[shared->name].push_back(std::move(shared));
     return {};
 }
 
@@ -137,36 +143,37 @@ Status NativeRegistry::bind(const NativeInterface& interface,
         if (implementation == implementations.end() || !implementation->second) {
             return invalid(concat("no implementation for ", formatSignature(declaration)));
         }
-        if (functions_.count(declaration.name) != 0) {
-            return invalid(concat("a function named '", declaration.name, "' is already registered"));
-        }
     }
     for (const auto& entry : implementations) {
         if (interface.findFunction(entry.first) == nullptr) {
             return invalid(concat("'", entry.first, "' is not declared by the interface"));
         }
     }
-    for (const EnumDeclaration& declaration : interface.enums) {
-        enums_.emplace(qualifiedEnumName(interface.name, declaration.name), declaration.members);
-    }
-    const auto qualify = [&](const NativeType& type) {
-        return type.kind == ScriptType::Enum ? NativeType(ScriptType::Enum, qualifiedEnumName(interface.name, type.enumName))
-                                             : type;
+    const auto qualify = [&](NativeType type) {
+        if (type.scalarKind() == ScriptType::Enum) type.enumName = qualifiedEnumName(interface.name, type.enumName);
+        return type;
     };
+    std::vector<std::shared_ptr<const NativeFunction>> pending;
     for (const NativeDeclaration& declaration : interface.functions) {
         NativeFunction function;
         function.name = declaration.name;
-        for (const NativeType& type : declaration.parameters) {
-            function.parameters.push_back(qualify(type));
-        }
+        for (const NativeType& type : declaration.parameters) function.parameters.push_back(qualify(type));
         function.returnType = qualify(declaration.returnType);
-        function.implementation = std::move(implementations[declaration.name]);
+        function.implementation = implementations.at(declaration.name);
         function.documentation = declaration.documentation;
         function.category = declaration.category;
         function.interfaceName = interface.name;
-        auto shared = std::make_shared<const NativeFunction>(std::move(function));
-        functions_.emplace(shared->name, std::move(shared));
+        function.variadic = declaration.variadic;
+        const auto registered = overloads(function.name);
+        if (std::any_of(registered.begin(), registered.end(), [&](const auto& other) { return sameParameters(function, *other); })) {
+            return invalid(concat("native signature ", formatSignature(declaration), " is already registered"));
+        }
+        pending.push_back(std::make_shared<const NativeFunction>(std::move(function)));
     }
+    for (const EnumDeclaration& declaration : interface.enums) {
+        enums_.emplace(qualifiedEnumName(interface.name, declaration.name), declaration.members);
+    }
+    for (auto& function : pending) functions_[function->name].push_back(std::move(function));
     return {};
 }
 
@@ -178,8 +185,15 @@ const std::vector<std::string>* NativeRegistry::findEnum(std::string_view qualif
 
 std::shared_ptr<const NativeFunction> NativeRegistry::find(std::string_view name) const
 {
+    const auto candidates = overloads(name);
+    return candidates.size() == 1 ? candidates.front() : nullptr;
+}
+
+std::span<const std::shared_ptr<const NativeFunction>> NativeRegistry::overloads(std::string_view name) const
+{
     const auto found = functions_.find(std::string(name));
-    return found != functions_.end() ? found->second : nullptr;
+    return found != functions_.end() ? std::span<const std::shared_ptr<const NativeFunction>>(found->second)
+                                     : std::span<const std::shared_ptr<const NativeFunction>>{};
 }
 
 std::vector<std::string> NativeRegistry::names() const

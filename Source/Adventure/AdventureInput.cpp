@@ -76,9 +76,10 @@ bool AdventureInput::isDown(MouseButton button) const noexcept
     return index < buttons_.size() && buttons_[index];
 }
 
-void AdventureInput::collect(const WindowEvent& event, const Camera2D* camera, bool hasRoom)
+void AdventureInput::collect(const WindowEvent& event, const Camera2D* camera, bool hasRoom,
+                             const std::function<script::Value(Vec2)>& pick)
 {
-    const auto toRoom = [&](Vec2 screen) { return camera != nullptr ? camera->screenToWorld(screen) : screen; };
+    const auto toRoom = [&](Vec2 screen) { return hasRoom && camera != nullptr ? camera->screenToWorld(screen) : screen; };
     std::visit([&](const auto& e) {
         using T = std::decay_t<decltype(e)>;
         if constexpr (std::is_same_v<T, WindowResizedEvent>) {
@@ -104,17 +105,18 @@ void AdventureInput::collect(const WindowEvent& event, const Camera2D* camera, b
             updatePointer(e.position);
             const auto index = static_cast<std::uint32_t>(e.button);
             if (const auto point = screenPosition(); point && index < buttons_.size() &&
-                std::exchange(buttons_[index], e.down) != e.down && hasRoom) {
-                events_.push_back({e.down ? InputHandler::MousePressed : InputHandler::MouseReleased, toRoom(*point), index});
+                std::exchange(buttons_[index], e.down) != e.down) {
+                events_.push_back({e.down ? InputHandler::MousePressed : InputHandler::MouseReleased,
+                                   toRoom(*point), index, pick(*point)});
             }
         } else if constexpr (std::is_same_v<T, MouseMovedEvent>) {
             updatePointer(e.position);
-            if (const auto point = screenPosition(); point && hasRoom) {
+            if (const auto point = screenPosition()) {
                 move_ = Move{events_.size(), toRoom(*point)};
             }
         } else if constexpr (std::is_same_v<T, MouseWheelEvent>) {
             if (e.position) updatePointer(*e.position);
-            if (hasRoom && screenPosition() && std::isfinite(e.delta.x) && std::isfinite(e.delta.y)) {
+            if (screenPosition() && std::isfinite(e.delta.x) && std::isfinite(e.delta.y)) {
                 events_.push_back({InputHandler::MouseScrolled, e.delta});
             }
         }
@@ -123,8 +125,9 @@ void AdventureInput::collect(const WindowEvent& event, const Camera2D* camera, b
 
 void AdventureInput::roomChanged()
 {
+    // Button transitions retain their original target, including references to the old room.
     std::erase_if(events_, [](const AdventureInputEvent& event) {
-        return event.handler != InputHandler::KeyPressed && event.handler != InputHandler::KeyReleased;
+        return event.handler == InputHandler::MouseScrolled;
     });
     move_.reset();
 }

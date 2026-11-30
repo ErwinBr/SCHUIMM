@@ -18,13 +18,16 @@ const char* toString(ScriptType type) noexcept
     case ScriptType::Enum: return "enum";
     case ScriptType::Coroutine: return "coroutine";
     case ScriptType::Operation: return "operation";
+    case ScriptType::Array: return "array";
+    case ScriptType::Item: return "item";
+    case ScriptType::Interface: return "interface";
     }
     return "?";
 }
 
 std::optional<ScriptType> scriptTypeFromByte(std::uint8_t value) noexcept
 {
-    if (value > static_cast<std::uint8_t>(ScriptType::Operation)) {
+    if (value > static_cast<std::uint8_t>(ScriptType::Interface)) {
         return std::nullopt;
     }
     return static_cast<ScriptType>(value);

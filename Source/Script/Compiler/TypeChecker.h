@@ -18,7 +18,9 @@ inline constexpr std::uint32_t invalidIndex = 0xFFFFFFFFu;
 
 // Built-in functions that compile to instructions, not calls: the conversions int(), float(),
 // str() and the vector constructor vec2(x, y).
-enum class Intrinsic : std::uint8_t { ToInt, ToFloat, ToString, MakeVec2 };
+enum class Intrinsic : std::uint8_t {
+    ToInt, ToFloat, ToString, MakeVec2, ArrayLength, ArrayAppend, ArrayInsert, ArrayRemove, ArrayClear, ArrayCopy
+};
 
 enum class CallKind : std::uint8_t { Function, Native, Intrinsic };
 
@@ -32,10 +34,17 @@ struct NativeSignature {
     bool pure = false;         // No side effects: the optimizer may remove unused calls.
     std::string interfaceName; // Empty for extern declarations.
     bool hidden = false;       // Not callable by name (await_operation, behind wait(operation)).
+    bool variadic = false;
 };
 
 // An enum type: declared by the script ("enum Name:") or by a native interface (an engine
 // enum, whose bytecode identity is "<qualifier>.<name>").
+struct NativeSpawnWrapper {
+    std::uint32_t native;
+    std::vector<Type> parameters;
+    friend bool operator==(const NativeSpawnWrapper&, const NativeSpawnWrapper&) = default;
+};
+
 struct EnumInfo {
     std::string name;
     std::string qualifier; // The interface name of an engine enum; empty for script enums.
@@ -153,10 +162,9 @@ public:
     [[nodiscard]] const std::vector<NativeSignature>& natives() const noexcept { return natives_; }
     // Resolved native calls in semantic analysis order, including calls inside spawn expressions.
     [[nodiscard]] const std::vector<const Expr*>& nativeCalls() const noexcept { return nativeCalls_; }
-    // Natives the script spawns ("spawn walk_to(...)"), as indices into natives(). Each gets a
-    // compiler-generated wrapper function "spawn:<name>" that calls it; the wrapper of
-    // spawnWrappers()[i] is function functions().size() + i.
-    [[nodiscard]] const std::vector<std::uint32_t>& spawnWrappers() const noexcept { return spawnWrappers_; }
+    // Each distinct native call signature used with spawn gets a compiler-generated wrapper.
+    // The wrapper of spawnWrappers()[i] is function functions().size() + i.
+    [[nodiscard]] const std::vector<NativeSpawnWrapper>& spawnWrappers() const noexcept { return spawnWrappers_; }
     // Enum types: engine enums of the interfaces, then the script's enums. Type enumType(i)
     // refers to enums()[i].
     [[nodiscard]] const std::vector<EnumInfo>& enums() const noexcept { return enums_; }
@@ -174,7 +182,7 @@ private:
     std::vector<NativeSignature> natives_;
     std::vector<const Expr*> nativeCalls_;
     std::vector<EnumInfo> enums_;
-    std::vector<std::uint32_t> spawnWrappers_;
+    std::vector<NativeSpawnWrapper> spawnWrappers_;
 };
 
 // One parsed source file of a program.

@@ -31,6 +31,7 @@ std::string signature(const Module& module, std::uint32_t nameIndex, const std::
 
 std::string formatType(const Module& module, TypeRef type)
 {
+    if (type.kind == ScriptType::Array) return concat("array[", formatType(module, type.elementType()), "]");
     if (type.kind == ScriptType::Enum && type.enumIndex < module.enums.size()) {
         return module.strings[module.enums[type.enumIndex].nameIndex];
     }
@@ -74,6 +75,14 @@ std::string formatConstant(const Module& module, const Constant& constant)
 
 std::string formatInitialValue(const Module& module, const VariableEntry& variable)
 {
+    if (variable.type.kind == ScriptType::Array) {
+        std::string result = "[";
+        for (std::size_t i = 0; i < variable.arrayInitial.size(); ++i) {
+            if (i != 0) result += ", ";
+            result += formatInitialValue(module, {variable.nameIndex, variable.type.elementType(), variable.arrayInitial[i]});
+        }
+        return result + "]";
+    }
     const InitialValue& initial = variable.initial;
     switch (variable.type.kind) {
     case ScriptType::Bool: return formatBool(initial.boolValue);
@@ -179,9 +188,9 @@ std::string disassemble(const Module& module)
     if (!module.behaviours.empty()) {
         out += "behaviours:\n";
         for (const BehaviourEntry& behaviour : module.behaviours) {
-            const std::string name = behaviour.kind == BehaviourKind::Object ? module.strings[behaviour.nameIndex]
+            const std::string name = namedBehaviour(behaviour.kind) ? module.strings[behaviour.nameIndex]
                                                                               : std::string(toString(behaviour.kind));
-            out += concat("  ", behaviour.kind == BehaviourKind::Object ? "object " : "", name);
+            out += concat("  ", namedBehaviour(behaviour.kind) ? "object " : "", name);
             if (module.sources.size() > 1) out += concat(" (s", behaviour.source, ")");
             out += ":";
             for (const HandlerEntry& handler : behaviour.handlers) {

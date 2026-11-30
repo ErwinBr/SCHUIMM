@@ -2,8 +2,8 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Core/Common/Assert.h"
-#include "Room/ObjectHandles.h"
 #include "Room/Perspective.h"
+#include "Script/Runtime/EntityHandles.h"
 
 #include <cmath>
 #include <utility>
@@ -47,6 +47,7 @@ ActorConfiguration placementConfiguration(const ActorPlacement& placement, const
     if (placement.animation) configuration.animation = *placement.animation;
     if (placement.scale) configuration.baseScale = *placement.scale;
     if (placement.visible) configuration.visible = *placement.visible;
+    if (placement.name) configuration.name = placement.name;
     if (placement.interactive) configuration.interactive = *placement.interactive;
     if (placement.walkSpeed) configuration.walkSpeed = *placement.walkSpeed;
     return configuration;
@@ -75,7 +76,7 @@ Result<std::unique_ptr<ActorInstance>> ActorInstance::create(std::string id, std
     }
     auto clip = resource->resolve(configuration.animation, configuration.facing);
     if (!clip) return prefix(clip.error());
-    return std::unique_ptr<ActorInstance>(new ActorInstance(std::move(id), detail::allocateObjectHandle(),
+    return std::unique_ptr<ActorInstance>(new ActorInstance(std::move(id), script::allocateEntityHandle(),
                                                             std::move(resource), configuration, std::move(*clip),
                                                             perspective));
 }
@@ -84,6 +85,7 @@ ActorInstance::ActorInstance(std::string id, script::ObjectRef handle, std::shar
                              const ActorConfiguration& configuration, ResolvedActorClip clip,
                              const ScaleMap* perspective)
     : id_(std::move(id))
+    , name_(configuration.name.value_or(resource->displayName.value_or(id_)))
     , handle_(handle)
     , resource_(std::move(resource))
     , position_(configuration.position)

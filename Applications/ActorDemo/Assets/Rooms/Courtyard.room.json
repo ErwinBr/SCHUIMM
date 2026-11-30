@@ -13,6 +13,12 @@
       "blocks_picking": false }
   ],
   "objects": [
+    { "id": "key_pickup", "name": "Brass key", "sprite": "Items/key.png", "position": [190, 491], "pivot": [12, 19],
+      "interaction": { "offset": [-26, 3], "direction": "east" } },
+    { "id": "cord_pickup", "name": "Cord", "sprite": "Items/cord.png", "position": [220, 465], "pivot": [12, 19],
+      "interaction": { "offset": [-25, 9], "direction": "east" } },
+    { "id": "plaque", "name": "Stone plaque", "sprite": "Rooms/Courtyard/plaque.png", "position": [640, 254],
+      "pivot": [22, 17] },
     { "id": "chest", "sprite": "Rooms/Courtyard/chest.png", "position": [860, 505], "pivot": [18, 26],
       "interaction": { "offset": [-42, 0], "direction": "east" } },
     { "id": "window", "position": [365, 105],

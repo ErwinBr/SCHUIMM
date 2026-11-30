@@ -164,7 +164,7 @@ SCHUIMM_TEST(Parser_MoreSyntaxErrors)
     CHECK(parseSource("func f()\n\tpass\n").hasError("Expected ':'"));
     CHECK(parseSource("func f(): pass\n").hasError("Expected a new line"));
     CHECK(parseSource("func f():\n\telse:\n\t\tpass\n").hasError("without a matching 'if'"));
-    CHECK(parseSource("func f():\n\tfor i in items:\n\t\tpass\n").hasError("iterates over range"));
+    CHECK(parseSource("func f():\n\tfor i in :\n\t\tpass\n").hasError("Expected an expression"));
     CHECK(parseSource("func f():\n\tfor i in range():\n\t\tpass\n").hasError("1 to 3 arguments"));
     CHECK(parseSource("func f():\n\tvar x\n").hasError("needs a type or a value"));
     CHECK(parseSource("func f():\n\tvar x: int 5\n").hasError("Expected '=' or the end of the line"));

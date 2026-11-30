@@ -1,12 +1,18 @@
-# SCHUIMM Script — language specification (version 3.0)
+# SCHUIMM Script — language specification (version 4.2)
 
 SCHUIMM Script is a small, statically typed scripting language with Python-inspired syntax,
 made for 2D adventure games: readable scripts that call engine functions and wait without
 blocking the game. It is **not** Python; see [Differences from Python](#differences-from-python).
 
 This document describes the language as implemented by `schuimmc` and the SCHUIMM runtime.
-The language version (3.0) is recorded in every bytecode file and is independent of the bytecode
+The language version (4.2) is recorded in every bytecode file and is independent of the bytecode
 format version ([Bytecode.md](Bytecode.md)).
+
+Version 4.2 adds persistent interface handles and behaviours.
+
+Version 4.1 adds item references and item behaviours.
+
+Version 4.0 adds typed arrays (§3.7) and calls to overloaded and variadic native functions (§6.1).
 
 Version 3.0 compiles the scripts of a game into one program: variables, functions, `extern func`
 declarations and enums declared in any file can be used in every other file, without imports
@@ -47,8 +53,8 @@ More examples: [Examples/](Examples/).
 
 * Source files are UTF-8. Invalid UTF-8 is an error. Line endings may be `\n`, `\r\n` or `\r`.
 * A file is a sequence of variable declarations (`var`, global variables, §7.2), function
-  declarations (`func`), native function declarations (`extern func`), object declarations
-  (`object`, [§8](#8-behaviours-rooms-actors-and-objects)) and enum declarations (`enum`, [§3.4](#34-enums)).
+  declarations (`func`), native function declarations (`extern func`), behaviour declarations
+  ([§8](#8-behaviours)) and enum declarations (`enum`, [§3.4](#34-enums)).
   There are no statements at the top level.
 * **The scripts of a game form one program.** Every variable, function, `extern func` and enum
   declared at the top level of any participating file is visible in all of them. There is no `import`,
@@ -97,7 +103,7 @@ More examples: [Examples/](Examples/).
   * a line may dedent any number of levels.
 * Blank lines and lines containing only a comment do not affect indentation, whatever their
   leading whitespace.
-* Continuation lines inside parentheses may start with tabs and spaces freely.
+* Continuation lines inside parentheses or square brackets may start with tabs and spaces freely.
 * A tab anywhere else (between tokens) is an error. Tabs inside string literals and comments are
   allowed.
 * The lexer turns indentation into `INDENT` and `DEDENT` tokens and ends every logical line with
@@ -114,7 +120,8 @@ More examples: [Examples/](Examples/).
   True False None spawn`.
 * Reserved names (not keywords, but they cannot be redefined or used as variable or function
   names): the type names `int float bool string vec2 entity actor coroutine operation`, the
-  conversion functions `int float str`, the constructor `vec2`, and `range`.
+  conversion functions `int float str`, the constructor `vec2`, and `range`. Array operation
+  names (§3.7), `array`, `item` and `interface` are also reserved as function names.
 * The functions and enums of the native interfaces the script is compiled with (§6.1), such as
   `print`, `wait` and `length`, cannot be redeclared either.
 * `true`, `false`, `none` are ordinary (undefined) names; the compiler suggests `True`, `False`
@@ -129,6 +136,7 @@ More examples: [Examples/](Examples/).
 | String | `'...'` or `"..."` on one line | `string` |
 | Boolean | `True`, `False` | `bool` |
 | None | `None` | `None` (see §3) |
+| Array | `[1, 2, 3]`, `[]` | `array[T]` (§3.7) |
 
 * An integer literal must fit in `int`. The single exception is `-9223372036854775808`, accepted
   because the minus sign is part of the literal there.
@@ -138,7 +146,8 @@ More examples: [Examples/](Examples/).
 
 ### 2.5 Operators and punctuation
 
-`+ - * / // % == != < <= > >= = += -= *= /= ( ) , : -> .` and the keyword operators `and or not`.
+`+ - * / // % == != < <= > >= = += -= *= /= ( ) [ ] , : -> .` and the keyword operators
+`and or not in`.
 
 ## 3. Types
 
@@ -151,15 +160,18 @@ More examples: [Examples/](Examples/).
 | `vec2` | a 2D vector of two `float` components, `x` and `y` (§3.5) |
 | `actor` | a reference to an actor (§3.3) |
 | `object` | a reference to a room object, e.g. `self` in a handler (§3.3, [§8.4](#85-self)) |
-| `entity` | a reference to an actor or a room object (§3.3) |
+| `item` | a reference to a persistent inventory item (§3.3) |
+| `interface` | a reference to a persistent interface scene (§3.3) |
+| `entity` | a reference to an actor, a room or interface object, or an item (§3.3) |
 | enum types | the members of a scoped enum, e.g. `Direction.NORTH` (§3.4) |
 | `coroutine` | a reference to one running invocation, made by `spawn` (§9.2) |
 | `operation` | a reference to one engine operation, e.g. an animation playback, returned by engine functions (§9.4) |
+| `array[T]` | a mutable sequence of values of a single element type `T` (§3.7) |
 | `None` | the "no value" type: the result of a function without a return type |
 
 `None` is also the return type of functions declared without `->`; a call of such a function has
 no value and can only be used as a statement. As a value, `None` is the *null* handle of the
-types `actor`, `object`, `entity`, `coroutine` and `operation` (§3.6).
+types `actor`, `object`, `item`, `interface`, `entity`, `coroutine` and `operation` (§3.6).
 
 ### 3.1 Type inference and annotations
 
@@ -199,28 +211,35 @@ Every other conversion is explicit:
 There is no conversion to `bool` and no truthiness: conditions must be `bool`. References, enums
 and vectors have no conversions to other types.
 
-### 3.3 Entity references: actor, object and entity
+### 3.3 Entity references
 
-Scripts refer to actors and room objects through references, which the engine hands out: `self`
+Scripts refer to actors, room objects and items through references, which the engine hands out: `self`
 in a handler, or the result of an engine function. A script cannot make a reference up.
 
 | Type | Refers to |
 |---|---|
 | `actor` | an actor |
-| `object` | a room object |
-| `entity` | an actor or a room object |
+| `object` | a room or interface object |
+| `item` | an inventory item instance |
+| `entity` | an actor, a room or interface object, or an item |
 
-Functions can return `entity`, including native queries like `get_entity_at(position)`. Use
-`is_valid(target)` to check whether the result names a live entity.
+`get_entity_at(position)` picks in room coordinates. `get_entity_at_screen(position)` and
+`get_mouse_over()` pick across visible interface scenes and the active room. Button handlers
+receive the captured entity in their third parameter. Use `is_valid(target)` to check
+whether a reference still names a live entity. [Global input handlers](../Architecture/Adventure.md#global-input-handlers)
 
-* `actor` and `object` widen implicitly to `entity`. An `entity` never narrows: it cannot be
-  assigned to an `actor` or `object` variable or passed for such a parameter.
-* An `actor` and an `object` are different types; neither is assignable to the other.
+* `actor`, `object` and `item` widen implicitly to `entity`. To obtain a concrete live
+  reference, use `as_actor(e)`, `as_object(e)` or `as_item(e)`. A different entity kind, an
+  expired reference or a null argument produces a typed null.
 * References can be stored in variables, passed, returned and compared with `==` and `!=`
-  (§4.3). They have no other operators, no members and no conversions.
+  (§4.3). They have no other operators or members.
 * A reference only names an entity. The entity's state belongs to the engine and is read and
   changed through engine functions. A reference to an entity that no longer exists does not move
   to another entity: an engine function given it reports an error.
+
+An `interface` handle refers to the scene container. It can be compared to another
+`interface` or `None`. Its objects use `object` references, which widen to `entity`.
+[Interface natives](../Architecture/Adventure.md#persistent-interface-scenes)
 
 Game sessions can use the engine enums `MouseButton` and `Key` in conventional
 [global input handlers](../Architecture/Adventure.md#global-input-handlers).
@@ -304,6 +323,37 @@ func remember(someone: actor):
 * An engine function given `None` reports an error, as for a reference to an entity that no
   longer exists. `cancel(None)` does nothing.
 
+### 3.7 Arrays
+
+An `array[T]` holds values of one element type. Elements may be numbers, booleans, strings,
+vectors, enum members, or actor, object, item, interface, entity, coroutine and operation references. A literal
+takes its type from the surrounding context when a specific array type is expected. Otherwise,
+the compiler infers a common element type. Empty literals and literals containing only `None`
+need a type from context. For example, `var names: array[string] = []` declares an empty array
+and `[1, 2.5]` infers `array[float]`. Element expressions use the usual implicit conversions.
+An existing array's type is fixed. For example, an `array[int]` cannot be assigned to
+`array[float]` and an `array[actor]` cannot be assigned to `array[entity]`.
+
+Assignment, argument passing and return share the same mutable storage. Use `copy(values)`
+for an independent array with the same elements. The copy keeps the same entity and operation
+handles. Each declaration without an initializer and each evaluation of a literal creates fresh
+storage.
+
+| Operation | Effect |
+|---|---|
+| `values[i]` | Read the element at zero-based integer index `i`. |
+| `values[i] = value` | Replace the element at index `i`. |
+| `len(values)` | Return the number of elements. |
+| `append(values, value)` | Add an element at the end. |
+| `insert(values, i, value)` | Insert before index `i`. The index may also be the length, to append. |
+| `remove_at(values, i)` | Remove the element at index `i`, shifting later elements left. |
+| `clear(values)` | Remove all elements. |
+| `copy(values)` | Return a shallow copy with independent storage. |
+| `value in values` | Check whether any element equals the value after conversion to the element type. |
+
+A negative index or an index outside the operation's bounds raises a runtime error. Array
+mutation functions return no value. Direct iteration uses a snapshot (§5.2).
+
 ## 4. Expressions
 
 ### 4.1 Precedence and associativity
@@ -315,11 +365,11 @@ From lowest to highest:
 | 1 | `or` | left |
 | 2 | `and` | left |
 | 3 | `not` (prefix) | — |
-| 4 | `== != < <= > >=` | **non-associative**: `a < b < c` is a syntax error |
+| 4 | `== != < <= > >= in` | **non-associative**: `a < b < c` is a syntax error |
 | 5 | `+ -` | left |
 | 6 | `* / // %` | left |
 | 7 | `-` (prefix negation) | — |
-| 8 | call `f(...)`, member `.name`, parentheses | left |
+| 8 | call `f(...)`, member `.name`, index `[i]`, parentheses | left |
 
 So `-a * b` is `(-a) * b`, `-v.x` is `-(v.x)`, `not a == b` is `not (a == b)`, and
 `a or b and c` is `a or (b and c)`. Only named functions can be called (`f(x)`, not `f(x)(y)`),
@@ -390,12 +440,13 @@ statement := assignment | call | if | while | for | return | pass
 | Statement | Form |
 |---|---|
 | Declaration | `var name = expression` or `var name: type = expression` (§7) |
-| Assignment | `name = expression`; `name.x = expression` or `name.y = …` for a `vec2` variable |
+| Assignment | `name = expression`; `name.x = expression` or `name.y = …` for a `vec2` variable, or `array[index] = expression` |
 | Compound assignment | `name += expression`, `-=`, `*=`, `/=` (also `name.x += …`): `name = name + (expression)` |
 | Call | `function(arguments)` — the only expression allowed as a statement |
 | Conditional | `if c:` block, any number of `elif c:` blocks, optional `else:` block |
 | Loop | `while c:` block |
 | Counting loop | `for name in range(...):` block |
+| Array loop | `for value in array_expression:` block |
 | Return | `return` or `return expression` |
 | Empty | `pass` |
 
@@ -408,7 +459,13 @@ The condition of `if`, `elif` and `while` must be of type `bool`.
 
 ### 5.2 The for loop (iteration model)
 
-`for` iterates over a range of integers only:
+`for value in values` evaluates the array expression once and takes a shallow snapshot
+before entering the loop. The loop variable is local to the body and has the array's element
+type. Changes to the original array during the loop do not affect the sequence of values
+visited. Use `for i in range(len(values))` for index-based access to the live array. That
+form captures the initial length, so shrinking the array can make a later index invalid.
+
+`range` provides the integer counting forms:
 
 | Form | Values |
 |---|---|
@@ -457,6 +514,16 @@ The compiler and the engine use the same declaration of each interface, so their
 always agree. A script cannot redeclare an interface function or enum, with `func`, `extern func`,
 `object` or `enum`.
 
+A native interface may offer several signatures under the same name. The compiler chooses
+the best match based on argument types. Exact matches outrank implicit conversions, which
+outrank an `any` parameter or a variadic argument. If no signature is best across the
+arguments, the call is ambiguous and fails to compile. When matches are otherwise equal, a
+fixed-arity signature wins over a variadic one.
+
+A variadic native declares typed leading parameters and accepts zero or more trailing
+arguments. Each trailing argument keeps its own type. A bare `None` has no concrete type in
+that position. Pass a variable of a nullable type to supply a null reference.
+
 **`extern func`.** A script may also declare an engine function that no interface provides:
 
 ```python
@@ -464,10 +531,11 @@ extern func play_sound(name: string, volume: float)
 extern func player_health() -> int
 ```
 
-The declaration gives the signature the compiler checks calls against.
+An `extern func` declaration gives one fixed signature for all calls to that name.
 
 **Loading.** When the bytecode is loaded, every *called* native is looked up by name in the
-engine's registry, and its signature must match exactly. Every engine enum the script uses must
+engine's registry by its resolved signature. A variadic call matches the registered fixed
+prefix and carries the types of its trailing arguments in bytecode. Every engine enum the script uses must
 exist in the engine with the same members. Otherwise loading fails
 ([Runtime.md](Runtime.md#native-functions)).
 
@@ -506,7 +574,8 @@ Only `print` accepts these:
 - enum values as `Light.RED`;
 - references as `actor#` or `object#` followed by the engine id (`object#7`);
 - coroutine references as `coroutine#` and an internal id, operations by their state
-  (`operation(pending)`, `operation(completed)`).
+  (`operation(pending)`, `operation(completed)`);
+- arrays as bracketed, comma-separated elements, using the same formatting for each element.
 
 `str()` does not accept them.
 
@@ -573,7 +642,8 @@ object oven:
 * A global or instance variable is initialised **once**, before anything runs: when the game
   session (globals) or the instance (instance variables) is created. Its value must be a
   **constant**: a literal (`1`, `2.5`, `"text"`, `True`), a negative number, an enum member
-  (`Verb.LOOK`), `vec2(x, y)` with numbers, or `None`. Anything else — a calculation, a
+  (`Verb.LOOK`), `vec2(x, y)` with numbers, `None`, or an array literal of such constants.
+  Anything else — a calculation, a
   variable, a function call — is an error; compute it in a handler instead, for example the
   room's `init()`. There is no code at the top level, so initialisation never depends on the
   order of files.
@@ -587,7 +657,8 @@ object oven:
   | `string` | `""` |
   | `vec2` | `vec2(0, 0)` |
   | an enum | its first member |
-  | `actor`, `object`, `entity`, `coroutine`, `operation` | `None` |
+  | `array[T]` | a new empty array |
+  | `actor`, `object`, `item`, `interface`, `entity`, `coroutine`, `operation` | `None` |
 
   The type is then required: `var count: int`. A variable without value and type
   (`var count`) is an error.
@@ -614,9 +685,9 @@ This applies to locals and parameters hiding instance or global variables and to
 variables hiding globals. Variables cannot use the name of a function, native, enum or reserved
 name.
 
-## 8. Behaviours: rooms, actors and objects
+## 8. Behaviours
 
-A **behaviour** declaration says what a room, an actor or a room object does: its **handlers**
+A **behaviour** declaration says what a room, actor, object, inventory item or interface scene does: its **handlers**
 (the functions the engine runs for events such as entering the room, talking to an actor or
 using an object) and its private instance variables (§7.3).
 
@@ -624,7 +695,9 @@ using an object) and its private instance variables (§7.3).
 |---|---|---|---|
 | `room:` | a room script, at most once | the room | none |
 | `actor:` | an actor script, at most once | each actor that uses the script | the actor (type `actor`) |
-| `object NAME:` | a room script, once per object | the room object with id `NAME` | the object (type `object`) |
+| `object NAME:` | a room or interface script, once per object | the object with id `NAME` in that room or scene | the object (type `object`) |
+| `interface:` | an interface script, at most once | each interface that uses the script | the scene (type `interface`) |
+| `item:` | an item script, exactly once when the resource references the script | each item that uses the script | the item (type `item`) |
 
 ```python
 # Rooms/Kitchen/Kitchen.sch
@@ -672,7 +745,7 @@ room:                      actor:                      object NAME:
 ```
 
 * Behaviour declarations are top-level declarations, like `func`. They cannot be nested and
-  cannot appear inside a function. `room` and `actor` are not keywords: only at the start of a
+  cannot appear inside a function. `room`, `actor`, `item` and `interface` are contextual declaration names: only at the start of a
   top-level line, followed by `:`, do they begin a declaration; elsewhere they are ordinary
   names.
 * The body is an indented block (one tab, §2.1) of `func` declarations (the handlers) and `var`
@@ -681,9 +754,8 @@ room:                      actor:                      object NAME:
   indented block of handler functions"); leave it out instead.
 * Handlers are ordinary functions: typed parameters, an optional return type, the usual
   statements, `wait()`/`yield()`, calls of global functions and natives.
-* Where they may appear is checked: `room:` and `object` only in room scripts, `actor:` only in
-  actor scripts (room scripts cannot declare actor handlers), and `room:` and `actor:` at most
-  once per script.
+* Each unnamed behaviour belongs in a source of the corresponding role and may occur once
+  per script. Object declarations belong to room and interface scripts.
 * Object names follow the identifier rules (§2.3) and cannot be a reserved name. They must be
   unique in the file. They belong to their room: they are not game-wide names, so another room
   may have an object of the same name, and an object may be named like a function.
@@ -700,6 +772,12 @@ room:                      actor:                      object NAME:
 * An actor's script belongs to its **actor resource** (`*.actor.json`), so every actor using
   that resource, in any room, runs the same `actor:` handlers, each with its own `self` and
   instance variables — two guards placed as `guard_west` and `guard_east` share one script.
+* An item's optional script belongs to its `.item.json` resource. Each item has its own
+  `self` and private variables, even if it shares source with another item. Global declarations
+  in the item source participate in the game-wide program.
+* Interface scripts can contain `interface:` handlers and `object NAME:` handlers for that
+  scene's objects. The optional scene handler `init()` is queued once at game startup in
+  manifest order after all persistent instances exist. [Startup and ownership](../Architecture/Adventure.md#persistent-interface-scenes)
 * A declaration **does not create anything**: not the room, not an actor, not an object, and
   it assigns no ids. It is a named scope of functions and variables, not a class: no
   constructors or inheritance, and its variables are private to its handlers (§7.3).
@@ -739,9 +817,8 @@ The engine API is `ScriptHost::dispatch` ([Runtime.md](Runtime.md#behaviour-hand
 
 ### 8.5 self
 
-* Inside an `actor:` handler, `self` is the actor the handler runs for (type `actor`); inside an
-  object handler, the object (type `object`). Different entities — also the "same" object in two
-  instances of a room — have different handles, so handlers never share `self`.
+* Inside actor, object, item or interface handlers, `self` has the concrete type of the
+  current instance. Each instance has its own handle, including objects recreated on another room visit.
 * A room is not an entity: `room:` handlers have no `self` ("'self' is not available in room
   handlers"); they reach their actors and objects with engine functions such as `get_actor`.
 * Global functions have no `self`, even when declared in an actor script: a function's file is
@@ -757,8 +834,7 @@ The engine API is `ScriptHost::dispatch` ([Runtime.md](Runtime.md#behaviour-hand
   entity meanwhile, the handle does not move to another entity: the next native call with it is
   a runtime error.
 * References follow §3.3: they can be stored, passed, returned and compared, and have no members.
-  Entity state is owned by the engine and accessed through engine functions (`self.name` and
-  `guard.patrol_count` are not part of version 3.0).
+  Scripts access engine-owned entity state through native functions.
 
 ### 8.6 Scopes
 
@@ -771,16 +847,18 @@ The engine API is `ScriptHost::dispatch` ([Runtime.md](Runtime.md#behaviour-hand
 | Handler context | the instance it runs for: `self` and the instance variables |
 
 The adventure interface exposes [dynamic entity events](../Architecture/Adventure.md#dynamic-entity-events).
-`trigger_event(target, event)` waits for the target's zero-argument handler and returns a boolean
-indicating whether it ran successfully. `has_event(target, event)` checks the name immediately.
-`walk_to_entity(character, target)` waits for movement to the target's authored interaction
-position and applies the optional final facing. `interact(character, target, event)` combines
-this approach with event execution. All three calls accept live entities regardless of visibility
-or interactivity. See [Combined interactions](../Architecture/Adventure.md#combined-interactions)
-for state queries and cancellation.
+`trigger_event(target, event, ...arguments)` invokes a live entity or interface handler and
+returns whether it ran successfully. The compiler records each trailing argument's type.
+The runtime resolves the handler and checks its signature, using the same widening rules
+as ordinary calls. `has_event(target, event)` checks the name immediately.
 
-`set_cursor(id)` selects a [game cursor](../Architecture/Adventure.md#software-cursors).
-`get_cursor()` reports its ID. An empty ID selects the operating-system cursor.
+`interact(character, target, event, ...arguments)` captures the typed values before
+approaching a room target. Arrays share storage through the call. `walk_to_entity` and
+`interact` skip the approach for interface objects and items. [Combined interactions](../Architecture/Adventure.md#combined-interactions)
+
+`set_cursor(id)` selects a named cursor, with an empty ID selecting the operating-system
+cursor. `set_cursor(item)` uses the item's sprite. `get_cursor()` and `get_cursor_item()`
+report the respective selections. [Software cursors](../Architecture/Adventure.md#software-cursors)
 `set_cursor_visible(visible)` controls whether the current cursor is shown in the
 focused viewport, and `is_cursor_visible()` reports that setting. These calls run
 immediately. The game build validates literal IDs, and the runtime validates computed IDs.
@@ -826,8 +904,7 @@ func start_scene(guard: actor, hero: actor):
 ```
 
 * The callee is a script function, a handler of the spawning handler's own declaration (§8.4)
-  or an engine function. The built-ins `int`, `float`, `str`, `vec2` and `range`, and engine
-  functions with an `any` parameter (`print`) cannot be spawned.
+  or an engine function. Language intrinsics and engine functions with an `any` parameter (`print`) cannot be spawned.
 * The arguments are type-checked as for a call and evaluated **once**, in the spawning
   coroutine, before the new one is scheduled.
 * The new coroutine has its own parameters, variables and call stack. It first runs in the next
@@ -843,8 +920,7 @@ func start_scene(guard: actor, hero: actor):
   Calling or spawning a global function keeps the owner: `spawn delayed_reward()` in a room
   handler ends with the room, the same function started by the game lives on
   ([Adventure.md](../Architecture/Adventure.md#coroutine-ownership)).
-* A spawned function's result is discarded. There is no joining (`wait(coroutine)`) in version
-  3.0.
+* A spawned function's result is discarded.
 
 ### 9.3 Coroutine references and cancel
 
@@ -903,31 +979,32 @@ Deliberate, so that scripts stay predictable and fast to check:
 * Static types, checked before running; no dynamic typing and no truthiness (`if count:` is an
   error, write `if count > 0:`).
 * Only tabs indent, one tab per level.
-* `True/False/None` as in Python, but `None` is only a return type, not a value.
+* `None` is the return type of functions without a result and the null value of reference types.
 * Integers are 64-bit and overflow is an error (Python integers are unbounded).
 * Variables are declared with `var`, are block-scoped and must be declared before use; a local
   cannot hide another local, and hiding a global or instance variable is a warning. There is no
   `global` keyword: assigning a global's name assigns the global.
-* `for` only iterates over `range(...)`; no `break`, `continue`, `else` on loops.
+* `for` iterates over `range(...)` or a snapshot of a typed array. Loops have no `break`,
+  `continue` or `else`.
 * Comparisons do not chain; `and`/`or` return `bool`, not an operand.
 * Enums are scoped and not integers; `vec2` is a built-in value type.
 * No classes (`room:`, `actor:` and `object` declarations are named groups of handlers, §8), closures, generators,
-  decorators, exceptions, imports, lists, dicts, `**`, `//=` and `%=`, conditional expressions,
+  decorators, exceptions, imports, dicts, `**`, `//=` and `%=`, conditional expressions,
   f-strings or `global`.
 * Function parameters require types; there are no default or keyword arguments.
 * `wait`/`yield` are functions provided by the engine, not keywords.
 
-## 12. Limitations (version 3.0)
+## 12. Limitations (version 4.2)
 
-* No `break`/`continue`, no `//=` or `%=`, no compound data types (lists, dictionaries,
-  structures) besides `vec2`.
+* No nested arrays, array slicing, dictionaries or general structures.
+* No `break`/`continue`, `//=` or `%=`.
 * No spawned blocks, closures or function values; no joining of coroutines (`wait(coroutine)`),
   no coroutine groups or structured concurrency.
 * No modules or imports: the files of a game form one program (§1). No constants (`const`);
   global and instance variables start at constant values only (§7.4).
 * Behaviours (§8): no `self.property` access (other entities' variables are private, engine
   state goes through natives), no calls of another entity's handlers, no default or fallback
-  handlers, no inventory item declarations.
+  handlers.
 * Up to 255 parameters per function, 65 535 registers per function and 65 536 distinct constants
   per file.
 * `print` output is the only built-in output; everything else comes from engine natives.
@@ -938,32 +1015,35 @@ Deliberate, so that scripts stay predictable and fast to check:
 module      := (NEWLINE | variable | function | extern | behaviour | enum)* EOF
 variable    := "var" NAME [":" type] ["=" expr] NEWLINE        (no value: the type is required)
 function    := "func" NAME "(" [params] ")" ["->" type] ":" block
-behaviour   := ("room" | "actor" | "object" NAME) ":" NEWLINE INDENT (function | variable)+ DEDENT
+behaviour   := ("room" | "actor" | "item" | "interface" | "object" NAME) ":" NEWLINE INDENT (function | variable)+ DEDENT
 extern      := "extern" "func" NAME "(" [params] ")" ["->" type] NEWLINE
 enum        := "enum" NAME ":" NEWLINE INDENT (NAME NEWLINE)+ DEDENT
 params      := param ("," param)* [","]
 param       := NAME ":" type
-type        := "int" | "float" | "bool" | "string" | "vec2" | "actor" | "object" | "entity"
+type        := "int" | "float" | "bool" | "string" | "vec2" | "actor" | "object" | "item" | "interface" | "entity"
              | "coroutine" | "operation" | "None" | NAME            (NAME: an enum)
+             | "array" "[" type "]"                            (one scalar element type)
 block       := NEWLINE INDENT statement+ DEDENT
 statement   := variable
              | NAME ["." NAME] ("=" | "+=" | "-=" | "*=" | "/=") expr NEWLINE   (assignment)
+             | postfix "[" expr "]" "=" expr NEWLINE          (indexed assignment)
              | expr NEWLINE                                   (a call)
              | "if" expr ":" block ("elif" expr ":" block)* ["else" ":" block]
              | "while" expr ":" block
-             | "for" NAME "in" "range" "(" expr ["," expr ["," expr]] ")" ":" block
+             | "for" NAME "in" (expr | "range" "(" expr ["," expr ["," expr]] ")") ":" block
              | "return" [expr] NEWLINE
              | "pass" NEWLINE
 expr        := or
 or          := and ("or" and)*
 and         := not ("and" not)*
 not         := "not" not | comparison
-comparison  := sum [("==" | "!=" | "<" | "<=" | ">" | ">=") sum]
+comparison  := sum [("==" | "!=" | "<" | "<=" | ">" | ">=" | "in") sum]
 sum         := term (("+" | "-") term)*
 term        := unary (("*" | "/" | "//" | "%") unary)*
 unary       := "-" unary | postfix
-postfix     := primary ("." NAME)*
+postfix     := primary ("." NAME | "[" expr "]")*
 primary     := INT | FLOAT | STRING | "True" | "False" | "None" | "self"
              | "spawn" NAME "(" [expr ("," expr)* [","]] ")"
+             | "[" [expr ("," expr)* [","]] "]"
              | NAME | NAME "(" [expr ("," expr)* [","]] ")" | "(" expr ")"
 ```

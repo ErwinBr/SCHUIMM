@@ -7,6 +7,7 @@
 #include "Room/RoomResourceLoader.h"
 #include "Room/RoomScript.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 
@@ -19,11 +20,13 @@ constexpr std::uint64_t maxSourceBytes = 16u << 20;
 const char* roleName(script::ScriptRole role)
 {
     switch (role) {
-    case script::ScriptRole::Global: return "global script";
-    case script::ScriptRole::Room: return "room script";
-    case script::ScriptRole::Actor: return "actor script";
+    case script::ScriptRole::Global: return "a global script";
+    case script::ScriptRole::Room: return "a room script";
+    case script::ScriptRole::Actor: return "an actor script";
+    case script::ScriptRole::Item: return "an item script";
+    case script::ScriptRole::Interface: return "an interface script";
     }
-    return "script";
+    return "a script";
 }
 
 // Validate conventions that require a linked game and its authored resources.
@@ -52,6 +55,30 @@ void validateGameProgram(GameBuild& build)
                 concat("Room '", resource.id, "' (", room.path.view(), ") has no object '", name, "'."),
                 {objects.empty() ? concat("The room defines no objects.") : concat("The room's objects are ", objects, "."),
                  "An object declaration names an object of the room resource, by its id."});
+        }
+    }
+    for (std::size_t i = 0; i < build.sources.items.size(); ++i) {
+        const auto& item = *build.sources.items[i];
+        if (!item.script) continue;
+        const auto source = std::ranges::find(semantics.sources(), item.script->view(), &script::SourceSemantics::name);
+        if (source == semantics.sources().end()) continue;
+        const auto index = static_cast<std::uint32_t>(source - semantics.sources().begin());
+        const auto hasBehaviour = [index](const script::BehaviourSemantics& behaviour) {
+            return behaviour.kind == script::BehaviourKind::Item && behaviour.source == index;
+        };
+        if (!std::ranges::any_of(semantics.behaviours(), hasBehaviour)) {
+            result.diagnostics.error(script::DiagnosticPhase::Semantic, {source->file, {0, 1, 1}, 0},
+                                     concat("Item '", item.id, "' (", build.sources.game.items[i].view(),
+                                            ") requires an 'item:' declaration in '", item.script->view(), "'."));
+        }
+    }
+    for (const auto& loaded : build.sources.interfaces) {
+        const auto& scene = *loaded.resource;
+        if (auto status = room::validateInterfaceScript(scene, result.module); !status) {
+            const auto source = std::ranges::find(semantics.sources(), scene.script->view(), &script::SourceSemantics::name);
+            const script::SourceRange at = source == semantics.sources().end()
+                ? script::SourceRange{} : script::SourceRange{source->file, {0, 1, 1}, 0};
+            result.diagnostics.error(script::DiagnosticPhase::Semantic, at, status.error().message);
         }
     }
     for (std::size_t i = 0; i < semantics.functions().size(); ++i) {
@@ -94,8 +121,8 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
         if (const auto existing = roles.find(path.view()); existing != roles.end()) {
             if (existing->second.first != role) {
                 return makeError(ErrorCode::InvalidData,
-                                 concat(by, ": '", path.view(), "' is used as a ", roleName(role), ", but ",
-                                        existing->second.second, " uses it as a ", roleName(existing->second.first)));
+                                 concat(by, ": '", path.view(), "' is used as ", roleName(role), ", but ",
+                                        existing->second.second, " uses it as ", roleName(existing->second.first)));
             }
             return {}; // Shared: it takes part once.
         }
@@ -115,7 +142,8 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
     for (const AssetPath& script : out.game.globalScripts) {
         if (auto status = add(script, script::ScriptRole::Global, gameName); !status) return std::unexpected(status.error());
     }
-    room::ActorLibrary actors(locator);
+    room::RoomLibrary assets(locator);
+    auto& actors = assets.actors();
     for (const AssetPath& roomPath : out.game.rooms) {
         auto room = room::loadRoomResource(locator, roomPath);
         if (!room) return makeError(room.error().code, concat(gameName, ": ", room.error().message));
@@ -148,6 +176,26 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
             return makeError(status.error().code, concat(roomName, ": ", status.error().message));
         }
         out.rooms.push_back(std::move(gameRoom));
+    }
+    auto items = loadGameItems(locator, out.game.items);
+    if (!items) return makeError(items.error().code, concat(gameName, ": ", items.error().message));
+    out.items = std::move(*items);
+    for (std::size_t i = 0; i < out.items.size(); ++i) {
+        if (const auto& script = out.items[i]->script) {
+            if (auto status = add(*script, script::ScriptRole::Item, std::string(out.game.items[i].view())); !status) {
+                return std::unexpected(status.error());
+            }
+        }
+    }
+    auto interfaces = assets.loadInterfaces(out.game.interfaces);
+    if (!interfaces) return makeError(interfaces.error().code, concat(gameName, ": ", interfaces.error().message));
+    out.interfaces = std::move(*interfaces);
+    for (std::size_t i = 0; i < out.interfaces.size(); ++i) {
+        if (const auto& script = out.interfaces[i].resource->script) {
+            if (auto status = add(*script, script::ScriptRole::Interface, std::string(out.game.interfaces[i].view())); !status) {
+                return std::unexpected(status.error());
+            }
+        }
     }
     return out;
 }

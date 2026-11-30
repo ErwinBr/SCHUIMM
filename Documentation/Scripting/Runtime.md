@@ -57,21 +57,23 @@ state is set when a coroutine is created:
 An ended coroutine releases both with its frames. Reading a variable without the matching state
 (only possible with hand-made coroutines) is an `InvalidBytecode` runtime error.
 
-## Values and strings
+## Values, strings and arrays
 
 `Value` is a 24-byte tagged union:
-- None, bool, int (`int64_t`), float (`double`), string;
+- None, bool, int (`int64_t`), float (`double`), string, array;
 - `vec2`: two doubles (`Value::fromVec2`, `vec2X()`, `vec2Y()`), a plain value;
 - enum: the enum's index in the module's enum table and the member ordinal
   (`Value::fromEnum`, `enumIndex()`, `enumOrdinal()`);
-- references: `actor` (`Value::fromActor`) or `object` (`Value::fromObject`), each holding an
+- references: `actor`, `object` and `item` (`Value::fromActor`, `Value::fromObject` and
+  `Value::fromItem`), each holding an
   `ObjectRef { std::uint64_t id; }`. That is an opaque handle chosen by the engine (see
   [Object handlers](#behaviour-handlers-and-dispatch)); it owns nothing, and id 0 is the null
-  reference. A register declared `entity` holds either kind.
+  reference. A register declared `entity` holds any of these kinds. An `interface` register holds a separate scene handle.
 
 `Value::matches(TypeRef)` decides whether a value fits a declared type: `any` takes everything
-but None, `entity` takes actor and object references, and an enum value must belong to the
-declared enum.
+but None, `entity` takes actor, object and item references, and an enum value must belong to the
+declared enum. An array must have the exact declared element type.
+
 Strings are `StringObject`s: immutable, with an intrusive, **non-atomic** reference count; a
 string `Value` holds one reference, so registers contain a pointer, not a `std::string`.
 Ownership rules:
@@ -80,6 +82,13 @@ Ownership rules:
 * copying a `Value` adds a reference, destroying it releases one; the last release frees it;
 * strings reference nothing, so there are no cycles and no garbage collector is needed;
 * all script execution is on the game thread; string values must not cross threads.
+
+Arrays are `ArrayObject`s with a fixed `TypeRef` for the element type and a vector of
+`Value`s. They use the same game-thread ownership model as strings. Copying a `Value` shares
+the array by reference, including across call frames and coroutine suspension. The script's
+`copy()` operation and direct iteration create independent, shallow copies. Program
+initializers likewise create fresh mutable storage for each global state or behaviour instance.
+Arrays hold scalar values and cannot form ownership cycles.
 
 ## Virtual machine
 
@@ -150,7 +159,8 @@ Engine APIs are declared once, as a `NativeInterface` (`Script/Bytecode/NativeIn
 - its functions (`NativeDeclaration`):
   - a name;
   - typed parameters and result (`NativeType`, which names an enum of the interface for enum
-    types);
+    types and arrays of enums);
+  - a variadic flag for functions accepting typed arguments after their declared parameters;
   - an execution category: `Immediate`, `Suspending` or `Background`;
   - whether it is pure (no side effects; the optimizer may drop unused calls);
   - documentation.
@@ -162,15 +172,20 @@ implementations to it. Both work from the same declaration, so they cannot disag
 ```cpp
 std::unordered_map<std::string, NativeImplementation> implementations;
 implementations["describe_mood"] = [](NativeContext&, std::span<const Value> arguments) { ... };
-// ... one per declared function
+// ... one per declared function name
 REQUIRE(registry.bind(myInterface(), std::move(implementations)));
 ```
 
 `NativeRegistry::bind` fails, and registers nothing, if:
 - the interface is malformed (`checkInterface`);
 - a declaration has no implementation, or an implementation matches no declaration;
-- a function name is already registered;
+- a function with the same name, parameter types and arity mode is already registered;
 - an enum of that qualified name is registered with different members.
+
+`bind` uses the same callback for all declarations sharing a name. The callback can
+inspect the argument count and value types. `NativeRegistry::add` can register separate
+callbacks by signature. A variadic callback receives its fixed and trailing arguments in one
+span. The VM validates every argument against the resolved import signature.
 
 Enum values cross the boundary as ordinals:
 - an enum argument arrives as a `Value` whose `enumOrdinal()` is the member;
@@ -181,8 +196,7 @@ Enum values cross the boundary as ordinals:
 script sees: `print(any)`, `wait(float)`, `yield()`, `cancel(coroutine)`, the vector functions
 `length`, `distance`, `normalize` and `lerp` ([Language.md §6.2](Language.md#62-built-in-functions)),
 and the hidden `await_operation(operation)`. Hidden declarations cannot be called by name; the
-compiler turns `wait(op)` with an `operation` argument into a call of it. That is the only
-overload in the language.
+compiler turns `wait(op)` with an `operation` argument into a call of it.
 
 ### Single natives
 
@@ -237,8 +251,9 @@ extern func play_sound(name: string, volume: float)   # in the script
 
 ### Linking
 
-`Program::link` resolves every native import by name and compares its signature with the
-registered function, including the identity of enum types. It also checks every engine enum of
+`Program::link` selects a registered overload by name, arity mode, result type and declared
+parameter types, comparing enum types by qualified name. For variadic imports it checks the
+registered fixed prefix and uses the import's full call signature at execution. It also checks every engine enum of
 the module against the registry: same qualified name, same members in the same order.
 - A missing function or enum fails with `NotFound`.
 - A different signature, or an enum with other members, fails with `InvalidData` ("recompile the
@@ -246,12 +261,9 @@ the module against the registry: same qualified name, same members in the same o
 
 ## Behaviour handlers and dispatch
 
-A behaviour declaration — `room:`, `actor:` or `object NAME:`
-([Language.md §8](Language.md#8-behaviours-rooms-actors-and-objects)) — compiles to ordinary
-functions plus an entry in the bytecode's Behaviours table. The engine — the room instance,
-later the adventure runtime — creates a `BehaviourInstance` per room, actor or object
-([Script state](#script-state-global-and-instance-variables)) and invokes a handler of it by
-event name:
+A behaviour declaration compiles to ordinary functions and an entry in the bytecode's
+Behaviours table. The engine creates a `BehaviourInstance` for each room, actor, object, item or interface
+that has a behaviour and dispatches its handlers by event name. [Behaviour declarations](Language.md#8-behaviours)
 
 ```cpp
 // The instance's self is the engine's handle of the object.
@@ -329,6 +341,10 @@ Room resources and room instances, which own the objects and allocate their hand
 contract requires, are described in [Rooms.md](../Architecture/Rooms.md): `RoomInstance::dispatch`
 calls `ScriptHost::dispatch` with the object's handle. The adventure runtime (interaction,
 natives over object state) and `self.property` syntax are later milestones.
+
+Interface scenes and their objects own persistent behaviour state through the game session.
+Their coroutines use the same session execution owner as items. Linked calls into room-owned
+handlers keep the target's room ownership. [Coroutine ownership](../Architecture/Adventure.md#coroutine-ownership)
 
 ## Scheduler
 
@@ -528,6 +544,11 @@ arrival after all actors move and applies the optional final facing before recor
 
 ## Linked entity event invocations
 
+The native context exposes the concrete types in its resolved import alongside the argument
+values. Dynamic events validate and capture the variadic tail against the selected handler.
+This preserves the distinction between a statically typed `entity` and its concrete handle
+kind, while allowing the same conversions as other calls. Captured arrays retain their storage.
+
 A dynamic entity event starts a behaviour coroutine with the target's owner and attaches one
 completion token to that invocation. The token's abandon callback cancels the invocation by
 its generation-checked handle. The scheduler resolves the token when the invocation ends.
@@ -560,7 +581,10 @@ invocation. This is an invocation rule, so the same function called from another
 context can use that context's suspension rules. Spawned work uses the ordinary
 scheduler rules.
 
-The adventure runtime applies this mode to `mouse_moved` and `mouse_over_changed`.
+The adventure runtime applies this mode to `mouse_moved`, `mouse_over_changed` and `inventory_changed`.
+Hover notifications use unified picking and are queued only when the effective entity changes.
+Mouse button handlers may suspend and keep their captured room position and target in their
+coroutine arguments, even if the original entity expires. [Global input handlers](../Architecture/Adventure.md#global-input-handlers)
 Either handler can select or show a software cursor through immediate natives. The draw
 step after the scheduler reads the final cursor selection and the current virtual-screen
 pointer from the game session.

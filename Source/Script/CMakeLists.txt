@@ -47,6 +47,7 @@ add_library(schuimm_script_runtime STATIC
     Runtime/ScriptHost.cpp
     Runtime/ScriptScheduler.cpp
     Runtime/StandardNatives.cpp
+    Runtime/EntityHandles.cpp
     Runtime/Value.cpp)
 add_library(Schuimm::ScriptRuntime ALIAS schuimm_script_runtime)
 target_link_libraries(schuimm_script_runtime PUBLIC Schuimm::ScriptBytecode)

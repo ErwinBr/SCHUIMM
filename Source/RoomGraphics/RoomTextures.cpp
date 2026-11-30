@@ -9,9 +9,23 @@ namespace schuimm::room {
 
 Result<RoomTextures> RoomTextures::prepare(TextureCache& textures, const LoadedRoom& room, TextureSettings settings)
 {
+    return prepareArtwork(textures, room.imageSizes, room.objectAnimations, room.actors, settings);
+}
+
+Result<RoomTextures> RoomTextures::prepareScene(TextureCache& textures, const SceneArtwork& artwork,
+                                                 TextureSettings settings)
+{
+    return prepareArtwork(textures, artwork.imageSizes, artwork.objectAnimations, {}, settings);
+}
+
+Result<RoomTextures> RoomTextures::prepareArtwork(
+    TextureCache& textures, const std::map<AssetPath, Extent2D>& sizes,
+    std::span<const std::shared_ptr<const ObjectAnimationSet>> objectAnimations,
+    std::span<const std::shared_ptr<const ActorResource>> actors, TextureSettings settings)
+{
     RoomTextures prepared;
     // Background, props and objects: their size must match the header size they are placed with.
-    for (const auto& [image, size] : room.imageSizes) {
+    for (const auto& [image, size] : sizes) {
         auto texture = textures.load(ResourceId<Image>(image), settings);
         if (!texture) return std::unexpected(texture.error());
         if ((*texture)->size() != size) {
@@ -23,13 +37,13 @@ Result<RoomTextures> RoomTextures::prepare(TextureCache& textures, const LoadedR
     }
     // Every clip of every animation resource an actor or animated object uses.
     std::vector<std::pair<const AssetPath*, const animation::AnimationResource*>> resources;
-    for (const auto& actor : room.actors) {
+    for (const auto& actor : actors) {
         if (!actor) continue;
         for (const auto& [name, animationResource] : actor->animationResources) {
             resources.emplace_back(&animationResource.path, animationResource.resource.get());
         }
     }
-    for (const auto& set : room.objectAnimations) {
+    for (const auto& set : objectAnimations) {
         if (!set) continue;
         for (const auto& [path, resource] : set->resources) resources.emplace_back(&path, resource.get());
     }

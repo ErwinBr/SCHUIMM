@@ -99,6 +99,8 @@ struct ActorResource {
     std::optional<HitArea> hitArea = std::nullopt;
     std::array<InteractionPoint, facingCount> interaction{}; // Indexed by the target's facing.
 
+    std::optional<std::string> displayName{};
+
     [[nodiscard]] bool hasAnimation(std::string_view name) const { return animations.find(name) != animations.end(); }
 
     // The clip for `animation` facing `facing` (the resolution order above). NotFound names the

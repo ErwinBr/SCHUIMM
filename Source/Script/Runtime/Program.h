@@ -66,11 +66,8 @@ public:
     }
     // The initial values of the global variables, and of the instance variables of behaviour
     // `behaviour` (GlobalState, BehaviourInstance).
-    [[nodiscard]] const std::vector<Value>& globalInitialValues() const noexcept { return globalInitial_; }
-    [[nodiscard]] const std::vector<Value>& instanceInitialValues(std::size_t behaviour) const noexcept
-    {
-        return instanceInitial_[behaviour];
-    }
+    [[nodiscard]] std::vector<Value> globalInitialValues() const;
+    [[nodiscard]] std::vector<Value> instanceInitialValues(std::size_t behaviour) const;
     // The null value of a nullable type (LoadNull): an actor or object reference with id 0 (an
     // entity's null is the null actor reference), the invalid coroutine, the null operation.
     [[nodiscard]] static Value nullValue(TypeRef type) noexcept;

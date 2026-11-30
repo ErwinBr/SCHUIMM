@@ -28,6 +28,8 @@ enum class ExprKind : std::uint8_t {
     Binary,
     Call,
     Member, // left.text: an enum member ("Direction.NORTH") or a vec2 component ("v.x").
+    ArrayLiteral,
+    Index,
     Spawn,  // "spawn f(args)": left is the Call.
 };
 
@@ -36,7 +38,7 @@ enum class UnaryOp : std::uint8_t { Negate, Not };
 enum class BinaryOp : std::uint8_t {
     Add, Subtract, Multiply, Divide, FloorDivide, Modulo,
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
-    And, Or,
+    And, Or, In,
 };
 
 [[nodiscard]] const char* toString(UnaryOp op) noexcept;
@@ -65,7 +67,7 @@ struct Block {
     std::vector<std::unique_ptr<Stmt>> statements;
 };
 
-enum class StmtKind : std::uint8_t { Expression, Assign, If, While, For, Return, Pass };
+enum class StmtKind : std::uint8_t { Expression, Assign, IndexAssign, If, While, For, Return, Pass };
 
 struct IfBranch {
     std::unique_ptr<Expr> condition;
@@ -78,6 +80,7 @@ struct TypeSyntax {
     Type type = Type::Error;
     std::string name;
     SourceRange range;
+    bool array = false;
 };
 
 struct Stmt {
@@ -96,6 +99,7 @@ struct Stmt {
     SourceRange memberRange;
     // Expression, Assign, Return (may be null), While (condition).
     std::unique_ptr<Expr> value;
+    std::unique_ptr<Expr> indexTarget; // IndexAssign: array and index.
     // If: the "if" branch followed by every "elif".
     std::vector<IfBranch> branches;
     std::unique_ptr<Block> elseBlock;

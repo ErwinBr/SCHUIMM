@@ -29,7 +29,7 @@ A game's scripts form **one program**: every top-level declaration of every part
 file that lists them. The design choice (*Strategy A*): all sources compile into **one linked
 module**. That module has one function table and one enum table, so a call into another file is
 an ordinary `Call`, an enum has one identity everywhere, and the runtime needs no linker between
-scripts. Compiled code stays immutable; the mutable state of a game (later: its variables)
+scripts. Compiled code stays immutable; the mutable state of a game
 lives outside the program.
 
 `compileProject(sources, options)` takes `ProjectSource`s: a `SourceFile` (its name is the
@@ -80,7 +80,7 @@ changed. There is no such cache yet: a game is compiled in one run.
 
 Hand-written, single pass. Indentation is measured in tabs at the start of each logical line
 and compared with the current level, producing `INDENT`/`DEDENT`. Blank and comment lines are
-skipped; inside parentheses line breaks and indentation are ignored. Every lexical error is
+skipped; inside parentheses and square brackets line breaks and indentation are ignored. Every lexical error is
 reported, the offending character is skipped, and lexing continues (an `Invalid` token stands in,
 so the parser does not report it again).
 
@@ -88,7 +88,7 @@ so the parser does not report it again).
 
 Recursive descent for declarations and statements; expressions use precedence climbing (a Pratt
 parser) with the binding powers of [Language.md §4.1](Language.md#41-precedence-and-associativity).
-Comparisons are parsed non-associatively.
+Comparisons and membership are parsed non-associatively. Array indexing is a postfix expression.
 
 **Error recovery:** a failed statement reports one error (further errors in the same statement
 are suppressed as likely consequences), then the parser skips to the end of the logical line,
@@ -106,8 +106,8 @@ Across all sources of the program (see [Project compilation](#project-compilatio
 
 1. Declare the native interfaces: the core interface and those in `CompileOptions::interfaces`
    (each at most once). Their functions become natives and their enums become engine enums,
-   qualified by the interface name. Two interfaces declaring the same function or enum name are
-   an error.
+   qualified by the interface name. Functions with the same name form an overload set.
+   Duplicate parameter signatures with the same arity mode and duplicate enum names are errors.
 2. Declare the script's enums. A name already used by an interface, function or other enum is
    an error, as are duplicate members and empty enums.
 3. Collect all function and `extern` signatures (functions may be called before their
@@ -117,9 +117,10 @@ Across all sources of the program (see [Project compilation](#project-compilatio
    unique among globals, functions, natives and enums of all sources; the type from the
    annotation or the initial value; the initial value a constant expression (checked
    syntactically first, then typed and evaluated into a `ConstantValue`) or the type's default.
-5. Collect the behaviours ([Language.md §8](Language.md#8-behaviours-rooms-actors-and-objects)):
+5. Collect the behaviours ([Language.md §8](Language.md#8-behaviours)):
    `room:` (room scripts, at most one), `actor:` (actor scripts, at most one) and object
-   declarations, only in room scripts, with names unique per source (they are not game-wide
+   declarations, only in room scripts, and `item:` in item scripts. Interface scripts accept an `interface:` declaration and named object declarations. Named object declarations
+   have names unique per source (they are not game-wide
    names) and per object its handlers (unique within the object). Handlers are appended to the
    function list after the global functions of all sources, each with the index of its
    behaviour; handler names are kept in the behaviour's scope only, never in the game-wide scope
@@ -134,16 +135,20 @@ Across all sources of the program (see [Project compilation](#project-compilatio
    - lookups; operator typing, including vectors, enums and references;
    - `Enum.MEMBER` and `vector.x`;
    - `spawn f(args)`: the call is checked as usual and the expression has type `coroutine`. A
-     spawned native gets a compiler-generated wrapper function, `spawn:<name>`, which calls it
+     spawned native gets a compiler-generated wrapper function, `spawn:<name>:<index>`, which calls it
      and returns its result (`SemanticModel::spawnWrappers`). The wrappers come after all other
      functions; `:` keeps their names apart from every identifier;
    - `wait(x)` with an `operation` argument resolves to the hidden core native
      `await_operation`;
+   - array literal typing from the surrounding context or a common element type, then
+     index, membership and mutation operands; a direct array loop introduces a local of the
+     element type;
    - call arity and argument types; `bool` conditions;
    - return types, and "every path returns" (a function with a result whose body can fall off
      the end).
 
-In an actor or object handler the `self` expression has type `actor` or `object` and compiles to
+In actor, object, item and interface handlers the `self` expression has the concrete type of its
+entity and compiles to
 `LoadSelf` (the entity of the instance the handler runs for; it is not a parameter); it is an
 error in room handlers and global functions. A call inside a behaviour resolves to a handler of
 the same behaviour first, then to the game-wide functions and natives; such calls and spawns are
@@ -151,7 +156,12 @@ ordinary `Call`/`Spawn` instructions.
 
 Compiler types (`Types.h`) are a `Type` enumeration with one value per built-in type. Enum types
 are `Type::EnumBase + i`, where `i` indexes `SemanticModel::enums()`: engine enums first, then the
-script's own.
+script's own. Array types encode the scalar element type.
+
+Native overload resolution compares argument conversions across the candidates and rejects
+ambiguous calls. Variadic calls record the concrete types of their additional arguments.
+Code generation interns each resolved call signature as a native import. Spawn wrappers use
+the same import signature and pass arguments through typed registers.
 
 The type checker depends only on interface *declarations* (`NativeInterface`, in the bytecode
 library). The compiler is independent of the adventure layer: the adventure API reaches it as an
@@ -249,6 +259,9 @@ nothing changes (at most 8 rounds). Each pass is a separate function with its ow
   An unused read may be removed; a store never is. Calls of natives are
   removed only when their result is unused and the native is declared pure (the core vector
   functions are).
+* Array reads are varying because another alias or a call may mutate the array. Mutations
+  are retained as side effects, and an unused indexed read is retained for its bounds check.
+  Direct array loops lower to a shallow copy and a counted traversal.
 * Enum, vector and reference operations are not folded; the pure ones may be removed when unused.
 * Code generation also omits jumps to the immediately following block, with or without the
   optimizer.
@@ -281,7 +294,7 @@ transformations, common subexpression elimination.
 
 ```bash
 schuimmc [options] input.sch...
-schuimmc [options] --global a.sch --room b.sch --actor c.sch ...
+schuimmc [options] --global a.sch --room b.sch --actor c.sch --item d.sch --interface-script e.sch ...
 ```
 
 All inputs are compiled into one program ([Project compilation](#project-compilation)). An
@@ -291,23 +304,20 @@ input without a role option is a room script.
 schuimmc --game ActorDemo.game.json --assets "$PWD/Applications/ActorDemo/Assets" -o ActorDemo.schb
 ```
 
-`--game` compiles a whole game: the game build (`Adventure/GameBuild.h`) reads the game
-resource below `--assets`, finds its global scripts, its rooms' scripts and their actors'
-scripts through the resources (each once, named by its asset path), and compiles them with the
-adventure interface. It then checks the relationships between them: an object a room script
-declares that its room does not define is an error at the declaration, and so is an actor
-placement whose initial animation does not resolve
-([Adventure.md](../Architecture/Adventure.md#the-game-build)). This is the entry point a future
-DevKit uses as a library
-(`adventure::compileGame(locator, game)`): it returns the program and the diagnostics, each with
-its file. The compiler library itself does not depend on resources; the game build is a separate
-library on top of it and the resource loaders.
+`--game` reads the game resource below `--assets` and compiles the sources with the adventure
+native interface. It discovers global, room, actor, item and interface scripts from the resource
+graph, compiling each source once by asset path. It also validates resource-to-script
+relationships, including the authored objects referenced by room and interface scripts.
+Conventional global mouse button handlers take `MouseButton`, `vec2` and `entity` parameters
+in that order. The game build and adventure runtime both validate these signatures.
+The `adventure::compileGame(locator, game)` entry point returns the program and file-specific
+diagnostics. [The game build](../Architecture/Adventure.md#the-game-build)
 
 | Option | |
 |---|---|
 | `-o FILE` | write the bytecode (without `-o` the file is only checked) |
 | `-O0` / `-O1` | disable / enable (default) the optimizer |
-| `--global FILE`, `--room FILE`, `--actor FILE` | an input with that role (repeatable) |
+| `--global FILE`, `--room FILE`, `--actor FILE`, `--item FILE`, `--interface-script FILE` | an input with that role (repeatable) |
 | `--source-root DIR` | name each input by its path relative to `DIR` (`Rooms/Kitchen.sch`), the name resources use |
 | `--game ASSET`, `--assets DIR` | compile the game of game resource `ASSET`, an asset path below the absolute asset root `DIR` |
 | `--name NAME` | the source name of the only input, stored in diagnostics and debug information |
@@ -327,20 +337,21 @@ arguments. Example:
 Build/macos-clang/bin/Debug/schuimmc Documentation/Scripting/Examples/counter.sch -o counter.schb --ir-opt --disasm
 ```
 
-Game builds validate the conventional global adventure input handlers if they are defined.
-This check uses the linked signatures and the shared adventure interface for engine enums.
+Game builds validate conventional global adventure handlers when they are defined,
+including the zero-argument `inventory_changed()` handler. Input engine enums use the
+linked signatures from the shared adventure interface.
 
-The compiler uses the shared native signatures for `has_event` and `trigger_event`. The
-runtime resolves the event name against the target's behaviour. `walk_to_entity(actor, entity)`
-and `interact(actor, entity, string)` use shared native signatures. Spawned native invocations
-use the same wrapper generation as other native calls.
-The cursor API uses the shared adventure interface with ordinary immediate string and
-boolean signatures. The game build checks string literals passed to the resolved
-`set_cursor` native against the game resource's cursor IDs. The check also sees calls
+The compiler records concrete trailing types for each resolved variadic `trigger_event`
+and `interact` call. The runtime resolves the event name against the target's behaviour
+and validates those arguments against the selected handler. Spawned native calls use the
+same signature and wrapper generation as ordinary calls.
+
+`set_cursor` overloads accept either a string or an item. The game build checks literals
+passed to the string overload against the game resource's cursor IDs. The check also sees calls
 that the optimizer removes.
 
 The shared native interface can declare an `entity` result. A caller can store it in
-an `entity` variable or pass it to a function that accepts either actor or object references.
+an `entity` variable or pass it to a function that accepts actor, object or item references.
 
 The runner `schuimm-run` executes bytecode headlessly; see
 [Runtime.md](Runtime.md#running-scripts-headlessly-schuimm-run).

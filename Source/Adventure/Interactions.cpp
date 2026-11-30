@@ -21,15 +21,19 @@ void failInteraction(script::CompletionToken& completion, const Error& error)
 } // namespace
 
 script::NativeResult AdventureContext::interact(script::NativeContext& context, const script::Value& character,
-                                                const script::Value& target, std::string_view event)
+                                                const script::Value& target, std::string_view event,
+                                                std::span<const script::Value> arguments)
 {
-    const auto actor = resolve(character);
+    const auto actor = resolveRoomEntity(character);
     if (!actor) return script::NativeResult::error(actor.error().message);
     const auto entity = resolve(target);
     if (!entity) return script::NativeResult::error(entity.error().message);
     if (entity->actor == actor->actor) return script::NativeResult::error("an actor cannot approach itself");
     if (context.scheduler == nullptr) return script::NativeResult::error("starting an interaction requires a scheduler");
 
+    auto captured = captureEventArguments(eventHandler(*entity, event), event, context, arguments);
+    if (!captured) return script::NativeResult::error(captured.error().message);
+    const bool roomTarget = entity->scene == nullptr && entity->item == nullptr;
     const auto pose = approachTarget(*entity);
     auto approach = startApproach(*actor->actor, target, *entity, true);
     if (!approach) return script::NativeResult::error(approach.error().message);
@@ -39,7 +43,7 @@ script::NativeResult AdventureContext::interact(script::NativeContext& context, 
     cancelInteractions(actorHandle, InteractionSelection::PendingForActor, "replaced");
     completion->setAbandonHandler([this, identity = completion.get()] { cancelInteraction(identity, "cancelled"); });
 
-    interactions_.push_back({actorHandle, target, std::string(event), context.scheduler, completion,
+    interactions_.push_back({actorHandle, target, std::string(event), std::move(*captured), roomTarget, context.scheduler, completion,
                              std::move(*approach), pose, actor->actor->movement().request, actor->actor->position(), {}});
     auto& interaction = interactions_.back();
     if (!interaction.approach) queueInteractionDispatch(interaction);
@@ -51,7 +55,7 @@ bool AdventureContext::interactionActive(script::ObjectRef actor, bool executing
     return std::any_of(interactions_.begin(), interactions_.end(), [&](const Interaction& interaction) {
         if (interaction.actor != actor || !interaction.completion->isPending()) return false;
         if (executing) return interaction.handler.isValid();
-        return !interaction.handler.isValid() &&
+        return interaction.roomTarget && !interaction.handler.isValid() &&
                (!interaction.approach || interaction.approach->isPending() ||
                 interaction.approach->state() == script::CompletionToken::State::Completed);
     });
@@ -122,30 +126,32 @@ void AdventureContext::dispatchInteraction(const script::CompletionRef& completi
         completion->cancel("destroyed");
         return;
     }
-    if (actor->movement().request != interaction.arrivalRequest ||
-        (interaction.arrival.position && distance(actor->position(), interaction.arrivalActorPosition) > geometryTolerance)) {
-        completion->cancel("replaced");
-        return;
-    }
-    const auto pose = approachTarget(*target);
-    const bool moved = pose.position.has_value() != interaction.arrival.position.has_value() ||
-                       (pose.position && interaction.arrival.position &&
-                        distance(*pose.position, *interaction.arrival.position) > geometryTolerance);
-    if (moved || pose.direction != interaction.arrival.direction ||
-        (pose.direction && actor->facing() != *pose.direction)) {
-        auto approach = startApproach(*actor, interaction.target, *target, true);
-        if (!approach) {
-            failInteraction(*completion, approach.error());
+    if (interaction.roomTarget) {
+        if (actor->movement().request != interaction.arrivalRequest ||
+            (interaction.arrival.position && distance(actor->position(), interaction.arrivalActorPosition) > geometryTolerance)) {
+            completion->cancel("replaced");
             return;
         }
-        interaction.approach = std::move(*approach);
-        interaction.arrival = pose;
-        interaction.arrivalRequest = actor->movement().request;
-        interaction.arrivalActorPosition = actor->position();
-        if (interaction.approach) return;
+        const auto pose = approachTarget(*target);
+        const bool moved = pose.position.has_value() != interaction.arrival.position.has_value() ||
+                           (pose.position && interaction.arrival.position &&
+                            distance(*pose.position, *interaction.arrival.position) > geometryTolerance);
+        if (moved || pose.direction != interaction.arrival.direction ||
+            (pose.direction && actor->facing() != *pose.direction)) {
+            auto approach = startApproach(*actor, interaction.target, *target, true);
+            if (!approach) {
+                failInteraction(*completion, approach.error());
+                return;
+            }
+            interaction.approach = std::move(*approach);
+            interaction.arrival = pose;
+            interaction.arrivalRequest = actor->movement().request;
+            interaction.arrivalActorPosition = actor->position();
+            if (interaction.approach) return;
+        }
     }
 
-    auto dispatched = dispatchEvent(*target, interaction.event, interaction.completion, interaction.scheduler);
+    auto dispatched = dispatchEvent(*target, interaction.event, std::move(interaction.arguments), interaction.completion);
     if (!dispatched) {
         failInteraction(*completion, dispatched.error());
     } else if (dispatched->handled) {

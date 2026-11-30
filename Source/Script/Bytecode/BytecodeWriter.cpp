@@ -58,6 +58,10 @@ Status tooLarge(const char* what) { return makeError(ErrorCode::InvalidArgument,
 void writeType(ByteWriter& out, TypeRef type)
 {
     out.u8(static_cast<std::uint8_t>(type.kind));
+    if (type.kind == ScriptType::Array) {
+        out.u8(static_cast<std::uint8_t>(type.elementKind));
+        type = type.elementType();
+    }
     if (type.kind == ScriptType::Enum) {
         out.u16(type.enumIndex);
     }
@@ -167,6 +171,7 @@ Result<std::vector<std::byte>> writeBytecode(const Module& module)
         out.u32(import.nameIndex);
         writeType(out, import.returnType);
         writeTypes(out, import.parameters);
+        out.u16(import.variadicPrefix ? *import.variadicPrefix : format::fixedNativeSignature);
     }
     endSection();
 
@@ -202,17 +207,13 @@ Result<std::vector<std::byte>> writeBytecode(const Module& module)
     }
     endSection();
 
-    // A variable: name, type and its initial value in the encoding of the type.
-    const auto writeVariable = [&](const VariableEntry& variable) {
-        out.u32(variable.nameIndex);
-        writeType(out, variable.type);
-        const InitialValue& initial = variable.initial;
+    const auto writeScalarInitial = [&](ScriptType type, const InitialValue& initial, bool arrayElement) {
         const auto f64 = [&](double value) {
             std::uint64_t bits = 0;
             std::memcpy(&bits, &value, sizeof bits);
             out.u64(bits);
         };
-        switch (variable.type.kind) {
+        switch (type) {
         case ScriptType::Bool: out.u8(initial.boolValue ? 1 : 0); break;
         case ScriptType::Int: out.u64(static_cast<std::uint64_t>(initial.intValue)); break;
         case ScriptType::Float: f64(initial.x); break;
@@ -222,8 +223,22 @@ Result<std::vector<std::byte>> writeBytecode(const Module& module)
             f64(initial.y);
             break;
         case ScriptType::Enum: out.u32(initial.ordinal); break;
-        default: break; // Nullable types: null.
+        default:
+            if (arrayElement) out.u8(0); // Null reference element.
+            break;
         }
+    };
+    const auto writeVariable = [&](const VariableEntry& variable) -> Status {
+        out.u32(variable.nameIndex);
+        writeType(out, variable.type);
+        if (variable.type.kind == ScriptType::Array) {
+            if (variable.arrayInitial.size() > format::maxArrayInitializer) return tooLarge("array initializer elements");
+            out.u32(static_cast<std::uint32_t>(variable.arrayInitial.size()));
+            for (const auto& element : variable.arrayInitial) writeScalarInitial(variable.type.elementKind, element, true);
+        } else {
+            writeScalarInitial(variable.type.kind, variable.initial, false);
+        }
+        return {};
     };
 
     // Behaviours, Enums, Sources and Globals (sections 7 to 10) follow Debug.
@@ -249,7 +264,7 @@ Result<std::vector<std::byte>> writeBytecode(const Module& module)
             }
             out.u32(static_cast<std::uint32_t>(behaviour.variables.size()));
             for (const VariableEntry& variable : behaviour.variables) {
-                writeVariable(variable);
+                if (auto status = writeVariable(variable); !status) return status;
             }
         }
         return {};
@@ -306,7 +321,7 @@ Result<std::vector<std::byte>> writeBytecode(const Module& module)
     }
     out.u32(static_cast<std::uint32_t>(module.globals.size()));
     for (const VariableEntry& variable : module.globals) {
-        writeVariable(variable);
+        if (auto status = writeVariable(variable); !status) return std::unexpected(status.error());
     }
     endSection();
 

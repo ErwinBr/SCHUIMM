@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <compare>
 #include <optional>
 #include <string>
 
@@ -23,6 +24,9 @@ enum class ScriptType : std::uint8_t {
     Enum = 10,     // A value of a scoped enum; the enum is identified by TypeRef::enumIndex.
     Coroutine = 11, // Reference to one coroutine invocation.
     Operation = 12, // Reference to one engine operation (e.g. an animation playback).
+    Array = 13,     // Reference to mutable homogeneous storage.
+    Item = 14,      // Reference to a persistent inventory item.
+    Interface = 15, // Reference to a persistent interface scene.
 };
 
 [[nodiscard]] const char* toString(ScriptType type) noexcept;
@@ -33,7 +37,7 @@ enum class ScriptType : std::uint8_t {
 // References to engine entities: actor and object values, and the entity type both widen to.
 [[nodiscard]] constexpr bool isEntityReference(ScriptType type) noexcept
 {
-    return type == ScriptType::Object || type == ScriptType::Actor || type == ScriptType::Entity;
+    return type == ScriptType::Object || type == ScriptType::Actor || type == ScriptType::Item || type == ScriptType::Entity;
 }
 
 // A type as it appears in signatures and register tables: the kind, and for Enum the index of
@@ -41,6 +45,7 @@ enum class ScriptType : std::uint8_t {
 struct TypeRef {
     ScriptType kind = ScriptType::None;
     std::uint16_t enumIndex = 0;
+    ScriptType elementKind = ScriptType::None;
 
     constexpr TypeRef() noexcept = default;
     constexpr TypeRef(ScriptType type) noexcept // NOLINT(google-explicit-constructor): a plain kind.
@@ -54,8 +59,21 @@ struct TypeRef {
     }
 
     [[nodiscard]] static constexpr TypeRef enumType(std::uint16_t index) noexcept { return {ScriptType::Enum, index}; }
-    friend constexpr bool operator==(const TypeRef&, const TypeRef&) noexcept = default;
+    [[nodiscard]] static constexpr TypeRef arrayOf(TypeRef element) noexcept
+    {
+        TypeRef result{ScriptType::Array};
+        result.elementKind = element.kind;
+        result.enumIndex = element.enumIndex;
+        return result;
+    }
+    [[nodiscard]] constexpr TypeRef elementType() const noexcept { return {elementKind, enumIndex}; }
+    friend constexpr auto operator<=>(const TypeRef&, const TypeRef&) noexcept = default;
 };
+
+[[nodiscard]] constexpr bool isArrayElement(ScriptType type) noexcept
+{
+    return type == ScriptType::Item || type == ScriptType::Interface || (type >= ScriptType::Bool && type < ScriptType::Array && type != ScriptType::Any);
+}
 
 // Whether a value statically typed `from` may be stored where `to` is declared, without any
 // conversion instruction: identical types, an actor or object reference into entity, and
@@ -63,13 +81,13 @@ struct TypeRef {
 // Types whose values include null: entity references, coroutines and operations.
 [[nodiscard]] constexpr bool isNullableType(ScriptType type) noexcept
 {
-    return isEntityReference(type) || type == ScriptType::Coroutine || type == ScriptType::Operation;
+    return isEntityReference(type) || type == ScriptType::Interface || type == ScriptType::Coroutine || type == ScriptType::Operation;
 }
 
 [[nodiscard]] constexpr bool isAssignableType(TypeRef from, TypeRef to) noexcept
 {
     if (from == to) return true;
-    if (to.kind == ScriptType::Entity) return from.kind == ScriptType::Actor || from.kind == ScriptType::Object;
+    if (to.kind == ScriptType::Entity) return isEntityReference(from.kind);
     if (to.kind == ScriptType::Any) return from.kind != ScriptType::None;
     return false;
 }

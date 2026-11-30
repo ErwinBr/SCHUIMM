@@ -1,6 +1,6 @@
 # Known limitations
 
-Scope limits and platform caveats as of Milestone 4.5 Part I.
+Scope limits and platform caveats as of Milestone 4.5 Part II.
 
 ## Scope
 
@@ -91,7 +91,8 @@ See [Rooms.md](Rooms.md).
   `init`, `ready`, and `exit`. See [Room lifecycle handlers](Adventure.md#room-lifecycle-handlers).
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
-* Entity references resolve against the active room. A reference expires when its room is destroyed.
+* Room object and actor references resolve against the active room and expire when it is destroyed.
+  Item, interface scene and interface object references are scoped to the game session.
 * A `RoomInstance` must be destroyed outside the script scheduler update. Destruction cancels
   room-owned and actor-owned coroutines. Session work can survive the room change, though a
   session coroutine waiting on a cancelled room operation or entity event is also cancelled.
@@ -127,8 +128,8 @@ See [Navigation.md](Navigation.md) and [Actors.md](Actors.md#movement).
 
 ## Scripting
 
-Language scope (version 3.0, see [Language.md](../Scripting/Language.md#12-limitations-version-30)):
-* no `break`/`continue`, `//=`, `%=`, lists, dictionaries, structures (besides `vec2`),
+Language scope (version 4.2, see [Language.md](../Scripting/Language.md#12-limitations-version-42)):
+* no `break`/`continue`, `//=`, `%=`, nested arrays, dictionaries, general structures,
   constants or exception handling (the files of a game form one program, without imports);
 * no joining of coroutines (`wait(coroutine)`), spawned blocks, closures or coroutine groups;
 * `str()` does not convert vectors, enums or references (only `print` shows them);
@@ -136,10 +137,16 @@ Language scope (version 3.0, see [Language.md](../Scripting/Language.md#12-limit
   to dispatch for player input;
 * ActorDemo's camera follows the hero every frame, so a script's `set_camera_position` there lasts
   only until the next frame (zoom is kept);
-* script-driven dynamic events accept zero explicit arguments;
 * a game is compiled in one run (no incremental build cache); natives are linked by exact
   signature, and engine enums by qualified name and members.
-* Format 3.0 does not read 1.x or 2.x bytecode: games are recompiled from source.
+* Format 4.2 reads 4.0 and 4.1 bytecode. Bytecode from earlier major versions requires recompilation.
+
+Inventory supports one ordered collection per game session. Item quantities and currency
+are represented in script. Each item can be placed in one interface scene at a time.
+Animated item artwork is deferred. Games author inventory layout, selection and combinations
+in script. Interface scenes and their objects are declared in resources. Modality affects
+picking; scripts decide how to handle the resulting mouse event. Save-game serialization
+and persistent snapshots across sessions are outside the current API.
 
 Runtime:
 * Coroutine state cannot be saved or restored (no save games of running scripts yet).
@@ -152,8 +159,7 @@ Runtime:
 * Register types are verified at load time, but whether a register is written before it is read
   is not; the VM therefore still checks operand tags per instruction. This costs a little speed
   but keeps execution memory-safe for any bytecode.
-* String values use a non-atomic reference count: scripts and their values belong to the game
-  thread.
+* String and array values use non-atomic reference counts and belong to the game thread.
 
 macOS 10.13: the scripting code avoids APIs newer than 10.13 and builds with
 `-Werror=unguarded-availability-new`. Because Apple Silicon builds are checked against macOS 11

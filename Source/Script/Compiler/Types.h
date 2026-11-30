@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace schuimm::script {
 
@@ -26,6 +27,8 @@ enum class Type : std::uint32_t {
     Any,
     Object,    // A room object (the type of "self").
     Actor,
+    Item,
+    Interface,
     Entity,    // An actor or a room object.
     Vec2,
     Coroutine,
@@ -33,11 +36,21 @@ enum class Type : std::uint32_t {
     Null,      // The value None: the null reference, assignable to the handle types (isNullable).
     Named,
     EnumBase = 0x100,
+    ArrayBase = 0x20000,
 };
 
 inline constexpr std::uint32_t maxEnumTypes = 0x10000;
 
-[[nodiscard]] constexpr bool isEnum(Type type) noexcept { return type >= Type::EnumBase; }
+[[nodiscard]] constexpr bool isEnum(Type type) noexcept { return type >= Type::EnumBase && type < Type::ArrayBase; }
+[[nodiscard]] constexpr bool isArray(Type type) noexcept { return type >= Type::ArrayBase; }
+[[nodiscard]] constexpr Type arrayOf(Type element) noexcept
+{
+    return static_cast<Type>(static_cast<std::uint32_t>(Type::ArrayBase) + static_cast<std::uint32_t>(element));
+}
+[[nodiscard]] constexpr Type arrayElement(Type array) noexcept
+{
+    return static_cast<Type>(static_cast<std::uint32_t>(array) - static_cast<std::uint32_t>(Type::ArrayBase));
+}
 [[nodiscard]] constexpr std::uint32_t enumIndexOf(Type type) noexcept
 {
     return static_cast<std::uint32_t>(type) - static_cast<std::uint32_t>(Type::EnumBase);
@@ -48,7 +61,7 @@ inline constexpr std::uint32_t maxEnumTypes = 0x10000;
 }
 [[nodiscard]] constexpr bool isReference(Type type) noexcept
 {
-    return type == Type::Object || type == Type::Actor || type == Type::Entity;
+    return type == Type::Object || type == Type::Actor || type == Type::Item || type == Type::Entity;
 }
 
 // The spelling of a built-in type; "enum" for enum types (callers that know the enum names
@@ -64,7 +77,7 @@ inline constexpr std::uint32_t maxEnumTypes = 0x10000;
 // Types whose values include the null handle None: references, coroutines and operations.
 [[nodiscard]] constexpr bool isNullable(Type type) noexcept
 {
-    return isReference(type) || type == Type::Coroutine || type == Type::Operation;
+    return isReference(type) || type == Type::Interface || type == Type::Coroutine || type == Type::Operation;
 }
 
 // A compile-time constant: the initial value of a global or instance variable (also the default
@@ -78,6 +91,7 @@ struct ConstantValue {
     bool boolValue = false;
     std::string text;
     std::uint32_t ordinal = 0;
+    std::vector<ConstantValue> elements{};
 };
 
 // The default value of a variable of `type` declared without a value: 0, 0.0, False, "",

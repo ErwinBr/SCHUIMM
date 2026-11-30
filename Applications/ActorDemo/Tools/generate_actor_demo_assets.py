@@ -29,6 +29,9 @@ Fan (Rooms/Courtyard/fan.png, 240 x 56): a standing fan in 48 x 56 cells: column
 columns 1..4 the blades turning by 45 degrees per frame.
 
 Cursors (Interface/*.png): an arrow for walking and a cyan diamond for interaction.
+
+Verb and inventory panels (Interface/*.png), item sprites (Items/*.png), and a stone
+plaque for the courtyard. Item sprites also supply the pickup art and item cursors.
 """
 
 import math
@@ -365,6 +368,120 @@ def interaction_cursor():
     return canvas
 
 
+INK = (28, 31, 40, 255)
+PANEL = (45, 49, 62, 255)
+BUTTON = (64, 71, 86, 255)
+BRASS = (189, 139, 70, 255)
+GOLD = (246, 202, 116, 255)
+CREAM = (249, 231, 191, 255)
+TEAL = (122, 219, 199, 255)
+CORD = (167, 114, 69, 255)
+
+GLYPHS = {
+    "A": (2, 5, 7, 5, 5), "B": (6, 5, 6, 5, 6), "C": (3, 4, 4, 4, 3),
+    "D": (6, 5, 5, 5, 6), "E": (7, 4, 6, 4, 7), "G": (3, 4, 5, 5, 3),
+    "I": (7, 2, 2, 2, 7), "K": (5, 5, 6, 5, 5), "L": (4, 4, 4, 4, 7),
+    "N": (5, 7, 7, 7, 5), "O": (2, 5, 5, 5, 2), "P": (6, 5, 6, 4, 4),
+    "R": (6, 5, 6, 5, 5), "S": (3, 4, 2, 1, 6), "T": (7, 2, 2, 2, 2),
+    "U": (5, 5, 5, 5, 7), "V": (5, 5, 5, 5, 2), "W": (5, 5, 7, 7, 5),
+    "Y": (5, 5, 2, 2, 2), " ": (0, 0, 0, 0, 0),
+}
+
+
+def lettering(canvas, text, x, y, colour, scale=1):
+    for index, letter in enumerate(text):
+        for row, bits in enumerate(GLYPHS[letter]):
+            for column in range(3):
+                if bits & (4 >> column):
+                    canvas.rect(x + (4 * index + column) * scale,
+                                y + row * scale, scale, scale, colour)
+
+
+def panel(width, height):
+    canvas = Canvas(width, height)
+    canvas.rect(3, 0, width - 6, height, INK)
+    canvas.rect(0, 3, width, height - 6, INK)
+    canvas.rect(4, 2, width - 8, height - 4, BRASS)
+    canvas.rect(2, 4, width - 4, height - 8, BRASS)
+    canvas.rect(4, 4, width - 8, height - 8, PANEL)
+    return canvas
+
+
+def ui_button(label):
+    canvas = Canvas(42, 22)
+    canvas.rect(0, 0, 42, 22, INK)
+    canvas.rect(1, 1, 40, 19, BUTTON)
+    canvas.rect(2, 2, 38, 1, BRASS)
+    lettering(canvas, label, (43 - len(label) * 8) // 2, 6, CREAM, 2)
+    return canvas
+
+
+def inventory_panel():
+    canvas = panel(246, 124)
+    lettering(canvas, "INVENTORY", 18, 13, GOLD, 2)
+    canvas.rect(15, 32, 216, 52, INK)
+    for x in (36, 90, 144, 198):
+        canvas.rect(x - 13, 49, 26, 26, PANEL)
+    return canvas
+
+
+def tray_lip():
+    canvas = Canvas(214, 7)
+    for x in (0, 54, 108, 162):
+        canvas.rect(x, 0, 42, 7, INK)
+        canvas.rect(x, 1, 42, 1, BRASS)
+    return canvas
+
+
+def status_light():
+    canvas = Canvas(16, 10)
+    for x, glass in ((0, TEAL), (8, (65, 105, 106, 255))):
+        canvas.outlined(x, 1, 8, 8, glass)
+        canvas.rect(x + 2, 3, 2, 2, CREAM if x == 0 else TEAL)
+    return canvas
+
+
+def key_sprite(tethered=False):
+    canvas = Canvas(24, 24)
+    if tethered:
+        canvas.outlined(3, 6, 16, 17, CORD)
+        canvas.rect(6, 8, 10, 12, TRANSPARENT)
+        canvas.rect(5, 19, 11, 2, GOLD)
+    canvas.outlined(4, 7, 8, 8, GOLD)
+    canvas.rect(6, 9, 3, 3, INK)
+    canvas.outlined(11, 9, 12, 5, BRASS)
+    canvas.rect(11, 10, 10, 1, GOLD)
+    canvas.rect(18, 13, 2, 3, GOLD)
+    canvas.rect(21, 13, 2, 3, BRASS)
+    return canvas
+
+
+def cord_sprite():
+    canvas = Canvas(24, 24)
+    canvas.outlined(3, 5, 18, 14, CORD)
+    canvas.rect(5, 7, 14, 2, GOLD)
+    canvas.rect(6, 10, 12, 4, INK)
+    canvas.rect(5, 15, 14, 2, GOLD)
+    canvas.rect(10, 18, 2, 5, CORD)
+    canvas.rect(8, 21, 4, 2, BRASS)
+    return canvas
+
+
+def coins_sprite():
+    canvas = Canvas(24, 24)
+    for x, y in ((2, 12), (4, 8), (11, 10), (11, 6)):
+        canvas.outlined(x, y, 11, 7, BRASS)
+        canvas.rect(x + 2, y + 1, 7, 2, GOLD)
+    return canvas
+
+
+def plaque():
+    canvas = Canvas(44, 19)
+    canvas.outlined(0, 0, 44, 19, (165, 155, 142, 255))
+    lettering(canvas, "COURTYARD", 5, 7, INK)
+    return canvas
+
+
 def write(relative, canvas):
     path = os.path.join(ROOT, relative)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -387,3 +504,16 @@ if __name__ == "__main__":
     write("../Rooms/Courtyard/fan.png", fan())
     write("../Interface/cursor-default.png", default_cursor())
     write("../Interface/cursor-interact.png", interaction_cursor())
+    for label in ("walk", "look", "use", "talk", "bag", "close", "save", "load", "spend"):
+        label_art = ui_button(label.upper())
+        write(f"../Interface/{label}.png", label_art)
+    write("../Interface/bar.png", panel(254, 38))
+    write("../Interface/coin-frame.png", panel(104, 64))
+    write("../Interface/inventory-panel.png", inventory_panel())
+    write("../Interface/tray-lip.png", tray_lip())
+    write("../Interface/status.png", status_light())
+    write("../Items/key.png", key_sprite())
+    write("../Items/tethered-key.png", key_sprite(tethered=True))
+    write("../Items/cord.png", cord_sprite())
+    write("../Items/coins.png", coins_sprite())
+    write("../Rooms/Courtyard/plaque.png", plaque())

@@ -32,6 +32,16 @@ inline constexpr VReg noVReg = 0xFFFFFFFFu;
 //   removable: no side effect and cannot fail, so an unused result may be deleted.
 //   may trap:  can raise a runtime error, which is observable; never removed or folded into one.
 #define SCHUIMM_IR_OPS(X)                                                                           \
+    X(ArrayNew, 0, true, false)                                                                    \
+    X(ArrayGet, 2, false, true)                                                                    \
+    X(ArraySet, 3, false, true)                                                                    \
+    X(ArrayLength, 1, true, false)                                                                 \
+    X(ArrayAppend, 2, false, false)                                                                \
+    X(ArrayInsert, 3, false, true)                                                                 \
+    X(ArrayRemove, 2, false, true)                                                                 \
+    X(ArrayClear, 1, false, false)                                                                 \
+    X(ArrayCopy, 1, true, false)                                                                   \
+    X(ArrayContains, 2, true, false)                                                               \
     X(LoadInt, 0, true, false)                                                                      \
     X(LoadFloat, 0, true, false)                                                                    \
     X(LoadBool, 0, true, false)                                                                     \
@@ -181,6 +191,7 @@ struct IrNative {
     std::vector<Type> parameters;
     Type returnType = Type::None;
     bool pure = false;
+    bool variadic = false;
 };
 
 // A behaviour declaration: handler (event) names mapped to the functions implementing them.

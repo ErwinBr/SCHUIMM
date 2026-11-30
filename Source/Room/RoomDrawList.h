@@ -15,6 +15,7 @@
 #include "Resource/AssetPath.h"
 
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -28,7 +29,7 @@ struct RoomSprite {
     bool flipX = false;
 };
 
-enum class RoomDrawKind { Prop, Object, Actor };
+enum class RoomDrawKind { Prop, Object, Actor, Item };
 
 struct RoomDrawItem {
     RoomDrawKind kind = RoomDrawKind::Prop;
@@ -37,6 +38,15 @@ struct RoomDrawItem {
     std::size_t index = 0;    // Into the room's props, objects or actors.
     RoomSprite sprite;
 };
+
+[[nodiscard]] inline bool sceneDepthBefore(float leftDepth, std::size_t leftSequence,
+                                           float rightDepth, std::size_t rightSequence) noexcept
+{
+    return leftDepth != rightDepth ? leftDepth < rightDepth : leftSequence < rightSequence;
+}
+
+[[nodiscard]] std::optional<RoomSprite> makeStaticSceneSprite(const std::map<AssetPath, Extent2D>& sizes,
+                                                             const AssetPath& image, Vec2 position, Vec2 pivot);
 
 struct RoomDrawList {
     std::optional<RoomSprite> background;

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "clips": {
+    "pulse": {
+      "loop": true,
+      "frames": [
+        {
+          "image": "Interface/status.png",
+          "source": [
+            0,
+            0,
+            8,
+            10
+          ],
+          "pivot": [
+            0,
+            0
+          ],
+          "duration": 24
+        },
+        {
+          "image": "Interface/status.png",
+          "source": [
+            8,
+            0,
+            8,
+            10
+          ],
+          "pivot": [
+            0,
+            0
+          ],
+          "duration": 24
+        }
+      ]
+    }
+  }
+}

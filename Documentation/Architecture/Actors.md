@@ -14,11 +14,11 @@ Drawing is in `Source/RoomGraphics`.
 
 - **Actor resources define what actors are**: appearance, animations, defaults and their script.
 - **Room resources define where and how actors appear**: placements.
-- **Actor scripts will define how actors behave.** A resource can reference its script now; actor
-  scripts are not executed yet.
+- **Actor scripts define how actors behave.** Each actor runs the handlers of its resource's
+  script with private state.
 - **Actor instances hold temporary, room-scoped runtime state.**
 - **Room instances own their actors and control their lifetime.**
-- **Global variables will provide designer-controlled gameplay continuity** across rooms.
+- **Global variables provide designer-controlled gameplay continuity** across rooms.
 - **Saved games will restore runtime state** rather than perform ordinary room initialisation.
 
 ## Separate concepts
@@ -66,6 +66,7 @@ its clips and images are in the same folder.
 |---|---|---|
 | `version` | integer, **required** | must be `1` (formats are provisional before release: [ResourceFormats.md](ResourceFormats.md)) |
 | `id` | identifier, **required** | names the actor *definition*, not an instance |
+| `name` | string | initial display name used when a placement supplies none |
 | `script` | asset path | the actor script source (`.sch`): its `actor:` declaration is the behaviour of every actor using this resource. See [Scripts](#scripts). |
 | `animation_resources` | object, **required** | at least one; a local name (identifier) maps to an `*.anim.json` asset |
 | `animations` | object, **required** | at least one; logical animation name (identifier) to its facing mappings |
@@ -104,7 +105,9 @@ itself:
 - two rooms may each have a placement `hero` of the same resource.
 
 Instance identifiers are room-local. They are unique within the room's actors and need not be
-unique across the game. Rooms are not checked against each other.
+unique across the game. Rooms are not checked against each other. An actor's display name starts
+from its placement's `name`, its resource's `name`, or its placement ID, in that order.
+`set_name` changes the display name for the current instance. Lookup by placement ID is stable.
 
 ## Actor interaction positions
 
@@ -223,6 +226,7 @@ A room resource lists its actors in an optional `actors` array ([Rooms.md](Rooms
 |---|---|---|
 | `id` | identifier, **required** | unique among the room's actors. It has its own namespace: an actor may share an id with a room object. |
 | `actor` | asset path, **required** | the actor resource |
+| `name` | string | overrides the resource display name for this placement |
 | `position` | point, **required** | the ground point. It need not be inside the room or a walkable area. |
 | `facing` | facing | default: the resource's `default_facing` |
 | `animation` | identifier | default: the resource's `default_animation` |
@@ -525,7 +529,7 @@ graphics:
 ## Scripts
 
 Room scripts define the room and its objects. **Actor scripts** define actor behaviour independently
-of the room an actor is in ([Language.md §8](../Scripting/Language.md#8-behaviours-rooms-actors-and-objects)):
+of the room an actor is in ([Language.md §8](../Scripting/Language.md#8-behaviours)):
 
 ```python
 # Actors/Cook/Cook.sch, referred to by cook.actor.json
@@ -560,7 +564,7 @@ actor:
 
 - **Movement extras:** collision between actors, avoidance, clearance, acceleration, root motion,
   phase-synchronised direction changes, interaction hit-testing.
-- **Story and game flow:** inventory, dialogue, lip sync, room transitions.
+- **Story and game flow:** dialogue, lip sync and room transitions.
 - **Persistence:** persistent or off-screen actors, actor managers or registries, cross-room
   validation, save and load.
 - **Scripting:** persistent actors across rooms, calling another actor's handlers from a script.

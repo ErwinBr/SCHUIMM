@@ -33,6 +33,7 @@ namespace schuimm::script {
 struct NativeType {
     ScriptType kind = ScriptType::None;
     std::string enumName;
+    ScriptType elementKind = ScriptType::None;
 
     NativeType() = default;
     NativeType(ScriptType type) // NOLINT(google-explicit-constructor): a plain kind.
@@ -44,6 +45,14 @@ struct NativeType {
         , enumName(std::move(enumType))
     {
     }
+    [[nodiscard]] static NativeType arrayOf(NativeType element)
+    {
+        NativeType result{ScriptType::Array};
+        result.elementKind = element.kind;
+        result.enumName = std::move(element.enumName);
+        return result;
+    }
+    [[nodiscard]] ScriptType scalarKind() const noexcept { return kind == ScriptType::Array ? elementKind : kind; }
     friend bool operator==(const NativeType&, const NativeType&) = default;
 };
 
@@ -63,10 +72,12 @@ struct NativeDeclaration {
     NativeType returnType = ScriptType::None;
     NativeCategory category = NativeCategory::Immediate;
     bool pure = false; // No side effects: the optimizer may remove unused calls.
-    std::string documentation;
+    std::string documentation{};
     // Not callable by name: the compiler reaches it only through a language construct (the
     // core interface's await_operation implements wait(operation)). Its name is still reserved.
     bool hidden = false;
+    // parameters is the fixed prefix. Additional arguments retain their concrete value types.
+    bool variadic = false;
 };
 
 struct EnumDeclaration {
@@ -89,10 +100,10 @@ struct NativeInterface {
 
 // "wait(float) -> None", with enum names: "set_direction(actor, Direction) -> None".
 [[nodiscard]] std::string formatSignature(const NativeDeclaration& declaration);
+[[nodiscard]] std::string formatNativeType(const NativeType& type);
 
-// Structural check of an interface: valid identifiers, unique names, enums with unique members,
-// enum-typed parameters and results naming an enum of the interface, no None parameter and no
-// any result. Empty string if valid, otherwise the first problem.
+// Structural check of an interface, including distinct overload signatures and valid enum
+// and array types. Empty string if valid, otherwise the first problem.
 [[nodiscard]] std::string checkInterface(const NativeInterface& interface);
 
 // The interface every script sees.

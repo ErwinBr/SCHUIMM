@@ -29,6 +29,7 @@ struct NativeContext {
     // The scheduler running the coroutine; null when the VM runs a coroutine directly
     // (runCoroutine without a scheduler: spawn and cancel are then unavailable).
     ScriptScheduler* scheduler = nullptr;
+    std::span<const TypeRef> argumentTypes{}; // Exact import types, including the variadic tail.
 };
 
 // What a native function does after it returns: produce a value, suspend the coroutine (wait,
@@ -100,6 +101,7 @@ struct NativeFunction {
     std::string documentation;
     NativeCategory category = NativeCategory::Immediate;
     std::string interfaceName; // The interface that declares it; empty for add().
+    bool variadic = false;
 };
 
 // Engine functions callable from scripts. The VM knows how to call them (by signature), not
@@ -120,24 +122,26 @@ class NativeRegistry {
 public:
     // Fails with InvalidArgument for an empty or invalid name, an Any return type, a
     // None parameter, an enum type naming no registered enum, a missing implementation, or a
-    // name that is already registered.
+    // duplicate name, parameter types and arity mode.
     [[nodiscard]] Status add(NativeFunction function);
 
     // Registers every function of `interface` with the implementation of the same name, and its
     // enums under their qualified names. Fails (registering nothing) with InvalidArgument if the
     // interface is malformed (checkInterface), a declaration has no implementation, an
-    // implementation matches no declaration, a function name is already registered, or an enum
-    // of that qualified name is registered with different members.
+    // implementation matches no declaration, a function signature is already registered, or an
+    // enum of that qualified name is registered with different members.
     [[nodiscard]] Status bind(const NativeInterface& interface,
                               std::unordered_map<std::string, NativeImplementation> implementations);
 
+    // Returns a function when the name has exactly one registered signature.
     [[nodiscard]] std::shared_ptr<const NativeFunction> find(std::string_view name) const;
+    [[nodiscard]] std::span<const std::shared_ptr<const NativeFunction>> overloads(std::string_view name) const;
     // The members of a registered enum, by qualified name; nullptr if unknown.
     [[nodiscard]] const std::vector<std::string>* findEnum(std::string_view qualifiedName) const;
     [[nodiscard]] std::vector<std::string> names() const;
 
 private:
-    std::unordered_map<std::string, std::shared_ptr<const NativeFunction>> functions_;
+    std::unordered_map<std::string, std::vector<std::shared_ptr<const NativeFunction>>> functions_;
     std::unordered_map<std::string, std::vector<std::string>> enums_;
 };
 

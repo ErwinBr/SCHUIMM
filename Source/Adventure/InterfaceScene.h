@@ -1,0 +1,74 @@
+#pragma once
+
+#include "Room/RoomInstance.h"
+#include "RoomGraphics/RoomTextures.h"
+
+namespace schuimm::adventure {
+
+struct ItemInstance;
+
+class InterfaceScene {
+public:
+    [[nodiscard]] static Result<std::unique_ptr<InterfaceScene>> create(
+        room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner,
+        const std::shared_ptr<script::GlobalState>& globals, bool pixelPerfect = false);
+    ~InterfaceScene();
+    InterfaceScene(const InterfaceScene&) = delete;
+    InterfaceScene& operator=(const InterfaceScene&) = delete;
+
+    [[nodiscard]] const std::string& id() const noexcept { return loaded_.resource->id; }
+    [[nodiscard]] script::ObjectRef handle() const noexcept { return handle_; }
+    [[nodiscard]] Vec2 position() const noexcept { return position_; }
+    [[nodiscard]] Status setPosition(Vec2 position);
+    [[nodiscard]] bool visible() const noexcept { return visible_; }
+    void setVisible(bool visible) noexcept { visible_ = visible; }
+    [[nodiscard]] bool modal() const noexcept { return modal_; }
+    void setModal(bool modal) noexcept { modal_ = modal; }
+    [[nodiscard]] std::int64_t layer() const noexcept { return layer_; }
+    void setLayer(std::int64_t layer) noexcept { layer_ = layer; }
+
+    [[nodiscard]] room::RoomObject* object(std::string_view id) noexcept;
+    [[nodiscard]] room::RoomObject* object(script::ObjectRef handle) noexcept;
+    [[nodiscard]] std::shared_ptr<script::BehaviourInstance> behaviour(const room::RoomObject* object) const;
+    [[nodiscard]] Result<script::DispatchResult> dispatch(const room::RoomObject* object, std::string_view event,
+                                                          std::vector<script::Value> arguments = {},
+                                                          script::CompletionRef completion = {});
+    void setEventListener(room::RoomEventListener* listener) noexcept { events_.listener = listener; }
+    void update(double seconds);
+
+    struct PickResult {
+        script::Value target = script::Value::fromObject({});
+        bool blocked = false;
+    };
+    [[nodiscard]] PickResult pick(Vec2 screenPosition, std::span<ItemInstance* const> items = {}) const;
+    [[nodiscard]] Extent2D imageSize(const AssetPath& path) const noexcept;
+
+    [[nodiscard]] Status prepareTextures(TextureCache& textures);
+    [[nodiscard]] Status draw(Renderer2D& renderer, std::span<ItemInstance* const> items) const;
+
+private:
+    [[nodiscard]] std::vector<room::ScenePlacement> sceneOrder(std::span<ItemInstance* const> items) const;
+    [[nodiscard]] std::optional<room::RoomSprite> sprite(const room::ScenePlacement& entry) const;
+    [[nodiscard]] Vec2 screenPosition(Vec2 local) const noexcept;
+    [[nodiscard]] room::RoomSprite screenSprite(room::RoomSprite frame) const;
+    [[nodiscard]] Vec2 hitAreaOrigin(const room::RoomObject& object) const;
+    InterfaceScene(room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner, bool pixelPerfect);
+
+    room::LoadedInterface loaded_;
+    script::ScriptHost& host_;
+    script::ExecutionOwner owner_;
+    script::ObjectRef handle_;
+    Vec2 position_;
+    bool visible_;
+    bool modal_;
+    const bool pixelPerfect_;
+    std::int64_t layer_;
+    room::RoomEventSink events_;
+    animation::AnimationClock clock_;
+    std::vector<room::RoomObject> objects_;
+    std::vector<std::shared_ptr<script::BehaviourInstance>> objectScripts_;
+    std::shared_ptr<script::BehaviourInstance> script_;
+    std::optional<room::RoomTextures> textures_;
+};
+
+} // namespace schuimm::adventure

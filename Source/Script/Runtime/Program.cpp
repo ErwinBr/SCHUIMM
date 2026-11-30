@@ -52,29 +52,42 @@ Result<std::shared_ptr<const Program>> Program::link(Module module, const Native
     }
     const auto sameType = [&](TypeRef imported, const NativeType& provided) {
         if (imported.kind != provided.kind) return false;
+        if (imported.kind == ScriptType::Array) {
+            if (imported.elementKind != provided.elementKind) return false;
+            imported = imported.elementType();
+        }
         return imported.kind != ScriptType::Enum || qualifiedEnums[imported.enumIndex] == provided.enumName;
     };
     for (const NativeImport& import : module.imports) {
         const std::string& nativeName = module.string(import.nameIndex);
-        auto function = natives.find(nativeName);
-        std::string expected = nativeName + "(";
-        for (std::size_t i = 0; i < import.parameters.size(); ++i) {
-            expected += concat(i == 0 ? "" : ", ", formatType(module, import.parameters[i]));
-        }
-        expected += concat(") -> ", formatType(module, import.returnType));
-        if (!function) {
-            return makeError(ErrorCode::NotFound, concat("Script '", program->name_, "' calls native function ", expected,
-                                                         ", which the engine does not provide"));
-        }
-        bool same = function->parameters.size() == import.parameters.size() && sameType(import.returnType, function->returnType);
-        for (std::size_t i = 0; same && i < import.parameters.size(); ++i) {
-            same = sameType(import.parameters[i], function->parameters[i]);
-        }
-        if (!same) {
+        const auto overloads = natives.overloads(nativeName);
+        const auto fixed = import.variadicPrefix ? static_cast<std::size_t>(*import.variadicPrefix) : import.parameters.size();
+        const auto same = [&](const auto& candidate) {
+            if (candidate->variadic != import.variadicPrefix.has_value() || candidate->parameters.size() != fixed ||
+                !sameType(import.returnType, candidate->returnType)) return false;
+            for (std::size_t i = 0; i < fixed; ++i) {
+                if (!sameType(import.parameters[i], candidate->parameters[i])) return false;
+            }
+            return true;
+        };
+        const auto found = std::find_if(overloads.begin(), overloads.end(), same);
+        if (found == overloads.end()) {
+            std::string expected = nativeName + "(";
+            for (std::size_t i = 0; i < fixed; ++i) {
+                expected += concat(i == 0 ? "" : ", ", formatType(module, import.parameters[i]));
+            }
+            if (import.variadicPrefix) expected += fixed == 0 ? "..." : ", ...";
+            expected += concat(") -> ", formatType(module, import.returnType));
+            if (overloads.empty()) {
+                return makeError(ErrorCode::NotFound, concat("Script '", program->name_, "' calls native function ", expected,
+                                                             ", which the engine does not provide"));
+            }
             return makeError(ErrorCode::InvalidData, concat("Script '", program->name_, "' declares native function ", expected,
-                                                            ", but the engine provides ", formatSignature(*function)));
+                                                            ", but the engine provides ",
+                                                            overloads.size() == 1 ? formatSignature(*overloads.front())
+                                                                                  : "different overload signatures"));
         }
-        program->natives_.push_back(std::move(function));
+        program->natives_.push_back(*found);
     }
     program->constants_.reserve(module.constants.size());
     for (const Constant& constant : module.constants) {
@@ -84,17 +97,24 @@ Result<std::shared_ptr<const Program>> Program::link(Module module, const Native
         default: program->constants_.push_back(Value::fromString(module.string(constant.stringIndex))); break;
         }
     }
-    const auto initialValue = [&](const VariableEntry& variable) {
-        const InitialValue& initial = variable.initial;
-        switch (variable.type.kind) {
+    const auto scalar = [&](TypeRef type, const InitialValue& initial) {
+        switch (type.kind) {
         case ScriptType::Bool: return Value::fromBool(initial.boolValue);
         case ScriptType::Int: return Value::fromInt(initial.intValue);
         case ScriptType::Float: return Value::fromFloat(initial.x);
         case ScriptType::String: return Value::fromString(module.string(initial.stringIndex));
         case ScriptType::Vec2: return Value::fromVec2(initial.x, initial.y);
-        case ScriptType::Enum: return Value::fromEnum(variable.type.enumIndex, initial.ordinal);
-        default: return nullValue(variable.type);
+        case ScriptType::Enum: return Value::fromEnum(type.enumIndex, initial.ordinal);
+        default: return nullValue(type);
         }
+    };
+    const auto initialValue = [&](const VariableEntry& variable) {
+        if (variable.type.kind != ScriptType::Array) return scalar(variable.type, variable.initial);
+        const TypeRef element = variable.type.elementType();
+        std::vector<Value> values;
+        values.reserve(variable.arrayInitial.size());
+        for (const auto& value : variable.arrayInitial) values.push_back(scalar(element, value));
+        return Value::fromArray(element, std::move(values));
     };
     for (const VariableEntry& variable : module.globals) {
         program->globalInitial_.push_back(initialValue(variable));
@@ -114,10 +134,32 @@ Result<std::shared_ptr<const Program>> Program::link(Module module, const Native
     return std::shared_ptr<const Program>(std::move(program));
 }
 
+namespace {
+
+std::vector<Value> instantiateValues(const std::vector<Value>& initial)
+{
+    auto values = initial;
+    for (Value& value : values) {
+        if (value.is(ScriptType::Array)) value = value.asArray().copy();
+    }
+    return values;
+}
+
+} // namespace
+
+std::vector<Value> Program::globalInitialValues() const { return instantiateValues(globalInitial_); }
+
+std::vector<Value> Program::instanceInitialValues(std::size_t behaviour) const
+{
+    return instantiateValues(instanceInitial_[behaviour]);
+}
+
 Value Program::nullValue(TypeRef type) noexcept
 {
     switch (type.kind) {
     case ScriptType::Object: return Value::fromObject(ObjectRef{});
+    case ScriptType::Item: return Value::fromItem(ObjectRef{});
+    case ScriptType::Interface: return Value::fromInterface(ObjectRef{});
     case ScriptType::Coroutine: return Value::fromCoroutine(CoroutineHandle{});
     case ScriptType::Operation: return Value::fromOperation(CompletionRef{});
     default: return Value::fromActor(ObjectRef{}); // actor and entity
@@ -144,7 +186,7 @@ std::optional<std::uint32_t> Program::findBehaviour(BehaviourKind kind, std::str
         if (entry.kind != kind || (!source.empty() && module_.sourcePath(entry.source) != source)) {
             continue;
         }
-        if (kind == BehaviourKind::Object && module_.string(entry.nameIndex) != name) {
+        if (namedBehaviour(kind) && module_.string(entry.nameIndex) != name) {
             continue;
         }
         return static_cast<std::uint32_t>(b);
@@ -183,7 +225,7 @@ std::string Program::functionDisplayName(std::size_t index) const
         return name;
     }
     const BehaviourEntry& behaviour = module_.behaviours[owner_[index]];
-    if (behaviour.kind == BehaviourKind::Object) {
+    if (namedBehaviour(behaviour.kind)) {
         return concat(module_.string(behaviour.nameIndex), ".", name);
     }
     return concat(toString(behaviour.kind), ".", name);

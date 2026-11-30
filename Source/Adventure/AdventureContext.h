@@ -51,9 +51,14 @@
 #include <unordered_map>
 #include <vector>
 
+namespace schuimm { class TextureCache; }
+
 namespace schuimm::adventure {
 
 struct GameResource;
+class Inventory;
+class InterfaceScene;
+struct ItemInstance;
 
 // The script enum adventure.Direction and the engine's Facing, mapped by an explicit table (not
 // by ordinal).
@@ -86,6 +91,7 @@ public:
     [[nodiscard]] const AdventureInput& input() const noexcept { return input_; }
     [[nodiscard]] Vec2 screenToRoom(Vec2 position) const noexcept;
     [[nodiscard]] Vec2 roomToScreen(Vec2 position) const noexcept;
+    [[nodiscard]] script::Value entityAtScreen(Vec2 position) const;
     [[nodiscard]] script::Value mouseOver() const;
 
     // Refreshes moving-target paths before the room advances movement.
@@ -98,10 +104,12 @@ public:
     [[nodiscard]] std::size_t pendingPlaybacks() const noexcept { return playbacks_.size(); }
     [[nodiscard]] std::size_t undelivered() const noexcept { return recorded_.size(); }
 
-    // An entity reference resolved against the active room: exactly one of actor/object is set.
+    // An entity reference resolved against the room or session. Exactly one pointer is set.
     struct Entity {
         room::ActorInstance* actor = nullptr;
         room::RoomObject* object = nullptr;
+        ItemInstance* item = nullptr;
+        InterfaceScene* scene = nullptr;
     };
     // Null, expired (not in the active room) or no active room: an error message naming the
     // reference.
@@ -110,7 +118,16 @@ public:
 private:
     friend class AdventureRuntime;
 
+    [[nodiscard]] Result<Entity> resolveRoomEntity(const script::Value& reference) const;
+    [[nodiscard]] Result<ItemInstance*> resolveItem(const script::Value& reference) const;
+    void addInventoryNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    [[nodiscard]] InterfaceScene* findInterface(std::string_view id) const noexcept;
+    [[nodiscard]] Result<InterfaceScene*> resolveInterface(const script::Value& reference) const;
+    [[nodiscard]] Result<Entity> resolveEventTarget(const script::Value& reference) const;
+    void addInterfaceNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void setCursorGame(const GameResource* game) noexcept;
+    [[nodiscard]] std::vector<InterfaceScene*> visibleInterfaces() const;
+    void setInterfaces(const std::vector<std::unique_ptr<InterfaceScene>>* scenes);
 
     struct Walk {
         script::ObjectRef actor;
@@ -127,6 +144,8 @@ private:
         script::ObjectRef actor;
         script::Value target;
         std::string event;
+        std::vector<script::Value> arguments;
+        bool roomTarget;
         script::ScriptScheduler* scheduler;
         script::CompletionRef completion;
         script::CompletionRef approach;
@@ -140,17 +159,27 @@ private:
     struct Playback {
         script::ObjectRef entity;
         bool actor = false;
+        bool persistent = false;
         std::uint64_t generation = 0;
         script::CompletionRef token;
     };
 
-    [[nodiscard]] const script::Function* eventHandler(const Entity& entity, std::string_view event) const;
+    struct EventHandler {
+        const script::Module* module = nullptr;
+        const script::Function* function = nullptr;
+    };
+    [[nodiscard]] EventHandler eventHandler(const Entity& entity, std::string_view event) const;
+    [[nodiscard]] Result<std::vector<script::Value>> captureEventArguments(
+        EventHandler handler, std::string_view event, const script::NativeContext& context,
+        std::span<const script::Value> arguments) const;
     [[nodiscard]] Result<script::DispatchResult> dispatchEvent(const Entity& target, std::string_view event,
-                                                              script::CompletionRef& completion,
-                                                              const script::ScriptScheduler* scheduler);
-    script::NativeResult triggerEvent(script::NativeContext& context, const script::Value& target, std::string_view event);
+                                                              std::vector<script::Value> arguments,
+                                                              script::CompletionRef& completion);
+    script::NativeResult triggerEvent(script::NativeContext& context, const script::Value& target,
+                                      std::string_view event, std::span<const script::Value> arguments);
     script::NativeResult interact(script::NativeContext& context, const script::Value& actor,
-                                  const script::Value& target, std::string_view event);
+                                  const script::Value& target, std::string_view event,
+                                  std::span<const script::Value> arguments);
     [[nodiscard]] bool interactionActive(script::ObjectRef actor, bool executing) const noexcept;
     void cancelInteractions(script::ObjectRef actor, InteractionSelection selection, std::string_view reason);
     void cancelInteraction(const script::CompletionToken* identity, std::string_view reason);
@@ -173,7 +202,7 @@ private:
     script::NativeResult playAnimation(const script::Value& entity, std::string_view name);
     // The player of an entity (actor or animated object).
     [[nodiscard]] static const animation::AnimationPlayer& playerOf(const Entity& entity) noexcept;
-    void cancelAll(const std::string& reason);
+    void cancelAll(const std::string& reason, bool includeInterfaces = false);
     void detach();
 
     // RoomEventListener: record outcomes as they happen.
@@ -183,10 +212,14 @@ private:
     void roomDestroyed() override;
 
     room::RoomInstance* room_ = nullptr;
+    Inventory* inventory_ = nullptr;
+    const std::vector<std::unique_ptr<InterfaceScene>>* interfaces_ = nullptr;
     Camera2D* camera_ = nullptr;
     AdventureInput input_;
     const GameResource* cursorGame_ = nullptr;
     std::optional<std::size_t> cursor_;
+    script::ObjectRef cursorItem_{};
+    TextureCache* cursorTextureCache_ = nullptr;
     bool cursorVisible_ = true;
     std::vector<Walk> walks_;
     std::vector<Interaction> interactions_;

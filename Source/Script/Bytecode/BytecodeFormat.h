@@ -9,6 +9,8 @@
 
 namespace schuimm::script::format {
 
+inline constexpr std::uint32_t maxArrayInitializer = 65535;
+
 inline constexpr std::uint8_t magic[4] = {'S', 'C', 'H', 'B'};
 inline constexpr std::size_t headerSize = 32;
 inline constexpr std::size_t sectionEntrySize = 12;
@@ -17,6 +19,7 @@ inline constexpr std::size_t debugEntrySize = 8;
 inline constexpr std::uint32_t maxFileSize = 64u * 1024u * 1024u;
 inline constexpr std::uint32_t maxSectionCount = 16;
 inline constexpr std::size_t maxParameters = 255;
+inline constexpr std::uint16_t fixedNativeSignature = 0xFFFF;
 
 enum class SectionId : std::uint32_t {
     Strings = 1,

@@ -65,8 +65,9 @@ virtual viewport and letterbox calculation, including integer scaling and high D
 Adventure input has two views of the same events. The button and key queries report
 the latest physical state at the time of the query. The event queue preserves each
 accepted button or key transition, including a press and release in the same frame.
-The queue captures mouse positions through the camera in effect when each event is
-collected. A suspended handler retains its argument even if the camera moves.
+The queue captures each button's room position using the camera transform in effect when
+it arrives. It also captures the entity picked across the visible interfaces and active room.
+A suspended handler retains both values even when the camera or scene changes.
 Mouse motion is coalesced to the latest relevant position per update. Wheel deltas
 are delivered in lines for each accepted event.
 
@@ -75,9 +76,10 @@ held keys and buttons. Leaving the window or its playable viewport also clears h
 mouse buttons. These resets do not synthesize script release callbacks. A tracked
 pointer inside the viewport becomes eligible again when the window regains focus. A graphical
 session samples the native pointer on startup and restoration, including when it is stationary.
-Keyboard input can work without a room. Mouse button, motion and wheel callbacks
-require a focused, visible playable viewport and an active room. Pending mouse events
-captured for an old room are dropped when it changes.
+Mouse callbacks use the focused, visible playable viewport, including when no room is
+active. Button and motion positions use virtual-screen coordinates when there is no room
+or camera. Button and keyboard events remain queued across room changes.
+A captured reference to an entity from the previous room can expire before dispatch.
 
 See [Adventure scripting input](Adventure.md#global-input-handlers) for examples.
 

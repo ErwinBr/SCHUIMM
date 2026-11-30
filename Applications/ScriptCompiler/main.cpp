@@ -31,7 +31,7 @@ namespace {
 
 constexpr const char* usage =
     "Usage: schuimmc [options] <input.sch>...\n"
-    "       schuimmc [options] [--global FILE] [--room FILE] [--actor FILE] ...\n"
+    "       schuimmc [options] [--global FILE] [--room FILE] [--actor FILE] [--item FILE] [--interface-script FILE] ...\n"
     "       schuimmc [options] --game GAME.game.json --assets DIR\n"
     "\n"
     "Compiles SCHUIMM scripts into platform-independent bytecode. All inputs form one\n"
@@ -44,8 +44,10 @@ constexpr const char* usage =
     "  --global FILE  A global script: game-wide declarations only (repeatable)\n"
     "  --room FILE    A room script (repeatable; also: an input without option)\n"
     "  --actor FILE   An actor script (repeatable)\n"
+    "  --item FILE    An inventory item script (repeatable)\n"
+    "  --interface-script FILE  An interface scene script (repeatable)\n"
     "  --game ASSET   Compile a game: the global scripts of the game resource ASSET and\n"
-    "                 the scripts of its rooms and their actors, with the adventure\n"
+    "                 the scripts of its rooms, actors and items, with the adventure\n"
     "                 interface; ASSET is an asset path below --assets\n"
     "  --assets DIR   The asset root of --game: an absolute path (the engine never\n"
     "                 resolves paths against the current directory)\n"
@@ -152,14 +154,17 @@ int main(int argc, char** argv)
                                  : argument == "--game"        ? options.game
                                                                : options.assets;
             value = argv[++i];
-        } else if (argument == "--global" || argument == "--room" || argument == "--actor") {
+        } else if (argument == "--global" || argument == "--room" || argument == "--actor" ||
+                   argument == "--item" || argument == "--interface-script") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "%s requires a value\n\n%s", argv[i], usage);
                 return 2;
             }
             const ScriptRole role = argument == "--global" ? ScriptRole::Global
                                     : argument == "--room" ? ScriptRole::Room
-                                                           : ScriptRole::Actor;
+                                    : argument == "--actor" ? ScriptRole::Actor
+                                                            : argument == "--item" ? ScriptRole::Item
+                                                          : ScriptRole::Interface;
             options.inputs.push_back({argv[++i], role});
         } else if (argument == "--interface") {
             if (i + 1 >= argc) {

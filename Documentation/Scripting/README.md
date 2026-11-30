@@ -6,7 +6,7 @@ bytecode and executed by a register VM as cooperative coroutines driven by the g
 
 Room scripts group the event handlers of room objects in `object` declarations (Milestone 4.1):
 the engine dispatches an event by object identifier and event name, and the handler runs with
-the object as `self` ([Language.md §8](Language.md#8-behaviours-rooms-actors-and-objects),
+the object as `self` ([Language.md §8](Language.md#8-behaviours),
 [Runtime.md](Runtime.md#behaviour-handlers-and-dispatch), [Examples/kitchen.sch](Examples/kitchen.sch)).
 
 Language 3.0 (Milestone 4.4 Part II) compiles the scripts of a game into one program: variables,
@@ -75,7 +75,9 @@ Language 2.0 (Milestone 4.4) added:
   completion tokens ([Language.md §9](Language.md#9-coroutines),
   [Runtime.md](Runtime.md#completion-tokens)).
 
-Bytecode is format 3.0: typed registers, and one module for all the scripts of a game.
+Language 4.0 adds [typed arrays](Language.md#37-arrays) and
+[overloaded and variadic native calls](Language.md#61-native-engine-functions).
+Language and bytecode 4.2 support persistent item and interface references and their behaviour sources.
 
 | Document | Contents |
 |---|---|
