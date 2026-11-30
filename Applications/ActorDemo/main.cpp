@@ -114,8 +114,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    // Runs the room scripts (the courtyard's); the listener binds the adventure API to it.
-    // Actor scripts are not executed yet.
+    // One scheduler for room, actor, item, interface and global scripts.
     script::ScriptHost scripts(logger);
 
     int exitCode = 0;

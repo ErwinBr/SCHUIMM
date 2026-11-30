@@ -1,6 +1,6 @@
 # Known limitations
 
-Scope limits and platform caveats as of Milestone 4.5 Part I.
+Scope limits and platform caveats as of Milestone 4.5 Part II.
 
 ## Scope
 
@@ -91,7 +91,8 @@ See [Rooms.md](Rooms.md).
   `init`, `ready`, and `exit`. See [Room lifecycle handlers](Adventure.md#room-lifecycle-handlers).
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
-* Entity references resolve against the active room. A reference expires when its room is destroyed.
+* Room object and actor references resolve against the active room and expire when it is destroyed.
+  Item, interface scene and interface object references are scoped to the game session.
 * A `RoomInstance` must be destroyed outside the script scheduler update. Destruction cancels
   room-owned and actor-owned coroutines. Session work can survive the room change, though a
   session coroutine waiting on a cancelled room operation or entity event is also cancelled.
@@ -142,7 +143,10 @@ Language scope (version 4.2, see [Language.md](../Scripting/Language.md#12-limit
 
 Inventory supports one ordered collection per game session. Item quantities and currency
 are represented in script. Each item can be placed in one interface scene at a time.
-Animated item artwork is deferred.
+Animated item artwork is deferred. Games author inventory layout, selection and combinations
+in script. Interface scenes and their objects are declared in resources. Modality affects
+picking; scripts decide how to handle the resulting mouse event. Save-game serialization
+and persistent snapshots across sessions are outside the current API.
 
 Runtime:
 * Coroutine state cannot be saved or restored (no save games of running scripts yet).

@@ -183,8 +183,11 @@ It shows:
 - that leaving a room destroys its actors and entering it again starts from the authored
   placements.
 
-The keys are in
-[ManualTesting.md](Documentation/Architecture/ManualTesting.md#actordemo). `--auto` runs a timed
+The persistent verb bar offers Walk, Look, Use, Talk and Bag. In the courtyard, use the key
+and cord on the path to pick them up. Press **B** for the bag and **Q** for the contextual verb
+coin. Combine the two items in the bag, then use the tethered key on the chest. The
+[play checklist](Documentation/Architecture/ManualTesting.md#actordemo) covers selection,
+coins, snapshots and room changes. `--auto` runs a timed
 sequence of the same actions, and `--frames N` quits after N frames. Regenerate the art with
 `python3 Applications/ActorDemo/Tools/generate_actor_demo_assets.py`. Formats and architecture:
 [Actors.md](Documentation/Architecture/Actors.md),

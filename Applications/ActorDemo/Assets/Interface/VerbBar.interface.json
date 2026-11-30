@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "id": "verb_bar",
+  "position": [
+    12,
+    12
+  ],
+  "visible": true,
+  "modal": false,
+  "layer": 10,
+  "props": [
+    {
+      "id": "frame",
+      "sprite": "Interface/bar.png",
+      "position": [
+        0,
+        0
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "id": "walk",
+      "sprite": "Interface/walk.png",
+      "position": [
+        8,
+        8
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "look",
+      "sprite": "Interface/look.png",
+      "position": [
+        54,
+        8
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "use",
+      "sprite": "Interface/use.png",
+      "position": [
+        100,
+        8
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "talk",
+      "sprite": "Interface/talk.png",
+      "position": [
+        146,
+        8
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "bag",
+      "sprite": "Interface/bag.png",
+      "position": [
+        192,
+        8
+      ],
+      "pivot": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "lamp",
+      "position": [
+        237,
+        14
+      ],
+      "interactive": false,
+      "animation_resources": {
+        "main": "Interface/status.anim.json"
+      },
+      "animations": {
+        "pulse": {
+          "resource": "main",
+          "clip": "pulse"
+        }
+      },
+      "default_animation": "pulse"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "brass_key",
+  "name": "Brass key",
+  "sprite": "Items/key.png",
+  "hotspot": [
+    12,
+    12
+  ],
+  "script": "Items/Key.sch"
+}

@@ -735,9 +735,37 @@ calls `trigger_event(fan, "use")` and stays put. The rectangular plate uses `set
 to move its hit area between two painted spots. The moving gardener's event and its
 directional approach offsets come from the actor script and resource.
 
-See the [game resource](../../Applications/ActorDemo/Assets/ActorDemo.game.json) for the
-two cursor images and their hotspots, and the [play checklist](ManualTesting.md#actordemo)
-for the courtyard and walker scenes.
+The [inventory script](../../Applications/ActorDemo/Assets/Scripts/Inventory.sch)
+lays out possessed items on the modal bag scene when `inventory_changed()` runs. The input
+script gives the open bag first refusal, so an empty click can close the bag without issuing
+a walk. Picking a possessed item gives the game its item handle. The script temporarily hides
+the item from the bag and passes the same handle to `set_cursor`. Using the item on a target
+restores its visibility before calling `interact(hero, target, "use_with", tool)`. The local
+`tool` still refers to the selected item when the room handler receives it after the approach.
+
+The [key's item script](../../Applications/ActorDemo/Assets/Items/Key.sch) receives another
+`item` in `combine_with`. The demo exchanges two possessed items for one persistent item.
+The script also keeps a purse amount and calls `set_name` on a single coin item when
+the amount changes. Its snapshot stores the ordered inventory and that amount independently:
+
+```python
+var inventory_snapshot: array[item] = []
+var purse_snapshot: int = 0
+var purse: int = 0
+
+func capture_inventory():
+	inventory_snapshot = get_inventory()
+	purse_snapshot = purse
+
+func restore_inventory():
+	set_inventory(inventory_snapshot)
+	purse = purse_snapshot
+	set_name(get_item("coins"), str(purse) + " coins")
+```
+
+The [game resource](../../Applications/ActorDemo/Assets/ActorDemo.game.json) declares the named
+cursors, the item registry and the three persistent interfaces. The [play checklist](ManualTesting.md#actordemo)
+shows how to exercise the interfaces, room changes and item workflow.
 
 ## Tests
 

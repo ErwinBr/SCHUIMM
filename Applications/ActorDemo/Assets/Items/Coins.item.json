@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "id": "coins",
+  "name": "0 coins",
+  "sprite": "Items/coins.png",
+  "hotspot": [
+    12,
+    12
+  ]
+}

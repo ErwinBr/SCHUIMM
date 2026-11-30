@@ -63,7 +63,7 @@ the chest are visible from the starting position. The **mouse wheel** adjusts th
 | Input | What to check |
 |---|---|
 | **Left-click** with the Walk verb | The hero walks around the fountain, turns at corners and idles on arrival. Click the balcony to walk to the nearest reachable point. Click again while walking to redirect the hero. Letterbox clicks are ignored. |
-| **Right-click** or **C** | Cycles Walk, Look, Use and Talk. The console names the current verb. The arrow becomes a cyan diamond over a target for Look, Use and Talk. |
+| **Right-click** or **C** with an empty hand and the bag closed | Cycles Walk, Look, Use and Talk. The console names the current verb. The arrow becomes a cyan diamond over a target for Look, Use and Talk. |
 | **Look** at the chest | Pick the chest's sprite and walk to its authored point beside it. The handler describes the brass latch. |
 | **Look** at the middle painted window | The window is clickable within its chamfered polygon. Its point lies above the accessible floor. The hero walks to the nearest reachable point, faces the window and describes it. |
 | Quickly **Look** at the chest, then the window | The first approach is replaced and only the window handler runs. |
@@ -82,10 +82,43 @@ In the hall and garden, Look and Talk click directly on the walkers. The walkers
 individual looks and conversations, wave, and award points. In the garden, the lamp is
 visible after the courtyard fan has been fixed.
 
+### Inventory and persistent interfaces
+
+1. In the courtyard, click **Use** in the top bar. Click the brass key and the coil of cord
+   on the path to the right of the hero's starting point. The hero walks to each pickup
+   and the room sprite disappears. Both items appear in the bag.
+2. Click **Bag** or press **B**. With the bag open, click the chest or any empty area.
+   The script closes the bag and consumes the click. The hero stays put.
+3. Reopen the bag and click the brass key. The bag closes and the key becomes the cursor.
+   Press **B** while holding it to see its place in the bag empty. Right-click to restore
+   the key to the bag and restore the named cursor.
+4. Select the key again, press **B**, and click the cord. The bag now contains a tethered
+   key. Select it and click the chest on the right side of the courtyard. Use **Z** to
+   fit the room if the chest is offscreen. The hero approaches the latch before the
+   console reports the chest opening and the purse gaining three coins.
+5. Open the bag and click **Save**. Press **Tab** to go to the hall with the bag open.
+   The verb bar, its pulsing status light, and the bag stay in place. Click **Spend**
+   three times and check the console for the new display names. The coin disappears at
+   zero. Click **Load** to restore the inventory contents, their order and the purse
+   amount. This snapshot covers those values for the current session.
+6. Close the bag with **Close** or **B**. Press **Q** to open the contextual verb coin
+   at the pointer. It draws above the bar where they overlap. Click a verb on it or
+   click a visible room target outside the controls to check that the coin allows
+   room picking. **Q** also closes it.
+7. Return to the courtyard with **Tab**. The pickups remain gone. With **Look** selected,
+   hover over the edges of the plaque behind the left balcony column, then over its
+   center. The plaque is selectable at its sides. With **Walk** selected, click the
+   column over the plaque's center at floor height. The hero walks toward the clicked
+   point even though the prop blocks the plaque. The inventory tray's front lip also
+   occludes the bottom of the tethered key sprite.
+
 `ActorDemoSmoke` invokes the courtyard's authored smoke callback and cycles through rooms.
 `Adventure_TheDemoGameRunsThroughItsRooms` covers the complete walkthrough headlessly.
 `Adventure_DemoPointAndClickInputsAndRoomReplacement` drives the shipped scripts with
 mouse and keyboard events, then repeats room changes with interactions pending.
+`Adventure_DemoInventoryWorkflowPersistsAcrossRooms` drives the inventory walkthrough
+through real game bytecode and repeats room and session changes while checking the scheduler,
+completion tokens, array storage and room resource cache.
 Use `--frames N --screenshot FILE.ppm` to capture the last rendered frame.
 
 If `Applications/ActorDemo/LocalAssets` exists (it is not in git; see its README), its files replace

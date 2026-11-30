@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "cord",
+  "name": "Cord",
+  "sprite": "Items/cord.png",
+  "hotspot": [
+    12,
+    12
+  ],
+  "script": "Items/Cord.sch"
+}

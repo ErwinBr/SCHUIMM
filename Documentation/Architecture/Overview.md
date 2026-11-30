@@ -95,7 +95,7 @@ picks in reverse draw order and captures button targets when the native transiti
 | `Source/Platform/<OS>` | `schuimm_platform` | exactly one native backend, chosen at configure time |
 | `Source/Graphics/OpenGL` | `schuimm_graphics_opengl` | OpenGL 3.3 core `GraphicsDevice`, batched `Renderer2D`, render targets |
 | `Applications/EngineDemo` | `EngineDemo` | composition root, demo scene and assets, demo scripts, self-test |
-| `Applications/ActorDemo` | `ActorDemo` | script-authored point-and-click controls, software cursors, picking, approaches and events, with actor animation and room lifetime |
+| `Applications/ActorDemo` | `ActorDemo` | script-authored point-and-click controls, persistent interfaces, inventory and item cursors, with actor animation and room lifetime |
 | `Applications/ScriptCompiler` | `schuimmc` | command-line script compiler with debug dumps |
 | `Applications/ScriptRunner` | `schuimm-run` | headless bytecode runner (runtime only) |
 | `ThirdParty` | `schuimm_zlib`, `schuimm_png`, `schuimm_freetype`, `schuimm_miniaudio`, `schuimm_json` | vendored libraries (the C libraries and the header-only nlohmann/json), each used privately by one engine library ([README](../../ThirdParty/README.md)) |

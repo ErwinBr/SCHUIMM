@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "id": "tethered_key",
+  "name": "Tethered key",
+  "sprite": "Items/tethered-key.png",
+  "hotspot": [
+    12,
+    12
+  ]
+}
