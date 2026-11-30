@@ -34,6 +34,7 @@ public:
     [[nodiscard]] std::vector<AdventureInputEvent> takeEvents();
 
     [[nodiscard]] std::optional<Vec2> screenPosition() const noexcept;
+    [[nodiscard]] Extent2D screenSize() const noexcept { return presentation_.virtualResolution; }
     [[nodiscard]] bool isDown(Key key) const noexcept;
     [[nodiscard]] bool isDown(MouseButton button) const noexcept;
 

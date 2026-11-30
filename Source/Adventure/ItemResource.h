@@ -23,6 +23,7 @@ struct ItemResource {
     std::string name;
     AssetPath sprite;
     Vec2 hotspot;
+    Extent2D size;
     std::optional<AssetPath> script;
 };
 

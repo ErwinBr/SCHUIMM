@@ -51,6 +51,8 @@
 #include <unordered_map>
 #include <vector>
 
+namespace schuimm { class TextureCache; }
+
 namespace schuimm::adventure {
 
 struct GameResource;
@@ -142,6 +144,8 @@ private:
         script::ObjectRef actor;
         script::Value target;
         std::string event;
+        std::vector<script::Value> arguments;
+        bool roomTarget;
         script::ScriptScheduler* scheduler;
         script::CompletionRef completion;
         script::CompletionRef approach;
@@ -160,13 +164,22 @@ private:
         script::CompletionRef token;
     };
 
-    [[nodiscard]] const script::Function* eventHandler(const Entity& entity, std::string_view event) const;
+    struct EventHandler {
+        const script::Module* module = nullptr;
+        const script::Function* function = nullptr;
+    };
+    [[nodiscard]] EventHandler eventHandler(const Entity& entity, std::string_view event) const;
+    [[nodiscard]] Result<std::vector<script::Value>> captureEventArguments(
+        EventHandler handler, std::string_view event, const script::NativeContext& context,
+        std::span<const script::Value> arguments) const;
     [[nodiscard]] Result<script::DispatchResult> dispatchEvent(const Entity& target, std::string_view event,
-                                                              script::CompletionRef& completion,
-                                                              const script::ScriptScheduler* scheduler);
-    script::NativeResult triggerEvent(script::NativeContext& context, const script::Value& target, std::string_view event);
+                                                              std::vector<script::Value> arguments,
+                                                              script::CompletionRef& completion);
+    script::NativeResult triggerEvent(script::NativeContext& context, const script::Value& target,
+                                      std::string_view event, std::span<const script::Value> arguments);
     script::NativeResult interact(script::NativeContext& context, const script::Value& actor,
-                                  const script::Value& target, std::string_view event);
+                                  const script::Value& target, std::string_view event,
+                                  std::span<const script::Value> arguments);
     [[nodiscard]] bool interactionActive(script::ObjectRef actor, bool executing) const noexcept;
     void cancelInteractions(script::ObjectRef actor, InteractionSelection selection, std::string_view reason);
     void cancelInteraction(const script::CompletionToken* identity, std::string_view reason);
@@ -205,6 +218,8 @@ private:
     AdventureInput input_;
     const GameResource* cursorGame_ = nullptr;
     std::optional<std::size_t> cursor_;
+    script::ObjectRef cursorItem_{};
+    TextureCache* cursorTextureCache_ = nullptr;
     bool cursorVisible_ = true;
     std::vector<Walk> walks_;
     std::vector<Interaction> interactions_;

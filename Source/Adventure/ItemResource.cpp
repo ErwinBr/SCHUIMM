@@ -75,7 +75,7 @@ Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPa
                                                         (*image)->size.width, "x", (*image)->size.height, " image"));
     }
     return ItemResource{std::move(definition->id), std::move(definition->name), std::move(*definition->sprite),
-                        hotspot, std::move(definition->script)};
+                        hotspot, (*image)->size, std::move(definition->script)};
 }
 
 Result<std::vector<std::shared_ptr<const ItemResource>>> loadGameItems(const AssetLocator& locator,

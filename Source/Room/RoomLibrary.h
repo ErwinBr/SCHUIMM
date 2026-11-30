@@ -79,6 +79,7 @@ public:
     [[nodiscard]] Result<std::vector<LoadedInterface>> loadInterfaces(std::span<const AssetPath> paths);
     [[nodiscard]] Result<SceneArtwork> loadSceneArtwork(const AssetPath& source, std::span<const RoomProp> props,
                                                         std::span<const RoomObjectDefinition> objects);
+    [[nodiscard]] Result<std::shared_ptr<const AlphaMask>> loadAlphaMask(const AssetPath& path);
     void unloadAll();
     [[nodiscard]] std::size_t resourceCount() const noexcept { return resources_.size(); }
     [[nodiscard]] const std::shared_ptr<const script::Program>& program() const noexcept { return program_; }

@@ -113,6 +113,18 @@ Result<SceneArtwork> RoomLibrary::loadSceneArtwork(const AssetPath& source, std:
     return loadArtwork(source, props, objects, {}, {}, {});
 }
 
+Result<std::shared_ptr<const AlphaMask>> RoomLibrary::loadAlphaMask(const AssetPath& path)
+{
+    if (const auto found = alphaMasks_.find(path); found != alphaMasks_.end()) {
+        if (auto mask = found->second.lock()) return mask;
+    }
+    auto image = loadImage(locator_, path);
+    if (!image) return std::unexpected(image.error());
+    auto mask = std::make_shared<const AlphaMask>(*image);
+    alphaMasks_[path] = mask;
+    return mask;
+}
+
 Result<SceneArtwork> RoomLibrary::loadArtwork(const AssetPath& room, std::span<const RoomProp> props,
                                               std::span<const RoomObjectDefinition> objects,
                                               const std::optional<AssetPath>& background,
@@ -151,19 +163,13 @@ Result<SceneArtwork> RoomLibrary::loadArtwork(const AssetPath& room, std::span<c
     std::erase_if(alphaMasks_, [](const auto& item) { return item.second.expired(); });
     const auto addMask = [&](const AssetPath& path) -> Status {
         if (artwork.alphaMasks.contains(path)) return {};
-        auto& cached = alphaMasks_[path];
-        auto mask = cached.lock();
-        if (!mask) {
-            auto image = loadImage(locator_, path);
-            if (!image) return makeError(image.error().code, concat(room.view(), ": ", image.error().message));
-            mask = std::make_shared<const AlphaMask>(*image);
-            cached = mask;
-        }
-        if (auto size = artwork.imageSizes.find(path); size != artwork.imageSizes.end() && size->second != mask->size()) {
+        auto mask = loadAlphaMask(path);
+        if (!mask) return makeError(mask.error().code, concat(room.view(), ": ", mask.error().message));
+        if (auto size = artwork.imageSizes.find(path); size != artwork.imageSizes.end() && size->second != (*mask)->size()) {
             return makeError(ErrorCode::InvalidData,
                              concat(room.view(), ": image size changed while loading '", path.view(), "'"));
         }
-        artwork.alphaMasks.emplace(path, std::move(mask));
+        artwork.alphaMasks.emplace(path, std::move(*mask));
         return {};
     };
     const auto addAnimation = [&](const animation::AnimationResource& resource) -> Status {

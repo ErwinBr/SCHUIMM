@@ -286,7 +286,9 @@ The renderer double exercises virtual-screen positions, lazy texture creation an
 `AdventureTests` builds scratch games from their authored resources and runs the resulting
 bytecode in a headless session. Its inventory cases exercise item discovery and hotspot
 validation, snapshot and replacement isolation, room changes, display names, stale references,
-and typed item handler dispatch from C++.
+and typed item handler dispatch. The presentation fixture checks shared cursor artwork,
+alpha picking, removal and reacquisition, scene relocation and virtual-screen measurements.
+The typed interaction fixture changes a selection and mutates a captured array during a walk.
 
 ## Headless dynamic entity events
 

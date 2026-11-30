@@ -2768,12 +2768,12 @@ SCHUIMM_TEST(Runtime_InterfaceLocalPickingUsesObjectAreasAndBlockingProps)
     REQUIRE(loaded.has_value());
     auto scene = InterfaceScene::create(std::move(loaded->front()), g.host, g.runtime->sessionOwner(), g.runtime->globals());
     REQUIRE(scene.has_value());
-    CHECK((*scene)->pick({52, 32}).object == (*scene)->object("behind")->handle());
+    CHECK((*scene)->pick({52, 32}).target.asReference() == (*scene)->object("behind")->handle());
     CHECK((*scene)->pick({52, 45}).blocked);
-    CHECK((*scene)->pick({57, 47}).object == (*scene)->object("rectangle")->handle());
-    CHECK((*scene)->pick({71, 46}).object == (*scene)->object("triangle")->handle());
+    CHECK((*scene)->pick({57, 47}).target.asReference() == (*scene)->object("rectangle")->handle());
+    CHECK((*scene)->pick({71, 46}).target.asReference() == (*scene)->object("triangle")->handle());
     (*scene)->setVisible(false);
-    CHECK((*scene)->pick({57, 47}).object.isNull());
+    CHECK((*scene)->pick({57, 47}).target.asReference().isNull());
     CHECK(!(*scene)->pick({52, 45}).blocked);
 }
 
@@ -2940,4 +2940,304 @@ func mouse_released(button: MouseButton, position: vec2, target: entity):
                                      "release\nvec2(140.0, 80.0)\nTrue\nTrue\nFalse\n"));
     g.frames(1, 0.5);
     CHECK_EQ(g.joined(), std::string("vec2(100.0, 90.0)\nTrue\n"));
+}
+
+SCHUIMM_TEST(Runtime_ItemsDrawPickAndUseTheirOwnCursorArtwork)
+{
+    test::MockWindow window;
+    test::FakeRenderer renderer;
+    Game g(R"(
+func place_item():
+	var tool = get_item("key")
+	set_interface(tool, get_interface("panel"))
+	set_position(tool, vec2(10, 10))
+	print(get_interface(tool) == get_interface("panel"))
+	print(get_screen_size())
+	print(get_screen_width())
+	print(get_screen_height())
+	print(get_width(tool))
+	print(get_height(tool))
+	print(get_hotspot(tool))
+	print(get_size(get_actor("cook")))
+	print(get_hotspot(get_actor("cook")))
+	print(get_size(get_object("mug")))
+	print(get_animation(tool) == "")
+	pause_animation(tool)
+	resume_animation(tool)
+	stop_animation(tool)
+	wait(play_animation(tool, "any"))
+	print("wait finished")
+
+func acquire():
+	add_inventory(get_item("key"))
+
+func select_item():
+	var tool = get_item("key")
+	set_cursor(tool)
+	set_visible(tool, False)
+	set_interactive(tool, False)
+	remove_inventory(tool)
+	print(get_cursor() == "")
+	print(get_cursor_item() == tool)
+	print(get_position(tool))
+
+func restore_item():
+	var tool = get_item("key")
+	add_inventory(tool)
+	set_visible(tool, True)
+	set_interactive(tool, True)
+	print(get_position(tool))
+
+func move_item():
+	set_interface(get_item("key"), get_interface("other"))
+
+func detach_item():
+	set_interface(get_item("key"), None)
+	print(get_interface(get_item("key")) == None)
+	var named_cursor = "plain"
+	set_cursor(named_cursor)
+	print(get_cursor_item() == None)
+	print(get_cursor())
+
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	if is_valid(as_item(target)):
+		print(get_name(target))
+)");
+    g.write("Game.game.json", gameWithSettings(R"(
+      "items":["Items/Key.item.json"],
+      "interfaces":["UI/Panel.interface.json","UI/Other.interface.json"],
+      "cursors":[{"id":"plain","image":"Art/plain.png","hotspot":[0,0]}],"default_cursor":"plain","pixel_perfect":true)"));
+    const auto png = test::testAssetLocator().readBytes(asset("Images/rgba_4x2.png"));
+    REQUIRE(png.has_value());
+    g.write("Art/key.png", *png);
+    g.write("Art/plain.png", test::opaquePng(2, 2));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","name":"Brass key","sprite":"Art/key.png","hotspot":[1,1]})");
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","position":[20,15],"visible":true,
+        "objects":[{"id":"under","position":[0,0],"hit_area":{"type":"rectangle","position":[0,0],"size":[60,60]}}]})");
+    g.write("UI/Other.interface.json", R"({"version":1,"id":"other","position":[100,50],"visible":true})");
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    auto& runtime = *g.runtime;
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    window.windowSize = {200, 150};
+    window.pixelSize = {400, 300};
+    window.pointer = Vec2{40.4f, 30.6f};
+    REQUIRE(runtime.attachCursorDisplay(window, textures, {.virtualResolution = {200, 150}}).has_value());
+    const auto run = [&](std::string_view name) { REQUIRE(runtime.start(name).has_value()); g.frames(); };
+    run("place_item");
+    CHECK_EQ(g.joined(), std::string("True\nvec2(200.0, 150.0)\n200\n150\n4\n2\nvec2(1.0, 1.0)\n"
+                                     "vec2(16.0, 32.0)\nvec2(8.0, 32.0)\nvec2(0.0, 0.0)\nTrue\nwait finished\n"));
+    REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
+    CHECK(renderer.sprites.empty());
+    CHECK_EQ(renderer.texturesCreated, 1);
+    const auto pick = [&](Vec2 point) { return runtime.context().entityAtScreen(point); };
+    CHECK(pick({29.5f, 24.5f}).is(script::ScriptType::Object));
+
+    run("acquire");
+    REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
+    REQUIRE(renderer.sprites.size() == 1);
+    CHECK(renderer.sprites[0].destination == (RectF{29, 24, 4, 2}));
+    CHECK_EQ(renderer.texturesCreated, 2);
+    CHECK(pick({29.5f, 24.5f}).is(script::ScriptType::Item));
+    CHECK(pick({31.5f, 24.5f}).is(script::ScriptType::Object)); // Transparent item pixel.
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {29.5f, 24.5f}});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Brass key\n"));
+
+    run("select_item");
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nvec2(10.0, 10.0)\n"));
+    runtime.collectInput(MouseMovedEvent{{40.4f, 30.6f}});
+    renderer.sprites.clear();
+    REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
+    CHECK(renderer.sprites.empty());
+    runtime.drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 1);
+    CHECK(renderer.sprites[0].destination == (RectF{39, 30, 4, 2}));
+    CHECK_EQ(renderer.texturesCreated, 2);
+    CHECK(pick({40.5f, 30.5f}).is(script::ScriptType::Object)); // Cursor artwork has no hit area.
+
+    run("restore_item");
+    CHECK_EQ(g.joined(), std::string("vec2(10.0, 10.0)\n"));
+    CHECK(pick({29.5f, 24.5f}).is(script::ScriptType::Item));
+    renderer.sprites.clear();
+    REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
+    runtime.drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 2);
+    CHECK(renderer.sprites[0].texture == renderer.sprites[1].texture);
+
+    run("move_item");
+    CHECK(pick({29.5f, 24.5f}).is(script::ScriptType::Object));
+    CHECK(pick({109.5f, 59.5f}).is(script::ScriptType::Item));
+    run("detach_item");
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nplain\n"));
+    CHECK(pick({109.5f, 59.5f}).asReference().isNull());
+}
+
+SCHUIMM_TEST(Runtime_InventoryChangesCoalesceAndUseTheNextSchedulerUpdate)
+{
+    Game g(R"(var notifications: int = 0
+
+func inventory_changed():
+	notifications += 1
+	print(get_name(get_inventory_item(0)))
+	if notifications == 1:
+		set_name(get_inventory_item(0), "Updated key")
+
+func acquire():
+	var key = get_item("key")
+	add_inventory(key)
+	add_inventory(key)
+	add_inventory(get_item("rope"))
+
+func no_changes():
+	var key = get_item("key")
+	set_name(key, "Updated key")
+	set_position(key, vec2(100, 100))
+	set_visible(key, False)
+	set_interactive(key, False)
+	set_inventory(get_inventory())
+
+func reorder():
+	set_inventory([get_item("rope"), get_item("key")])
+
+func remove_key():
+	remove_inventory(get_item("key"))
+	remove_inventory(get_item("key"))
+	set_name(get_item("key"), "Unpossessed")
+)");
+    g.write("Game.game.json", gameWithSettings(R"("items":["Items/Key.item.json","Items/Rope.item.json"])"));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png"})");
+    g.write("Items/Rope.item.json", R"({"version":1,"id":"rope","sprite":"Art/sheet.png"})");
+    g.build();
+    g.newSession();
+    REQUIRE(g.runtime->start("acquire").has_value());
+    g.frames();
+    CHECK_EQ(g.global("notifications"), 0);
+    CHECK(g.joined().empty());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("key\n"));
+    CHECK_EQ(g.global("notifications"), 1);
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Updated key\n"));
+    REQUIRE(g.runtime->start("no_changes").has_value());
+    g.frames(3);
+    CHECK(g.joined().empty());
+    CHECK_EQ(g.global("notifications"), 2);
+    REQUIRE(g.runtime->start("reorder").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("rope\n"));
+    REQUIRE(g.runtime->start("remove_key").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("rope\n"));
+    CHECK_EQ(g.global("notifications"), 4);
+}
+
+SCHUIMM_TEST(Runtime_TypedEventsCaptureArgumentsAcrossApproaches)
+{
+    Game g(R"(var chosen: item
+var payload = [1]
+var shared_payload: array[int]
+var evaluations: int = 0
+
+func choose() -> item:
+	evaluations += 1
+	return chosen
+
+func approach():
+	chosen = get_item("key")
+	shared_payload = payload
+	print(interact(get_actor("cook"), get_object("oven"), "receive", choose(), payload, 3, Verb.LOOK))
+
+func change_selection():
+	chosen = get_item("rope")
+	payload = [99]
+	append(shared_payload, 2)
+
+func persistent_targets():
+	var cook = get_actor("cook")
+	var target = get_item("key")
+	var scene = get_interface("panel")
+	var button = get_interface_object(scene, "button")
+	walk_to_entity(cook, target)
+	walk_to_entity(cook, button)
+	print(interact(cook, target, "use_on", get_object("oven")))
+	print(interact(cook, button, "click", target))
+	print(trigger_event(scene, "notice", 9))
+	print(trigger_event(scene, "missing", target, True))
+
+func reject_downcast():
+	var target: entity = get_item("key")
+	var oven = get_object("oven")
+	print(has_event(oven, "receive"))
+	trigger_event(oven, "receive", target, [2], 3, Verb.LOOK)
+
+func reject_array():
+	interact(get_actor("cook"), get_object("oven"), "receive", get_item("key"), [2.5], 3, Verb.LOOK)
+)");
+    g.write("Game.game.json", gameWithSettings(R"(
+        "items":["Items/Key.item.json","Items/Rope.item.json"],"interfaces":["UI/Panel.interface.json"])"));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png","script":"Items/Key.sch"})");
+    g.write("Items/Rope.item.json", R"({"version":1,"id":"rope","sprite":"Art/sheet.png"})");
+    g.write("Items/Key.sch", R"(item:
+	func use_on(other: entity):
+		print(get_name(other))
+		print(is_interacting(get_actor("cook")))
+)");
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"UI/Panel.sch",
+               "objects":[{"id":"button","position":[0,0]}]})");
+    g.write("UI/Panel.sch", R"(interface:
+	func notice(value: float):
+		print(value)
+
+object button:
+	func click(tool: item):
+		print(get_name(tool))
+)");
+    g.write("Rooms/Kitchen.sch", concat(kitchenScript, R"(
+
+	func receive(tool: item, values: array[int], amount: float, verb: Verb):
+		print(get_name(tool))
+		print(values)
+		print(amount)
+		print(verb)
+)"));
+    g.build();
+    g.newSession();
+    enterApproachRoom(g);
+    REQUIRE(g.runtime->start("approach").has_value());
+    g.frames(1, 0.0);
+    auto* actor = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(actor != nullptr);
+    CHECK(actor->isWalking());
+    REQUIRE(g.runtime->start("change_selection").has_value());
+    g.frames(1, 0.0);
+    g.frames(1, 4.0);
+    g.frames(4, 0.0);
+    CHECK_EQ(g.joined(), std::string("key\n[1, 2]\n3.0\nVerb.LOOK\nTrue\n"));
+    CHECK_EQ(g.global("evaluations"), 1);
+
+    const auto position = actor->position();
+    const auto direction = actor->facing();
+    const auto request = actor->movement().request;
+    REQUIRE(g.runtime->start("persistent_targets").has_value());
+    g.frames(12, 0.0);
+    CHECK_EQ(g.joined(), std::string("oven\nTrue\nTrue\nkey\nTrue\n9.0\nTrue\nFalse\n"));
+    CHECK(actor->position() == position);
+    CHECK(actor->facing() == direction);
+    CHECK_EQ(actor->movement().request, request);
+
+    REQUIRE(g.runtime->start("reject_downcast").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("argument 1 expects item, got entity"));
+    CHECK(g.output == std::vector<std::string>{"True"});
+    g.errors.clear();
+    g.output.clear();
+    REQUIRE(g.runtime->start("reject_array").has_value());
+    g.frames();
+    REQUIRE(g.errors.size() == 1);
+    CHECK(g.errors[0].message.contains("argument 2 expects array[int], got array[float]"));
+    CHECK_EQ(actor->movement().request, request);
 }

@@ -1,6 +1,7 @@
 #include "Adventure/InterfaceScene.h"
 
 #include "Adventure/AdventureContext.h"
+#include "Adventure/Inventory.h"
 
 #include "Core/Common/StringBuilder.h"
 #include "RoomGraphics/RoomRenderer.h"
@@ -126,9 +127,13 @@ Status InterfaceScene::prepareTextures(TextureCache& textures)
     return {};
 }
 
-std::vector<room::ScenePlacement> InterfaceScene::sceneOrder() const
+std::vector<room::ScenePlacement> InterfaceScene::sceneOrder(std::span<ItemInstance* const> items) const
 {
-    auto order = room::scenePlacements(loaded_.resource->props, objects_);
+    auto order = room::scenePlacements(loaded_.resource->props, objects_, items.size());
+    const auto firstItem = loaded_.resource->props.size() + objects_.size();
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        order.push_back({room::RoomDrawKind::Item, items[i]->position.y, firstItem + i, i});
+    }
     room::sortScenePlacements(order);
     return order;
 }
@@ -142,11 +147,11 @@ std::optional<room::RoomSprite> InterfaceScene::sprite(const room::ScenePlacemen
     return objects_[entry.index].sprite(loaded_.artwork.imageSizes);
 }
 
-InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition) const
+InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition, std::span<ItemInstance* const> items) const
 {
     if (!visible_ || !std::isfinite(screenPosition.x) || !std::isfinite(screenPosition.y)) return {};
     const Vec2 local = screenPosition - position_;
-    const auto order = sceneOrder();
+    const auto order = sceneOrder(items);
     const auto spriteHits = [&](const room::ScenePlacement& entry) {
         const auto frame = sprite(entry);
         return frame && room::sceneSpriteCovers(*frame, local, loaded_.artwork.alphaMasks);
@@ -154,30 +159,46 @@ InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition) const
     for (auto entry = order.rbegin(); entry != order.rend(); ++entry) {
         if (entry->kind == room::RoomDrawKind::Prop) {
             if (loaded_.resource->props[entry->index].blocksPicking && spriteHits(*entry)) return {.blocked = true};
+        } else if (entry->kind == room::RoomDrawKind::Item) {
+            const auto& item = *items[entry->index];
+            if (item.interactive && room::sceneSpriteCovers(item.sprite(), local, *item.mask)) {
+                return {script::Value::fromItem(item.handle)};
+            }
         } else {
             const auto& object = objects_[entry->index];
             if (!object.interactive()) continue;
             const auto& area = object.definition().hitArea;
             if (area ? room::sceneAreaCovers(*area, local, object.position(), 1.0f) : spriteHits(*entry)) {
-                return {object.handle()};
+                return {script::Value::fromObject(object.handle())};
             }
         }
     }
     return {};
 }
 
-Status InterfaceScene::draw(Renderer2D& renderer) const
+Extent2D InterfaceScene::imageSize(const AssetPath& path) const noexcept
+{
+    const auto size = loaded_.artwork.imageSizes.find(path);
+    return size != loaded_.artwork.imageSizes.end() ? size->second : Extent2D{};
+}
+
+Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const> items) const
 {
     if (!textures_) return makeError(ErrorCode::InvalidState, concat("interface textures not prepared for '", id(), "'"));
-    room::RoomDrawList list;
-    for (const auto& entry : sceneOrder()) {
-        auto frame = sprite(entry);
-        if (!frame) continue;
-        frame->destination.x += position_.x;
-        frame->destination.y += position_.y;
-        list.items.push_back({entry.kind, entry.depth, entry.sequence, entry.index, std::move(*frame)});
+    for (const auto& entry : sceneOrder(items)) {
+        if (entry.kind == room::RoomDrawKind::Item) {
+            const auto& item = *items[entry.index];
+            if (!item.texture) {
+                return makeError(ErrorCode::InvalidState, concat("item texture not prepared for '", item.resource->id, "'"));
+            }
+            renderer.drawTexture(*item.texture, item.sprite(position_).destination);
+        } else if (auto frame = sprite(entry)) {
+            frame->destination.x += position_.x;
+            frame->destination.y += position_.y;
+            renderer.drawSprite(room::makeSprite(*frame, *textures_));
+        }
     }
-    return room::drawRoom(renderer, list, *textures_);
+    return {};
 }
 
 InterfaceScene* AdventureContext::findInterface(std::string_view id) const noexcept
@@ -220,6 +241,11 @@ void AdventureContext::addInterfaceNatives(std::unordered_map<std::string, scrip
     using script::Value;
     using Arguments = std::span<const Value>;
     natives["get_interface"] = [this](NativeContext&, Arguments args) {
+        if (args[0].is(script::ScriptType::Item)) {
+            const auto item = resolveItem(args[0]);
+            if (!item) return NativeResult::error(item.error().message);
+            return NativeResult::returnValue(Value::fromInterface((*item)->scene));
+        }
         const auto* scene = findInterface(args[0].asString());
         return NativeResult::returnValue(Value::fromInterface(scene != nullptr ? scene->handle() : script::ObjectRef{}));
     };

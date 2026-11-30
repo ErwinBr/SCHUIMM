@@ -162,7 +162,7 @@ More examples: [Examples/](Examples/).
 | `object` | a reference to a room object, e.g. `self` in a handler (§3.3, [§8.4](#85-self)) |
 | `item` | a reference to a persistent inventory item (§3.3) |
 | `interface` | a reference to a persistent interface scene (§3.3) |
-| `entity` | a reference to an actor, room object or item (§3.3) |
+| `entity` | a reference to an actor, a room or interface object, or an item (§3.3) |
 | enum types | the members of a scoped enum, e.g. `Direction.NORTH` (§3.4) |
 | `coroutine` | a reference to one running invocation, made by `spawn` (§9.2) |
 | `operation` | a reference to one engine operation, e.g. an animation playback, returned by engine functions (§9.4) |
@@ -221,7 +221,7 @@ in a handler, or the result of an engine function. A script cannot make a refere
 | `actor` | an actor |
 | `object` | a room or interface object |
 | `item` | an inventory item instance |
-| `entity` | an actor, room object or item |
+| `entity` | an actor, a room or interface object, or an item |
 
 `get_entity_at(position)` picks in room coordinates. `get_entity_at_screen(position)` and
 `get_mouse_over()` pick across visible interface scenes and the active room. Button handlers
@@ -847,16 +847,18 @@ The engine API is `ScriptHost::dispatch` ([Runtime.md](Runtime.md#behaviour-hand
 | Handler context | the instance it runs for: `self` and the instance variables |
 
 The adventure interface exposes [dynamic entity events](../Architecture/Adventure.md#dynamic-entity-events).
-`trigger_event(target, event)` waits for the target's zero-argument handler and returns a boolean
-indicating whether it ran successfully. `has_event(target, event)` checks the name immediately.
-`walk_to_entity(character, target)` waits for movement to the target's authored interaction
-position and applies the optional final facing. `interact(character, target, event)` combines
-this approach with event execution. All three calls accept live entities regardless of visibility
-or interactivity. See [Combined interactions](../Architecture/Adventure.md#combined-interactions)
-for state queries and cancellation.
+`trigger_event(target, event, ...arguments)` invokes a live entity or interface handler and
+returns whether it ran successfully. The compiler records each trailing argument's type.
+The runtime resolves the handler and checks its signature, using the same widening rules
+as ordinary calls. `has_event(target, event)` checks the name immediately.
 
-`set_cursor(id)` selects a [game cursor](../Architecture/Adventure.md#software-cursors).
-`get_cursor()` reports its ID. An empty ID selects the operating-system cursor.
+`interact(character, target, event, ...arguments)` captures the typed values before
+approaching a room target. Arrays share storage through the call. `walk_to_entity` and
+`interact` skip the approach for interface objects and items. [Combined interactions](../Architecture/Adventure.md#combined-interactions)
+
+`set_cursor(id)` selects a named cursor, with an empty ID selecting the operating-system
+cursor. `set_cursor(item)` uses the item's sprite. `get_cursor()` and `get_cursor_item()`
+report the respective selections. [Software cursors](../Architecture/Adventure.md#software-cursors)
 `set_cursor_visible(visible)` controls whether the current cursor is shown in the
 focused viewport, and `is_cursor_visible()` reports that setting. These calls run
 immediately. The game build validates literal IDs, and the runtime validates computed IDs.

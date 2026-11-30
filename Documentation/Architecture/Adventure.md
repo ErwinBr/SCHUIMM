@@ -262,6 +262,46 @@ display name. Authored IDs and behaviour binding remain stable. Room entity name
 recreation. Item names can represent quantities that scripts compute, such as a coin balance
 kept in an `int` variable and displayed using `str()`.
 
+### Item presentation and layout
+
+`set_interface(target: item, scene: interface)` assigns the existing item to a scene. Pass
+`None` to detach it. `get_interface(target: item)` reads the assigned scene. Each item has
+one local position, controlled with `get_position` and `set_position`, and starts visible
+and interactive at `vec2(0, 0)`. The position and flags are retained on detach, reassignment
+and inventory removal.
+
+A visible scene draws its possessed, assigned, visible items directly from their authored
+sprites. The item's hotspot sits at the scene origin plus its local position. Within a
+scene, greater local Y draws in front. At equal Y, props draw before objects and items,
+and items draw in inventory order. The picker traverses the same order backward and uses
+item alpha and interactivity. A placed item becomes eligible again when reacquired if its
+visibility is still enabled.
+
+`get_screen_width`, `get_screen_height` and `get_screen_size` read the configured virtual
+resolution. An unconfigured headless viewport reports zero. `get_width`, `get_height`,
+`get_size` and `get_hotspot` measure the current unscaled artwork of an entity. Animated
+entities report source-frame dimensions and its authored pivot. Entities without artwork
+report zero dimensions and a zero anchor.
+
+```python
+func inventory_changed():
+	var scene = get_interface("inventory")
+	var items = get_inventory()
+	for i in range(len(items)):
+		set_interface(items[i], scene)
+		set_position(items[i], vec2(100 + i * 80, 500))
+```
+
+The optional `inventory_changed()` handler runs on the next scheduler update after changes
+are collected. Acquisition, removal, a different ordered replacement, and display-name
+changes to possessed items all queue a notification. Repeated no-ops and presentation-only
+changes leave the notification state alone. Notifications coalesce to at most one per
+runtime update. The handler runs without suspending. Any mutations it makes can queue a
+follow-up notification on the next update.
+
+For static items, `get_animation` returns an empty string. Animation controls have no effect,
+and `play_animation` returns a completed operation that can safely be passed to `wait`.
+
 ## Persistent interface scenes
 
 The session constructs every interface scene and its objects before queuing any interface
@@ -300,8 +340,8 @@ a visible scene first draws. Unified picking uses this same order from front to 
 | `get_actor(id: string) -> actor`, `get_object(id: string) -> object` | immediate | null reference if missing |
 | `is_valid(target: entity) -> bool` | immediate | |
 | `has_event(target: entity, event: string) -> bool` | immediate | whether the target's behaviour has the named handler |
-| `trigger_event(target: entity, event: string) -> bool` | suspending | runs the named handler directly and waits for it to finish. Returns `False` if the handler is absent |
-| `interact(character: actor, target: entity, event: string) -> bool` | suspending | approaches the target and invokes its handler, then waits for the result |
+| `trigger_event(target: entity, event: string, ...arguments) -> bool` | suspending | invokes a handler with validated arguments and waits for completion |
+| `interact(character: actor, target: entity, event: string, ...arguments) -> bool` | suspending | approaches a room target if applicable, then invokes its handler and waits for the result |
 | `is_approaching(character: actor) -> bool` | immediate | whether the actor has a pending interaction |
 | `is_interacting(character: actor) -> bool` | immediate | whether an interaction handler is executing for the actor |
 | `cancel_interaction(character: actor)` | immediate | cancels the actor's pending and executing interactions |
@@ -432,8 +472,8 @@ sampled for notifications on the following update.
 
 Native pointer input uses the focused virtual viewport, accounting for DPI and letterboxing.
 The picker visits visible interface scenes from front to back. Each scene tests its objects
-and props in reverse draw order, using its screen origin to convert to local coordinates.
-When a visible interactive object is hit, the picker returns its handle. A blocking prop's
+items and props in reverse draw order, using the scene origin to convert to local
+coordinates. When an eligible interactive object or item is hit, the picker returns its handle. A blocking prop's
 covered pixels stop the search and return a null entity. Transparent pixels and click-through
 props allow the search to continue. A visible modal scene also stops the search at empty
 space. Otherwise the picker converts the point through the room camera and applies the room's
@@ -455,7 +495,9 @@ to whole virtual pixels. The pointer position used by input and picking retains 
 | Script call | Result |
 |---|---|
 | `set_cursor(id: string)` | selects a declared cursor. Pass `""` to select the operating-system cursor |
-| `get_cursor() -> string` | returns the selected ID, or `""` when using the operating-system cursor |
+| `set_cursor(target: item)` | selects the item's existing sprite and hotspot |
+| `get_cursor() -> string` | returns the selected named cursor ID, or `""` for the operating-system cursor or an item cursor |
+| `get_cursor_item() -> item` | returns the selected item or a typed null |
 | `set_cursor_visible(visible: bool)` | shows or hides whichever cursor is selected in the focused viewport |
 | `is_cursor_visible() -> bool` | returns the designer's visibility setting, initially `True` |
 
@@ -464,14 +506,18 @@ An unknown ID computed by a script raises an error when passed to `set_cursor`.
 Scripts can hide the pointer even in a game with no custom cursor resources. A selection
 change preserves the visibility setting. The native cursor resumes its usual behavior
 in the letterbox bars, outside the window, without focus, and after the session ends.
+An item can supply the cursor while hidden, unpossessed, detached, or also visible in a
+scene. Possession changes leave the cursor selection alone. The cursor pass shares the
+item's texture with the scene pass and draws above it.
+
 The cursor can be drawn with no active room. Headless sessions can use the script calls
 and skip attaching a cursor display.
 
 ## Dynamic entity events
 
 Actors take their handlers from their actor script's `actor:` block. Room objects take theirs
-from the corresponding named `object` block in the room script. Items take theirs from
-their associated script's `item:` block. The engine resolves the name
+from named `object` blocks in room and interface scripts. Items and scenes use their
+`item:` and `interface:` blocks. The engine resolves the handler name
 at run time and runs the handler with the target as typed `self`, with access to its private
 instance variables.
 
@@ -483,10 +529,18 @@ func inspect(target: entity):
 ```
 
 `has_event()` checks availability without executing the handler. It also finds handlers with
-explicit parameters. `trigger_event()` accepts handlers with zero explicit parameters and
-reports a script error if the selected handler needs arguments. The engine supplies `self`.
-A successful handler yields `True` regardless of the handler's own return value. A missing
-handler yields `False` immediately. C++ dispatch can still supply typed arguments.
+explicit parameters. Pass typed arguments after the event name. The runtime validates
+their count and types against the selected handler and supplies `self`. An `int` can widen to
+`float`, and actor, object and item references can widen to `entity`. A compatible array
+argument retains the same storage. An incompatible count or type raises a script error.
+A successful handler yields `True` regardless of its own return value. A missing handler
+yields `False` immediately.
+
+```python
+func use_selected(target: entity, selected: item):
+	if not trigger_event(target, "use_with", selected):
+		print("I can't use those together.")
+```
 
 Direct invocation uses a live entity reference regardless of visibility or interactivity.
 The caller chooses the event name and any movement separately. A caller can ignore the
@@ -494,7 +548,7 @@ boolean result or use `spawn trigger_event(target, "look_at")` to start an indep
 invocation.
 
 The scheduler runs each selected handler for the target's owner (the room for objects and
-the actor for actors, and the session for items). Called global helpers run with that same owner. The caller waits for
+the actor for actors, and the session for items, interfaces and interface objects). Called global helpers run with that same owner. The caller waits for
 the handler's completion token. Cancelling the caller cancels this invocation. Cancelling
 the handler, including during room destruction, cancels the waiting caller. A handler error
 fails the caller and retains both the target and caller stack frames. Work separately started
@@ -529,7 +583,7 @@ needed, it starts a fresh route under the same token. If the target loses its in
 position, the walk ends and the current optional direction is applied.
 
 This operation uses live targets regardless of visibility or interactivity. A character
-approaching itself is a script error. A replacement walk, explicit stop, caller cancellation
+approaching itself is a script error. An item or interface object has no room approach and completes immediately. A replacement walk, explicit stop, caller cancellation
 or room destruction cancels the affected approach. Navigation or animation errors fail the
 waiting script with its call-site location.
 
@@ -541,9 +595,14 @@ A missing handler returns `False` after the optional approach, including if the 
 had to be projected onto the nearest reachable location. Use `has_event()` first when the
 designer wants to skip the approach for a missing event.
 
-`interact()` and `walk_to_entity()` use a live actor or room object regardless of visibility
-or interactivity. Direct `trigger_event()` also supports interface objects. Changes to either
-flag during the approach leave the interaction running.
+These operations use live targets regardless of visibility or interactivity. Changes to either
+flag during the approach leave the interaction running. Item and interface object targets
+have no room approach. `walk_to_entity` completes immediately for those targets and
+`interact` dispatches their handlers without moving or turning the actor.
+
+`interact` accepts the same typed event arguments as `trigger_event`. The runtime captures
+them before movement begins, so changing a selected item variable during the approach leaves
+the captured handle intact. Mutations through an array alias remain visible to the handler.
 
 ```python
 func mouse_pressed(button: MouseButton, position: vec2, target: entity):
@@ -679,8 +738,6 @@ directional approach offsets come from the actor script and resource.
 See the [game resource](../../Applications/ActorDemo/Assets/ActorDemo.game.json) for the
 two cursor images and their hotspots, and the [play checklist](ManualTesting.md#actordemo)
 for the courtyard and walker scenes.
-
-Item placement and presentation follow in Stage E.
 
 ## Tests
 

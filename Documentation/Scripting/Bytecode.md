@@ -81,8 +81,10 @@ signature encoding and do not require a new bytecode format version. The adventu
 and `Key` types use the existing engine-enum representation. Conventional input handlers use standard global-function signatures. Adventure games validate
 mouse button handlers against `(MouseButton, vec2, entity) -> None` when built and loaded. Boolean completion results for suspending natives
 use the existing `CallNative` destination and write the value before the caller resumes.
-Moving-target approaches and combined interactions use ordinary suspending native calls.
-Cursor selection and visibility use ordinary immediate native calls.
+Dynamic event dispatch and combined interactions use typed variadic imports. Rebuild
+games that were compiled against the previous fixed-arity event signatures to link them
+against the new adventure API. The 4.2 binary layout encodes both kinds of imports.
+Cursor selection uses fixed-arity string and item overloads.
 
 ### Variables
 

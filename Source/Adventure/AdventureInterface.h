@@ -23,6 +23,7 @@ enum class InputHandler {
     KeyPressed,
     KeyReleased,
     MouseOverChanged,
+    InventoryChanged,
     Count,
 };
 

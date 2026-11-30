@@ -77,8 +77,9 @@ source. The shipped runtime loads the compiled program and item definitions. [Th
 | `script` | asset path | an optional `.sch` source containing one `item:` declaration |
 
 The build and session loader validate image headers and dimensions through the image metadata
-cache. The hotspot is the common anchor for item display and cursors. The session creates
-item instances without uploading their artwork to the GPU.
+cache. The hotspot is the common anchor for interface placement and item cursors.
+The session prepares CPU alpha masks through the scene artwork cache. The first visible
+draw or graphical cursor selection prepares the GPU texture.
 
 ## Interface scene resources
 

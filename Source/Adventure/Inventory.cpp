@@ -1,16 +1,18 @@
 #include "Adventure/Inventory.h"
 
 #include "Adventure/AdventureContext.h"
+#include "Adventure/InterfaceScene.h"
 #include "Core/Common/StringBuilder.h"
 #include "Script/Runtime/EntityHandles.h"
 
 #include <algorithm>
 #include <unordered_set>
+#include <utility>
 
 namespace schuimm::adventure {
 
 Status Inventory::initialize(std::span<const std::shared_ptr<const ItemResource>> resources,
-                             const std::shared_ptr<script::GlobalState>& globals)
+                             const std::shared_ptr<script::GlobalState>& globals, room::RoomLibrary& assets)
 {
     std::vector<ItemInstance> instances;
     instances.reserve(resources.size());
@@ -28,10 +30,15 @@ Status Inventory::initialize(std::span<const std::shared_ptr<const ItemResource>
             if (!instance) return std::unexpected(instance.error());
             state = std::move(*instance);
         }
-        instances.push_back({resource, handle, std::move(state), resource->name});
+        auto mask = assets.loadAlphaMask(resource->sprite);
+        if (!mask) return std::unexpected(mask.error());
+        if ((*mask)->size() != resource->size) return makeError(ErrorCode::InvalidData, "item image size changed while loading");
+        instances.push_back({.resource = resource, .handle = handle, .behaviour = std::move(state),
+                             .name = resource->name, .mask = std::move(*mask)});
     }
     items_ = std::move(instances);
     contents_.clear();
+    changed_ = false;
     return {};
 }
 
@@ -67,12 +74,15 @@ bool Inventory::contains(script::ObjectRef handle) const noexcept
 
 void Inventory::add(script::ObjectRef handle)
 {
-    if (!contains(handle)) contents_.push_back(handle);
+    if (!contains(handle)) {
+        contents_.push_back(handle);
+        changed_ = true;
+    }
 }
 
 void Inventory::remove(script::ObjectRef handle)
 {
-    std::erase(contents_, handle);
+    if (std::erase(contents_, handle) != 0) changed_ = true;
 }
 
 Status Inventory::replace(std::span<const script::Value> items)
@@ -93,7 +103,46 @@ Status Inventory::replace(std::span<const script::Value> items)
         }
         replacement.push_back(handle);
     }
-    contents_ = std::move(replacement);
+    if (contents_ != replacement) {
+        contents_ = std::move(replacement);
+        changed_ = true;
+    }
+    return {};
+}
+
+void Inventory::setName(ItemInstance& item, std::string_view name)
+{
+    if (item.name == name) return;
+    item.name = name;
+    if (contains(item.handle)) changed_ = true;
+}
+
+bool Inventory::takeChange() noexcept { return std::exchange(changed_, false); }
+
+std::vector<ItemInstance*> Inventory::presentedItems(script::ObjectRef scene)
+{
+    std::vector<ItemInstance*> result;
+    for (const auto handle : contents_) {
+        if (auto* item = find(handle); item != nullptr && item->visible && item->scene == scene) result.push_back(item);
+    }
+    return result;
+}
+
+room::RoomSprite ItemInstance::sprite(Vec2 origin) const
+{
+    const auto size = resource->size;
+    const auto topLeft = origin + position - resource->hotspot;
+    return {resource->sprite, {0, 0, size.width, size.height},
+            {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)}};
+}
+
+Status ItemInstance::prepareTexture(TextureCache& textures)
+{
+    if (texture) return {};
+    auto loaded = textures.load(ResourceId<Image>(resource->sprite));
+    if (!loaded) return std::unexpected(loaded.error());
+    if ((*loaded)->size() != resource->size) return makeError(ErrorCode::InvalidData, "item texture size differs from its artwork");
+    texture = std::move(*loaded);
     return {};
 }
 
@@ -138,12 +187,24 @@ void AdventureContext::addInventoryNatives(std::unordered_map<std::string, scrip
         if (!entity) return NativeResult::error(entity.error().message);
         const auto name = args[1].asString();
         if (entity->item != nullptr) {
-            entity->item->name = name;
+            inventory_->setName(*entity->item, name);
         } else if (entity->actor != nullptr) {
             entity->actor->setName(name);
         } else {
             entity->object->setName(name);
         }
+        return NativeResult::returnValue();
+    };
+
+    natives["set_interface"] = [this](NativeContext&, Arguments args) {
+        auto item = resolveItem(args[0]);
+        if (!item) return NativeResult::error(item.error().message);
+        const auto handle = args[1].asReference();
+        if (!handle.isNull()) {
+            const auto scene = resolveInterface(args[1]);
+            if (!scene) return NativeResult::error(scene.error().message);
+        }
+        (*item)->scene = handle;
         return NativeResult::returnValue();
     };
 

@@ -446,9 +446,11 @@ struct Interpreter {
                 };
                 if (!maySuspend && native.category == NativeCategory::Suspending) return suspensionError();
                 NativeResult outcome;
-                context.module = &module;
+                NativeContext callContext = context;
+                callContext.module = &module;
+                callContext.argumentTypes = import.parameters;
                 try {
-                    outcome = native.implementation(context, arguments);
+                    outcome = native.implementation(callContext, arguments);
                     if (!maySuspend && outcome.kind == NativeResult::Kind::Await && outcome.token &&
                         outcome.token->isPending()) {
                         if (outcome.abandonCancels) outcome.token->abandon();

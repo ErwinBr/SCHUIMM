@@ -492,8 +492,15 @@ std::optional<RoomSprite> RoomInstance::spriteFor(const ScenePlacement& item) co
     }
     case RoomDrawKind::Object: return objects_[item.index].sprite(room_.imageSizes);
     case RoomDrawKind::Actor: return frameSprite(actors_[item.index]->renderState());
+    case RoomDrawKind::Item: return std::nullopt;
     }
     return std::nullopt;
+}
+
+Extent2D RoomInstance::imageSize(const AssetPath& path) const noexcept
+{
+    const auto size = room_.imageSizes.find(path);
+    return size != room_.imageSizes.end() ? size->second : Extent2D{};
 }
 
 RoomDrawList RoomInstance::drawList() const
@@ -513,6 +520,12 @@ RoomDrawList RoomInstance::drawList() const
 bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position,
                        const std::map<AssetPath, std::shared_ptr<const AlphaMask>>& masks)
 {
+    const auto mask = masks.find(sprite.image);
+    return mask != masks.end() && sceneSpriteCovers(sprite, position, *mask->second);
+}
+
+bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position, const AlphaMask& mask)
+{
     const auto& destination = sprite.destination;
     const auto width = static_cast<double>(destination.width);
     const auto height = static_cast<double>(destination.height);
@@ -520,12 +533,10 @@ bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position,
     const auto y = static_cast<double>(position.y) - static_cast<double>(destination.y);
     if (x < 0.0 || y < 0.0 || x >= width || y >= height) return false;
 
-    const auto mask = masks.find(sprite.image);
-    if (mask == masks.end()) return false;
     const auto& source = sprite.source;
     const int column = static_cast<int>(x / width * source.width);
     const int row = static_cast<int>(y / height * source.height);
-    return mask->second->covers(source.x + (sprite.flipX ? source.width - 1 - column : column), source.y + row);
+    return mask.covers(source.x + (sprite.flipX ? source.width - 1 - column : column), source.y + row);
 }
 
 script::Value RoomInstance::entityAt(Vec2 position) const

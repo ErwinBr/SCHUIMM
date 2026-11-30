@@ -29,7 +29,7 @@ struct RoomSprite {
     bool flipX = false;
 };
 
-enum class RoomDrawKind { Prop, Object, Actor };
+enum class RoomDrawKind { Prop, Object, Actor, Item };
 
 struct RoomDrawItem {
     RoomDrawKind kind = RoomDrawKind::Prop;

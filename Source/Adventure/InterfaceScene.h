@@ -5,6 +5,8 @@
 
 namespace schuimm::adventure {
 
+struct ItemInstance;
+
 class InterfaceScene {
 public:
     [[nodiscard]] static Result<std::unique_ptr<InterfaceScene>> create(
@@ -35,16 +37,17 @@ public:
     void update(double seconds);
 
     struct PickResult {
-        script::ObjectRef object{};
+        script::Value target = script::Value::fromObject({});
         bool blocked = false;
     };
-    [[nodiscard]] PickResult pick(Vec2 screenPosition) const;
+    [[nodiscard]] PickResult pick(Vec2 screenPosition, std::span<ItemInstance* const> items = {}) const;
+    [[nodiscard]] Extent2D imageSize(const AssetPath& path) const noexcept;
 
     [[nodiscard]] Status prepareTextures(TextureCache& textures);
-    [[nodiscard]] Status draw(Renderer2D& renderer) const;
+    [[nodiscard]] Status draw(Renderer2D& renderer, std::span<ItemInstance* const> items) const;
 
 private:
-    [[nodiscard]] std::vector<room::ScenePlacement> sceneOrder() const;
+    [[nodiscard]] std::vector<room::ScenePlacement> sceneOrder(std::span<ItemInstance* const> items) const;
     [[nodiscard]] std::optional<room::RoomSprite> sprite(const room::ScenePlacement& entry) const;
     InterfaceScene(room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner);
 

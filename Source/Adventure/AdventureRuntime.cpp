@@ -72,7 +72,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     if (!items) return makeError(items.error().code, concat(game.view(), ": ", items.error().message));
     std::unique_ptr<AdventureRuntime> runtime(
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
-    if (auto status = runtime->inventory_.initialize(*items, runtime->globals_); !status) {
+    if (auto status = runtime->inventory_.initialize(*items, runtime->globals_, runtime->library_); !status) {
         return std::unexpected(status.error());
     }
     auto loaded = runtime->library_.loadInterfaces(runtime->game_.interfaces);
@@ -105,6 +105,7 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().cancelAll("destroyed", true);
     natives_.context().inventory_ = nullptr;
     natives_.context().setCamera(nullptr);
+    natives_.context().cursorTextureCache_ = nullptr;
     natives_.context().setCursorGame(nullptr);
     natives_.context().input() = {};
     natives_.state_->session = false;
@@ -208,7 +209,11 @@ Status AdventureRuntime::attachCursorDisplay(Window& window, TextureCache& textu
         if (!texture) return std::unexpected(texture.error());
         loaded.push_back(std::move(*texture));
     }
+    if (auto* item = inventory_.find(context().cursorItem_)) {
+        if (auto status = item->prepareTexture(textures); !status) return status;
+    }
     cursorTextures_ = std::move(loaded);
+    context().cursorTextureCache_ = &textures;
     cursorWindow_ = &window;
     configureInput(window.size(), window.framebufferSize(), presentation, window.isFocused(), window.isMinimized());
     return {};
@@ -217,7 +222,8 @@ Status AdventureRuntime::attachCursorDisplay(Window& window, TextureCache& textu
 void AdventureRuntime::updateNativeCursor()
 {
     if (cursorWindow_ != nullptr) {
-        const bool hideNative = context().cursor_.has_value() || !context().cursorVisible_;
+        const bool hideNative = context().cursor_.has_value() || !context().cursorItem_.isNull() ||
+                                !context().cursorVisible_;
         cursorWindow_->setNativeCursorHidden(hideNative && context().input().screenPosition().has_value());
     }
 }
@@ -226,13 +232,19 @@ Status AdventureRuntime::drawInterfaces(Renderer2D& renderer, TextureCache& text
 {
     const auto visible = context().visibleInterfaces();
     if (visible.empty()) return {};
+    std::vector<std::vector<ItemInstance*>> items;
+    items.reserve(visible.size());
     for (auto* scene : visible) {
         if (auto status = scene->prepareTextures(textures); !status) return status;
+        auto& presented = items.emplace_back(inventory_.presentedItems(scene->handle()));
+        for (auto* item : presented) {
+            if (auto status = item->prepareTexture(textures); !status) return status;
+        }
     }
     const Transform2D saved = renderer.view();
     renderer.resetView();
-    for (const auto* scene : visible) {
-        if (auto status = scene->draw(renderer); !status) {
+    for (std::size_t i = 0; i < visible.size(); ++i) {
+        if (auto status = visible[i]->draw(renderer, items[i]); !status) {
             renderer.setView(saved);
             return status;
         }
@@ -246,16 +258,24 @@ void AdventureRuntime::drawCursor(Renderer2D& renderer)
     if (cursorWindow_ == nullptr) return;
     updateNativeCursor();
     auto position = context().input().screenPosition();
-    const auto selected = context().cursor_;
-    if (!position || !selected || !context().cursorVisible_) return;
+    if (!position || !context().cursorVisible_) return;
 
-    const auto& texture = *cursorTextures_[*selected];
-    const auto size = texture.size();
+    const Texture* texture = nullptr;
+    Vec2 hotspot;
+    if (const auto selected = context().cursor_) {
+        texture = cursorTextures_[*selected].get();
+        hotspot = game_.cursors[*selected].hotspot;
+    } else if (const auto* item = inventory_.find(context().cursorItem_)) {
+        texture = item->texture.get();
+        hotspot = item->resource->hotspot;
+    }
+    if (texture == nullptr) return;
+    const auto size = texture->size();
     if (game_.pixelPerfect) *position = {std::round(position->x), std::round(position->y)};
-    const Vec2 topLeft = *position - game_.cursors[*selected].hotspot;
+    const Vec2 topLeft = *position - hotspot;
     const Transform2D previousView = renderer.view();
     renderer.resetView();
-    renderer.drawTexture(texture, {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)});
+    renderer.drawTexture(*texture, {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)});
     renderer.setView(previousView);
 }
 
@@ -279,6 +299,7 @@ void AdventureRuntime::update(double deltaSeconds)
     if (room_) room_->update(deltaSeconds);
     for (const auto& scene : interfaces_) scene->update(deltaSeconds);
     context().publish();
+    if (inventory_.takeChange()) queueInput(InputHandler::InventoryChanged, {});
     for (auto& event : context().input().takeEvents()) {
         const auto index = static_cast<std::size_t>(event.handler);
         if (!inputFunctions_[index]) continue;

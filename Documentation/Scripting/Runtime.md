@@ -544,6 +544,11 @@ arrival after all actors move and applies the optional final facing before recor
 
 ## Linked entity event invocations
 
+The native context exposes the concrete types in its resolved import alongside the argument
+values. Dynamic events validate and capture the variadic tail against the selected handler.
+This preserves the distinction between a statically typed `entity` and its concrete handle
+kind, while allowing the same conversions as other calls. Captured arrays retain their storage.
+
 A dynamic entity event starts a behaviour coroutine with the target's owner and attaches one
 completion token to that invocation. The token's abandon callback cancels the invocation by
 its generation-checked handle. The scheduler resolves the token when the invocation ends.
@@ -576,7 +581,7 @@ invocation. This is an invocation rule, so the same function called from another
 context can use that context's suspension rules. Spawned work uses the ordinary
 scheduler rules.
 
-The adventure runtime applies this mode to `mouse_moved` and `mouse_over_changed`.
+The adventure runtime applies this mode to `mouse_moved`, `mouse_over_changed` and `inventory_changed`.
 Hover notifications use unified picking and are queued only when the effective entity changes.
 Mouse button handlers may suspend and keep their captured room position and target in their
 coroutine arguments, even if the original entity expires. [Global input handlers](../Architecture/Adventure.md#global-input-handlers)

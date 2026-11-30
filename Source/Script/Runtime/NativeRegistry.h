@@ -29,6 +29,7 @@ struct NativeContext {
     // The scheduler running the coroutine; null when the VM runs a coroutine directly
     // (runCoroutine without a scheduler: spawn and cancel are then unavailable).
     ScriptScheduler* scheduler = nullptr;
+    std::span<const TypeRef> argumentTypes{}; // Exact import types, including the variadic tail.
 };
 
 // What a native function does after it returns: produce a value, suspend the coroutine (wait,

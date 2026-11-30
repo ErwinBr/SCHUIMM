@@ -39,6 +39,7 @@ const std::array<InputHandlerSignature, static_cast<std::size_t>(InputHandler::C
         {"key_pressed", {{Enum, "Key"}}, true},
         {"key_released", {{Enum, "Key"}}, true},
         {"mouse_over_changed", {Entity}, false},
+        {"inventory_changed", {}, false},
     }};
     return signatures;
 }
@@ -83,9 +84,9 @@ const script::NativeInterface& adventureInterface()
         result.enums.push_back(inputEnum<Key>("Key", keyCount));
         const NativeType direction(Enum, "Direction");
         const auto add = [&](std::string name, std::vector<NativeType> parameters, NativeType returnType,
-                             NativeCategory category, std::string documentation) {
+                             NativeCategory category, std::string documentation, bool variadic = false) {
             result.functions.push_back({std::move(name), std::move(parameters), std::move(returnType), category, false,
-                                        std::move(documentation), false});
+                                        std::move(documentation), false, variadic});
         };
         const NativeCategory immediate = NativeCategory::Immediate;
         // Lookup.
@@ -119,14 +120,16 @@ const script::NativeInterface& adventureInterface()
         add("is_mouse_down", {{Enum, "MouseButton"}}, Bool, immediate, "Whether the mouse button is down in the viewport.");
         add("is_key_down", {{Enum, "Key"}}, Bool, immediate, "Whether the physical key is down.");
         add("set_cursor", {String}, None, immediate, "Selects a game cursor or the native cursor with an empty identifier.");
+        add("set_cursor", {Item}, None, immediate, "Selects an item's artwork and hotspot as the cursor.");
+        add("get_cursor_item", {}, Item, immediate, "The current item cursor, or a null item.");
         add("get_cursor", {}, String, immediate, "The selected game cursor id, or an empty string for the native cursor.");
         add("set_cursor_visible", {Bool}, None, immediate, "Shows or hides the current cursor in the focused viewport.");
         add("is_cursor_visible", {}, Bool, immediate, "The visibility setting for the focused viewport.");
         add("has_event", {Entity, String}, Bool, immediate, "Whether the entity implements the named event.");
         add("trigger_event", {Entity, String}, Bool, NativeCategory::Suspending,
-            "Invokes the named entity event and waits for it to finish. Returns false when no handler exists.");
+            "Invokes the named entity event with typed arguments and waits for it to finish.", true);
         add("interact", {Actor, Entity, String}, Bool, NativeCategory::Suspending,
-            "Approaches a target, invokes its named event, and waits for it to finish.");
+            "Approaches a room target when applicable, then invokes its event with typed arguments.", true);
         add("is_approaching", {Actor}, Bool, immediate, "Whether the actor has a pending interaction approach.");
         add("is_interacting", {Actor}, Bool, immediate, "Whether an interaction event is executing for the actor.");
         add("cancel_interaction", {Actor}, None, immediate, "Cancels the actor's pending and executing interactions.");
@@ -166,6 +169,15 @@ const script::NativeInterface& adventureInterface()
         add("set_camera_position", {Vec2}, None, immediate, "Moves the camera at once (kept inside its bounds).");
         add("get_camera_zoom", {}, Float, immediate, "The camera zoom.");
         add("set_camera_zoom", {Float}, None, immediate, "Sets the zoom at once (clamped to the camera's limits).");
+        add("get_screen_width", {}, Int, immediate, "Width of the configured virtual screen.");
+        add("get_screen_height", {}, Int, immediate, "Height of the configured virtual screen.");
+        add("get_screen_size", {}, Vec2, immediate, "Dimensions of the configured virtual screen.");
+        add("get_width", {Entity}, Int, immediate, "Width of the current unscaled artwork.");
+        add("get_height", {Entity}, Int, immediate, "Height of the current unscaled artwork.");
+        add("get_size", {Entity}, Vec2, immediate, "Dimensions of the current unscaled artwork.");
+        add("get_hotspot", {Entity}, Vec2, immediate, "The artwork-local anchor of the current artwork.");
+        add("set_interface", {Item, Interface}, None, immediate, "Place the item in a scene, or detach it with None.");
+        add("get_interface", {Item}, Interface, immediate, "The item's assigned interface, or None.");
         add("get_interface", {String}, Interface, immediate, "Find a persistent interface scene by id.");
         add("get_interface_object", {Interface, String}, Object, immediate, "Find an object in the given interface.");
         add("is_valid", {Interface}, Bool, immediate, "Whether the interface is live in this session.");
@@ -178,7 +190,7 @@ const script::NativeInterface& adventureInterface()
         add("get_layer", {Interface}, Int, immediate, "Read the interface drawing layer.");
         add("set_layer", {Interface, Int}, None, immediate, "Change the interface drawing layer.");
         add("has_event", {Interface, String}, Bool, immediate, "Whether the interface implements the given handler.");
-        add("trigger_event", {Interface, String}, Bool, NativeCategory::Suspending, "Invoke an interface handler and await it.");
+        add("trigger_event", {Interface, String}, Bool, NativeCategory::Suspending, "Invoke an interface handler with typed arguments and await it.", true);
         return result;
     }();
     return interface;

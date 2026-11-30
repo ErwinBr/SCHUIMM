@@ -168,6 +168,7 @@ struct ScenePlacement {
                                                           std::size_t additional = 0);
 void sortScenePlacements(std::vector<ScenePlacement>& placements);
 [[nodiscard]] bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale);
+[[nodiscard]] bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 point, const AlphaMask& mask);
 [[nodiscard]] bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 point,
                                      const std::map<AssetPath, std::shared_ptr<const AlphaMask>>& masks);
 
@@ -288,6 +289,7 @@ public:
     [[nodiscard]] const navigation::NavigationMap* navigation() const noexcept { return room_.navigation.get(); }
     // The background, props, visible objects and visible actors, in drawing order (RoomDrawList.h).
     [[nodiscard]] RoomDrawList drawList() const;
+    [[nodiscard]] Extent2D imageSize(const AssetPath& path) const noexcept;
     // The foremost eligible entity at a room-space point. A prop can occlude the point,
     // in which case this returns the same null entity reference as a miss.
     [[nodiscard]] script::Value entityAt(Vec2 position) const;

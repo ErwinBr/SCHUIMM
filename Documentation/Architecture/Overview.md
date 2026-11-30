@@ -56,7 +56,8 @@ Typed arrays and overloaded and variadic native calls are implemented in the sta
 scripting libraries. [Language.md](../Scripting/Language.md)
 
 The game session owns one persistent instance per item resource and one ordered inventory
-of references to those items. [Inventory and item behaviours](Adventure.md#inventory-and-item-behaviours)
+of references to those items. Placed items join the interface draw and picking order and
+can supply cursor artwork. [Inventory and item behaviours](Adventure.md#inventory-and-item-behaviours)
 
 The session owns persistent interface scenes with their own scripts, objects, screen-space
 origins, visibility and drawing layers. They render between the room and cursor. Unified input

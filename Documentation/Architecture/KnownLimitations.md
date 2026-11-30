@@ -136,13 +136,13 @@ Language scope (version 4.2, see [Language.md](../Scripting/Language.md#12-limit
   to dispatch for player input;
 * ActorDemo's camera follows the hero every frame, so a script's `set_camera_position` there lasts
   only until the next frame (zoom is kept);
-* script-driven dynamic events accept zero explicit arguments;
 * a game is compiled in one run (no incremental build cache); natives are linked by exact
   signature, and engine enums by qualified name and members.
 * Format 4.2 reads 4.0 and 4.1 bytecode. Bytecode from earlier major versions requires recompilation.
 
 Inventory supports one ordered collection per game session. Item quantities and currency
-are represented in script. Item placement, rendering and picking are planned for Stage E.
+are represented in script. Each item can be placed in one interface scene at a time.
+Animated item artwork is deferred.
 
 Runtime:
 * Coroutine state cannot be saved or restored (no save games of running scripts yet).
