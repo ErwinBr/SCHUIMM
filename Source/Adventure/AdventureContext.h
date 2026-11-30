@@ -44,8 +44,10 @@
 #include "Script/Runtime/Completion.h"
 #include "Script/Runtime/NativeRegistry.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -76,6 +78,9 @@ public:
     // has one of the names (e.g. bound twice). A game binds through AdventureNatives instead, which
     // keeps the context alive and ties it to the game session.
     [[nodiscard]] Status bind(script::NativeRegistry& registry);
+    // Registers the resolvers of the authored identifiers (external symbols of type actor,
+    // object, item and interface). They resolve to null references while `inSession` is false.
+    [[nodiscard]] Status bindExternals(script::NativeRegistry& registry, std::function<bool()> inSession);
     // The implementations bind() registers (they refer to this context).
     [[nodiscard]] std::unordered_map<std::string, script::NativeImplementation> implementations();
 
@@ -128,6 +133,15 @@ private:
     void setCursorGame(const GameResource* game) noexcept;
     [[nodiscard]] std::vector<InterfaceScene*> visibleInterfaces() const;
     void setInterfaces(const std::vector<std::unique_ptr<InterfaceScene>>* scenes);
+
+    // Authored identifiers (AuthoredIdentifiers.cpp): the external symbols of the game program.
+    // Each type has a table of slots; a slot holds an authored id and the handle of the entity
+    // that currently has it (null if none). The handles are refreshed whenever the active room or
+    // the persistent entities change, so reading an identifier is one table lookup.
+    [[nodiscard]] std::uint32_t externalSlot(script::ScriptType type, std::string_view id);
+    [[nodiscard]] script::Value loadExternal(script::ScriptType type, std::uint32_t slot) const;
+    void refreshExternals();
+    [[nodiscard]] script::ObjectRef findAuthored(script::ScriptType type, std::string_view id) const;
 
     struct Walk {
         script::ObjectRef actor;
@@ -225,6 +239,13 @@ private:
     std::vector<Interaction> interactions_;
     std::vector<Playback> playbacks_;
     std::vector<script::CompletionRef> recorded_; // Ended, waiting for publish() to deliver.
+
+    struct ExternalTable {
+        std::vector<std::string> ids;                       // Per slot.
+        std::vector<script::ObjectRef> handles;             // Per slot: the current entity.
+        std::unordered_map<std::string, std::uint32_t> slots; // id -> slot.
+    };
+    std::array<ExternalTable, 4> externals_{}; // Actor, Object, Item, Interface.
 };
 
 } // namespace schuimm::adventure

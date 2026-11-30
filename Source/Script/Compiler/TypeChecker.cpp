@@ -2,6 +2,7 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Script/Bytecode/Semantics.h"
+#include "Script/Compiler/Lexer.h"
 
 #include <algorithm>
 #include <array>
@@ -79,9 +80,10 @@ bool isEqualityType(Type type) noexcept
 class TypeCheckerImpl {
 public:
     TypeCheckerImpl(std::span<const SourceUnitInput> units, Diagnostics& diagnostics,
-                    std::span<const NativeInterface* const> interfaces)
+                    std::span<const NativeInterface* const> interfaces, std::span<const ExternalSymbol> externals)
         : units_(units)
         , diagnostics_(diagnostics)
+        , externals_(externals)
     {
         for (const SourceUnitInput& unit : units_) {
             model_.sources_.push_back({unit.name, unit.role, unit.file});
@@ -97,6 +99,7 @@ public:
     SemanticModel run()
     {
         declareInterfaces();
+        declareExternals();
         for (std::uint32_t u = 0; u < units_.size(); ++u) declareEnums(u);
         for (std::uint32_t u = 0; u < units_.size(); ++u) declareFunctions(u);
         for (std::uint32_t u = 0; u < units_.size(); ++u) declareGlobals(u);
@@ -249,7 +252,56 @@ private:
             if (info.isEngine()) return concat("'", name, "' is a built-in enum.");
             return concat("An enum '", name, "' was declared ", where(info.declaration, reported), ".");
         }
+        if (const auto found = externalNames_.find(name); found != externalNames_.end()) {
+            return externalNote(found->second);
+        }
         return {};
+    }
+
+    [[nodiscard]] std::string externalNote(std::uint32_t index) const
+    {
+        const ExternalSemantics& external = model_.externals_[index];
+        return concat("'", external.name, "' is the authored identifier of ",
+                      external.origin.empty() ? std::string("an entity of the game") : external.origin,
+                      "; it names that entity in every script.");
+    }
+
+    // --- External symbols ---------------------------------------------------------------------
+    // Read-only names of the host (the authored identities of a game). They are declared before
+    // any script declaration, so a script declaration reusing one is reported at the script.
+    void declareExternals()
+    {
+        for (const ExternalSymbol& symbol : externals_) {
+            const std::string& name = symbol.name;
+            const std::string origin = symbol.origin.empty() ? std::string() : concat(" (", symbol.origin, ")");
+            const bool referenceType = isEntityReference(symbol.type) || symbol.type == ScriptType::Interface;
+            if (!referenceType) {
+                error(noRange(), concat("External symbol '", name, "'", origin, " must have a reference type, not '",
+                                        toString(symbol.type), "'."));
+                continue;
+            }
+            if (!isIdentifierText(name) || isReservedVariableName(name) || isReservedName(name) || name == "self") {
+                error(noRange(), concat("'", name, "'", origin, " cannot be used as a script identifier."),
+                      {"An identifier starts with a letter or '_', continues with letters, digits and '_', and is "
+                       "not a keyword or built-in name. Rename the entity."});
+                continue;
+            }
+            if (const auto existing = externalNames_.find(name); existing != externalNames_.end()) {
+                const ExternalSemantics& first = model_.externals_[existing->second];
+                error(noRange(), concat("Two entities have the identifier '", name, "'", origin, "."),
+                      {concat("It also names ", first.origin.empty() ? std::string("another entity") : first.origin,
+                              ". Every authored identifier must be unique in the game.")});
+                continue;
+            }
+            if (symbols_.count(name) != 0 || enumNames_.count(name) != 0) {
+                error(noRange(), concat("The identifier '", name, "'", origin, " is the name of a built-in ",
+                                        symbols_.count(name) != 0 ? "function" : "enum", "."),
+                      {"Rename the entity."});
+                continue;
+            }
+            externalNames_.emplace(name, static_cast<std::uint32_t>(model_.externals_.size()));
+            model_.externals_.push_back({name, fromNativeKind(symbol.type), symbol.origin});
+        }
     }
 
     void declareEnums(std::uint32_t u)
@@ -353,7 +405,10 @@ private:
                 }
                 valid = false;
             } else if (const std::string other = describeExisting(name, function->nameRange); !other.empty()) {
-                error(function->nameRange, concat("Function '", name, "' has the same name as an enum."), {other});
+                error(function->nameRange,
+                      concat("Function '", name, "' has the same name as ",
+                             externalNames_.count(name) != 0 ? "an authored identifier." : "an enum."),
+                      {other});
                 valid = false;
             }
             checkParameterNames(*function);
@@ -520,7 +575,9 @@ private:
                 valid = false;
             } else if (const std::string other = describeExisting(name, at); !other.empty()) {
                 error(at, concat("Global variable '", name, "' has the same name as ",
-                                 symbols_.count(name) != 0 ? "a function." : "an enum."),
+                                 symbols_.count(name) != 0  ? "a function."
+                                 : enumNames_.count(name) != 0 ? "an enum."
+                                                              : "an authored identifier."),
                       {other});
                 valid = false;
             }
@@ -565,6 +622,10 @@ private:
                             {concat("The global variable is declared ",
                                     where(model_.globals_[global->second].declaration, at), ". Here '", name,
                                     "' means the instance variable; rename one of them to use both.")});
+                } else if (const auto external = externalNames_.find(name); external != externalNames_.end()) {
+                    warning(at, concat("Instance variable '", name, "' shadows the authored identifier '", name, "'."),
+                            {externalNote(external->second),
+                             concat("Here '", name, "' means the instance variable; rename it to use both.")});
                 }
             }
             PersistentVariable variable = persistent(*statement, source, "instance variable");
@@ -727,6 +788,10 @@ private:
                         {concat("The global variable is declared ", where(model_.globals_[global->second].declaration, range),
                                 ". Here '", name, "' means the new variable; assign the global one without 'var', or "
                                 "rename this one to use both.")});
+            } else if (const auto external = externalNames_.find(name); external != externalNames_.end()) {
+                warning(range, concat(kind, name, "' shadows the authored identifier '", name, "'."),
+                        {externalNote(external->second),
+                         concat("Here '", name, "' means the new variable; rename it to use both.")});
             }
         }
         const auto index = static_cast<std::uint32_t>(current_->variables.size());
@@ -770,6 +835,9 @@ private:
         if (const auto global = globalNames_.find(name); global != globalNames_.end()) {
             const PersistentVariable& info = model_.globals_[global->second];
             return VariableRef{VariableStorage::Global, global->second, info.type, info.declaration};
+        }
+        if (const auto external = externalNames_.find(name); external != externalNames_.end()) {
+            return VariableRef{VariableStorage::External, external->second, model_.externals_[external->second].type, noRange()};
         }
         return std::nullopt;
     }
@@ -962,6 +1030,12 @@ private:
             info.variable = declareVariable(statement.name, guess, statement.nameRange, false);
             info.declares = true;
             model_.statements_[&statement] = info;
+            return;
+        }
+        if (existing->storage == VariableStorage::External) {
+            error(statement.nameRange, concat("Cannot assign to '", statement.name, "': it is an authored identifier."),
+                  {externalNote(existing->index),
+                   concat("To keep a reference, declare a variable: 'var my_", statement.name, " = ", statement.name, "'.")});
             return;
         }
         info.variable = existing->index;
@@ -1652,20 +1726,22 @@ private:
 
     std::span<const SourceUnitInput> units_;
     Diagnostics& diagnostics_;
+    std::span<const ExternalSymbol> externals_;
     SemanticModel model_;
     std::vector<const NativeInterface*> interfaces_;
     std::unordered_map<std::string, FunctionSymbol> symbols_;
     std::unordered_map<std::string, std::vector<std::uint32_t>> nativeOverloads_;
     std::unordered_map<std::string, std::uint32_t> enumNames_;
     std::unordered_map<std::string, std::uint32_t> globalNames_; // Index into model_.globals_.
+    std::unordered_map<std::string, std::uint32_t> externalNames_; // Index into model_.externals_.
     std::vector<std::unordered_map<std::string, std::uint32_t>> scopes_;
     FunctionSemantics* current_ = nullptr;
 };
 
 SemanticModel checkTypes(std::span<const SourceUnitInput> units, Diagnostics& diagnostics,
-                         std::span<const NativeInterface* const> interfaces)
+                         std::span<const NativeInterface* const> interfaces, std::span<const ExternalSymbol> externals)
 {
-    return TypeCheckerImpl(units, diagnostics, interfaces).run();
+    return TypeCheckerImpl(units, diagnostics, interfaces, externals).run();
 }
 
 SemanticModel checkTypes(const SourceUnit& unit, Diagnostics& diagnostics, std::span<const NativeInterface* const> interfaces)

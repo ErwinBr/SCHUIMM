@@ -67,7 +67,7 @@ CompileResult compileProject(std::span<const ProjectSource> sources, const Compi
     for (const CompiledUnit& unit : result.units) {
         inputs.push_back({unit.ast.get(), unit.source->name(), unit.role, unit.source->id()});
     }
-    result.semantics = checkTypes(inputs, result.diagnostics, options.interfaces);
+    result.semantics = checkTypes(inputs, result.diagnostics, options.interfaces, options.externals);
     if (result.diagnostics.hasErrors()) {
         return result;
     }

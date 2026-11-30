@@ -1,4 +1,4 @@
-# Bytecode format (.schb), version 4.2
+# Bytecode format (.schb), version 4.3
 
 Compiled scripts are stored in a platform-independent binary format. It is written and read
 **byte by byte**: no C++ structure is ever serialised, so the format does not depend on
@@ -10,8 +10,8 @@ padding, alignment, endianness, compiler ABI or pointer size. Implementation:
 
 | Version | Meaning | Where |
 |---|---|---|
-| Format `major.minor` (4.2) | binary layout and instruction set | header bytes 4–7 |
-| Language `major.minor` (4.2) | source language the compiler accepted ([Language.md](Language.md)) | header bytes 8–11 |
+| Format `major.minor` (4.3) | binary layout and instruction set | header bytes 4–7 |
+| Language `major.minor` (4.3) | source language the compiler accepted ([Language.md](Language.md)) | header bytes 8–11 |
 | Compiler version (0.4.0) | informational: `major << 16 \| minor << 8 \| patch` | header bytes 12–15 |
 
 The runtime accepts format `4.x` with `x` ≤ its own minor version and language `4.x` likewise.
@@ -28,6 +28,7 @@ changes. They are independent.
 | 4.0 | array type descriptors and variable initializers, array instructions, and a fixed-or-variadic prefix field on each native import |
 | 4.1 | persistent item reference, item source role and item behaviour kind |
 | 4.2 | interface reference, interface source role, interface scene and interface object behaviour kinds |
+| 4.3 | section 11 (Externals) and `LoadExternal`: the authored identifiers of a game. A 4.0–4.2 file has 10 sections and no externals |
 
 The compiler always writes the current version. Recompile scripts from source to load games
 built with formats 1.x through 3.x. Language 4.0 adds typed arrays and overload resolution
@@ -49,12 +50,12 @@ All integers are little-endian. Offsets are from the start of the file.
 | 12 | 4 | compiler version |
 | 16 | 4 | flags (must be 0) |
 | 20 | 4 | file size in bytes (must equal the actual size; at most 64 MiB) |
-| 24 | 4 | section count (10) |
+| 24 | 4 | section count (11; 10 before format 4.3) |
 | 28 | 4 | CRC-32 (IEEE, as zlib) of bytes 32 … end |
 
-### Section table (10 × 12 bytes, at offset 32)
+### Section table (11 × 12 bytes, at offset 32)
 
-Each entry: `id u32, offset u32, size u32`. Each id 1–10 must occur exactly once; sections must lie after the table, inside the file, and must not overlap. Every section must be consumed
+Each entry: `id u32, offset u32, size u32`. Each id 1–11 (1–10 before format 4.3) must occur exactly once; sections must lie after the table, inside the file, and must not overlap. Every section must be consumed
 exactly (no trailing bytes).
 
 | Id | Section | Content |
@@ -69,6 +70,7 @@ exactly (no trailing bytes).
 | 8 | Enums | `count u32`, then per enum `name u32, qualifier u32, member count u32, member names u32…` |
 | 9 | Sources | `count u32`, then per source file `path u32, role u8` |
 | 10 | Globals | `count u32`, then per global variable a *variable* |
+| 11 | Externals | `count u32`, then per external symbol `name u32, type u8` (an `actor`, `object`, `item`, `entity` or `interface` tag) |
 
 An import identifies the resolved native call signature. The prefix field is `0xFFFF` for a
 fixed-arity signature. For a variadic signature it gives the number of fixed parameters.
@@ -85,6 +87,13 @@ Dynamic event dispatch and combined interactions use typed variadic imports. Reb
 games that were compiled against the previous fixed-arity event signatures to link them
 against the new adventure API. The 4.2 binary layout encodes both kinds of imports.
 Cursor selection uses fixed-arity string and item overloads.
+
+An **external symbol** is a read-only name whose value the host supplies while the program runs:
+the authored identifiers of a game ([Language.md §3.8](Language.md#38-authored-identifiers)).
+The module lists only the symbols its code reads, in order of first use. `Program::link` binds
+each one to the resolver the host registered for its type (`NativeRegistry::bindExternals`); a
+missing resolver, or a name the resolver does not know, fails the link with `NotFound`. The
+resolver gives each name a slot, so `LoadExternal` is a table lookup at run time.
 
 ### Variables
 
@@ -217,6 +226,7 @@ of consecutive registers starting at `c`.
 | `LoadInstance` | a, instance | `ra = ` instance variable `b` of the behaviour instance the coroutine runs for |
 | `StoreInstance` | instance, b | instance variable `a = rb` |
 | `LoadSelf` | a | `ra = ` the entity of the behaviour instance the coroutine runs for: an `actor` in actor handlers, an `object` in object handlers or an `item` in item handlers |
+| `LoadExternal` | a, external | `ra = ` the current value of external symbol `b`, from the host's resolver (a null reference when no entity has the id); format 4.3 |
 | `ArrayNew` | a | Set `ra` to a fresh empty array of its register type. |
 | `ArrayGet` | a, b, c | Set `ra` to element `rc` of `rb`. |
 | `ArraySet` | a, b, c | Replace element `rb` of `ra` with `rc`. |
@@ -263,6 +273,7 @@ checked too. Validation never trusts a size or index:
   source, no function the handler of two events;
 * globals and instance variables: names exist and are unique (per behaviour for instance
   variables), types are valid value types, initial strings and enum members exist;
+* external symbols: format 4.3 or later, names exist and are unique, types are reference types;
 * every instruction: known opcode, reserved byte 0, unused operands 0, register operands below
   the function's register count, constant/function/import/enum/global indices exist, instance
   variable indices exist in the function's own behaviour (a global function uses none), branch targets
@@ -271,7 +282,8 @@ checked too. Validation never trusts a size or index:
   in actor, object, item and interface handlers;
 * register types of every instruction: operands and results have the types the opcode requires
   (`AddInt` on int registers, `JumpIfTrue` on a bool, `LoadEnum` into a register of that enum
-  with an existing ordinal, `LoadGlobal` into a register of the global's type, a stored value
+  with an existing ordinal, `LoadGlobal` into a register of the global's type, `LoadExternal`
+  into a register of the symbol's type, a stored value
   assignable to the variable, `LoadNull` into a nullable register, …); call arguments are assignable to the callee's parameters, and
   results and return values to their destinations;
 * the last instruction of every function is a terminator (`Jump`, `Return`, `Unreachable`), so
@@ -300,7 +312,7 @@ UndefinedBehaviorSanitizer.
 `disassemble(module)` (or `schuimmc --disasm`):
 
 ```text
-; SCHUIMM bytecode 4.2, language 4.2, source "counter.sch"
+; SCHUIMM bytecode 4.3, language 4.3, source "counter.sch"
 constants:
   k0 string "Welcome to SCHUIMM!"
   k1 int 0

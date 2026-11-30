@@ -78,9 +78,14 @@ the chest are visible from the starting position. The **mouse wheel** adjusts th
 | **G** | Shows walkable polygons, visibility edges, current paths, and requested and resolved approach points. |
 | **Tab** / **R** | Leaves or re-enters a room. The log shows fresh entity handles. The hotspot and fan reset for each visit, and the score and visit totals carry over. |
 
-In the hall and garden, Look and Talk click directly on the walkers. The walkers track
-individual looks and conversations, wave, and award points. In the garden, the lamp is
-visible after the courtyard fan has been fixed.
+In the hall and garden, the player controls the `visitor` (a walker, which cannot walk), so
+Look and Talk act on the walkers without an approach. The walkers (the visitor, the guards and
+the garden's `groundskeeper`) track individual looks and conversations, wave, and award points.
+In the garden, the lamp is visible after the courtyard fan has been fixed.
+
+The demo's scripts name entities by their ids (`hero`, `fan`, `brass_key`, `verb_coin`), so every
+id is unique in the game. The verb buttons are `verb_walk` … `verb_talk` and `verb_bag` on the verb
+bar, `coin_walk` … `coin_talk` on the verb coin, and the bar's status light is `status_lamp`.
 
 ### Inventory and persistent interfaces
 

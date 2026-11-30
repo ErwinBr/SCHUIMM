@@ -156,7 +156,8 @@ SCHUIMM_TEST(Bytecode_VersionChecks)
     putU16(bytes, 6, 0);
     putU16(bytes, 10, 0);
     fixCrc(bytes);
-    CHECK(readBytecode(bytes).has_value()); // The 4.0 layout is unchanged for existing types.
+    // Files before 4.3 have no Externals section: a 4.0 header with 11 sections is malformed.
+    CHECK(failsWith(bytes, "expected 10 sections, header declares 11"));
     bytes = sampleBytes();
     bytes[0] = static_cast<std::byte>('X');
     CHECK(failsWith(bytes, "bad magic"));
@@ -475,7 +476,7 @@ SCHUIMM_TEST(Bytecode_ObjectsRoundTrip)
     }
     CHECK(encodeModule(*read) == bytes);
     const std::string listing = disassemble(*read);
-    CHECK(listing.find("; SCHUIMM bytecode 4.2, language 4.2") != std::string::npos);
+    CHECK(listing.find("; SCHUIMM bytecode 4.3, language 4.3") != std::string::npos);
     CHECK(listing.find("  object blender: look_at -> f2 use -> f3\n  object cupboard: look_at -> f4\n") != std::string::npos);
     CHECK(listing.find("function f3 blender.use(object) -> bool") != std::string::npos);
     CHECK(listing.find("EqRef") != std::string::npos);

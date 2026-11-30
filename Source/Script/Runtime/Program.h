@@ -25,7 +25,9 @@ public:
                                                                     const NativeRegistry& natives, std::string name = {});
 
     // Validates the module again (bytecode is never executed unvalidated, also when it comes
-    // from the compiler in memory) and resolves every native import by name. Fails with
+    // from the compiler in memory), resolves every native import by name and binds every
+    // external symbol to the resolver of its type (NotFound without one, or for a name the
+    // resolver does not know). Fails with
     // NotFound if a native is not registered and InvalidData if its signature differs.
     // `name` identifies the program in errors and logs; default: the module's source name.
     [[nodiscard]] static Result<std::shared_ptr<const Program>> link(Module module, const NativeRegistry& natives,
@@ -35,6 +37,8 @@ public:
     [[nodiscard]] const std::string& name() const noexcept { return name_; }
     [[nodiscard]] const Value& constant(std::size_t index) const noexcept { return constants_[index]; }
     [[nodiscard]] const NativeFunction& native(std::size_t importIndex) const noexcept { return *natives_[importIndex]; }
+    // The current value of external symbol `index` (LoadExternal), from its resolver.
+    [[nodiscard]] Value external(std::size_t index) const { return externals_[index].resolver->load(externals_[index].slot); }
     // A game-wide (global) function by name. Handlers are not found here: they can only be
     // invoked through their behaviour (findHandler), because they need its context.
     [[nodiscard]] std::optional<std::uint32_t> findFunction(std::string_view name) const;
@@ -91,6 +95,11 @@ private:
     std::vector<Value> globalInitial_;
     std::vector<std::vector<Value>> instanceInitial_; // Per behaviour.
     std::vector<std::shared_ptr<const NativeFunction>> natives_;
+    struct LinkedExternal {
+        std::shared_ptr<const ExternalResolver> resolver;
+        std::uint32_t slot = 0;
+    };
+    std::vector<LinkedExternal> externals_;
 };
 
 } // namespace schuimm::script

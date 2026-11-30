@@ -163,6 +163,7 @@ void AdventureContext::detach()
         room_->setEventListener(nullptr);
         room_ = nullptr;
         input_.roomChanged();
+        refreshExternals();
     }
     cancelAll("destroyed");
 }
@@ -173,6 +174,7 @@ void AdventureContext::setActiveRoom(room::RoomInstance* room)
     detach();
     room_ = room;
     if (room_ != nullptr) room_->setEventListener(this);
+    refreshExternals();
 }
 
 void AdventureContext::roomDestroyed()
@@ -180,6 +182,7 @@ void AdventureContext::roomDestroyed()
     // The room calls this first thing in its destructor (it already forgot this listener).
     room_ = nullptr;
     input_.roomChanged();
+    refreshExternals();
     cancelAll("destroyed");
 }
 

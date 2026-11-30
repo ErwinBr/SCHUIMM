@@ -16,17 +16,15 @@ func inventory_changed():
 
 
 func layout_inventory():
-	var scene = get_interface("inventory")
 	var items = get_inventory()
 	for slot in range(len(items)):
-		set_interface(items[slot], scene)
+		set_interface(items[slot], inventory)
 		set_position(items[slot], vec2(36 + 54 * slot, 65))
 
 
 func toggle_inventory():
-	var scene = get_interface("inventory")
-	set_visible(get_interface("verb_coin"), False)
-	set_visible(scene, not is_visible(scene))
+	set_visible(verb_coin, False)
+	set_visible(inventory, not is_visible(inventory))
 
 
 func select_item(choice: item):
@@ -55,9 +53,9 @@ func use_on_inventory(target: item):
 
 
 func combine_key_and_cord():
-	remove_inventory(get_item("brass_key"))
-	remove_inventory(get_item("cord"))
-	add_inventory(get_item("tethered_key"))
+	remove_inventory(brass_key)
+	remove_inventory(cord)
+	add_inventory(tethered_key)
 	print("The cord is tied to the brass key.")
 
 
@@ -66,11 +64,10 @@ func change_money(amount: int):
 	if money < 0:
 		money = 0
 	update_money_item()
-	print("purse: " + get_name(get_item("coins")))
+	print("purse: " + get_name(coins))
 
 
 func update_money_item():
-	var coins = get_item("coins")
 	if money == 1:
 		set_name(coins, "1 coin")
 	else:
@@ -107,6 +104,6 @@ object load:
 object spend:
 	func click():
 		if money > 0:
-			if selected_item == get_item("coins"):
+			if selected_item == coins:
 				deselect_item()
 			change_money(-1)

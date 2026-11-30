@@ -107,6 +107,71 @@ void validateGameProgram(GameBuild& build)
     }
 }
 
+// The authored identities of the discovered resources, in a fixed order: actors and objects room
+// by room, then items, then interfaces and their objects.
+Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources& sources)
+{
+    struct Identity {
+        script::ScriptType type;
+        std::string origin;
+        std::string resource; // A recurring actor's actor resource; empty for other kinds.
+    };
+    std::map<std::string, Identity, std::less<>> seen;
+    std::vector<script::ExternalSymbol> out;
+    const auto add = [&](const std::string& id, script::ScriptType type, std::string kind, std::string_view where,
+                         std::string resource = {}) -> Status {
+        std::string origin = concat(kind, " '", id, "' (", where, ")");
+        if (const auto existing = seen.find(id); existing != seen.end()) {
+            const Identity& first = existing->second;
+            if (type == script::ScriptType::Actor && first.type == type) {
+                if (first.resource == resource) return {}; // A recurring actor: the same identity.
+                return makeError(ErrorCode::InvalidData,
+                                 concat(origin, " uses the actor resource '", resource, "', but ", first.origin,
+                                        " uses '", first.resource,
+                                        "': placements with the same id must be the same actor"));
+            }
+            return makeError(ErrorCode::InvalidData,
+                             concat(origin, " has the same id as ", first.origin,
+                                    ": every entity needs its own id, because scripts name it directly"));
+        }
+        seen.emplace(id, Identity{type, origin, std::move(resource)});
+        out.push_back({id, type, std::move(origin)});
+        return {};
+    };
+    for (const GameRoom& room : sources.rooms) {
+        for (const room::ActorPlacement& placement : room.resource->actors) {
+            if (auto status = add(placement.id, script::ScriptType::Actor, "actor", room.path.view(),
+                                  std::string(placement.actor.view()));
+                !status) {
+                return std::unexpected(status.error());
+            }
+        }
+        for (const room::RoomObjectDefinition& object : room.resource->objects) {
+            if (auto status = add(object.id, script::ScriptType::Object, "object", room.path.view()); !status) {
+                return std::unexpected(status.error());
+            }
+        }
+    }
+    for (std::size_t i = 0; i < sources.items.size(); ++i) {
+        if (auto status = add(sources.items[i]->id, script::ScriptType::Item, "item", sources.game.items[i].view()); !status) {
+            return std::unexpected(status.error());
+        }
+    }
+    for (std::size_t i = 0; i < sources.interfaces.size(); ++i) {
+        const room::InterfaceResource& scene = *sources.interfaces[i].resource;
+        const std::string_view where = sources.game.interfaces[i].view();
+        if (auto status = add(scene.id, script::ScriptType::Interface, "interface", where); !status) {
+            return std::unexpected(status.error());
+        }
+        for (const room::RoomObjectDefinition& object : scene.objects) {
+            if (auto status = add(object.id, script::ScriptType::Object, "interface object", where); !status) {
+                return std::unexpected(status.error());
+            }
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game)
@@ -197,6 +262,9 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
             }
         }
     }
+    auto identities = collectIdentities(out);
+    if (!identities) return makeError(identities.error().code, concat(gameName, ": ", identities.error().message));
+    out.identities = std::move(*identities);
     return out;
 }
 
@@ -208,6 +276,7 @@ Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, cons
     script::CompileOptions options;
     options.optimize = optimize;
     options.interfaces = {&adventureInterface()};
+    options.externals = build->sources.identities;
     build->result = script::compileProject(build->sources.sources, options);
     if (build->result.success) {
         validateGameProgram(*build);

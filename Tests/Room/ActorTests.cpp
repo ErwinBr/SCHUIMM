@@ -1090,6 +1090,14 @@ SCHUIMM_TEST(RoomActors_DemoRoomsAreValid)
         };
     }
     REQUIRE(host.natives().bind(adventure::adventureInterface(), std::move(standIns)).has_value());
+    // The authored identifiers resolve to null references: no entity exists for these stand-ins.
+    for (const script::ScriptType type : {script::ScriptType::Actor, script::ScriptType::Object, script::ScriptType::Item,
+                                          script::ScriptType::Interface}) {
+        script::ExternalResolver resolver;
+        resolver.slot = [](std::string_view) -> Result<std::uint32_t> { return 0u; };
+        resolver.load = [type](std::uint32_t) { return script::Program::nullValue(type); };
+        REQUIRE(host.natives().bindExternals(type, std::move(resolver)).has_value());
+    }
     auto build = adventure::compileGame(AssetLocator::create(root).value(), AssetPath::parse("ActorDemo.game.json").value());
     REQUIRE(build.has_value());
     if (!(*build)->result.success) std::fprintf(stderr, "%s", script::formatDiagnostics((*build)->result).c_str());
@@ -1100,19 +1108,19 @@ SCHUIMM_TEST(RoomActors_DemoRoomsAreValid)
     RoomLibrary library(locator, *program);
     auto hall = instantiate(library, host, "Rooms/Hall.room.json");
     CHECK_EQ(hall->actors().size(), std::size_t{5});
-    const script::ObjectRef hallHero = hall->actor("hero")->handle();
+    const script::ObjectRef hallHero = hall->actor("visitor")->handle();
     hall.reset();
     auto garden = instantiate(library, host, "Rooms/Garden.room.json");
     CHECK_EQ(garden->actors().size(), std::size_t{3});
-    // The same actor resource and instance id in both rooms; separate instances.
-    CHECK(garden->actor("hero")->handle() != hallHero);
-    CHECK(garden->actor("hero")->resource().id == "walker");
+    // The same actor resource and instance id in both rooms (a recurring actor); separate instances.
+    CHECK(garden->actor("visitor")->handle() != hallHero);
+    CHECK(garden->actor("visitor")->resource().id == "walker");
     CHECK(!garden->actor("lamp")->visible());
     CHECK_EQ(library.actors().actorCount(), std::size_t{2});
     CHECK_EQ(library.actors().animationCount(), std::size_t{2});
     CHECK_EQ(library.actors().imageCount(), std::size_t{3});
     // Every directional combination the demo uses resolves.
-    ActorInstance& hero = *garden->actor("hero");
+    ActorInstance& hero = *garden->actor("visitor");
     for (const Facing facing : allFacings) CHECK(hero.setFacing(facing).has_value());
     CHECK(hero.playAnimation("wave").has_value());
 }

@@ -126,6 +126,11 @@ std::string formatInstruction(const Module& module, const Instruction& instructi
                                                   : concat("g", value));
             break;
         case OperandKind::Instance: operand(concat("i", value)); break;
+        case OperandKind::External:
+            operand(value < module.externals.size()
+                        ? concat("x", value, " (", module.strings[module.externals[value].nameIndex], ")")
+                        : concat("x", value));
+            break;
         case OperandKind::Immediate:
             if (instruction.opcode == Opcode::LoadEnum && instruction.b < module.enums.size() &&
                 value < module.enums[instruction.b].members.size()) {
@@ -211,6 +216,13 @@ std::string disassemble(const Module& module)
             const VariableEntry& variable = module.globals[g];
             out += concat("  g", g, " ", module.strings[variable.nameIndex], ": ", formatType(module, variable.type), " = ",
                           formatInitialValue(module, variable), "\n");
+        }
+    }
+    if (!module.externals.empty()) {
+        out += "externals:\n";
+        for (std::size_t x = 0; x < module.externals.size(); ++x) {
+            const ExternalEntry& external = module.externals[x];
+            out += concat("  x", x, " ", module.strings[external.nameIndex], ": ", toString(external.type), "\n");
         }
     }
     for (std::size_t f = 0; f < module.functions.size(); ++f) {

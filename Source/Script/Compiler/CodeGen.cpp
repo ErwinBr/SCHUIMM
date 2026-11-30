@@ -224,6 +224,22 @@ private:
         return index;
     }
 
+    // The bytecode external of IR external `index`: modules list only the externals they read,
+    // in order of first use, so a module does not depend on entities it never names.
+    std::uint16_t externalIndex(std::uint32_t index)
+    {
+        if (const auto found = externals_.find(index); found != externals_.end()) return found->second;
+        if (module_.externals.size() >= 0x10000) {
+            fail("The script names more than 65536 authored identifiers.");
+            return 0;
+        }
+        const IrExternal& external = ir_.externals[index];
+        const auto result = static_cast<std::uint16_t>(module_.externals.size());
+        module_.externals.push_back({intern(external.name), typeRef(external.type).kind});
+        externals_.emplace(index, result);
+        return result;
+    }
+
     // The bytecode enum of IR enum `index`: modules list only the enums they use, in order of
     // first use.
     std::uint16_t enumIndex(std::uint32_t index)
@@ -351,6 +367,9 @@ private:
                 case IrOp::LoadNone: emit(Opcode::LoadNone, r(instruction.dest), 0, 0, position); break;
                 case IrOp::LoadNull: emit(Opcode::LoadNull, r(instruction.dest), 0, 0, position); break;
                 case IrOp::LoadSelf: emit(Opcode::LoadSelf, r(instruction.dest), 0, 0, position); break;
+                case IrOp::LoadExternal:
+                    emit(Opcode::LoadExternal, r(instruction.dest), externalIndex(instruction.callee), 0, position);
+                    break;
                 case IrOp::LoadGlobal:
                 case IrOp::LoadInstance:
                     emit(instruction.op == IrOp::LoadGlobal ? Opcode::LoadGlobal : Opcode::LoadInstance, r(instruction.dest),
@@ -455,6 +474,7 @@ private:
     std::map<std::pair<int, std::uint64_t>, std::uint16_t> constants_;
     std::map<std::pair<std::uint32_t, std::vector<Type>>, std::uint16_t> imports_;
     std::unordered_map<std::uint32_t, std::uint16_t> enums_;
+    std::unordered_map<std::uint32_t, std::uint16_t> externals_;
 };
 
 } // namespace

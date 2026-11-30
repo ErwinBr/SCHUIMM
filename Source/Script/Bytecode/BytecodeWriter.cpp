@@ -241,7 +241,7 @@ Result<std::vector<std::byte>> writeBytecode(const Module& module)
         return {};
     };
 
-    // Behaviours, Enums, Sources and Globals (sections 7 to 10) follow Debug.
+    // Behaviours, Enums, Sources, Globals and Externals (sections 7 to 11) follow Debug.
     const auto writeBehaviours = [&]() -> Status {
         if (!fitsU32(module.behaviours.size())) {
             return tooLarge("behaviours");
@@ -322,6 +322,17 @@ Result<std::vector<std::byte>> writeBytecode(const Module& module)
     out.u32(static_cast<std::uint32_t>(module.globals.size()));
     for (const VariableEntry& variable : module.globals) {
         if (auto status = writeVariable(variable); !status) return std::unexpected(status.error());
+    }
+    endSection();
+
+    beginSection(); // Externals
+    if (!fitsU32(module.externals.size())) {
+        return std::unexpected(tooLarge("externals").error());
+    }
+    out.u32(static_cast<std::uint32_t>(module.externals.size()));
+    for (const ExternalEntry& external : module.externals) {
+        out.u32(external.nameIndex);
+        out.u8(static_cast<std::uint8_t>(external.type));
     }
     endSection();
 

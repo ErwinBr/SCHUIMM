@@ -24,7 +24,7 @@
   ],
   "objects": [
     {
-      "id": "walk",
+      "id": "verb_walk",
       "sprite": "Interface/walk.png",
       "position": [
         8,
@@ -36,7 +36,7 @@
       ]
     },
     {
-      "id": "look",
+      "id": "verb_look",
       "sprite": "Interface/look.png",
       "position": [
         54,
@@ -48,7 +48,7 @@
       ]
     },
     {
-      "id": "use",
+      "id": "verb_use",
       "sprite": "Interface/use.png",
       "position": [
         100,
@@ -60,7 +60,7 @@
       ]
     },
     {
-      "id": "talk",
+      "id": "verb_talk",
       "sprite": "Interface/talk.png",
       "position": [
         146,
@@ -72,7 +72,7 @@
       ]
     },
     {
-      "id": "bag",
+      "id": "verb_bag",
       "sprite": "Interface/bag.png",
       "position": [
         192,
@@ -84,7 +84,7 @@
       ]
     },
     {
-      "id": "lamp",
+      "id": "status_lamp",
       "position": [
         237,
         14

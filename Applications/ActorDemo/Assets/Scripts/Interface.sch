@@ -1,4 +1,5 @@
 # The point-and-click policy of this game. The engine supplies input, picking and approaches.
+# Scripts name authored entities by their ids: hero, verb_bar, coin_walk, fan and so on.
 
 enum Verb:
 	WALK
@@ -20,10 +21,17 @@ func verb_name(verb: Verb) -> string:
 	return "talk to"
 
 
+# The character the player controls: the courtyard's hero, or the visitor of the hall and garden.
+func player() -> actor:
+	if is_valid(hero):
+		return hero
+	return visitor
+
+
 func mouse_over_changed(target: entity):
 	if is_valid(selected_item):
 		set_cursor(selected_item)
-	elif selected_verb != Verb.WALK and is_valid(target) and target != get_actor("hero"):
+	elif selected_verb != Verb.WALK and is_valid(target) and target != player():
 		set_cursor("interact")
 	else:
 		set_cursor("default")
@@ -46,16 +54,17 @@ func cycle_verb():
 		choose_verb(Verb.WALK)
 
 
-func choose_interface_verb(scene: interface, target: entity) -> bool:
+# A verb button of the verb bar or the verb coin.
+func choose_interface_verb(target: entity) -> bool:
 	if not is_valid(target):
 		return False
-	if target == get_interface_object(scene, "walk"):
+	if target == verb_walk or target == coin_walk:
 		choose_verb(Verb.WALK)
-	elif target == get_interface_object(scene, "look"):
+	elif target == verb_look or target == coin_look:
 		choose_verb(Verb.LOOK)
-	elif target == get_interface_object(scene, "use"):
+	elif target == verb_use or target == coin_use:
 		choose_verb(Verb.USE)
-	elif target == get_interface_object(scene, "talk"):
+	elif target == verb_talk or target == coin_talk:
 		choose_verb(Verb.TALK)
 	else:
 		return False
@@ -63,11 +72,10 @@ func choose_interface_verb(scene: interface, target: entity) -> bool:
 
 
 func toggle_verb_coin():
-	if is_visible(get_interface("inventory")):
+	if is_visible(inventory):
 		return
-	var scene = get_interface("verb_coin")
-	if is_visible(scene):
-		set_visible(scene, False)
+	if is_visible(verb_coin):
+		set_visible(verb_coin, False)
 		return
 	var point = get_mouse_screen_position() - vec2(50, 32)
 	var limit = get_screen_size() - vec2(104, 64)
@@ -79,12 +87,11 @@ func toggle_verb_coin():
 		point.y = 0
 	elif point.y > limit.y:
 		point.y = limit.y
-	set_position(scene, point)
-	set_visible(scene, True)
+	set_position(verb_coin, point)
+	set_visible(verb_coin, True)
 
 
 func mouse_pressed(button: MouseButton, position: vec2, target: entity):
-	var inventory = get_interface("inventory")
 	if is_visible(inventory):
 		if button == MouseButton.RIGHT:
 			deselect_item()
@@ -99,21 +106,19 @@ func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 					trigger_event(target, "click")
 		return
 
-	var bar = get_interface("verb_bar")
 	if button == MouseButton.LEFT:
-		var coin = get_interface("verb_coin")
-		if is_visible(coin):
-			set_visible(coin, False)
-			if choose_interface_verb(coin, target):
+		if is_visible(verb_coin):
+			set_visible(verb_coin, False)
+			if choose_interface_verb(target):
 				return
-		if target == get_interface_object(bar, "bag"):
+		if target == verb_bag:
 			toggle_inventory()
 			return
-		if choose_interface_verb(bar, target):
+		if choose_interface_verb(target):
 			return
 
-	var hero: actor = get_actor("hero")
-	if not is_valid(hero) or is_interacting(hero):
+	var character: actor = player()
+	if not is_valid(character) or is_interacting(character):
 		return
 	if button == MouseButton.RIGHT:
 		if is_valid(selected_item):
@@ -124,27 +129,27 @@ func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	if button != MouseButton.LEFT:
 		return
 
-	if is_valid(selected_item) and is_valid(target) and target != hero:
+	if is_valid(selected_item) and is_valid(target) and target != character:
 		var tool = selected_item
 		deselect_item()
-		if not interact(hero, target, "use_with", tool):
+		if not interact(character, target, "use_with", tool):
 			print("That doesn't work here.")
 		return
 
 	cancel(demonstration_task)
-	if selected_verb == Verb.WALK or not is_valid(target) or target == hero:
-		cancel_interaction(hero)
-		if get_walk_speed(hero) > 0:
-			walk_to(hero, position)
+	if selected_verb == Verb.WALK or not is_valid(target) or target == character:
+		cancel_interaction(character)
+		if get_walk_speed(character) > 0:
+			walk_to(character, position)
 		return
 
 	if selected_verb == Verb.LOOK:
-		if not interact(hero, target, "look_at"):
+		if not interact(character, target, "look_at"):
 			print("Nothing interesting.")
 	elif selected_verb == Verb.USE:
-		if not interact(hero, target, "use"):
+		if not interact(character, target, "use"):
 			print("I don't know how to use that.")
-	elif not interact(hero, target, "talk_to"):
+	elif not interact(character, target, "talk_to"):
 		print("I can't talk to that.")
 
 
@@ -160,33 +165,30 @@ func key_pressed(key: Key):
 		toggle_verb_coin()
 		return
 
-	var hero: actor = get_actor("hero")
-	if not is_valid(hero):
+	var character: actor = player()
+	if not is_valid(character):
 		return
 	if key == Key.S:
 		cancel(demonstration_task)
-		cancel_interaction(hero)
-		stop_walking(hero)
+		cancel_interaction(character)
+		stop_walking(character)
 		return
-	if is_interacting(hero):
+	if is_interacting(character):
 		return
 	if key == Key.C:
 		cycle_verb()
 	elif key == Key.F:
-		var fan: object = get_object("fan")
 		if is_valid(fan):
 			# Direct event: the fan has an approach point, but this shortcut stays put.
 			trigger_event(fan, "use")
 	elif key == Key.M:
-		var signal: object = get_object("signal")
 		if is_valid(signal):
 			trigger_event(signal, "move")
 	elif key == Key.P:
-		var control: object = get_object("demo_control")
-		if is_valid(control):
+		if is_valid(demo_control):
 			cancel(demonstration_task)
-			cancel_interaction(hero)
-			demonstration_task = spawn trigger_event(control, "demonstrate")
+			cancel_interaction(character)
+			demonstration_task = spawn trigger_event(demo_control, "demonstrate")
 	elif key == Key.Z:
 		if get_camera_zoom() >= 1.0:
 			set_camera_zoom(0.666667)

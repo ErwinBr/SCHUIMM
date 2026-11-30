@@ -4,6 +4,7 @@
 #include "Script/Compiler/SourceFile.h"
 #include "Script/Compiler/Token.h"
 
+#include <string_view>
 #include <vector>
 
 namespace schuimm::script {
@@ -20,5 +21,9 @@ namespace schuimm::script {
 //   * At the end of the file a final Newline and Dedents back to level 0 are emitted.
 //   * Tabs anywhere else, outside string literals and comments, are an error.
 [[nodiscard]] std::vector<Token> tokenize(const SourceFile& source, Diagnostics& diagnostics);
+
+// Whether `text` would be read as one identifier token: a letter or '_' followed by letters,
+// digits and '_', and not a keyword.
+[[nodiscard]] bool isIdentifierText(std::string_view text) noexcept;
 
 } // namespace schuimm::script

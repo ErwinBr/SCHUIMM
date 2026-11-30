@@ -1,6 +1,6 @@
 # Known limitations
 
-Scope limits and platform caveats as of Milestone 4.5 Part II.
+Scope limits and platform caveats as of Milestone 4.6 (in progress).
 
 ## Scope
 
@@ -128,11 +128,14 @@ See [Navigation.md](Navigation.md) and [Actors.md](Actors.md#movement).
 
 ## Scripting
 
-Language scope (version 4.2, see [Language.md](../Scripting/Language.md#12-limitations-version-42)):
+Language scope (version 4.3, see [Language.md](../Scripting/Language.md#12-limitations-version-43)):
 * no `break`/`continue`, `//=`, `%=`, nested arrays, dictionaries, general structures,
   constants or exception handling (the files of a game form one program, without imports);
 * no joining of coroutines (`wait(coroutine)`), spawned blocks, closures or coroutine groups;
 * `str()` does not convert vectors, enums or references (only `print` shows them);
+* authored identifiers are unique in the whole game, so rooms cannot reuse an object id such as
+  `door`; only recurring actors (same id, same actor resource) share one. A recurring actor is a
+  new instance in every room visit: no actor state carries over;
 * object handlers use natives to reach object state. Global scripts choose which entity events
   to dispatch for player input;
 * ActorDemo's camera follows the hero every frame, so a script's `set_camera_position` there lasts

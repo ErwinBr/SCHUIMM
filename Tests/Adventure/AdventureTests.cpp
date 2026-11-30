@@ -771,9 +771,9 @@ SCHUIMM_TEST(Adventure_TheDemoGameRunsThroughItsRooms)
         REQUIRE((*runtime)->dispatchRoom("ready")->handled);
         host.update(dt);
         CHECK((*runtime)->activeRoom()->actor("lamp")->visible()); // init: the fan works, so the lamp is on.
-        REQUIRE((*runtime)->dispatchActor("hero", "look_at")->handled);
-        REQUIRE((*runtime)->dispatchActor("hero", "talk_to")->handled);
-        REQUIRE((*runtime)->dispatchActor("gardener", "talk_to")->handled);
+        REQUIRE((*runtime)->dispatchActor("visitor", "look_at")->handled);
+        REQUIRE((*runtime)->dispatchActor("visitor", "talk_to")->handled);
+        REQUIRE((*runtime)->dispatchActor("groundskeeper", "talk_to")->handled);
         run(2.0); // The walkers wave and award a point each.
         for (const script::ScriptError& error : errors) std::fprintf(stderr, "%s\n", script::describe(error).c_str());
         CHECK(errors.empty());
@@ -788,8 +788,8 @@ SCHUIMM_TEST(Adventure_TheDemoGameRunsThroughItsRooms)
                              "score: 11 (a friendly wave)",
                              "score: 12 (a friendly wave)",
                          }));
-        CHECK_EQ((*runtime)->activeRoom()->actorScript("hero")->find("looks")->asInt(), 1);
-        CHECK_EQ((*runtime)->activeRoom()->actorScript("gardener")->find("looks")->asInt(), 0);
+        CHECK_EQ((*runtime)->activeRoom()->actorScript("visitor")->find("looks")->asInt(), 1);
+        CHECK_EQ((*runtime)->activeRoom()->actorScript("groundskeeper")->find("looks")->asInt(), 0);
         CHECK_EQ(globals.find("walker_conversations")->asInt(), 2);
         CHECK_EQ(globals.find("rooms_entered")->asInt(), 2);
         // Back in a new courtyard: its room and object variables start again, the globals stay.

@@ -100,10 +100,15 @@ private:
 
     // A fresh read of a global or instance variable: these may change between any two reads (a
     // call, a native, another coroutine while this one waits), so a read is never reused.
+    // An external symbol is resolved afresh as well: the entity it names may be created or
+    // destroyed between two reads.
     VReg loadStorage(VariableStorage storage, std::uint32_t index, Type type, SourcePosition position)
     {
         const VReg dest = temporary(type);
-        emit(storage == VariableStorage::Global ? IrOp::LoadGlobal : IrOp::LoadInstance, dest, {}, position).callee = index;
+        const IrOp op = storage == VariableStorage::Global     ? IrOp::LoadGlobal
+                        : storage == VariableStorage::External ? IrOp::LoadExternal
+                                                                : IrOp::LoadInstance;
+        emit(op, dest, {}, position).callee = index;
         return dest;
     }
 
@@ -600,6 +605,9 @@ IrModule buildIr(const SemanticModel& semantics)
     }
     for (const EnumInfo& declaration : semantics.enums()) {
         module.enums.push_back({declaration.name, declaration.qualifier, declaration.members});
+    }
+    for (const ExternalSemantics& external : semantics.externals()) {
+        module.externals.push_back({external.name, external.type});
     }
     for (const FunctionSemantics& function : semantics.functions()) {
         module.functions.emplace_back();

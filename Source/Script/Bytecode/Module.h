@@ -15,11 +15,13 @@ namespace schuimm::script {
 // independently (see Bytecode.md).
 // Format 4.0 adds array types, initializers and instructions, and typed variadic import signatures.
 // Language 4.0 adds typed arrays and calls to overloaded and variadic natives. Version 4.1
-// adds item references and item behaviours. Earlier major formats require recompilation.
+// adds item references and item behaviours. Version 4.3 adds external symbols (the Externals
+// section and LoadExternal), for the authored identifiers of a game. Earlier major formats
+// require recompilation.
 inline constexpr std::uint16_t bytecodeFormatMajor = 4;
-inline constexpr std::uint16_t bytecodeFormatMinor = 2;
+inline constexpr std::uint16_t bytecodeFormatMinor = 3;
 inline constexpr std::uint16_t languageVersionMajor = 4;
-inline constexpr std::uint16_t languageVersionMinor = 2;
+inline constexpr std::uint16_t languageVersionMinor = 3;
 inline constexpr std::uint32_t compilerVersion = 0x000400; // 0.4.0 as (major << 16 | minor << 8 | patch)
 
 struct Instruction {
@@ -124,6 +126,13 @@ struct InitialValue {
     std::uint32_t ordinal = 0;
 };
 
+// An external symbol: a read-only name whose value the host supplies while the program runs
+// (Program::link binds it through NativeRegistry::bindExternals). Its type is a reference type.
+struct ExternalEntry {
+    std::uint32_t nameIndex = 0;
+    ScriptType type = ScriptType::Entity;
+};
+
 // A global variable (one per game session) or an instance variable (one per behaviour
 // instance): its name (debug information), type and initial value.
 struct VariableEntry {
@@ -179,6 +188,7 @@ struct Module {
     std::vector<BehaviourEntry> behaviours;
     std::vector<EnumEntry> enums;
     std::vector<VariableEntry> globals;
+    std::vector<ExternalEntry> externals; // Format 4.3 and later.
 
     [[nodiscard]] const std::string& string(std::uint32_t index) const { return strings[index]; }
     [[nodiscard]] const std::string& sourcePath(std::uint32_t source) const { return strings[sources[source].pathIndex]; }

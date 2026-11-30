@@ -573,6 +573,25 @@ struct Validator {
         if (auto status = checkVariables(module.globals, "global"); !status) {
             return status;
         }
+        if (!module.externals.empty() && module.formatMinor < 3) {
+            return invalid("external symbols need format 4.3");
+        }
+        if (module.externals.size() > 0x10000) {
+            return invalid("more than 65536 external symbols");
+        }
+        std::set<std::string_view> externalNames;
+        for (std::size_t i = 0; i < module.externals.size(); ++i) {
+            const ExternalEntry& external = module.externals[i];
+            if (external.nameIndex >= module.strings.size()) {
+                return invalid(concat("external symbol ", i, " refers to a missing name"));
+            }
+            if (!isEntityReference(external.type) && external.type != ScriptType::Interface) {
+                return invalid(concat("external symbol '", module.strings[external.nameIndex], "' has no reference type"));
+            }
+            if (!externalNames.emplace(module.strings[external.nameIndex]).second) {
+                return invalid(concat("duplicate external symbol '", module.strings[external.nameIndex], "'"));
+            }
+        }
         if (auto status = checkBehaviours(); !status) {
             return status;
         }
@@ -686,6 +705,9 @@ struct Validator {
             return {};
         case OperandKind::Global:
             if (value >= module.globals.size()) return bad(concat("global variable ", value, " does not exist"));
+            return {};
+        case OperandKind::External:
+            if (value >= module.externals.size()) return bad(concat("external symbol ", value, " does not exist"));
             return {};
         case OperandKind::Instance: {
             const std::uint32_t behaviour = checking < owner.size() ? owner[checking] : noOwner;
@@ -850,6 +872,7 @@ struct Validator {
             }
             return {};
         case Opcode::LoadInstance: return expect(in.a, instanceVariable(in.b).type, "a");
+        case Opcode::LoadExternal: return expect(in.a, module.externals[in.b].type, "a");
         case Opcode::LoadSelf: {
             const std::uint32_t behaviour = owner[checking];
             const BehaviourKind kind = behaviour == noOwner ? BehaviourKind::Room : module.behaviours[behaviour].kind;
@@ -1020,7 +1043,7 @@ Result<Module> readBytecode(std::span<const std::byte> data)
         return invalid(concat("header declares ", fileSize, " bytes but the file has ", data.size()));
     }
     const std::uint32_t sectionCount = loadU32(data, 24);
-    const std::uint32_t expectedSections = format::sectionCount;
+    const std::uint32_t expectedSections = formatMinor >= 3 ? format::sectionCount : format::sectionCountBefore43;
     if (sectionCount != expectedSections) {
         return invalid(concat("expected ", expectedSections, " sections, header declares ", sectionCount));
     }
@@ -1206,6 +1229,18 @@ Result<Module> readBytecode(std::span<const std::byte> data)
             if (!readVariable(r, variable, problem)) return invalid(problem);
         }
         if (auto s = checkEnd(r, "global"); !s) return std::unexpected(s.error());
+    }
+    if (formatMinor >= 3) { // Externals
+        ByteReader r = reader(format::SectionId::Externals);
+        std::uint32_t count = 0;
+        if (!r.u32(count) || !plausibleCount(r, count, 5)) return truncated(r, "external table");
+        module.externals.resize(count);
+        for (ExternalEntry& external : module.externals) {
+            std::uint8_t type = 0;
+            if (!r.u32(external.nameIndex) || !r.u8(type)) return truncated(r, "external symbol");
+            external.type = static_cast<ScriptType>(type);
+        }
+        if (auto s = checkEnd(r, "external"); !s) return std::unexpected(s.error());
     }
     {   // Enums
         ByteReader r = reader(format::SectionId::Enums);

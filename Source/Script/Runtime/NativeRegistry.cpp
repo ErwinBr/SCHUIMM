@@ -177,6 +177,28 @@ Status NativeRegistry::bind(const NativeInterface& interface,
     return {};
 }
 
+Status NativeRegistry::bindExternals(ScriptType type, ExternalResolver resolver)
+{
+    if (!isEntityReference(type) && type != ScriptType::Interface) {
+        return makeError(ErrorCode::InvalidArgument,
+                         concat("External symbols must have a reference type, not '", toString(type), "'"));
+    }
+    if (!resolver.slot || !resolver.load) {
+        return makeError(ErrorCode::InvalidArgument, "An external resolver needs both a slot and a load function");
+    }
+    if (externals_.contains(type)) {
+        return makeError(ErrorCode::InvalidArgument, concat("External symbols of type '", toString(type), "' are already bound"));
+    }
+    externals_.emplace(type, std::make_shared<const ExternalResolver>(std::move(resolver)));
+    return {};
+}
+
+std::shared_ptr<const ExternalResolver> NativeRegistry::externalResolver(ScriptType type) const
+{
+    const auto found = externals_.find(type);
+    return found != externals_.end() ? found->second : nullptr;
+}
+
 const std::vector<std::string>* NativeRegistry::findEnum(std::string_view qualifiedName) const
 {
     const auto found = enums_.find(std::string(qualifiedName));

@@ -372,9 +372,9 @@ SCHUIMM_TEST(Runtime_TheBuildChecksRoomScriptsAgainstTheirRooms)
     // each of them.
     g.write("Rooms/Kitchen.sch", std::string(kitchenScript) + "\nobject sink:\n\tfunc use():\n\t\tpass\n"
                                                               "object kettle:\n\tfunc use():\n\t\tpass\n");
+    // Authored ids are unique in the game, so the scullery has none of the kitchen's objects.
     g.write("Rooms/Scullery.room.json", R"({ "version": 1, "id": "scullery", "size": { "width": 400, "height": 300 },
-        "script": "Rooms/Kitchen.sch", "objects": [ { "id": "mug", "position": [1, 1] }, { "id": "oven", "position": [2, 2] },
-        { "id": "sink", "position": [3, 3] } ] })");
+        "script": "Rooms/Kitchen.sch", "objects": [ { "id": "sink", "position": [3, 3] } ] })");
     g.write("Game.game.json", R"({ "version": 1, "id": "kitchen_game", "program": "Scripts/Game.schb",
         "global_scripts": ["Scripts/Global.sch", "Scripts/Interface.sch"],
         "rooms": ["Rooms/Kitchen.room.json", "Rooms/Garden.room.json", "Rooms/Scullery.room.json"] })");
@@ -383,9 +383,11 @@ SCHUIMM_TEST(Runtime_TheBuildChecksRoomScriptsAgainstTheirRooms)
     CHECK_EQ(count(several->result, "Room 'kitchen' (Rooms/Kitchen.room.json) has no object 'sink'"), 1);
     CHECK_EQ(count(several->result, "Room 'kitchen' (Rooms/Kitchen.room.json) has no object 'kettle'"), 1);
     CHECK_EQ(count(several->result, "Room 'scullery' (Rooms/Scullery.room.json) has no object 'kettle'"), 1);
-    CHECK_EQ(count(several->result, "has no object"), 3); // The scullery has a sink.
+    CHECK_EQ(count(several->result, "Room 'scullery' (Rooms/Scullery.room.json) has no object 'mug'"), 1);
+    CHECK_EQ(count(several->result, "has no object"), 5); // The scullery has a sink, but no mug or oven.
     // Fixed: the build succeeds, and the runtime keeps checking what it loads.
     g.write("Rooms/Kitchen.sch", kitchenScript);
+    g.write("Game.game.json", game);
     CHECK(build()->result.success);
     // Placements are checked against their actor resources too.
     g.write("Rooms/Garden.room.json", R"({ "version": 1, "id": "garden", "size": { "width": 400, "height": 300 },
@@ -2307,23 +2309,23 @@ SCHUIMM_TEST(Runtime_ItemDiscoveryValidatesResourcesAndBehaviour)
     REQUIRE(!missing.has_value());
     CHECK(missing.error().message.contains(itemPath));
 
-    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"../outside.png"})");
+    g.write(itemPath, R"({"version":1,"id":"cup","sprite":"../outside.png"})");
     const auto invalidPath = compile();
     REQUIRE(!invalidPath.has_value());
     CHECK(invalidPath.error().message.contains("sprite"));
 
     g.write("Art/broken-item.png", "invalid image");
-    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/broken-item.png"})");
+    g.write(itemPath, R"({"version":1,"id":"cup","sprite":"Art/broken-item.png"})");
     const auto invalidImage = compile();
     REQUIRE(!invalidImage.has_value());
     CHECK(invalidImage.error().message.contains("sprite"));
 
-    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png","hotspot":[64,0]})");
+    g.write(itemPath, R"({"version":1,"id":"cup","sprite":"Art/sheet.png","hotspot":[64,0]})");
     const auto badHotspot = compile();
     REQUIRE(!badHotspot.has_value());
     CHECK(badHotspot.error().message.contains("hotspot"));
 
-    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png","script":"Items/Mug.sch"})");
+    g.write(itemPath, R"({"version":1,"id":"cup","sprite":"Art/sheet.png","script":"Items/Mug.sch"})");
     const auto missingScript = compile();
     REQUIRE(!missingScript.has_value());
     CHECK(missingScript.error().message.contains("Items/Mug.sch"));
@@ -2340,17 +2342,17 @@ SCHUIMM_TEST(Runtime_ItemDiscoveryValidatesResourcesAndBehaviour)
     CHECK(!(*wrongBehaviour)->result.success);
     CHECK(script::formatDiagnostics((*wrongBehaviour)->result).contains("actor scripts; this is an item script"));
 
-    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png","script":"Actors/Cook.sch"})");
+    g.write(itemPath, R"({"version":1,"id":"cup","sprite":"Art/sheet.png","script":"Actors/Cook.sch"})");
     const auto conflict = compile();
     REQUIRE(!conflict.has_value());
     CHECK(conflict.error().message.contains("uses it as an actor script"));
 
-    g.write(itemPath, R"({"version":1,"id":"mug","sprite":"Art/sheet.png"})");
+    g.write(itemPath, R"({"version":1,"id":"cup","sprite":"Art/sheet.png"})");
     g.write(gamePath.view(), gameWithSettings(R"("items": ["Items/Mug.item.json", "Items/Other.item.json"])"));
-    g.write("Items/Other.item.json", R"({"version":1,"id":"mug","sprite":"Art/sheet.png","hotspot":[4.5,7]})");
+    g.write("Items/Other.item.json", R"({"version":1,"id":"cup","sprite":"Art/sheet.png","hotspot":[4.5,7]})");
     const auto duplicate = compile();
     REQUIRE(!duplicate.has_value());
-    CHECK(duplicate.error().message.contains("duplicate item id 'mug'"));
+    CHECK(duplicate.error().message.contains("duplicate item id 'cup'"));
 
     g.write("Items/Other.item.json", R"({"version":1,"id":"other","name":"Other item","sprite":"Art/sheet.png","hotspot":[4.5,7]})");
     const auto valid = compile();
@@ -2358,7 +2360,7 @@ SCHUIMM_TEST(Runtime_ItemDiscoveryValidatesResourcesAndBehaviour)
     REQUIRE((*valid)->result.success);
     const auto& items = (*valid)->sources.items;
     REQUIRE(items.size() == 2);
-    CHECK_EQ(items[0]->name, std::string("mug"));
+    CHECK_EQ(items[0]->name, std::string("cup"));
     CHECK((items[0]->hotspot == Vec2{32.0f, 32.0f}));
     CHECK_EQ(items[1]->name, std::string("Other item"));
     CHECK((items[1]->hotspot == Vec2{4.5f, 7.0f}));
@@ -2369,14 +2371,14 @@ SCHUIMM_TEST(Runtime_InventoryIsOrderedAndReplacementsAreAtomic)
     Game g;
     g.write("Game.game.json", gameWithSettings(R"("items": ["Items/Key.item.json", "Items/Mug.item.json"])"));
     g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png"})");
-    g.write("Items/Mug.item.json", R"({"version":1,"id":"mug","sprite":"Art/sheet.png"})");
+    g.write("Items/Mug.item.json", R"({"version":1,"id":"cup","sprite":"Art/sheet.png"})");
     g.write("Scripts/Global.sch", concat(globalScript, R"(
 var remembered_item: item
 var saved: array[item]
 
 func fill():
 	var key = get_item("key")
-	var mug = get_item("mug")
+	var mug = get_item("cup")
 	remembered_item = key
 	print(get_inventory_count())
 	print(get_item("missing") == None)
@@ -2400,16 +2402,16 @@ func fill():
 	print(get_inventory_item(0) == key)
 
 func reject_duplicate():
-	var mug = get_item("mug")
+	var mug = get_item("cup")
 	set_inventory([mug, mug])
 
 func reject_null():
-	set_inventory([get_item("mug"), None])
+	set_inventory([get_item("cup"), None])
 
 func reject_stale(old: item):
 	print(is_valid(old))
 	print(as_item(old) == None)
-	set_inventory([get_item("mug"), old])
+	set_inventory([get_item("cup"), old])
 
 func show_inventory():
 	print(get_inventory_count())
@@ -2428,7 +2430,7 @@ func invalid_index():
     REQUIRE(g.runtime->start("reject_duplicate").has_value());
     g.frames();
     REQUIRE(g.errors.size() == 1);
-    CHECK(g.errors[0].message.contains("Inventory index 1: duplicate item 'mug'"));
+    CHECK(g.errors[0].message.contains("Inventory index 1: duplicate item 'cup'"));
     g.errors.clear();
     REQUIRE(g.runtime->start("reject_null").has_value());
     g.frames();
@@ -2463,7 +2465,7 @@ SCHUIMM_TEST(Runtime_ItemBehaviourAndDisplayNamesSurviveRoomChanges)
     Game g;
     g.write("Game.game.json", gameWithSettings(R"("items": ["Items/Key.item.json", "Items/Mug.item.json"])"));
     g.write("Items/Key.item.json", R"({"version":1,"id":"key","name":"Brass key","sprite":"Art/sheet.png","script":"Items/Item.sch"})");
-    g.write("Items/Mug.item.json", R"({"version":1,"id":"mug","name":"Inventory mug","sprite":"Art/sheet.png","script":"Items/Item.sch"})");
+    g.write("Items/Mug.item.json", R"({"version":1,"id":"cup","name":"Inventory mug","sprite":"Art/sheet.png","script":"Items/Item.sch"})");
     g.write("Items/Item.sch", R"(item:
 	var uses: int = 0
 
@@ -2493,7 +2495,7 @@ var remembered_item: item
 
 func setup_inventory():
 	var key = get_item("key")
-	var mug = get_item("mug")
+	var mug = get_item("cup")
 	var room_mug = get_object("mug")
 	remembered_item = key
 	var picked: entity = room_mug
@@ -2519,12 +2521,12 @@ func setup_inventory():
 	print(get_inventory_count())
 
 func inspect_items():
-	print(get_inventory_item(0) == get_item("mug"))
+	print(get_inventory_item(0) == get_item("cup"))
 	print(remembered_item == get_item("key"))
 	print(get_name(remembered_item))
 	print(has_event(get_item("key"), "visit"))
 	print(trigger_event(get_item("key"), "visit"))
-	print(trigger_event(get_item("mug"), "visit"))
+	print(trigger_event(get_item("cup"), "visit"))
 	print(trigger_event(get_item("key"), "missing"))
 
 func inspect_room():
@@ -2549,7 +2551,7 @@ func inspect_room():
     g.frames(8);
     CHECK_EQ(g.joined(), std::string("True\nTrue\nRenamed key\nTrue\nRenamed key 2\nTrue\nInventory mug 1\nTrue\nFalse\n"));
     CHECK_EQ(g.global("score"), std::int64_t{9});
-    g.handled(g.runtime->dispatchItem("mug", "use_with", {*g.runtime->globals()->find("remembered_item")}));
+    g.handled(g.runtime->dispatchItem("cup", "use_with", {*g.runtime->globals()->find("remembered_item")}));
     g.frames();
     CHECK_EQ(g.joined(), std::string("Inventory mug and Renamed key\n"));
 
@@ -2605,11 +2607,11 @@ SCHUIMM_TEST(Runtime_InterfaceSceneStateAndPlaybackPersistAcrossRooms)
     Game g;
     g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Other.interface.json"])"));
     g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"UI/Panel.sch","position":[10,20],"modal":true,"layer":20,
-       "objects":[{"id":"mug","name":"Panel button","position":[1,2],
+       "objects":[{"id":"panel_button","name":"Panel button","position":[1,2],
        "animation_resources":{"main":"Art/button.anim.json"},
        "animations":{"idle":{"resource":"main","clip":"idle"},"flash":{"resource":"main","clip":"flash"}},
        "default_animation":"idle"}]})");
-    g.write("UI/Other.interface.json", R"({"version":1,"id":"other","script":"UI/Other.sch","objects":[{"id":"mug","position":[1,2]}]})");
+    g.write("UI/Other.interface.json", R"({"version":1,"id":"other","script":"UI/Other.sch","objects":[{"id":"other_button","position":[1,2]}]})");
     g.write("Art/button.anim.json", R"({"version":1,"clips":{
        "idle":{"loop":true,"frames":[{"image":"Art/sheet.png","source":[0,0,8,8],"pivot":[0,0],"duration":30}]},
        "flash":{"loop":false,"frames":[{"image":"Art/sheet.png","source":[8,0,8,8],"pivot":[0,0],"duration":30}]}}})");
@@ -2628,7 +2630,7 @@ SCHUIMM_TEST(Runtime_InterfaceSceneStateAndPlaybackPersistAcrossRooms)
 		print(get_position(self))
 		print(is_modal(self))
 
-object mug:
+object panel_button:
 	var count = 0
 
 	func flash():
@@ -2644,12 +2646,12 @@ var saved_scenes: array[interface]
 
 func begin_interface():
 	saved_scene = get_interface("panel")
-	saved_button = get_interface_object(saved_scene, "mug")
+	saved_button = get_interface_object(saved_scene, "panel_button")
 	saved_scenes = [saved_scene, None]
 	print(saved_scene in saved_scenes)
 	print(saved_scene == saved_scenes[0])
 	print(get_interface("missing") == None)
-	print(saved_button != get_interface_object(get_interface("other"), "mug"))
+	print(saved_button != get_interface_object(get_interface("other"), "other_button"))
 	print(saved_button != get_object("mug"))
 	print(is_visible(saved_scene))
 	print(has_event(saved_scene, "visit"))
@@ -2757,12 +2759,12 @@ SCHUIMM_TEST(Runtime_InterfaceDrawingUsesVirtualCoordinatesAndStableLayers)
     g.write("Art/cursor.png", test::opaquePng(4, 4));
     g.write("Art/hidden.png", test::opaquePng(8, 8));
     g.write("UI/First.interface.json", R"({"version":1,"id":"first","position":[10,5],"visible":true,"layer":1,
-                "objects":[{"id":"mug","position":[4,12],"sprite":"Art/sheet.png"}],
+                "objects":[{"id":"first_button","position":[4,12],"sprite":"Art/sheet.png"}],
                 "props":[{"id":"panel","position":[2,8],"sprite":"Art/sheet.png"}]})");
     g.write("UI/Second.interface.json", R"({"version":1,"id":"second","position":[20,5],"visible":true,"layer":1,
-                "objects":[{"id":"mug","position":[4,12],"sprite":"Art/sheet.png"}]})");
+                "objects":[{"id":"second_button","position":[4,12],"sprite":"Art/sheet.png"}]})");
     g.write("UI/Hidden.interface.json", R"({"version":1,"id":"hidden","position":[30,5],
-                "objects":[{"id":"mug","position":[4,12],"sprite":"Art/hidden.png"}]})");
+                "objects":[{"id":"hidden_button","position":[4,12],"sprite":"Art/hidden.png"}]})");
     g.build();
     g.newSession(&camera);
     ResourceCache<Image> images(*g.locator, loadImage);
@@ -2912,10 +2914,10 @@ func hide_top():
     REQUIRE(png.has_value());
     g.write("Art/coverage.png", *png);
     g.write("UI/Bottom.interface.json", R"({"version":1,"id":"bottom","visible":true,"layer":10,
-      "objects":[{"id":"target","name":"Bottom","position":[0,0],
+      "objects":[{"id":"bottom_target","name":"Bottom","position":[0,0],
                   "hit_area":{"type":"rectangle","position":[0,0],"size":[120,90]}}]})");
     g.write("UI/Top.interface.json", R"({"version":1,"id":"top","visible":true,"layer":10,"position":[20,10],
-      "objects":[{"id":"target","name":"Top","position":[0,0],
+      "objects":[{"id":"top_target","name":"Top","position":[0,0],
                   "hit_area":{"type":"rectangle","position":[0,0],"size":[8,8]}}],
       "props":[{"id":"cover","sprite":"Art/coverage.png","position":[0,10]},
                {"id":"window","sprite":"Art/coverage.png","position":[10,10],"blocks_picking":false}]})");
@@ -2985,7 +2987,7 @@ var panel_button: object
 
 func remember():
 	old_mug = get_object("mug")
-	panel_button = get_interface_object(get_interface("panel"), "mug")
+	panel_button = get_interface_object(get_interface("panel"), "panel_mug")
 
 func hide_panel():
 	set_visible(get_interface("panel"), False)
@@ -3009,7 +3011,7 @@ func mouse_released(button: MouseButton, position: vec2, target: entity):
 )", &camera);
     g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Panel.interface.json"])"));
     g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","visible":true,"position":[118,48],
-      "objects":[{"id":"mug","position":[0,0],
+      "objects":[{"id":"panel_mug","position":[0,0],
                   "hit_area":{"type":"rectangle","position":[0,0],"size":[5,5]}}]})");
     g.write("Rooms/Kitchen.room.json", R"({"version":1,"id":"kitchen","size":{"width":400,"height":300},
       "script":"Rooms/Kitchen.sch","objects":[
@@ -3334,4 +3336,165 @@ object button:
     REQUIRE(g.errors.size() == 1);
     CHECK(g.errors[0].message.contains("argument 2 expects array[int], got array[float]"));
     CHECK_EQ(actor->movement().request, request);
+}
+
+// --- Authored identifiers (Language.md, "Authored identifiers") -------------------------------
+
+namespace {
+
+// A game with an item and an interface besides the kitchen and the garden.
+void addPersistentEntities(Game& g)
+{
+    g.write("Items/Cup.item.json", R"({"version":1,"id":"cup","sprite":"Art/sheet.png"})");
+    g.write("UI/Panel.interface.json",
+            R"({"version":1,"id":"panel","objects":[{"id":"panel_button","position":[1,2],"sprite":"Art/sheet.png"}]})");
+    g.write("Game.game.json", gameWithSettings(R"("items": ["Items/Cup.item.json"], "interfaces": ["UI/Panel.interface.json"])"));
+}
+
+std::vector<std::pair<std::string, script::ScriptType>> identitiesOf(const GameSources& sources)
+{
+    std::vector<std::pair<std::string, script::ScriptType>> out;
+    for (const script::ExternalSymbol& symbol : sources.identities) out.emplace_back(symbol.name, symbol.type);
+    return out;
+}
+
+} // namespace
+
+SCHUIMM_TEST(Runtime_TheBuildDeclaresEveryAuthoredIdentityOnce)
+{
+    Game g;
+    addPersistentEntities(g);
+    auto sources = discoverGameSources(*g.locator, asset("Game.game.json"));
+    REQUIRE(sources.has_value());
+    using script::ScriptType;
+    // The cook is placed in the kitchen and in the garden: one identity.
+    using Identities = std::vector<std::pair<std::string, ScriptType>>;
+    const Identities expected = {
+                                        {"cook", ScriptType::Actor},
+                                        {"cook_2", ScriptType::Actor},
+                                        {"mug", ScriptType::Object},
+                                        {"oven", ScriptType::Object},
+                                        {"cup", ScriptType::Item},
+                                        {"panel", ScriptType::Interface},
+                                        {"panel_button", ScriptType::Object},
+                                    };
+    CHECK(identitiesOf(*sources) == expected);
+    CHECK_EQ(sources->identities[0].origin, std::string("actor 'cook' (Rooms/Kitchen.room.json)"));
+    CHECK_EQ(sources->identities[6].origin, std::string("interface object 'panel_button' (UI/Panel.interface.json)"));
+}
+
+SCHUIMM_TEST(Runtime_TwoEntitiesCannotShareAnId)
+{
+    Game g;
+    const auto fails = [&](std::string_view message) {
+        auto built = compileGame(*g.locator, asset("Game.game.json"));
+        if (built || !built.error().message.contains(message)) {
+            std::fprintf(stderr, "  got: %s\n", built ? "success" : built.error().message.c_str());
+            return false;
+        }
+        return true;
+    };
+    // An object of the garden with the id of a kitchen object.
+    g.write("Rooms/Garden.room.json", R"({ "version": 1, "id": "garden", "size": { "width": 400, "height": 300 },
+        "script": "Rooms/Garden.sch", "objects": [ { "id": "mug", "position": [5, 5] } ] })");
+    CHECK(fails("object 'mug' (Rooms/Garden.room.json) has the same id as object 'mug' (Rooms/Kitchen.room.json)"));
+    // An actor with the id of an object.
+    g.write("Rooms/Garden.room.json", R"({ "version": 1, "id": "garden", "size": { "width": 400, "height": 300 },
+        "script": "Rooms/Garden.sch", "actors": [ { "id": "oven", "actor": "Actors/Cook.actor.json", "position": [5, 5] } ] })");
+    CHECK(fails("actor 'oven' (Rooms/Garden.room.json) has the same id as object 'oven' (Rooms/Kitchen.room.json)"));
+    // A recurring actor must be the same actor.
+    g.write("Actors/Other.actor.json", cookActor);
+    g.write("Rooms/Garden.room.json", R"({ "version": 1, "id": "garden", "size": { "width": 400, "height": 300 },
+        "script": "Rooms/Garden.sch", "actors": [ { "id": "cook", "actor": "Actors/Other.actor.json", "position": [5, 5] } ] })");
+    CHECK(fails("actor 'cook' (Rooms/Garden.room.json) uses the actor resource 'Actors/Other.actor.json', but actor 'cook' "
+                "(Rooms/Kitchen.room.json) uses 'Actors/Cook.actor.json'"));
+    g.write("Rooms/Garden.room.json", gardenRoom);
+    // An item, an interface and an interface object.
+    addPersistentEntities(g);
+    g.write("Items/Cup.item.json", R"({"version":1,"id":"panel","sprite":"Art/sheet.png"})");
+    CHECK(fails("interface 'panel' (UI/Panel.interface.json) has the same id as item 'panel' (Items/Cup.item.json)"));
+    g.write("Items/Cup.item.json", R"({"version":1,"id":"oven","sprite":"Art/sheet.png"})");
+    CHECK(fails("item 'oven' (Items/Cup.item.json) has the same id as object 'oven' (Rooms/Kitchen.room.json)"));
+    g.write("Items/Cup.item.json", R"({"version":1,"id":"cup","sprite":"Art/sheet.png"})");
+    g.write("UI/Panel.interface.json",
+            R"({"version":1,"id":"panel","objects":[{"id":"cook_2","position":[1,2],"sprite":"Art/sheet.png"}]})");
+    CHECK(fails("interface object 'cook_2' (UI/Panel.interface.json) has the same id as actor 'cook_2' (Rooms/Kitchen.room.json)"));
+    // A keyword as an id is a diagnostic of the compiler.
+    g.write("UI/Panel.interface.json",
+            R"({"version":1,"id":"panel","objects":[{"id":"while","position":[1,2],"sprite":"Art/sheet.png"}]})");
+    auto keyword = compileGame(*g.locator, asset("Game.game.json"));
+    REQUIRE(keyword.has_value());
+    CHECK(!(*keyword)->result.success);
+    CHECK(script::formatDiagnostics((*keyword)->result)
+              .contains("'while' (interface object 'while' (UI/Panel.interface.json)) cannot be used as a script identifier."));
+}
+
+SCHUIMM_TEST(Runtime_ScriptDeclarationsCannotReuseAnAuthoredId)
+{
+    Game g;
+    g.write("Scripts/Interface.sch", concat(interfaceScript, "\nvar oven: int = 0\n\nfunc cook():\n\tpass\n"));
+    auto built = compileGame(*g.locator, asset("Game.game.json"));
+    REQUIRE(built.has_value());
+    CHECK(!(*built)->result.success);
+    const std::string text = script::formatDiagnostics((*built)->result);
+    CHECK(text.contains("Global variable 'oven' has the same name as an authored identifier."));
+    CHECK(text.contains("'oven' is the authored identifier of object 'oven' (Rooms/Kitchen.room.json)"));
+    CHECK(text.contains("Function 'cook' has the same name as an authored identifier."));
+}
+
+SCHUIMM_TEST(Runtime_AuthoredIdentifiersNameTheEntityThatExistsNow)
+{
+    Game g;
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+var captured_cook: actor
+var captured_mug: object
+
+func capture():
+	captured_cook = cook
+	captured_mug = mug
+
+func check():
+	print(str(is_valid(cook)) + " " + str(is_valid(mug)) + " " + str(captured_cook == cook) + " " + str(is_valid(captured_cook)))
+
+func persistent():
+	print(str(is_valid(cup)) + " " + str(is_valid(panel)) + " " + str(is_valid(panel_button)))
+	print(get_name(cup) + " " + str(panel_button == get_interface_object(panel, "panel_button")))
+	print(cup == get_item("cup"))
+
+func greet():
+	trigger_event(cook, "talk_to")
+	set_visible(cook_2, False)
+	print(is_visible(get_actor("cook_2")))
+)"));
+    addPersistentEntities(g);
+    g.build();
+    g.newSession();
+    const auto run = [&](std::string_view function) {
+        REQUIRE(g.runtime->start(function).has_value());
+        g.frames(3);
+    };
+    // No room yet: the room's entities do not exist (two null references are equal); the
+    // persistent ones do.
+    run("check");
+    run("persistent");
+    CHECK_EQ(g.joined(), std::string("False False True False\nTrue True True\ncup True\nTrue\n"));
+    g.enter("Rooms/Kitchen.room.json");
+    run("capture");
+    run("check");
+    run("greet");
+    CHECK_EQ(g.joined(), std::string("True True True True\nGood morning!\nconversations 1\nFalse\n"));
+    // The garden has a cook too (the same actor), but a new instance; it has no mug.
+    g.enter("Rooms/Garden.room.json");
+    run("check");
+    run("persistent");
+    CHECK_EQ(g.joined(), std::string("True False False False\nTrue True True\ncup True\nTrue\n"));
+    // A new kitchen: new entities. The captured references stay stale.
+    g.enter("Rooms/Kitchen.room.json");
+    run("check");
+    CHECK_EQ(g.joined(), std::string("True True False False\n"));
+    REQUIRE(g.runtime->start("capture").has_value());
+    g.frames();
+    g.runtime->leaveRoom();
+    run("check");
+    CHECK_EQ(g.joined(), std::string("False False False False\n"));
 }

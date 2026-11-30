@@ -518,6 +518,15 @@ private:
 
 } // namespace
 
+bool isIdentifierText(std::string_view text) noexcept
+{
+    if (text.empty() || !isIdentifierStart(text.front())) return false;
+    for (const char c : text) {
+        if (!isIdentifierPart(c)) return false;
+    }
+    return keywords().find(text) == keywords().end();
+}
+
 std::vector<Token> tokenize(const SourceFile& source, Diagnostics& diagnostics)
 {
     return Lexer(source, diagnostics).run();

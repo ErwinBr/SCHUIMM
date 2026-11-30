@@ -178,6 +178,25 @@ Game.schb` (`Adventure/GameBuild.h`):
 - the script of each actor resource its placements use;
 - the scripts of declared items and interfaces. Each source participates once and has one role.
 
+Discovery also collects the **authored identities**: every actor placement, room object,
+interface, interface object and item id. Each becomes an
+[authored identifier](../Scripting/Language.md#38-authored-identifiers) of the scripts, an
+external symbol of the program (`GameSources::identities`, `CompileOptions::externals`). Two
+entities with the same id fail the build before compiling, naming both:
+
+```text
+ActorDemo.game.json: item 'lamp' (Items/Lamp.item.json) has the same id as actor 'lamp' (Rooms/Courtyard.room.json): every entity needs its own id, because scripts name it directly
+```
+
+The exception is a recurring actor: placements with the same id and the same actor resource in
+several rooms. A script declaration with the name of an identity (a global `var hero`) is a
+compiler error at the declaration.
+
+At run time the adventure layer resolves each identifier through a slot table per type, which it
+refreshes when the active room changes and when the session's items and interfaces are created
+(`Adventure/AuthoredIdentifiers.cpp`). Reading `cook` is a table lookup that returns the current
+cook or `None`.
+
 After compiling, the build checks how the resources and scripts fit together, so a designer
 finds a mismatch before entering the room:
 - every object a room script declares is an object of each room using the script; each mismatch
@@ -197,7 +216,7 @@ Rooms/Courtyard/Courtyard.sch:98:8: error: Room 'courtyard' (Rooms/Courtyard.roo
 |---|---|
 | the script compiler | the language: syntax, names, types, roles of declarations |
 | the resource loaders | each resource on its own |
-| the game build | relationships between resources and scripts |
+| the game build | relationships between resources and scripts, unique authored ids |
 | the runtime (`RoomLibrary`, `RoomInstance`) | the same relationships again, defensively, for what it loads |
 
 The game build validates [conventional input handler signatures](#global-input-handlers).
@@ -285,10 +304,9 @@ report zero dimensions and a zero anchor.
 
 ```python
 func inventory_changed():
-	var scene = get_interface("inventory")
 	var items = get_inventory()
 	for i in range(len(items)):
-		set_interface(items[i], scene)
+		set_interface(items[i], inventory)
 		set_position(items[i], vec2(100 + i * 80, 500))
 ```
 
@@ -432,7 +450,7 @@ func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 		if is_valid(target):
 			print("There is something here.")
 		else:
-			walk_to(get_actor("hero"), position)
+			walk_to(hero, position)
 ```
 
 | Immediate function | Result |
@@ -617,7 +635,6 @@ the captured handle intact. Mutations through an array alias remain visible to t
 
 ```python
 func mouse_pressed(button: MouseButton, position: vec2, target: entity):
-	var hero: actor = get_actor("hero")
 	if button == MouseButton.LEFT and not is_interacting(hero):
 		if is_valid(target):
 			if not interact(hero, target, "use"):
@@ -771,7 +788,7 @@ func capture_inventory():
 func restore_inventory():
 	set_inventory(inventory_snapshot)
 	purse = purse_snapshot
-	set_name(get_item("coins"), str(purse) + " coins")
+	set_name(coins, str(purse) + " coins")
 ```
 
 The [game resource](../../Applications/ActorDemo/Assets/ActorDemo.game.json) declares the named

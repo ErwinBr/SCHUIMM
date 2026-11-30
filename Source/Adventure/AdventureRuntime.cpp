@@ -23,6 +23,11 @@ Result<AdventureNatives> AdventureNatives::bind(script::NativeRegistry& registry
     if (auto status = registry.bind(adventureInterface(), std::move(natives)); !status) {
         return std::unexpected(status.error());
     }
+    // Authored identifiers resolve to null references outside a session.
+    // Like the natives, the resolvers keep the state (and so the context) alive.
+    if (auto status = state->context.bindExternals(registry, [state] { return state->session; }); !status) {
+        return std::unexpected(status.error());
+    }
     return AdventureNatives(std::move(state));
 }
 
@@ -85,6 +90,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     }
     natives.context().setInterfaces(&runtime->interfaces_);
     natives.context().inventory_ = &runtime->inventory_;
+    natives.context().refreshExternals();
     natives.state_->session = true;
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
     natives.context().setCamera(camera);
@@ -105,6 +111,7 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().setInterfaces(nullptr);
     natives_.context().cancelAll("destroyed", true);
     natives_.context().inventory_ = nullptr;
+    natives_.context().refreshExternals();
     natives_.context().setCamera(nullptr);
     natives_.context().cursorTextureCache_ = nullptr;
     natives_.context().setCursorGame(nullptr);

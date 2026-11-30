@@ -255,7 +255,14 @@ extern func play_sound(name: string, volume: float)   # in the script
 parameter types, comparing enum types by qualified name. For variadic imports it checks the
 registered fixed prefix and uses the import's full call signature at execution. It also checks every engine enum of
 the module against the registry: same qualified name, same members in the same order.
-- A missing function or enum fails with `NotFound`.
+- Each external symbol (`LoadExternal`) is bound to the resolver of its type, registered with
+  `NativeRegistry::bindExternals(type, resolver)`. The resolver's `slot(name)` runs once per
+  symbol at link time and returns a slot of the host's choosing; `load(slot)` runs at every
+  read and returns the current value. The adventure layer keeps one table per type and
+  refreshes it when the active room or the persistent entities change
+  (`Source/Adventure/AuthoredIdentifiers.cpp`).
+- A missing function, enum or external resolver fails with `NotFound`, and so does a symbol the
+  resolver does not know.
 - A different signature, or an enum with other members, fails with `InvalidData` ("recompile the
   script from its source").
 

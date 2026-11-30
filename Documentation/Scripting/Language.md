@@ -1,12 +1,15 @@
-# SCHUIMM Script — language specification (version 4.2)
+# SCHUIMM Script — language specification (version 4.3)
 
 SCHUIMM Script is a small, statically typed scripting language with Python-inspired syntax,
 made for 2D adventure games: readable scripts that call engine functions and wait without
 blocking the game. It is **not** Python; see [Differences from Python](#differences-from-python).
 
 This document describes the language as implemented by `schuimmc` and the SCHUIMM runtime.
-The language version (4.2) is recorded in every bytecode file and is independent of the bytecode
+The language version (4.3) is recorded in every bytecode file and is independent of the bytecode
 format version ([Bytecode.md](Bytecode.md)).
+
+Version 4.3 adds authored identifiers: the scripts of a game name its actors, objects, items and
+interfaces by their ids (§3.8).
 
 Version 4.2 adds persistent interface handles and behaviours.
 
@@ -354,6 +357,67 @@ storage.
 A negative index or an index outside the operation's bounds raises a runtime error. Array
 mutation functions return no value. Direct iteration uses a snapshot (§5.2).
 
+### 3.8 Authored identifiers
+
+In a game, every entity that a resource declares has an id, and the scripts can use that id as
+a name. The game build ([Adventure.md](../Architecture/Adventure.md#the-game-build)) declares
+one **authored identifier** for each actor placement, room object, interface scene, interface
+object and inventory item, with its type:
+
+| Declared in | Example | Type |
+|---|---|---|
+| a room's `actors` | `hero` | `actor` |
+| a room's `objects` | `radio` | `object` |
+| an interface's `objects` | `close_button` | `object` |
+| the game's `items` | `brass_key` | `item` |
+| the game's `interfaces` | `inventory` | `interface` |
+
+```python
+func open_radio():
+	walk_to(hero, vec2(400, 200))
+	set_visible(radio, False)
+	add_inventory(brass_key)
+	set_visible(inventory, True)
+```
+
+**An identifier names the entity that has the id now.** Reading `cook` looks for the cook in the
+active room every time. Outside a room with a cook, `cook` is `None`. When the player enters a
+room with the cook, `cook` names that room's cook:
+
+```python
+if is_valid(cook):
+	say(cook, "Hello.")
+```
+
+**A captured reference keeps naming one instance.** A variable that stores the value of an
+identifier holds a reference (§3.3). When that entity is destroyed (its room is left), the
+reference becomes invalid. It does not move to the cook of the next room:
+
+```python
+var first_cook: actor = cook   # This cook, in this room.
+# ... after the room was left and entered again:
+print(first_cook == cook)      # False: cook is the new cook, first_cook names the old one.
+```
+
+Items and interfaces exist for the whole game session, so their identifiers always name the same
+entity.
+
+Rules:
+
+* Authored identifiers are read-only: `hero = None` is an error. To keep a reference, store it in
+  a variable.
+* Every id is unique in the game, whatever kind of entity has it. Two rooms cannot both have a
+  `door`: name them `kitchen_door` and `hall_door`. The only exception is a **recurring actor**:
+  placements of the same actor resource with the same id in several rooms (the hero in every
+  room) are one identity. The build reports two entities with one id, naming both resources.
+* A global variable, function or enum with the name of an authored identifier is an error. A
+  local variable, parameter or instance variable may reuse the name, with a shadowing warning
+  (§7.5); inside its scope the name means the variable.
+* An id must be a valid identifier (§2.3) that is not a keyword or built-in name.
+* `get_actor("hero")`, `get_object("radio")`, `get_item("brass_key")` and
+  `get_interface("inventory")` still look entities up by a computed id.
+* A script compiled on its own (`schuimmc file.sch`) has no authored identifiers.
+
 ## 4. Expressions
 
 ### 4.1 Precedence and associativity
@@ -669,7 +733,8 @@ A name is looked up from the nearest declaration outwards:
 
 1. in a function: its locals and parameters;
 2. in a handler: then the instance variables of its object;
-3. then the global variables.
+3. then the global variables;
+4. then the authored identifiers of the game (§3.8).
 
 The nearest declaration wins, also for assignment: `door_locked = False` changes the global
 `door_locked` unless a local or instance variable of that name is visible, and `var door_locked =
@@ -681,8 +746,8 @@ Rooms/Kitchen.sch:6:6: warning: Variable 'score' shadows the global variable 'sc
     note: The global variable is declared in 'Scripts/Global.sch' on line 1. Here 'score' means the new variable; ...
 ```
 
-This applies to locals and parameters hiding instance or global variables and to instance
-variables hiding globals. Variables cannot use the name of a function, native, enum or reserved
+This applies to locals and parameters hiding instance or global variables or authored identifiers,
+and to instance variables hiding globals or authored identifiers. Variables cannot use the name of a function, native, enum or reserved
 name.
 
 ## 8. Behaviours
@@ -994,7 +1059,7 @@ Deliberate, so that scripts stay predictable and fast to check:
 * Function parameters require types; there are no default or keyword arguments.
 * `wait`/`yield` are functions provided by the engine, not keywords.
 
-## 12. Limitations (version 4.2)
+## 12. Limitations (version 4.3)
 
 * No nested arrays, array slicing, dictionaries or general structures.
 * No `break`/`continue`, `//=` or `%=`.

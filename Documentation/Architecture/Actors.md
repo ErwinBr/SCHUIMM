@@ -102,10 +102,15 @@ animation resource, image or script keeps its own code (`NotFound`).
 The resource `id` (`"walker"`) names the reusable definition. A room names each placement
 itself:
 - two guards may both use `guard.actor.json` as `guard_01` and `guard_02`;
-- two rooms may each have a placement `hero` of the same resource.
+- two rooms may each have a placement `hero` of the same resource: a **recurring actor**.
 
-Instance identifiers are room-local. They are unique within the room's actors and need not be
-unique across the game. Rooms are not checked against each other. An actor's display name starts
+A placement id is an [authored identifier](../Scripting/Language.md#38-authored-identifiers):
+scripts name the actor `hero` directly. Placement ids are therefore unique in the whole game,
+across actors, room objects, interfaces, interface objects and items. The one exception is a
+recurring actor: the same id with the same actor resource in several rooms is one identity, and
+`hero` names whichever of them is in the active room. The same id with a different actor
+resource fails the game build. A recurring actor is still a new instance in every visit (no
+state carries over). An actor's display name starts
 from its placement's `name`, its resource's `name`, or its placement ID, in that order.
 `set_name` changes the display name for the current instance. Lookup by placement ID is stable.
 
@@ -224,7 +229,7 @@ A room resource lists its actors in an optional `actors` array ([Rooms.md](Rooms
 
 | Property | Type | Rules |
 |---|---|---|
-| `id` | identifier, **required** | unique among the room's actors. It has its own namespace: an actor may share an id with a room object. |
+| `id` | identifier, **required** | unique in the game (an authored identifier); only a recurring actor (same id, same actor resource) may appear in several rooms |
 | `actor` | asset path, **required** | the actor resource |
 | `name` | string | overrides the resource display name for this placement |
 | `position` | point, **required** | the ground point. It need not be inside the room or a walkable area. |

@@ -212,7 +212,7 @@ Either winding order is accepted, as are concave polygons and collinear points t
 
 **Identifier uniqueness**:
 - Props and objects share one namespace, since both are things in the room that later systems and scripts may name. So a prop and an object cannot both be called `table`.
-- Walkable areas have their own namespace, and so do regions and actor placements (an actor may share an id with an object: they are different kinds, looked up separately).
+- Walkable areas, regions and props have their own namespaces. Object and actor placement ids are [authored identifiers](../Scripting/Language.md#38-authored-identifiers): the game build checks that they are unique in the whole game (another room's objects and actors, interfaces, interface objects and items included), except for a recurring actor. A single room file cannot check that.
 - Room ids should be unique within a game. A single file cannot check that, so it is the job of the game's room list (and later the Development Kit).
 
 **Unknown properties are errors**, at every level. An unknown property is almost always a typo (`"sprtie"`), and silently ignoring it would hide the mistake. Duplicate keys in a JSON object are errors too.

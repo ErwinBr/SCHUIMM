@@ -119,6 +119,15 @@ struct Interpreter {
             case Opcode::LoadFalse: r[in.a] = Value::fromBool(false); break;
             case Opcode::LoadNone: r[in.a] = Value::none(); break;
             case Opcode::LoadNull: r[in.a] = Program::nullValue(function.registerTypes[in.a]); break;
+            case Opcode::LoadExternal: {
+                Value value = program.external(in.b);
+                if (!value.matches(function.registerTypes[in.a])) {
+                    return fail(ScriptErrorKind::Native, concat("The engine resolved '", program.module().string(program.module().externals[in.b].nameIndex),
+                                                                "' to a value of the wrong type"));
+                }
+                r[in.a] = std::move(value);
+                break;
+            }
             case Opcode::LoadGlobal:
                 if (!co.globals_ || co.globals_->program().get() != &program || in.b >= co.globals_->size()) {
                     return fail(ScriptErrorKind::InvalidBytecode, "The coroutine has no global variables of its program");

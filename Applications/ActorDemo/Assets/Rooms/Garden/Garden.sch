@@ -6,7 +6,7 @@ room:
 
 	# Prepares the scene before anything happens in it: every actor already exists.
 	func init():
-		set_visible(get_actor("lamp"), fan_repaired)
+		set_visible(lamp, fan_repaired)
 
 	func ready():
 		visits_here += 1

@@ -104,6 +104,18 @@ struct NativeFunction {
     bool variadic = false;
 };
 
+// Resolves the external symbols of one reference type (Module::externals, LoadExternal), e.g.
+// the authored identities of a game. Both functions run on the game thread.
+//   slot  when a program is linked: maps a symbol name to a slot of the host's choosing, or
+//         fails (NotFound) for a name the host does not know;
+//   load  for every LoadExternal: the current value of a slot, a value of the resolver's type
+//         (the null reference when the entity does not exist right now).
+// The host owns the slots; a slot stays valid for the lifetime of the resolver.
+struct ExternalResolver {
+    std::function<Result<std::uint32_t>(std::string_view name)> slot;
+    std::function<Value(std::uint32_t slot)> load;
+};
+
 // Engine functions callable from scripts. The VM knows how to call them (by signature), not
 // what they do. A Program links each native import by name and checks its signature (and the
 // identity of the engine enums it uses) against the registered function. Register everything
@@ -133,6 +145,12 @@ public:
     [[nodiscard]] Status bind(const NativeInterface& interface,
                               std::unordered_map<std::string, NativeImplementation> implementations);
 
+    // Registers the resolver of the external symbols of type `type` (an entity reference type or
+    // Interface). Fails with InvalidArgument for another type, a resolver without both
+    // functions, or a second resolver for the same type.
+    [[nodiscard]] Status bindExternals(ScriptType type, ExternalResolver resolver);
+    [[nodiscard]] std::shared_ptr<const ExternalResolver> externalResolver(ScriptType type) const;
+
     // Returns a function when the name has exactly one registered signature.
     [[nodiscard]] std::shared_ptr<const NativeFunction> find(std::string_view name) const;
     [[nodiscard]] std::span<const std::shared_ptr<const NativeFunction>> overloads(std::string_view name) const;
@@ -143,6 +161,7 @@ public:
 private:
     std::unordered_map<std::string, std::vector<std::shared_ptr<const NativeFunction>>> functions_;
     std::unordered_map<std::string, std::vector<std::string>> enums_;
+    std::unordered_map<ScriptType, std::shared_ptr<const ExternalResolver>> externals_;
 };
 
 // "wait(float) -> None"; enum types by qualified name.

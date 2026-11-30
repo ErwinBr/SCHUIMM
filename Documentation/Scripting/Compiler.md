@@ -60,7 +60,9 @@ Scripts/Global.sch:1:6: error: Duplicate declaration of function 'award'.
 ```
 
 Identical `extern func` declarations in several files declare one native; differing ones are an
-error. Object names belong to their room script, so two rooms may each declare `object door:`.
+error. Object declarations belong to their room script. In a game, every object id is also an
+authored identifier and unique in the game, so two rooms have `kitchen_door` and `hall_door`;
+two rooms sharing one room script may both declare its objects only if they declare none.
 
 **Future incremental builds.** Declaration collection (step 3) only needs signatures. A later
 build cache could therefore keep the compiled body of a source as long as its text and the
@@ -108,13 +110,19 @@ Across all sources of the program (see [Project compilation](#project-compilatio
    (each at most once). Their functions become natives and their enums become engine enums,
    qualified by the interface name. Functions with the same name form an overload set.
    Duplicate parameter signatures with the same arity mode and duplicate enum names are errors.
-2. Declare the script's enums. A name already used by an interface, function or other enum is
-   an error, as are duplicate members and empty enums.
+   Then declare the external symbols in `CompileOptions::externals` (the authored identifiers
+   of a game, [Language.md §3.8](Language.md#38-authored-identifiers)): a name, a reference type
+   and an origin for messages. A symbol that is not a valid identifier, reuses a keyword,
+   built-in name, native or engine enum, repeats another symbol or has no reference type is an
+   error without a source position. The compiler knows no adventure names: the game build
+   supplies the symbols, and a script compiled on its own has none.
+2. Declare the script's enums. A name already used by an interface, function, other enum or
+   external symbol is an error, as are duplicate members and empty enums.
 3. Collect all function and `extern` signatures (functions may be called before their
    declaration), resolving type names to enums. Duplicate and reserved names, and names an
    interface declares, are reported here.
 4. Collect the global variables ([Language.md §7](Language.md#7-variables-and-scope)): names
-   unique among globals, functions, natives and enums of all sources; the type from the
+   unique among globals, functions, natives, enums and external symbols of all sources; the type from the
    annotation or the initial value; the initial value a constant expression (checked
    syntactically first, then typed and evaluated into a `ConstantValue`) or the type's default.
 5. Collect the behaviours ([Language.md §8](Language.md#8-behaviours)):
@@ -308,6 +316,9 @@ schuimmc --game ActorDemo.game.json --assets "$PWD/Applications/ActorDemo/Assets
 native interface. It discovers global, room, actor, item and interface scripts from the resource
 graph, compiling each source once by asset path. It also validates resource-to-script
 relationships, including the authored objects referenced by room and interface scripts.
+Every actor, room object, interface, interface object and item id becomes an external symbol, so
+scripts name those entities directly; two entities with one id (other than a recurring actor)
+fail the build.
 Conventional global mouse button handlers take `MouseButton`, `vec2` and `entity` parameters
 in that order. The game build and adventure runtime both validate these signatures.
 The `adventure::compileGame(locator, game)` entry point returns the program and file-specific

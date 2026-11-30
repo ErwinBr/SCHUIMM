@@ -32,7 +32,10 @@ enum class SectionId : std::uint32_t {
     Enums = 8,
     Sources = 9,
     Globals = 10,
+    Externals = 11, // Format 4.3 and later.
 };
-inline constexpr std::uint32_t sectionCount = 10;
+inline constexpr std::uint32_t sectionCount = 11;
+// Sections of a format 4.2 file, which has no Externals section.
+inline constexpr std::uint32_t sectionCountBefore43 = 10;
 
 } // namespace schuimm::script::format

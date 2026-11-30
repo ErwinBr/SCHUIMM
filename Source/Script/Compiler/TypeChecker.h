@@ -54,12 +54,29 @@ struct EnumInfo {
     [[nodiscard]] bool isEngine() const noexcept { return !qualifier.empty(); }
 };
 
+// A read-only name the host declares for the scripts, besides the native interfaces: reading it
+// yields a reference that the host resolves while the program runs (the game build declares the
+// authored identities of a game this way, e.g. "hero" as an actor). The compiler knows only the
+// name and the type.
+struct ExternalSymbol {
+    std::string name;
+    ScriptType type = ScriptType::Entity; // Object, Actor, Item, Interface or Entity.
+    std::string origin;                   // For messages: what declares it, e.g. "actor 'hero' (Rooms/Hall.room.json)".
+};
+
 // Where a variable lives: in the function's frame, in the behaviour instance the function runs
-// for, or in the game session.
+// for, in the game session, or with the host (an external symbol).
 enum class VariableStorage : std::uint8_t {
     Local,    // Parameters and "var" inside functions: index into FunctionSemantics::variables.
     Instance, // "var" in a behaviour: index into BehaviourSemantics::variables.
     Global,   // "var" at the top level: index into SemanticModel::globals().
+    External, // An external symbol (read-only): index into SemanticModel::externals().
+};
+
+struct ExternalSemantics {
+    std::string name;
+    Type type = Type::Error;
+    std::string origin;
 };
 
 struct ExprInfo {
@@ -156,6 +173,8 @@ public:
     [[nodiscard]] const std::vector<FunctionSemantics>& functions() const noexcept { return functions_; }
     // Global variables of every source, in source and declaration order.
     [[nodiscard]] const std::vector<PersistentVariable>& globals() const noexcept { return globals_; }
+    // The external symbols, in the order the host supplied them (invalid ones excluded).
+    [[nodiscard]] const std::vector<ExternalSemantics>& externals() const noexcept { return externals_; }
     // Behaviour declarations, by source and declaration order.
     [[nodiscard]] const std::vector<BehaviourSemantics>& behaviours() const noexcept { return behaviours_; }
     // Interface functions (core first) followed by extern declarations.
@@ -179,6 +198,7 @@ private:
     std::vector<FunctionSemantics> functions_;
     std::vector<BehaviourSemantics> behaviours_;
     std::vector<PersistentVariable> globals_;
+    std::vector<ExternalSemantics> externals_;
     std::vector<NativeSignature> natives_;
     std::vector<const Expr*> nativeCalls_;
     std::vector<EnumInfo> enums_;
@@ -205,8 +225,13 @@ struct SourceUnitInput {
 // declaring the same function or enum name, and script declarations (functions, extern
 // functions, enums) reusing such a name, are errors. Identical extern declarations in several
 // units declare one native; conflicting ones are an error.
+//
+// `externals` are read-only names visible everywhere (Language.md, "Authored identifiers"). A
+// script declaration with the same name is an error; a local or instance variable shadows one
+// (with a warning).
 [[nodiscard]] SemanticModel checkTypes(std::span<const SourceUnitInput> units, Diagnostics& diagnostics,
-                                       std::span<const NativeInterface* const> interfaces = {});
+                                       std::span<const NativeInterface* const> interfaces = {},
+                                       std::span<const ExternalSymbol> externals = {});
 // A single room script (file id 0).
 [[nodiscard]] SemanticModel checkTypes(const SourceUnit& unit, Diagnostics& diagnostics,
                                        std::span<const NativeInterface* const> interfaces = {});

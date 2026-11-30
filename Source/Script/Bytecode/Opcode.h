@@ -20,6 +20,7 @@ enum class OperandKind : std::uint8_t {
     Immediate,   // A literal value (e.g. an enum ordinal), checked by the instruction's rules.
     Global,      // Index into the global variables.
     Instance,    // Index into the instance variables of the function's behaviour.
+    External,    // Index into the external symbols.
 };
 
 inline constexpr std::uint16_t noRegister = 0xFFFF;
@@ -36,7 +37,8 @@ inline constexpr std::uint16_t noRegister = 0xFFFF;
 // LoadNull sets register a to the null value of its type (actor, object, entity, coroutine or
 // operation). LoadGlobal/LoadInstance read a variable into register a; StoreGlobal/StoreInstance
 // write register b into variable a. LoadSelf sets register a to the entity of the behaviour
-// instance the coroutine runs for (the "self" of actor and object handlers).
+// instance the coroutine runs for (the "self" of actor and object handlers). LoadExternal (format
+// 4.3) sets register a to the current value of external symbol b, which the host resolves.
 #define SCHUIMM_SCRIPT_OPCODES(X)                                                                   \
     X(Nop, Unused, Unused, Unused, false)                                                           \
     X(LoadConst, Register, Constant, Unused, false)                                                 \
@@ -127,7 +129,8 @@ inline constexpr std::uint16_t noRegister = 0xFFFF;
     X(ArrayRemove, Register, Register, Unused, false)                                             \
     X(ArrayClear, Register, Unused, Unused, false)                                                \
     X(ArrayCopy, Register, Register, Unused, false)                                               \
-    X(ArrayContains, Register, Register, Register, false)
+    X(ArrayContains, Register, Register, Register, false)                                           \
+    X(LoadExternal, Register, External, Unused, false)
 
 enum class Opcode : std::uint8_t {
 #define SCHUIMM_X(name, a, b, c, terminator) name,

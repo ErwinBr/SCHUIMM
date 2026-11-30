@@ -89,6 +89,20 @@ Result<std::shared_ptr<const Program>> Program::link(Module module, const Native
         }
         program->natives_.push_back(*found);
     }
+    for (const ExternalEntry& external : module.externals) {
+        const std::string& symbol = module.string(external.nameIndex);
+        auto resolver = natives.externalResolver(external.type);
+        if (!resolver) {
+            return makeError(ErrorCode::NotFound, concat("Script '", program->name_, "' names the ", toString(external.type), " '",
+                                                         symbol, "', but the engine resolves no authored identifiers of that type"));
+        }
+        auto slot = resolver->slot(symbol);
+        if (!slot) {
+            return makeError(slot.error().code, concat("Script '", program->name_, "' names the ", toString(external.type), " '",
+                                                       symbol, "': ", slot.error().message));
+        }
+        program->externals_.push_back({std::move(resolver), *slot});
+    }
     program->constants_.reserve(module.constants.size());
     for (const Constant& constant : module.constants) {
         switch (constant.type) {

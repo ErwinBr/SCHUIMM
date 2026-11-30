@@ -52,6 +52,7 @@ inline constexpr VReg noVReg = 0xFFFFFFFFu;
     X(StoreGlobal, 1, false, false)                                                                 \
     X(LoadInstance, 0, true, false)                                                                 \
     X(LoadSelf, 0, true, false)                                                                     \
+    X(LoadExternal, 0, true, false)                                                                 \
     X(StoreInstance, 1, false, false)                                                               \
     X(Move, 1, true, false)                                                                         \
     X(NegInt, 1, false, true)                                                                       \
@@ -207,6 +208,12 @@ struct IrVariable {
     ConstantValue initial;
 };
 
+// An external symbol (ExternalSymbol): read-only, resolved by the host while the program runs.
+struct IrExternal {
+    std::string name;
+    Type type = Type::Error;
+};
+
 struct IrBehaviour {
     BehaviourKind kind = BehaviourKind::Object;
     std::uint32_t source = 0;
@@ -234,6 +241,7 @@ struct IrModule {
     std::vector<IrBehaviour> behaviours;
     std::vector<IrVariable> globals;
     std::vector<IrEnum> enums;
+    std::vector<IrExternal> externals;
 };
 
 // The source spelling of a type, with enum names.

@@ -35,6 +35,9 @@ struct CompileOptions {
     // sees), e.g. the adventure API. The compiler needs only their declarations; the engine binds
     // the implementations (NativeRegistry::bind). The pointers must stay valid during compile().
     std::vector<const NativeInterface*> interfaces{};
+    // Read-only names the host resolves while the program runs (checkTypes), e.g. the authored
+    // identities of a game. Empty for a script compiled on its own.
+    std::vector<ExternalSymbol> externals{};
 };
 
 // One source file of a project and its role.

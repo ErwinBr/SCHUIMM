@@ -11,7 +11,10 @@
 //      and validated with the engine's own loaders, so a broken resource fails the build.
 //      Each room's actor placements are checked against their actor resources (their initial
 //      animation and facing resolve), as RoomLibrary does at run time.
-//   2. Compilation: compileProject over all sources, with the adventure interface, into one
+//      Discovery also collects the authored identities (GameSources::identities) and rejects two
+//      entities with the same id.
+//   2. Compilation: compileProject over all sources, with the adventure interface and the
+//      authored identities as external symbols (Language.md, "Authored identifiers"), into one
 //      linked program (Compiler.md, "Project compilation"). Every source is named by its asset
 //      path, the identity resources refer to it by.
 //   3. Relationships: every object a room script declares must be an object of each room using
@@ -58,10 +61,15 @@ struct GameSources {
     std::vector<GameRoom> rooms;                // In the game resource's order.
     std::vector<room::LoadedInterface> interfaces{};
     std::vector<std::shared_ptr<const ItemResource>> items{}; // In the game resource's order.
+    // The authored identities, one per id: the actors, room objects, interfaces, interface
+    // objects and items. The scripts name them directly (step 2).
+    std::vector<script::ExternalSymbol> identities{};
 };
 
 // Errors: the locator's for a missing resource or source, the loaders' for an invalid one, and
-// InvalidData for a source used in two roles.
+// InvalidData for a source used in two roles or for two entities with the same id. Authored ids
+// are unique in the whole game; the only exception is a recurring actor: placements in several
+// rooms with the same id and the same actor resource are one identity.
 [[nodiscard]] Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game);
 
 struct GameBuild {

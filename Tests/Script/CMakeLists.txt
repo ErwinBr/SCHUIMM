@@ -7,6 +7,7 @@ schuimm_add_test(ScriptTests
         BytecodeTests.cpp
         CoroutineTests.cpp
         EndToEndTests.cpp
+        ExternalSymbolTests.cpp
         IrTests.cpp
         LanguageTypesTests.cpp
         LexerTests.cpp
