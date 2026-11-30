@@ -32,8 +32,8 @@ const std::array<InputHandlerSignature, static_cast<std::size_t>(InputHandler::C
 {
     using enum script::ScriptType;
     const static std::array<InputHandlerSignature, static_cast<std::size_t>(InputHandler::Count)> signatures{{
-        {"mouse_pressed", {{Enum, "MouseButton"}, Vec2}, true},
-        {"mouse_released", {{Enum, "MouseButton"}, Vec2}, true},
+        {"mouse_pressed", {{Enum, "MouseButton"}, Vec2, Entity}, true},
+        {"mouse_released", {{Enum, "MouseButton"}, Vec2, Entity}, true},
         {"mouse_moved", {Vec2}, false},
         {"mouse_scrolled", {Vec2}, true},
         {"key_pressed", {{Enum, "Key"}}, true},
@@ -108,12 +108,14 @@ const script::NativeInterface& adventureInterface()
         add("set_inventory", {items}, None, immediate, "Replace inventory using the order of the supplied items.");
         add("get_entity_at", {Vec2}, Entity, immediate,
             "The foremost visible, interactive entity at this room position; a null reference if none.");
+        add("get_entity_at_screen", {Vec2}, Entity, immediate,
+            "The foremost eligible interface or room entity at a virtual-screen point, or a null reference.");
         // Input.
         add("get_mouse_position", {}, Vec2, immediate, "The mouse position in room coordinates.");
         add("get_mouse_screen_position", {}, Vec2, immediate, "The mouse position in virtual screen coordinates.");
         add("screen_to_room", {Vec2}, Vec2, immediate, "Converts a virtual screen point to room coordinates.");
         add("room_to_screen", {Vec2}, Vec2, immediate, "Converts a room point to virtual screen coordinates.");
-        add("get_mouse_over", {}, Entity, immediate, "The entity currently under the pointer, or a null reference.");
+        add("get_mouse_over", {}, Entity, immediate, "The foremost eligible interface or room entity at the pointer, or a null reference.");
         add("is_mouse_down", {{Enum, "MouseButton"}}, Bool, immediate, "Whether the mouse button is down in the viewport.");
         add("is_key_down", {{Enum, "Key"}}, Bool, immediate, "Whether the physical key is down.");
         add("set_cursor", {String}, None, immediate, "Selects a game cursor or the native cursor with an empty identifier.");

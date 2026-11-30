@@ -935,14 +935,14 @@ SCHUIMM_TEST(Runtime_InputPreservesTransitionsAndCapturedRoomPositions)
     Camera2D camera({200, 100});
     camera.setPosition({100, 90});
     camera.setZoom(2.0f);
-    Game g(R"(func mouse_pressed(button: MouseButton, position: vec2):
+    Game g(R"(func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	print(button)
 	print(position)
 	if button == MouseButton.LEFT:
 		wait(0.3)
 		print(position)
 
-func mouse_released(button: MouseButton, position: vec2):
+func mouse_released(button: MouseButton, position: vec2, target: entity):
 	print(is_mouse_down(button))
 	print(position)
 
@@ -994,10 +994,10 @@ func pointer_probe():
 
 SCHUIMM_TEST(Runtime_InputTracksFocusViewportAndRoomLifetime)
 {
-    Game g(R"(func mouse_pressed(button: MouseButton, position: vec2):
+    Game g(R"(func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	print("pressed")
 
-func mouse_released(button: MouseButton, position: vec2):
+func mouse_released(button: MouseButton, position: vec2, target: entity):
 	print("released")
 
 func probe():
@@ -1037,10 +1037,10 @@ func probe():
     REQUIRE(resizedPosition.has_value());
     CHECK_EQ(resizedPosition->y, 40.0f);
     runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {100, 90}});
-    runtime.leaveRoom(); // Input captured for the old room can't start a room action later.
+    runtime.leaveRoom(); // The queued button still runs after the old room expires.
     REQUIRE(runtime.start("probe").has_value());
     g.frames();
-    CHECK_EQ(g.joined(), std::string("False\nTrue\nvec2(0.0, 0.0)\nvec2(100.0, 40.0)\nvec2(5.0, 6.0)\nFalse\n"));
+    CHECK_EQ(g.joined(), std::string("False\nTrue\nvec2(0.0, 0.0)\nvec2(100.0, 40.0)\nvec2(5.0, 6.0)\nFalse\npressed\n"));
 
     runtime.collectInput(MinimizedChangedEvent{true});
     CHECK(!runtime.context().input().screenPosition());
@@ -1202,7 +1202,10 @@ SCHUIMM_TEST(Runtime_GameBuildValidatesConventionalInputSignatures)
 {
     Game g;
     g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
-func mouse_pressed(button: Key, position: vec2):
+func mouse_pressed(button: Key, position: vec2, target: entity):
+	pass
+
+func mouse_released(button: MouseButton, position: vec2):
 	pass
 
 func mouse_over_changed(target: actor):
@@ -1215,7 +1218,8 @@ func key_released(key: Key) -> int:
     REQUIRE(built.has_value());
     CHECK(!(*built)->result.success);
     const auto diagnostics = script::formatDiagnostics((*built)->result);
-    CHECK(diagnostics.find("mouse_pressed(MouseButton, vec2) -> None") != std::string::npos);
+    CHECK(diagnostics.find("mouse_pressed(MouseButton, vec2, entity) -> None") != std::string::npos);
+    CHECK(diagnostics.find("mouse_released(MouseButton, vec2, entity) -> None") != std::string::npos);
     CHECK(diagnostics.find("mouse_over_changed(entity) -> None") != std::string::npos);
     CHECK(diagnostics.find("key_released(Key) -> None") != std::string::npos);
 }
@@ -1944,7 +1948,7 @@ func check_first():
 SCHUIMM_TEST(Runtime_ClicksReplacePendingInteractionsBeforeAndAtArrival)
 {
     for (const double elapsed : {0.1, 4.0}) {
-        Game g(R"(func mouse_pressed(button: MouseButton, position: vec2):
+        Game g(R"(func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	var character: actor = get_actor("cook")
 	if button == MouseButton.LEFT:
 		interact(character, get_object("oven"), "look_at")
@@ -2771,4 +2775,169 @@ SCHUIMM_TEST(Runtime_InterfaceLocalPickingUsesObjectAreasAndBlockingProps)
     (*scene)->setVisible(false);
     CHECK((*scene)->pick({57, 47}).object.isNull());
     CHECK(!(*scene)->pick({52, 45}).blocked);
+}
+
+SCHUIMM_TEST(Runtime_UnifiedPickingAgreesWithLayersAndOcclusion)
+{
+    Game g(R"(func mouse_over_changed(target: entity):
+	if is_valid(target):
+		print(get_name(target))
+	else:
+		print("empty")
+
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	if is_valid(target):
+		print(get_name(target))
+	else:
+		print(position)
+
+func probe_positions():
+	print(get_name(get_entity_at(vec2(22, 12))))
+	print(get_name(get_entity_at_screen(vec2(22, 12))))
+	print(get_name(get_mouse_over()))
+
+func raise_bottom():
+	set_layer(get_interface("bottom"), 11)
+
+func restore_bottom():
+	set_layer(get_interface("bottom"), 10)
+
+func move_top():
+	set_position(get_interface("top"), vec2(40, 30))
+
+func enable_modal():
+	var scene = get_interface("top")
+	set_modal(scene, True)
+	set_name(get_object("mug"), "Renamed room mug")
+
+func hide_top():
+	set_visible(get_interface("top"), False)
+)");
+    g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Bottom.interface.json","UI/Top.interface.json"])"));
+    const auto png = test::testAssetLocator().readBytes(asset("Images/rgba_4x2.png"));
+    REQUIRE(png.has_value());
+    g.write("Art/coverage.png", *png);
+    g.write("UI/Bottom.interface.json", R"({"version":1,"id":"bottom","visible":true,"layer":10,
+      "objects":[{"id":"target","name":"Bottom","position":[0,0],
+                  "hit_area":{"type":"rectangle","position":[0,0],"size":[120,90]}}]})");
+    g.write("UI/Top.interface.json", R"({"version":1,"id":"top","visible":true,"layer":10,"position":[20,10],
+      "objects":[{"id":"target","name":"Top","position":[0,0],
+                  "hit_area":{"type":"rectangle","position":[0,0],"size":[8,8]}}],
+      "props":[{"id":"cover","sprite":"Art/coverage.png","position":[0,10]},
+               {"id":"window","sprite":"Art/coverage.png","position":[10,10],"blocks_picking":false}]})");
+    g.write("Rooms/Kitchen.room.json", R"({"version":1,"id":"kitchen","size":{"width":200,"height":150},
+      "script":"Rooms/Kitchen.sch","objects":[
+       {"id":"mug","name":"Room mug","position":[0,0],"hit_area":{"type":"rectangle","position":[0,0],"size":[200,150]}},
+       {"id":"oven","position":[0,0]}]})");
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    auto& runtime = *g.runtime;
+    runtime.configureInput({200, 150}, {400, 300}, {.virtualResolution = {200, 150}}, true, false);
+    const auto pickName = [&](Vec2 point) -> std::string {
+        const auto hit = runtime.context().resolve(runtime.context().entityAtScreen(point));
+        return hit && hit->object != nullptr ? hit->object->name() : "";
+    };
+    CHECK_EQ(pickName({22, 12}), std::string("Top"));
+    CHECK(pickName({20.5f, 20.5f}).empty());             // Opaque blocking prop.
+    CHECK_EQ(pickName({22.5f, 20.5f}), std::string("Bottom")); // Transparent pixel in the same prop.
+    CHECK_EQ(pickName({30.5f, 20.5f}), std::string("Bottom")); // Opaque pixel in a click-through prop.
+    CHECK_EQ(pickName({150, 22}), std::string("Room mug"));
+    runtime.collectInput(MouseMovedEvent{{22, 12}});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Top\n"));
+    REQUIRE(runtime.start("probe_positions").has_value());
+    g.frames(2);
+    CHECK_EQ(g.joined(), std::string("Room mug\nTop\nTop\n"));
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {20.5f, 20.5f}});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("vec2(20.5, 20.5)\nempty\n"));
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, false, {22, 12}});
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("Top\n"));
+
+    REQUIRE(runtime.start("raise_bottom").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("Bottom\n"));
+    REQUIRE(runtime.start("restore_bottom").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("Top\n"));
+    REQUIRE(runtime.start("move_top").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("Bottom\n"));
+    CHECK_EQ(pickName({42, 32}), std::string("Top"));
+    REQUIRE(runtime.start("enable_modal").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("empty\n"));
+    CHECK(pickName({150, 22}).empty()); // Empty modal space blocks the room too.
+    CHECK_EQ(pickName({42, 32}), std::string("Top"));
+    REQUIRE(runtime.start("hide_top").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("Bottom\n"));
+    CHECK_EQ(pickName({150, 22}), std::string("Renamed room mug"));
+    runtime.leaveRoom();
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {22, 12}});
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("Bottom\n")); // The button is delivered without an active room.
+}
+
+SCHUIMM_TEST(Runtime_MouseButtonsCaptureTargetsBeforeTheSceneChanges)
+{
+    Camera2D camera({200, 100});
+    camera.setPosition({100, 90});
+    camera.setZoom(2.0f);
+    Game g(R"(var old_mug: object
+var panel_button: object
+
+func remember():
+	old_mug = get_object("mug")
+	panel_button = get_interface_object(get_interface("panel"), "mug")
+
+func hide_panel():
+	set_visible(get_interface("panel"), False)
+
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	print("press")
+	print(position)
+	print(target == old_mug)
+	print(is_valid(target))
+	print(target == get_object("mug"))
+	wait(0.25)
+	print(position)
+	print(target == old_mug)
+
+func mouse_released(button: MouseButton, position: vec2, target: entity):
+	print("release")
+	print(position)
+	print(target == panel_button)
+	print(is_valid(target))
+	print(is_valid(get_mouse_over()))
+)", &camera);
+    g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Panel.interface.json"])"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","visible":true,"position":[118,48],
+      "objects":[{"id":"mug","position":[0,0],
+                  "hit_area":{"type":"rectangle","position":[0,0],"size":[5,5]}}]})");
+    g.write("Rooms/Kitchen.room.json", R"({"version":1,"id":"kitchen","size":{"width":400,"height":300},
+      "script":"Rooms/Kitchen.sch","objects":[
+       {"id":"mug","position":[100,90],"hit_area":{"type":"rectangle","position":[-4,-4],"size":[8,8]}},
+       {"id":"oven","position":[0,0]}]})");
+    g.build();
+    g.newSession(&camera);
+    g.enter("Rooms/Kitchen.room.json");
+    auto& runtime = *g.runtime;
+    runtime.configureInput({300, 300}, {600, 600}, {.virtualResolution = {200, 100}}, true, false);
+    REQUIRE(runtime.start("remember").has_value());
+    g.frames();
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {150, 150}});
+    camera.setPosition({130, 80});
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, false, {180, 150}});
+    camera.setPosition({160, 105});
+    g.enter("Rooms/Kitchen.room.json");
+    runtime.collectInput(MouseMovedEvent{{0, 10}}); // Letterboxed, without altering the earlier events.
+    REQUIRE(runtime.start("hide_panel").has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("press\nvec2(100.0, 90.0)\nTrue\nFalse\nFalse\n"
+                                     "release\nvec2(140.0, 80.0)\nTrue\nTrue\nFalse\n"));
+    g.frames(1, 0.5);
+    CHECK_EQ(g.joined(), std::string("vec2(100.0, 90.0)\nTrue\n"));
 }

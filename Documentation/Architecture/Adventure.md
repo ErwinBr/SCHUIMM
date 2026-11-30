@@ -282,7 +282,7 @@ settings intact and its scripts and animations continue to advance.
 | `get_position` / `set_position` | Read or move the scene origin in virtual-screen coordinates. For an interface object the position is local to its scene. |
 | `is_visible` / `set_visible` | Read or change the visibility of the scene or object. |
 | `is_valid(scene: interface)` | Check whether a scene handle is live in this session. |
-| `is_modal` / `set_modal` | Read or change the scene's modality setting. |
+| `is_modal` / `set_modal` | Read or change whether a visible scene stops picking through empty space. |
 | `get_layer` / `set_layer` | Read or change the scene's signed integer drawing layer. |
 | `has_event` / `trigger_event` | Query or invoke handlers on a scene or one of its objects. |
 
@@ -290,8 +290,8 @@ Draw the active room, call `AdventureRuntime::drawInterfaces`, then draw the cur
 interface pass uses the virtual-screen view and restores the renderer's previous view.
 Higher layers draw later. Equal layers draw in manifest order, with later declarations in
 front. Props and objects use the room's Y-depth convention. Texture preparation happens when
-a visible scene first draws. The scene-local hit test follows the same order and uses room
-hit shapes and alpha masks. Unified picking applies scene modality in Stage D.
+a visible scene first draws. Unified picking uses this same order from front to back.
+[Unified picking](#unified-picking)
 
 ## Functions
 
@@ -308,7 +308,8 @@ hit shapes and alpha masks. Unified picking applies scene modality in Stage D.
 | `get_position(target: entity) -> vec2` / `set_position(target, p)` | immediate | an actor's ground point, an object's anchor; validated (finite, within 2²⁰ px). Moving an actor stops its walk |
 | `is_visible` / `set_visible(target: entity, v: bool)` | immediate | drawing and picking. Movement, animation and scripts continue |
 | `is_interactive(target: entity) -> bool` / `set_interactive(target: entity, interactive: bool)` | immediate | controls picking independently of drawing |
-| `get_entity_at(position: vec2) -> entity` | immediate | foremost eligible entity at this room-space point. Returns a null entity on a miss, when a foreground prop blocks the pick, or without an active room |
+| `get_entity_at(position: vec2) -> entity` | immediate | room-only picking at a room-space point |
+| `get_entity_at_screen(position: vec2) -> entity` | immediate | unified picking at a virtual-screen point |
 | `get_direction(target: actor) -> Direction` / `set_direction(target, d)` | immediate | the current animation must have a clip for the direction; turning stops a walk |
 | `get_animation(target: entity) -> string` | immediate | the logical animation |
 | `play_animation(target: entity, name: string) -> operation` | background | see [Animation operations](#animation-operations) |
@@ -343,12 +344,13 @@ func disable_target(position: vec2):
 
 Declare any of these optional functions in the game-wide script environment. Each has
 no return value. A function with a conventional name must match the parameter types shown.
+Update and rebuild games that still declare two-parameter button handlers.
 
 ```python
-func mouse_pressed(button: MouseButton, position: vec2):
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	pass
 
-func mouse_released(button: MouseButton, position: vec2):
+func mouse_released(button: MouseButton, position: vec2, target: entity):
 	pass
 
 func mouse_moved(position: vec2):
@@ -373,13 +375,14 @@ uses [physical key positions](Input.md#keys-are-physical), including `A` through
 four arrow keys. The interface uses upper snake case for multiword key names, such
 as `PAGE_UP`. Wheel deltas use lines, with positive y away from the player.
 
-Mouse event positions are room coordinates. The script can use them directly for walking
-or picking. For example:
+Each button event captures a room position and a unified pick together when the native
+transition arrives. Use the captured position as a walking destination and the captured
+target to dispatch an event. Scripts receive a null entity for a miss, a blocking prop or
+uncovered modal space. The handler still runs in each case.
 
 ```python
-func mouse_pressed(button: MouseButton, position: vec2):
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	if button == MouseButton.LEFT:
-		var target: entity = get_entity_at(position)
 		if is_valid(target):
 			print("There is something here.")
 		else:
@@ -392,26 +395,27 @@ func mouse_pressed(button: MouseButton, position: vec2):
 | `get_mouse_screen_position() -> vec2` | current virtual screen position, or `vec2(0, 0)` outside the active viewport |
 | `screen_to_room(position: vec2) -> vec2` | virtual screen to room |
 | `room_to_screen(position: vec2) -> vec2` | room to virtual screen |
-| `get_mouse_over() -> entity` | current pick at the pointer, or a null entity |
+| `get_entity_at_screen(position: vec2) -> entity` | unified pick at the supplied virtual-screen point |
+| `get_mouse_over() -> entity` | unified pick at the current pointer, or a null entity |
 | `is_mouse_down(button: MouseButton) -> bool` | current gameplay mouse-button state |
 | `is_key_down(key: Key) -> bool` | current physical key state |
 
 Coordinate conversions use the camera's current transform, including zoom and pixel
 snapping. Without a camera or active room, explicit conversions return the supplied
-position. With an active room and no camera, mouse events use the virtual coordinates
-as room coordinates. See [input handling](Input.md#adventure-games) for focus and viewport
-behaviour.
+position. Button events use the virtual coordinates when the room or camera is absent.
+[Focus and viewport behaviour](Input.md#adventure-games)
 
 Each button, key and scroll handler is a session-owned coroutine and can suspend
-independently. A suspended click handler keeps its captured position while later events
-run. The scheduler runs `mouse_moved` and `mouse_over_changed` to completion within their
+independently. A suspended button handler retains both arguments while later events
+run. Queued buttons survive room replacement. Check `is_valid(target)` before using a
+captured room entity since its original room may have expired. The scheduler runs `mouse_moved` and `mouse_over_changed` to completion within their
 instruction budget. Calling a suspending function from either produces a script error,
 including when called through a helper. Work explicitly started with `spawn` has its
 usual separate coroutine.
 
 The application drains native events in window order, updates input state and forwards them
-to the runtime, which records event-time coordinates. The game applies any deferred room
-replacement before the runtime's update. The runtime refreshes moving-target routes, updates room movement
+to the runtime, which records each button's position and target at event time. The game
+applies any deferred room replacement before the runtime's update. The runtime refreshes moving-target routes, updates room movement
 and animation, then checks approach arrival against the new scene. It publishes engine operation
 outcomes before queuing input handlers and sampling the mouse-over entity. The application
 runs the scheduler once. At the end of that update, the adventure context hands off any
@@ -420,9 +424,24 @@ overlays, then draws the software cursor using the current virtual-screen mouse 
 the selection after that frame's scripts. The runtime samples hover every
 update even when the mouse is stationary. A notification is queued when the picked
 entity identity changes, including switching to a null entity when the pick is blocked
-by a prop or leaves the viewport. The script query recalculates immediately, including
+by a prop or visible modal scene, or when the pointer leaves the viewport. The script query recalculates immediately, including
 after a scripted mutation. Changes made by scripts during the scheduler step are
 sampled for notifications on the following update.
+
+## Unified picking
+
+Native pointer input uses the focused virtual viewport, accounting for DPI and letterboxing.
+The picker visits visible interface scenes from front to back. Each scene tests its objects
+and props in reverse draw order, using its screen origin to convert to local coordinates.
+When a visible interactive object is hit, the picker returns its handle. A blocking prop's
+covered pixels stop the search and return a null entity. Transparent pixels and click-through
+props allow the search to continue. A visible modal scene also stops the search at empty
+space. Otherwise the picker converts the point through the room camera and applies the room's
+existing hit tests. [Room hit tests](Rooms.md#picking-entities)
+
+Modality affects this search boundary only. Scripts can use the room coordinates and query
+or change room entities while a modal scene is visible. Movement, rendering, animation and
+scheduler updates continue normally.
 
 ## Software cursors
 
@@ -522,15 +541,14 @@ A missing handler returns `False` after the optional approach, including if the 
 had to be projected onto the nearest reachable location. Use `has_event()` first when the
 designer wants to skip the approach for a missing event.
 
-Like `walk_to_entity()` and `trigger_event()`, `interact()` accepts any live target regardless
-of visibility or interactivity. Changes to either flag during the approach leave the
-interaction running. Both flags still affect picking.
+`interact()` and `walk_to_entity()` use a live actor or room object regardless of visibility
+or interactivity. Direct `trigger_event()` also supports interface objects. Changes to either
+flag during the approach leave the interaction running.
 
 ```python
-func mouse_pressed(button: MouseButton, position: vec2):
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	var hero: actor = get_actor("hero")
 	if button == MouseButton.LEFT and not is_interacting(hero):
-		var target: entity = get_entity_at(position)
 		if is_valid(target):
 			if not interact(hero, target, "use"):
 				print("I don't know how to use that.")
@@ -633,8 +651,7 @@ only reports the outcomes.
 
 ActorDemo forwards window events to the runtime, dispatches room lifecycle handlers
 and renders the scene. The game's [global interface script](../../Applications/ActorDemo/Assets/Scripts/Interface.sch)
-chooses its verb, resolves the target at the click's captured room position, and calls
-`interact`. It updates the cursor on hover or on a verb change and uses `is_interacting`
+chooses its verb and uses the captured target and position to call `interact` or `walk_to`. It updates the cursor on hover or on a verb change and uses `is_interacting`
 to decide when to accept another click. With Walk selected, a click calls `walk_to`.
 During an approach, a new interaction for the same hero replaces the pending one.
 
@@ -663,7 +680,7 @@ See the [game resource](../../Applications/ActorDemo/Assets/ActorDemo.game.json)
 two cursor images and their hotspots, and the [play checklist](ManualTesting.md#actordemo)
 for the courtyard and walker scenes.
 
-Unified picking and item presentation follow in Stages D and E.
+Item placement and presentation follow in Stage E.
 
 ## Tests
 

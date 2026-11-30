@@ -577,6 +577,9 @@ context can use that context's suspension rules. Spawned work uses the ordinary
 scheduler rules.
 
 The adventure runtime applies this mode to `mouse_moved` and `mouse_over_changed`.
+Hover notifications use unified picking and are queued only when the effective entity changes.
+Mouse button handlers may suspend and keep their captured room position and target in their
+coroutine arguments, even if the original entity expires. [Global input handlers](../Architecture/Adventure.md#global-input-handlers)
 Either handler can select or show a software cursor through immediate natives. The draw
 step after the scheduler reads the final cursor selection and the current virtual-screen
 pointer from the game session.

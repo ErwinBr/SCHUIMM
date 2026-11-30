@@ -40,7 +40,7 @@ func cycle_verb():
 	mouse_over_changed(get_mouse_over())
 
 
-func mouse_pressed(button: MouseButton, position: vec2):
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	var hero: actor = get_actor("hero")
 	if not is_valid(hero) or is_interacting(hero):
 		return
@@ -51,8 +51,6 @@ func mouse_pressed(button: MouseButton, position: vec2):
 		return
 
 	cancel(demonstration_task)
-	# Pick the point captured for this click, even if the pointer has moved since then.
-	var target: entity = get_entity_at(position)
 	if selected_verb == Verb.WALK or not is_valid(target) or target == hero:
 		cancel_interaction(hero)
 		if get_walk_speed(hero) > 0:

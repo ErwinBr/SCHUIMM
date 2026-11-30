@@ -4,7 +4,6 @@
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
 
-#include <algorithm>
 #include <cmath>
 
 namespace schuimm::adventure {
@@ -184,7 +183,9 @@ void AdventureRuntime::configureInput(Extent2D window, Extent2D framebuffer, Pre
 void AdventureRuntime::collectInput(const WindowEvent& event)
 {
     SCHUIMM_VERIFY(!host_.isUpdating(), "native events are collected before the ScriptHost update");
-    context().input().collect(event, context().camera(), room_ != nullptr);
+    context().input().collect(event, context().camera(), room_ != nullptr, [this](Vec2 screen) {
+        return context().entityAtScreen(screen);
+    });
     if (cursorWindow_ != nullptr) {
         const auto* focus = std::get_if<FocusChangedEvent>(&event);
         const auto* minimized = std::get_if<MinimizedChangedEvent>(&event);
@@ -223,16 +224,11 @@ void AdventureRuntime::updateNativeCursor()
 
 Status AdventureRuntime::drawInterfaces(Renderer2D& renderer, TextureCache& textures)
 {
-    std::vector<InterfaceScene*> visible;
-    for (const auto& scene : interfaces_) {
-        if (!scene->visible()) continue;
-        if (auto status = scene->prepareTextures(textures); !status) return status;
-        visible.push_back(scene.get());
-    }
+    const auto visible = context().visibleInterfaces();
     if (visible.empty()) return {};
-    std::stable_sort(visible.begin(), visible.end(), [](const auto* left, const auto* right) {
-        return left->layer() < right->layer();
-    });
+    for (auto* scene : visible) {
+        if (auto status = scene->prepareTextures(textures); !status) return status;
+    }
     const Transform2D saved = renderer.view();
     renderer.resetView();
     for (const auto* scene : visible) {
@@ -283,7 +279,7 @@ void AdventureRuntime::update(double deltaSeconds)
     if (room_) room_->update(deltaSeconds);
     for (const auto& scene : interfaces_) scene->update(deltaSeconds);
     context().publish();
-    for (const auto& event : context().input().takeEvents()) {
+    for (auto& event : context().input().takeEvents()) {
         const auto index = static_cast<std::size_t>(event.handler);
         if (!inputFunctions_[index]) continue;
         const auto& signature = inputHandlers()[index];
@@ -292,6 +288,8 @@ void AdventureRuntime::update(double deltaSeconds)
         for (const auto& parameter : signature.parameters) {
             if (parameter.kind == script::ScriptType::Enum) {
                 arguments.push_back(script::Value::fromEnum(0, event.ordinal));
+            } else if (parameter.kind == script::ScriptType::Entity) {
+                arguments.push_back(std::move(event.target));
             } else {
                 arguments.push_back(script::Value::fromVec2(static_cast<double>(event.value.x),
                                                            static_cast<double>(event.value.y)));

@@ -161,7 +161,7 @@ private:
     std::unique_ptr<room::RoomInstance> room_;
     Window* cursorWindow_ = nullptr;
     std::vector<TextureCache::Handle> cursorTextures_;
-    // Only an identity for notification deduplication. Entity queries always look in the active room.
+    // Process-unique identity of the last unified hover notification.
     script::ObjectRef lastMouseOver_;
 };
 

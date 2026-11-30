@@ -89,6 +89,7 @@ public:
     [[nodiscard]] const AdventureInput& input() const noexcept { return input_; }
     [[nodiscard]] Vec2 screenToRoom(Vec2 position) const noexcept;
     [[nodiscard]] Vec2 roomToScreen(Vec2 position) const noexcept;
+    [[nodiscard]] script::Value entityAtScreen(Vec2 position) const;
     [[nodiscard]] script::Value mouseOver() const;
 
     // Refreshes moving-target paths before the room advances movement.
@@ -123,6 +124,7 @@ private:
     [[nodiscard]] Result<Entity> resolveEventTarget(const script::Value& reference) const;
     void addInterfaceNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void setCursorGame(const GameResource* game) noexcept;
+    [[nodiscard]] std::vector<InterfaceScene*> visibleInterfaces() const;
     void setInterfaces(const std::vector<std::unique_ptr<InterfaceScene>>* scenes);
 
     struct Walk {

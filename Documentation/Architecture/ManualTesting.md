@@ -300,11 +300,14 @@ Run the adventure suites with `ctest --preset macos-clang-debug -R '^AdventureTe
 or the corresponding platform preset. The runtime tests exercise native-window geometry
 using synthetic events, then run compiled handlers. They cover high DPI, letterboxing,
 camera position and zoom, input transitions, focus and pointer exit, concurrent input
-handlers and changes beneath a stationary pointer.
+handlers and changes beneath a stationary pointer. They also verify that button positions
+and targets survive camera changes, interface changes and room replacement, including
+after a handler suspends.
 
 ## Headless entity picking
 
 Run the room and adventure suites with `ctest --preset macos-clang-debug -R '^(Room|Adventure)Tests$'`
 or the corresponding platform preset. The picking fixtures include transparent and partially
 transparent sprite pixels, blocking and click-through props, artwork-free areas, and a mirrored
-actor. They also exercise the scripting queries against an active room and with no room loaded.
+actor. The unified fixtures cover layer changes, scene movement, equal-layer declaration order,
+modal and non-modal holes, alpha-occlusion boundaries and picking with no active room.

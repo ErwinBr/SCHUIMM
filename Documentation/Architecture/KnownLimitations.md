@@ -142,8 +142,7 @@ Language scope (version 4.2, see [Language.md](../Scripting/Language.md#12-limit
 * Format 4.2 reads 4.0 and 4.1 bytecode. Bytecode from earlier major versions requires recompilation.
 
 Inventory supports one ordered collection per game session. Item quantities and currency
-are represented in script. Unified room and interface picking and item presentation are
-planned for subsequent stages.
+are represented in script. Item placement, rendering and picking are planned for Stage E.
 
 Runtime:
 * Coroutine state cannot be saved or restored (no save games of running scripts yet).

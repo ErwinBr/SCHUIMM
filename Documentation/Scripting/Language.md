@@ -219,12 +219,14 @@ in a handler, or the result of an engine function. A script cannot make a refere
 | Type | Refers to |
 |---|---|
 | `actor` | an actor |
-| `object` | a room object |
+| `object` | a room or interface object |
 | `item` | an inventory item instance |
 | `entity` | an actor, room object or item |
 
-Functions can return `entity`, including native queries like `get_entity_at(position)`. Use
-`is_valid(target)` to check whether the result names a live entity.
+`get_entity_at(position)` picks in room coordinates. `get_entity_at_screen(position)` and
+`get_mouse_over()` pick across visible interface scenes and the active room. Button handlers
+receive the captured entity in their third parameter. Use `is_valid(target)` to check
+whether a reference still names a live entity. [Global input handlers](../Architecture/Adventure.md#global-input-handlers)
 
 * `actor`, `object` and `item` widen implicitly to `entity`. To obtain a concrete live
   reference, use `as_actor(e)`, `as_object(e)` or `as_item(e)`. A different entity kind, an

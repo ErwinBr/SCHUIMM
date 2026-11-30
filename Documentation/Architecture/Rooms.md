@@ -144,7 +144,10 @@ describes how movement and nearest-reachable navigation apply.
 ### Picking entities
 
 `get_entity_at(room_position)` returns the foremost visible, interactive actor or object at
-that room position. Hit tests follow drawing order. Greater ground y is in front. At equal
+that room position. Screen-space input and `get_entity_at_screen` search the visible interface
+scenes before consulting the room. [Unified picking](Adventure.md#unified-picking)
+
+Room hit tests follow drawing order. Greater ground y is in front. At equal
 depth, props draw first, then objects, then actors. Later placements of the same kind are in
 front. If the query encounters a blocking prop's nonzero alpha before it finds an eligible
 entity, it returns a null entity. Transparent prop pixels and props with

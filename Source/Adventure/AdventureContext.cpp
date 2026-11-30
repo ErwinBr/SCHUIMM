@@ -121,10 +121,37 @@ Vec2 AdventureContext::roomToScreen(Vec2 position) const noexcept
     return room_ != nullptr && camera_ != nullptr ? camera_->worldToScreen(position) : position;
 }
 
+std::vector<InterfaceScene*> AdventureContext::visibleInterfaces() const
+{
+    std::vector<InterfaceScene*> visible;
+    if (interfaces_ == nullptr) return visible;
+    for (const auto& scene : *interfaces_) {
+        if (scene->visible()) visible.push_back(scene.get());
+    }
+    std::stable_sort(visible.begin(), visible.end(), [](const auto* left, const auto* right) {
+        return left->layer() < right->layer();
+    });
+    return visible;
+}
+
+Value AdventureContext::entityAtScreen(Vec2 position) const
+{
+    if (std::isfinite(position.x) && std::isfinite(position.y)) {
+        const auto visible = visibleInterfaces();
+        for (auto scene = visible.rbegin(); scene != visible.rend(); ++scene) {
+            const auto hit = (*scene)->pick(position);
+            if (!hit.object.isNull()) return Value::fromObject(hit.object);
+            if (hit.blocked || (*scene)->modal()) return Value::fromObject({});
+        }
+        if (room_ != nullptr) return room_->entityAt(screenToRoom(position));
+    }
+    return Value::fromObject({});
+}
+
 Value AdventureContext::mouseOver() const
 {
     const auto position = input_.screenPosition();
-    return room_ != nullptr && position ? room_->entityAt(screenToRoom(*position)) : Value::fromObject({});
+    return position ? entityAtScreen(*position) : Value::fromObject({});
 }
 
 void AdventureContext::detach()
@@ -518,6 +545,12 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         const auto position = toVec2(a[0]);
         if (!position) return NativeResult::error("the position is not finite");
         return NativeResult::returnValue(room_ != nullptr ? room_->entityAt(*position) : Value::fromObject({}));
+    };
+
+    natives["get_entity_at_screen"] = [this](NativeContext&, Arguments a) {
+        const auto position = toVec2(a[0]);
+        if (!position) return NativeResult::error("the position is not finite");
+        return NativeResult::returnValue(entityAtScreen(*position));
     };
 
     natives["get_mouse_position"] = [this](NativeContext&, Arguments) {

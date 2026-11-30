@@ -308,6 +308,8 @@ schuimmc --game ActorDemo.game.json --assets "$PWD/Applications/ActorDemo/Assets
 native interface. It discovers global, room, actor, item and interface scripts from the resource
 graph, compiling each source once by asset path. It also validates resource-to-script
 relationships, including the authored objects referenced by room and interface scripts.
+Conventional global mouse button handlers take `MouseButton`, `vec2` and `entity` parameters
+in that order. The game build and adventure runtime both validate these signatures.
 The `adventure::compileGame(locator, game)` entry point returns the program and file-specific
 diagnostics. [The game build](../Architecture/Adventure.md#the-game-build)
 

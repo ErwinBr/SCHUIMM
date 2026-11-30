@@ -78,8 +78,8 @@ distinct call shape can have its own import.
 Native imports can declare an `entity` result using the existing type tag. At execution,
 the result is still a value tagged `actor`, `object` or `item`. Entity queries use the existing
 signature encoding and do not require a new bytecode format version. The adventure `MouseButton`
-and `Key` types use the existing engine-enum representation. Conventional input handlers
-use the standard global-function signatures. Boolean completion results for suspending natives
+and `Key` types use the existing engine-enum representation. Conventional input handlers use standard global-function signatures. Adventure games validate
+mouse button handlers against `(MouseButton, vec2, entity) -> None` when built and loaded. Boolean completion results for suspending natives
 use the existing `CallNative` destination and write the value before the caller resumes.
 Moving-target approaches and combined interactions use ordinary suspending native calls.
 Cursor selection and visibility use ordinary immediate native calls.
