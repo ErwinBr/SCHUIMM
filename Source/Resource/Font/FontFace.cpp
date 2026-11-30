@@ -6,6 +6,8 @@
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_GLYPH_H
+#include FT_STROKER_H
 
 #include <algorithm>
 #include <cmath>
@@ -187,6 +189,90 @@ Result<GlyphBitmap> FontFace::rasterize(std::uint32_t glyphIndex, int pixelSize)
                     static_cast<std::size_t>(glyph.width));
     }
     return glyph;
+}
+
+namespace {
+
+// Copies an 8-bit FreeType bitmap (either row order) into a GlyphBitmap's coverage.
+void copyCoverage(const FT_Bitmap& bitmap, GlyphBitmap& glyph)
+{
+    glyph.width = static_cast<int>(bitmap.width);
+    glyph.height = static_cast<int>(bitmap.rows);
+    glyph.coverage.resize(static_cast<std::size_t>(glyph.width) * static_cast<std::size_t>(glyph.height));
+    const int pitch = bitmap.pitch;
+    for (int y = 0; y < glyph.height; ++y) {
+        const int sourceRow = pitch >= 0 ? y : glyph.height - 1 - y;
+        const unsigned char* row = bitmap.buffer + static_cast<std::ptrdiff_t>(sourceRow) * std::abs(pitch);
+        std::memcpy(glyph.coverage.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(glyph.width), row,
+                    static_cast<std::size_t>(glyph.width));
+    }
+}
+
+} // namespace
+
+Result<GlyphBitmap> FontFace::rasterizeOutline(std::uint32_t glyphIndex, int pixelSize, int outlineWidth) const
+{
+    if (outlineWidth < 1 || outlineWidth > maxOutlineWidth) {
+        return makeError(ErrorCode::InvalidArgument,
+                         concat("font '", impl_->name, "': outline width ", outlineWidth, " outside 1..", maxOutlineWidth));
+    }
+    if (auto status = impl_->setSize(pixelSize); !status) {
+        return std::unexpected(status.error());
+    }
+    FT_Face face = impl_->face;
+    if (glyphIndex >= static_cast<std::uint32_t>(face->num_glyphs)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         concat("font '", impl_->name, "' has no glyph ", glyphIndex, " (", face->num_glyphs, " glyphs)"));
+    }
+    if (const FT_Error error = FT_Load_Glyph(face, glyphIndex, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT); error != 0) {
+        return makeError(ErrorCode::InvalidData,
+                         concat("font '", impl_->name, "': cannot load glyph ", glyphIndex, ": ", freeTypeError(error)));
+    }
+    GlyphBitmap result;
+    result.advance = fromF26Dot6(face->glyph->advance.x);
+    if (face->glyph->format != FT_GLYPH_FORMAT_OUTLINE || face->glyph->outline.n_points == 0) {
+        return result; // nothing to outline (e.g. space)
+    }
+    FT_Glyph glyph = nullptr;
+    if (const FT_Error error = FT_Get_Glyph(face->glyph, &glyph); error != 0) {
+        return makeError(ErrorCode::InvalidData, concat("font '", impl_->name, "': cannot copy glyph ", glyphIndex, ": ",
+                                                         freeTypeError(error)));
+    }
+    FT_Stroker stroker = nullptr;
+    if (const FT_Error error = FT_Stroker_New(impl_->library, &stroker); error != 0) {
+        FT_Done_Glyph(glyph);
+        return makeError(ErrorCode::Unknown, concat("cannot create a FreeType stroker: ", freeTypeError(error)));
+    }
+    FT_Stroker_Set(stroker, static_cast<FT_Fixed>(outlineWidth) * 64, FT_STROKER_LINECAP_ROUND, FT_STROKER_LINEJOIN_ROUND, 0);
+    // The outside border of each contour, filled: the glyph grown by the stroke radius.
+    FT_Error error = FT_Glyph_StrokeBorder(&glyph, stroker, 0, 1);
+    FT_Stroker_Done(stroker);
+    if (error == 0) error = FT_Glyph_To_Bitmap(&glyph, FT_RENDER_MODE_NORMAL, nullptr, 1);
+    if (error != 0) {
+        FT_Done_Glyph(glyph);
+        return makeError(ErrorCode::InvalidData, concat("font '", impl_->name, "': cannot outline glyph ", glyphIndex, ": ",
+                                                         freeTypeError(error)));
+    }
+    const auto* bitmapGlyph = reinterpret_cast<const FT_BitmapGlyphRec*>(glyph);
+    result.bearingX = bitmapGlyph->left;
+    result.bearingY = bitmapGlyph->top;
+    if (bitmapGlyph->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && bitmapGlyph->bitmap.width > 0 && bitmapGlyph->bitmap.rows > 0) {
+        copyCoverage(bitmapGlyph->bitmap, result);
+    }
+    FT_Done_Glyph(glyph);
+    return result;
+}
+
+float FontFace::advance(std::uint32_t glyphIndex, int pixelSize) const
+{
+    if (!impl_->setSize(pixelSize) || glyphIndex >= static_cast<std::uint32_t>(impl_->face->num_glyphs)) {
+        return 0.0f;
+    }
+    // The same load flags as rasterize(), so layout and drawing advance alike.
+    if (FT_Load_Glyph(impl_->face, glyphIndex, FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT) != 0) {
+        return 0.0f;
+    }
+    return fromF26Dot6(impl_->face->glyph->advance.x);
 }
 
 float FontFace::kerning(std::uint32_t leftGlyph, std::uint32_t rightGlyph, int pixelSize) const

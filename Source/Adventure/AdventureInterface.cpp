@@ -82,7 +82,11 @@ const script::NativeInterface& adventureInterface()
             {"Direction", {"NORTH", "NORTH_EAST", "EAST", "SOUTH_EAST", "SOUTH", "SOUTH_WEST", "WEST", "NORTH_WEST"}});
         result.enums.push_back(inputEnum<MouseButton>("MouseButton", mouseButtonCount));
         result.enums.push_back(inputEnum<Key>("Key", keyCount));
+        result.enums.push_back({"HorizontalAlignment", {"LEFT", "CENTER", "RIGHT"}});
+        result.enums.push_back({"VerticalAlignment", {"TOP", "MIDDLE", "BOTTOM"}});
         const NativeType direction(Enum, "Direction");
+        const NativeType horizontal(Enum, "HorizontalAlignment");
+        const NativeType vertical(Enum, "VerticalAlignment");
         const auto add = [&](std::string name, std::vector<NativeType> parameters, NativeType returnType,
                              NativeCategory category, std::string documentation, bool variadic = false) {
             result.functions.push_back({std::move(name), std::move(parameters), std::move(returnType), category, false,
@@ -176,6 +180,25 @@ const script::NativeInterface& adventureInterface()
         add("get_height", {Entity}, Int, immediate, "Height of the current unscaled artwork.");
         add("get_size", {Entity}, Vec2, immediate, "Dimensions of the current unscaled artwork.");
         add("get_hotspot", {Entity}, Vec2, immediate, "The artwork-local anchor of the current artwork.");
+        // Text objects (objects authored with a text appearance).
+        add("get_text", {Object}, String, immediate, "The text a text object shows.");
+        add("set_text", {Object, String}, None, immediate, "Changes the text a text object shows; it is laid out again at once.");
+        add("get_text_font", {Object}, String, immediate, "The id of the game font a text object uses.");
+        add("set_text_font", {Object, String}, None, immediate, "Changes the font of a text object to a declared game font.");
+        add("get_text_color", {Object}, String, immediate, "The fill colour of a text object, as \"#RRGGBB\" or \"#RRGGBBAA\".");
+        add("set_text_color", {Object, String}, None, immediate, "Changes the fill colour of a text object (\"#RRGGBB\" or \"#RRGGBBAA\").");
+        add("get_text_outline_color", {Object}, String, immediate, "The outline colour of a text object.");
+        add("set_text_outline_color", {Object, String}, None, immediate, "Changes the outline colour of a text object.");
+        add("get_text_outline_width", {Object}, Int, immediate, "The outline width of a text object in pixels (0: none).");
+        add("set_text_outline_width", {Object, Int}, None, immediate, "Changes the outline width of a text object (0 to 32 pixels).");
+        add("get_text_max_width", {Object}, Float, immediate, "The width a text object wraps at (0: no wrapping).");
+        add("set_text_max_width", {Object, Float}, None, immediate, "Changes the width a text object wraps at (0: no wrapping).");
+        add("get_text_line_spacing", {Object}, Float, immediate, "Extra pixels between the lines of a text object.");
+        add("set_text_line_spacing", {Object, Float}, None, immediate, "Changes the extra pixels between the lines of a text object.");
+        add("get_text_horizontal_alignment", {Object}, horizontal, immediate, "How a text object is aligned on its position, horizontally.");
+        add("set_text_horizontal_alignment", {Object, horizontal}, None, immediate, "Aligns a text object's lines and block horizontally.");
+        add("get_text_vertical_alignment", {Object}, vertical, immediate, "How a text object is aligned on its position, vertically.");
+        add("set_text_vertical_alignment", {Object, vertical}, None, immediate, "Aligns a text object's block vertically on its position.");
         add("set_interface", {Item, Interface}, None, immediate, "Place the item in a scene, or detach it with None.");
         add("get_interface", {Item}, Interface, immediate, "The item's assigned interface, or None.");
         add("get_interface", {String}, Interface, immediate, "Find a persistent interface scene by id.");

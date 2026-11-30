@@ -105,6 +105,21 @@ current instance. Each object can have one of three visuals:
   All three are required together, and every frame carries its own pivot, so `pivot` is not
   allowed. Clips are resolved when the room is loaded (`LoadedRoom::objectAnimations`), through
   the same animation and image caches as actors;
+- **text**, laid out in one of the game's fonts:
+
+  ```json
+  { "id": "item_description", "position": [320, 340],
+    "text": { "value": "", "font": "interface", "color": "#FFFFFF", "outline_color": "#000000",
+              "outline_width": 1, "horizontal_alignment": "center", "vertical_alignment": "top",
+              "max_width": 600, "line_spacing": 4 } }
+  ```
+
+  `font` is required (an id of the game's `fonts`); everything else is optional. `value` defaults
+  to empty text, `color` to `#FFFFFF`, `outline_color` to `#000000`, `outline_width` to 0 (no
+  outline, at most 32), the alignments to `left` and `top`, `max_width` to 0 (no wrapping) and
+  `line_spacing` to 0 extra pixels. Colours are `"#RRGGBB"` or `"#RRGGBBAA"`. The alignments say
+  which edge of the text block is at `position` ([Text.md](Text.md#text-blocks-coretexttextblockh)).
+  A text object has no `pivot`, `sprite` or animation configuration;
 - **no artwork**: a movable interactive area such as a feature painted into the room background.
 
 Rules:
@@ -113,7 +128,7 @@ Rules:
 - `interactive`: optional boolean, defaults to `true`.
 - `hit_area`: optional rectangle or polygon in object-local coordinates (see [Picking entities](#picking-entities)).
 - `interaction`: optional local offset and final direction (see [Object interaction positions](#object-interaction-positions)).
-- `sprite` together with an animation configuration is an error. This constrains the resource,
+- `sprite`, an animation configuration and `text` exclude each other. This constrains the resource,
   not what the object may show during play.
 
 At run time each animated object has its own `AnimationPlayer`, so objects sharing a resource

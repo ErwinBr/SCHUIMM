@@ -4,6 +4,8 @@ add_library(schuimm_core STATIC
     Common/Error.cpp
     Common/GeometryPredicates.cpp
     Common/StringBuilder.cpp
+    Text/ColorCode.cpp
+    Text/TextBlock.cpp
     Text/Utf8.cpp
     Image/Image.cpp
     Input/InputState.cpp

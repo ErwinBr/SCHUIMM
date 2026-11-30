@@ -73,10 +73,14 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
             return makeError(ErrorCode::InvalidData, inputHandlerSignatureError(signature));
         }
     }
+    auto fonts = GameFonts::load(locator, resource->fonts);
+    if (!fonts) return makeError(fonts.error().code, concat(game.view(), ": ", fonts.error().message));
     auto items = loadGameItems(locator, resource->items);
     if (!items) return makeError(items.error().code, concat(game.view(), ": ", items.error().message));
     std::unique_ptr<AdventureRuntime> runtime(
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
+    runtime->fonts_ = std::move(*fonts);
+    const auto knownFont = [&fontsOwner = *runtime->fonts_](std::string_view font) { return fontsOwner.contains(font); };
     if (auto status = runtime->inventory_.initialize(*items, runtime->globals_, runtime->library_); !status) {
         return std::unexpected(status.error());
     }
@@ -86,6 +90,11 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
         auto scene = InterfaceScene::create(std::move(entry), host, runtime->owner_, runtime->globals_,
                                             runtime->game_.pixelPerfect);
         if (!scene) return std::unexpected(scene.error());
+        if (const auto unknown = (*scene)->unknownFonts(knownFont); !unknown.empty()) {
+            return makeError(ErrorCode::InvalidData, concat("interface '", (*scene)->id(), "' uses the font '", unknown.front(),
+                                                            "', which the game does not declare"));
+        }
+        (*scene)->setTextMetrics(runtime->fonts_.get());
         runtime->interfaces_.push_back(std::move(*scene));
     }
     natives.context().setInterfaces(&runtime->interfaces_);
@@ -127,11 +136,19 @@ Status AdventureRuntime::enterRoom(const AssetPath& room)
     }
     auto loaded = library_.load(room);
     if (!loaded) return std::unexpected(loaded.error());
+    for (const auto& object : loaded->resource->objects) {
+        if (object.text && !fonts_->contains(object.text->font)) {
+            return makeError(ErrorCode::InvalidData, concat("room '", loaded->resource->id, "': object '", object.id,
+                                                            "' uses the font '", object.text->font,
+                                                            "', which the game does not declare"));
+        }
+    }
     // A room without scripts has no program in LoadedRoom; it still shares the session's.
     auto instance = room::RoomInstance::create(*loaded, host_, loaded->script ? globals_ : nullptr);
     if (!instance) return std::unexpected(instance.error());
     leaveRoom();
     room_ = std::move(*instance);
+    room_->setTextMetrics(fonts_.get());
     natives_.context().setActiveRoom(room_.get());
     return {};
 }
@@ -251,8 +268,9 @@ Status AdventureRuntime::drawInterfaces(Renderer2D& renderer, TextureCache& text
     }
     const Transform2D saved = renderer.view();
     renderer.resetView();
+    const auto fonts = fonts_->lookup(renderer);
     for (std::size_t i = 0; i < visible.size(); ++i) {
-        if (auto status = visible[i]->draw(renderer, items[i]); !status) {
+        if (auto status = visible[i]->draw(renderer, items[i], fonts); !status) {
             renderer.setView(saved);
             return status;
         }

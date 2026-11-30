@@ -37,7 +37,7 @@ build. miniaudio's CoreAudio backend links CoreFoundation, CoreAudio and AudioTo
 * **FreeType**: `include/` (public and internal headers) and the `.c`/`.h` files of
   `src/base`, `src/truetype`, `src/sfnt`, `src/smooth`, `src/autofit` and `src/psnames`, plus
   `LICENSE.TXT` and `docs/FTL.TXT`. Only these are compiled: `ftbase`, `ftbbox`, `ftbitmap`,
-  `ftdebug`, `ftglyph`, `ftinit`, `ftmm`, `ftsystem`, and the `autofit`, `psnames`, `sfnt`,
+  `ftdebug`, `ftglyph`, `ftinit`, `ftmm`, `ftstroke` (the stroker, for outlined text), `ftsystem`, and the `autofit`, `psnames`, `sfnt`,
   `smooth` and `truetype` modules.
   * Configuration is selected without editing upstream headers.
     `config/schuimm_ftmodule.h` (the module list) is passed as `FT_CONFIG_MODULES_H`, and

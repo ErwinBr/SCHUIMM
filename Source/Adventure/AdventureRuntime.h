@@ -31,6 +31,7 @@
 // Headless: no graphics device or audio is needed (the camera is plain state).
 
 #include "Adventure/AdventureContext.h"
+#include "Adventure/GameFonts.h"
 #include "Adventure/GameResource.h"
 #include "Adventure/InterfaceScene.h"
 #include "Adventure/Inventory.h"
@@ -98,6 +99,14 @@ public:
     // Destroys the active room, if any (its coroutines and its actors' are cancelled).
     void leaveRoom();
     [[nodiscard]] room::RoomInstance* activeRoom() const noexcept { return room_.get(); }
+    // A persistent interface scene by id; nullptr if the game declares none.
+    [[nodiscard]] InterfaceScene* interfaceScene(std::string_view id) const noexcept
+    {
+        for (const auto& scene : interfaces_) {
+            if (scene->id() == id) return scene.get();
+        }
+        return nullptr;
+    }
 
     // Handlers of the active room's behaviours (RoomInstance::dispatchRoom, dispatch,
     // dispatchActor). Without an active room: {handled = false}.
@@ -126,6 +135,10 @@ public:
     void drawCursor(Renderer2D& renderer);
     // Draw between the room and cursor passes, in virtual-screen coordinates.
     [[nodiscard]] Status drawInterfaces(Renderer2D& renderer, TextureCache& textures);
+    // The drawing fonts of the game for room::drawRoom (text objects of the room).
+    [[nodiscard]] room::FontLookup fontLookup(Renderer2D& renderer) { return fonts_->lookup(renderer); }
+    // The game's fonts (layout metrics; drawing fonts once a renderer asks).
+    [[nodiscard]] GameFonts& fonts() noexcept { return *fonts_; }
 
     // Advances the active room by `deltaSeconds` and publishes the recorded operation outcomes
     // (the step before the ScriptHost update; see the frame order above).
@@ -156,6 +169,7 @@ private:
     std::shared_ptr<const script::Program> program_;
     std::shared_ptr<script::GlobalState> globals_;
     room::RoomLibrary library_;
+    std::unique_ptr<GameFonts> fonts_; // Before the rooms and interfaces that lay out text with it.
     script::ExecutionOwner owner_;
     Inventory inventory_;
     std::vector<std::unique_ptr<InterfaceScene>> interfaces_;

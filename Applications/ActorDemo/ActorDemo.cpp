@@ -363,7 +363,7 @@ void ActorDemoListener::onRender(Application&, Renderer2D& renderer)
         // Above the room (layer 1): the background is part of the room's drawing.
         drawRectangle(renderer, {p.x - 10, p.y - 1, 20, 3}, {1.0f, 0.9f, 0.2f, actor->visible() ? 0.9f : 0.4f}, 1);
     }
-    if (auto status = room::drawRoom(renderer, room_->drawList(), roomTextures_); !status) {
+    if (auto status = room::drawRoom(renderer, room_->drawList(), roomTextures_, 0, runtime_->fontLookup(renderer)); !status) {
         exitCode_ = 1;
     }
     if (debug_) drawDebug(renderer);

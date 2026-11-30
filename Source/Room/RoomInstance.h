@@ -119,6 +119,20 @@ public:
     // Free-form state for the game (not used by the engine).
     std::map<std::string, bool, std::less<>> flags;
 
+    // --- Text (objects with a text appearance only) ----------------------------------------------
+    [[nodiscard]] bool hasText() const noexcept { return text_.has_value(); }
+    // The current text appearance; nullptr for an object without one.
+    [[nodiscard]] const TextAppearance* text() const noexcept { return text_ ? &*text_ : nullptr; }
+    // Replaces the text appearance (InvalidState for an object without one). The layout is
+    // recomputed when it is next needed.
+    [[nodiscard]] Status setText(TextAppearance text);
+    // The laid-out text, computed on first use after a change and kept until the next one;
+    // nullptr without a text appearance or when `fonts` does not know its font.
+    [[nodiscard]] const TextBlock* textBlock(TextMetricsProvider* fonts) const;
+    // The rectangle the text occupies when its anchor is at `anchor` (alignment applied, outline
+    // included); nullopt like textBlock(). Empty text has a zero size.
+    [[nodiscard]] std::optional<RectF> textBounds(TextMetricsProvider* fonts, Vec2 anchor) const;
+
     // --- Animation (animated objects only) ------------------------------------------------------
     [[nodiscard]] bool isAnimated() const noexcept { return animations_ != nullptr; }
     // Its resolved animations; nullptr for a static object.
@@ -154,6 +168,9 @@ private:
     animation::AnimationPlayer player_;
     const RoomEventSink* events_ = nullptr; // The room's (set by RoomInstance); null for snapshots.
     std::uint64_t reportedGeneration_ = 0;
+    std::optional<TextAppearance> text_;
+    mutable std::optional<TextBlock> layout_;            // Cached textBlock().
+    mutable TextMetricsProvider* layoutFonts_ = nullptr; // The provider layout_ was made with.
 };
 
 struct ScenePlacement {
@@ -168,6 +185,8 @@ struct ScenePlacement {
                                                           std::size_t additional = 0);
 void sortScenePlacements(std::vector<ScenePlacement>& placements);
 [[nodiscard]] bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale);
+// Whether a text object's rectangle (RoomObject::textBounds) covers a point; never for empty text.
+[[nodiscard]] bool textCovers(const std::optional<RectF>& bounds, Vec2 point) noexcept;
 [[nodiscard]] bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 point, const AlphaMask& mask);
 [[nodiscard]] bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 point,
                                      const std::map<AssetPath, std::shared_ptr<const AlphaMask>>& masks);
@@ -341,6 +360,10 @@ public:
     // outlive the room) before it is destroyed.
     void setEventListener(RoomEventListener* listener) noexcept { events_.listener = listener; }
     [[nodiscard]] RoomEventListener* eventListener() const noexcept { return events_.listener; }
+    // The fonts text objects are laid out with (drawing, picking, measuring); without them text
+    // objects have no extent. Must outlive the room or be reset.
+    void setTextMetrics(TextMetricsProvider* fonts) noexcept { textMetrics_ = fonts; }
+    [[nodiscard]] TextMetricsProvider* textMetrics() const noexcept { return textMetrics_; }
 
 private:
     [[nodiscard]] Result<MovementRequest> planWalk(ActorInstance& actor, Vec2 destination,
@@ -357,6 +380,7 @@ private:
     script::ScriptHost& host_;
     script::ExecutionOwner owner_; // Of every coroutine this instance starts (and they spawn).
     RoomEventSink events_;         // Shared by the actors and objects (stable address).
+    TextMetricsProvider* textMetrics_ = nullptr;
     std::vector<RoomObject> objects_;
     std::vector<std::unique_ptr<ActorInstance>> actors_;
     animation::AnimationClock clock_;

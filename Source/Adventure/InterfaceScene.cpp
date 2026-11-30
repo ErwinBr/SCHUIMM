@@ -164,8 +164,34 @@ room::RoomSprite InterfaceScene::screenSprite(room::RoomSprite frame) const
     return frame;
 }
 
+std::optional<RectF> InterfaceScene::textScreenBounds(const room::RoomObject& object) const
+{
+    const auto local = object.textBounds(textMetrics_, object.position());
+    if (!local) return std::nullopt;
+    const Vec2 topLeft = screenPosition({local->x, local->y});
+    return RectF{topLeft.x, topLeft.y, local->width, local->height};
+}
+
+std::vector<std::string> InterfaceScene::unknownFonts(const std::function<bool(std::string_view)>& known) const
+{
+    std::vector<std::string> unknown;
+    for (const room::RoomObject& object : objects_) {
+        if (const auto* text = object.text(); text != nullptr && !known(text->font)) {
+            unknown.push_back(text->font);
+        }
+    }
+    return unknown;
+}
+
 Vec2 InterfaceScene::hitAreaOrigin(const room::RoomObject& object) const
 {
+    if (pixelPerfect_ && object.hasText()) {
+        // The text's snap offset applies to its authored hit area too.
+        if (const auto local = object.textBounds(textMetrics_, object.position())) {
+            const Vec2 topLeft{local->x, local->y};
+            return screenPosition(topLeft) + (object.position() - topLeft);
+        }
+    }
     if (pixelPerfect_) {
         if (const auto frame = object.sprite(loaded_.artwork.imageSizes)) {
             // Apply the sprite's snap offset to the authored hit area, including fractional pivots.
@@ -196,6 +222,10 @@ InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition, std::span<I
             const auto& object = objects_[entry->index];
             if (!object.interactive()) continue;
             const auto& area = object.definition().hitArea;
+            if (!area && object.hasText()) {
+                if (room::textCovers(textScreenBounds(object), screenPosition)) return {script::Value::fromObject(object.handle())};
+                continue;
+            }
             if (area ? room::sceneAreaCovers(*area, screenPosition, hitAreaOrigin(object), 1.0f) : spriteHits(*entry)) {
                 return {script::Value::fromObject(object.handle())};
             }
@@ -210,7 +240,7 @@ Extent2D InterfaceScene::imageSize(const AssetPath& path) const noexcept
     return size != loaded_.artwork.imageSizes.end() ? size->second : Extent2D{};
 }
 
-Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const> items) const
+Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const> items, const room::FontLookup& fonts) const
 {
     if (!textures_) return makeError(ErrorCode::InvalidState, concat("interface textures not prepared for '", id(), "'"));
     for (const auto& entry : sceneOrder(items)) {
@@ -220,6 +250,15 @@ Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const>
                 return makeError(ErrorCode::InvalidState, concat("item texture not prepared for '", item.resource->id, "'"));
             }
             renderer.drawTexture(*item.texture, screenSprite(item.sprite()).destination);
+        } else if (entry.kind == room::RoomDrawKind::Object && objects_[entry.index].hasText()) {
+            const room::RoomObject& object = objects_[entry.index];
+            const TextBlock* block = object.textBlock(textMetrics_);
+            const room::TextAppearance* text = object.text();
+            const auto bounds = textScreenBounds(object);
+            Font* font = fonts && text != nullptr ? fonts(text->font) : nullptr;
+            if (block != nullptr && text != nullptr && bounds && font != nullptr) {
+                drawTextBlock(renderer, *font, *block, {bounds->x, bounds->y}, room::textPaint(*text));
+            }
         } else if (const auto frame = sprite(entry)) {
             renderer.drawSprite(room::makeSprite(screenSprite(*frame), *textures_));
         }

@@ -64,13 +64,46 @@ Status Font::addPage()
 
 GlyphInfo Font::makeGlyph(std::uint32_t glyphIndex)
 {
-    GlyphInfo info;
-    info.glyphIndex = glyphIndex;
     auto bitmap = face_->rasterize(glyphIndex, settings_.pixelSize);
     if (!bitmap) {
         ++failedGlyphs_;
+        GlyphInfo info;
+        info.glyphIndex = glyphIndex;
         return info;
     }
+    return store(*bitmap, glyphIndex);
+}
+
+GlyphInfo Font::makeOutline(std::uint32_t glyphIndex, int outlineWidth)
+{
+    auto bitmap = face_->rasterizeOutline(glyphIndex, settings_.pixelSize, outlineWidth);
+    if (!bitmap) {
+        ++failedGlyphs_;
+        GlyphInfo info;
+        info.glyphIndex = glyphIndex;
+        return info;
+    }
+    return store(*bitmap, glyphIndex);
+}
+
+const GlyphInfo& Font::glyphImage(std::uint32_t glyph)
+{
+    if (const auto found = images_.find(glyph); found != images_.end()) return found->second;
+    return images_.emplace(glyph, makeGlyph(glyph)).first->second;
+}
+
+const GlyphInfo& Font::outlineImage(std::uint32_t glyph, int outlineWidth)
+{
+    const auto key = std::make_pair(glyph, outlineWidth);
+    if (const auto found = outlines_.find(key); found != outlines_.end()) return found->second;
+    return outlines_.emplace(key, makeOutline(glyph, outlineWidth)).first->second;
+}
+
+GlyphInfo Font::store(const GlyphBitmap& source, std::uint32_t glyphIndex)
+{
+    const GlyphBitmap* bitmap = &source;
+    GlyphInfo info;
+    info.glyphIndex = glyphIndex;
     info.advance = bitmap->advance;
     if (bitmap->isEmpty()) {
         return info;

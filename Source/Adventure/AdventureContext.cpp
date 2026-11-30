@@ -564,6 +564,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     std::unordered_map<std::string, script::NativeImplementation> natives;
     const auto entityOrFail = [this](const Value& value) { return resolveRoomEntity(value); };
     addInventoryNatives(natives);
+    addTextNatives(natives);
     addInterfaceNatives(natives);
 
 
@@ -787,6 +788,14 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
             if (entity->item != nullptr) {
                 size = entity->item->resource->size;
                 hotspot = entity->item->resource->hotspot;
+            } else if (entity->object != nullptr && entity->object->hasText()) {
+                // The laid-out text, outline included, rounded up to whole pixels; the hotspot is
+                // the object's position within it.
+                auto* fonts = entity->scene != nullptr ? entity->scene->textMetrics() : room_->textMetrics();
+                if (const auto bounds = entity->object->textBounds(fonts, entity->object->position())) {
+                    size = {static_cast<int>(std::ceil(bounds->width)), static_cast<int>(std::ceil(bounds->height))};
+                    hotspot = entity->object->position() - Vec2{bounds->x, bounds->y};
+                }
             } else if (const auto& player = playerOf(*entity); player.hasClip()) {
                 const auto& frame = player.currentFrame();
                 size = {frame.source.width, frame.source.height};

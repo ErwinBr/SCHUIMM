@@ -1,6 +1,7 @@
 #include "Room/RoomResourceLoader.h"
 
 #include "Core/Common/StringBuilder.h"
+#include "Core/Text/ColorCode.h"
 #include "Navigation/NavigationMap.h"
 #include "Resource/Json/JsonDecoder.h"
 #include "Room/ActorResource.h"
@@ -199,7 +200,7 @@ private:
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "name", "sprite", "position", "pivot", "animation_resources", "animations",
-                                                 "default_animation", "interactive", "hit_area", "interaction"}));
+                                                 "default_animation", "interactive", "hit_area", "interaction", "text"}));
         RoomObjectDefinition object;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, object.id));
         if (const Json* name = optional(value, "name")) {
@@ -213,6 +214,15 @@ private:
                                                     "(animation_resources, animations, default_animation), not both");
             }
             SCHUIMM_JSON_TRY(readAssetPath(*sprite, member(path, "sprite"), object.sprite));
+        }
+        if (const Json* text = optional(value, "text")) {
+            if (animated || optional(value, "sprite") != nullptr) {
+                return fail(member(path, "text"), "an object shows text, a static sprite or animations, only one of them");
+            }
+            if (optional(value, "pivot") != nullptr) {
+                return fail(member(path, "pivot"), "a text object is placed by its alignment, not by a pivot");
+            }
+            SCHUIMM_JSON_TRY(readText(*text, member(path, "text"), object.text.emplace()));
         }
         if (animated) {
             if (optional(value, "pivot") != nullptr) {
@@ -234,6 +244,70 @@ private:
             SCHUIMM_JSON_TRY(readInteractionPoint(*this, *interaction, member(path, "interaction"), object.interaction));
         }
         out.push_back(std::move(object));
+        return {};
+    }
+
+    // A text appearance: value, font, colours, outline, alignment, wrapping and spacing.
+    Status readText(const Json& value, const std::string& path, TextAppearance& text) const
+    {
+        SCHUIMM_JSON_TRY(readJsonObject(value, path));
+        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"value", "font", "color", "outline_color", "outline_width",
+                                                 "horizontal_alignment", "vertical_alignment", "max_width", "line_spacing"}));
+        const Json* field = nullptr;
+        SCHUIMM_JSON_TRY(required(value, path, "font", field));
+        SCHUIMM_JSON_TRY(readIdentifier(*field, member(path, "font"), text.font));
+        if (const Json* v = optional(value, "value")) SCHUIMM_JSON_TRY(readString(*v, member(path, "value"), text.value));
+        const auto color = [&](const char* key, std::uint32_t& out) -> Status {
+            const Json* c = optional(value, key);
+            if (c == nullptr) return {};
+            std::string code;
+            SCHUIMM_JSON_TRY(readString(*c, member(path, key), code));
+            const auto parsed = parseColorCode(code);
+            if (!parsed) return fail(member(path, key), concat("'", code, "' is not a colour: write \"#RRGGBB\" or \"#RRGGBBAA\""));
+            out = *parsed;
+            return {};
+        };
+        SCHUIMM_JSON_TRY(color("color", text.color));
+        SCHUIMM_JSON_TRY(color("outline_color", text.outlineColor));
+        if (const Json* w = optional(value, "outline_width")) {
+            SCHUIMM_JSON_TRY(readInteger(*w, member(path, "outline_width"), 0, maxTextOutlineWidth, text.outlineWidth));
+        }
+        const auto alignment = [&](const char* key, std::initializer_list<std::string_view> names, int& out) -> Status {
+            const Json* a = optional(value, key);
+            if (a == nullptr) return {};
+            std::string name;
+            SCHUIMM_JSON_TRY(readString(*a, member(path, key), name));
+            int index = 0;
+            for (const std::string_view candidate : names) {
+                if (candidate == name) {
+                    out = index;
+                    return {};
+                }
+                ++index;
+            }
+            std::string expected;
+            for (const std::string_view candidate : names) expected += concat(expected.empty() ? "" : ", ", "\"", candidate, "\"");
+            return fail(member(path, key), concat("unknown alignment '", name, "' (expected ", expected, ")"));
+        };
+        int horizontal = 0;
+        int vertical = 0;
+        SCHUIMM_JSON_TRY(alignment("horizontal_alignment", {"left", "center", "right"}, horizontal));
+        SCHUIMM_JSON_TRY(alignment("vertical_alignment", {"top", "middle", "bottom"}, vertical));
+        text.horizontal = static_cast<HorizontalAlignment>(horizontal);
+        text.vertical = static_cast<VerticalAlignment>(vertical);
+        const auto length = [&](const char* key, double maximum, float& out) -> Status {
+            const Json* n = optional(value, key);
+            if (n == nullptr) return {};
+            double number = 0;
+            SCHUIMM_JSON_TRY(readNumber(*n, member(path, key), number));
+            if (number < 0.0 || number > maximum) {
+                return fail(member(path, key), concat("must be between 0 and ", static_cast<int>(maximum), " pixels"));
+            }
+            out = static_cast<float>(number);
+            return {};
+        };
+        SCHUIMM_JSON_TRY(length("max_width", static_cast<double>(maxTextWidth), text.maxWidth));
+        SCHUIMM_JSON_TRY(length("line_spacing", static_cast<double>(maxLineSpacing), text.lineSpacing));
         return {};
     }
 

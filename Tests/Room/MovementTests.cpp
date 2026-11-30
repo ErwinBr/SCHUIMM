@@ -687,15 +687,15 @@ SCHUIMM_TEST(RoomDrawing_BackgroundPropsObjectsAndActorsInOneOrder)
     CHECK_EQ(list.items[3].index, std::size_t{0}); // hero
     CHECK_EQ(list.items[5].index, std::size_t{2}); // near
     // Pivots: the prop and object stand on their positions; the rug's default pivot is its corner.
-    CHECK(list.items[1].sprite.destination == (RectF{90, 90, 20, 60}));
-    CHECK(list.items[2].sprite.destination == (RectF{288, 130, 24, 20}));
-    CHECK(list.items[4].sprite.destination == (RectF{200, 200, 50, 10}));
+    CHECK(list.items[1].sprite->destination == (RectF{90, 90, 20, 60}));
+    CHECK(list.items[2].sprite->destination == (RectF{288, 130, 24, 20}));
+    CHECK(list.items[4].sprite->destination == (RectF{200, 200, 50, 10}));
     // Actors at their effective scale around their feet: s(150) = 1.25, s(250) = 1.75.
-    const RectF hero = list.items[3].sprite.destination;
+    const RectF hero = list.items[3].sprite->destination;
     CHECK(std::fabs(hero.width - 16.0f * 1.25f) < 1e-4f);
     CHECK(std::fabs(hero.x + 8.0f * 1.25f - 150.0f) < 1e-4f);
     CHECK(std::fabs(hero.y + hero.height - 150.0f) < 1e-4f);
-    CHECK(std::fabs(list.items[5].sprite.destination.height - 32.0f * 1.75f) < 1e-4f);
+    CHECK(std::fabs(list.items[5].sprite->destination.height - 32.0f * 1.75f) < 1e-4f);
 }
 
 SCHUIMM_TEST(RoomDrawing_RuntimeStateAndReadOnlyDrawing)

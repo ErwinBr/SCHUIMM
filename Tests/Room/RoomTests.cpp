@@ -992,3 +992,61 @@ SCHUIMM_TEST(RoomLoader_ValidatesObjectInteractionPositionsAndDirections)
     CHECK_ERROR(mutated([](Json& j) { j["props"][0]["interaction"] = Json::object(); }),
                 "props[0].interaction: unknown property");
 }
+
+SCHUIMM_TEST(RoomLoader_ReadsTextAppearances)
+{
+    const auto decoded = decode(mutated([](Json& j) {
+        j["objects"][1] = {{"id", "sign"},
+                           {"position", {320, 340}},
+                           {"text",
+                            {{"value", "Kitchen \xE2\x80\x94 open"},
+                             {"font", "interface"},
+                             {"color", "#ffff80"},
+                             {"outline_color", "#00000080"},
+                             {"outline_width", 2},
+                             {"horizontal_alignment", "center"},
+                             {"vertical_alignment", "bottom"},
+                             {"max_width", 600},
+                             {"line_spacing", 4}}}};
+    }));
+    REQUIRE(decoded.has_value());
+    const auto& text = decoded->objects[1].text;
+    REQUIRE(text.has_value());
+    CHECK_EQ(text->value, std::string("Kitchen \xE2\x80\x94 open"));
+    CHECK_EQ(text->font, std::string("interface"));
+    CHECK_EQ(text->color, std::uint32_t{0xFFFF80FF});
+    CHECK_EQ(text->outlineColor, std::uint32_t{0x00000080});
+    CHECK_EQ(text->outlineWidth, 2);
+    CHECK(text->horizontal == HorizontalAlignment::Center);
+    CHECK(text->vertical == VerticalAlignment::Bottom);
+    CHECK(text->maxWidth == 600.0f);
+    CHECK(text->lineSpacing == 4.0f);
+    CHECK(!decoded->objects[1].sprite);
+    // Defaults: empty, white, a black outline of width 0, top-left, no wrapping.
+    const auto minimal = decode(mutated([](Json& j) { j["objects"][1] = {{"id", "sign"}, {"position", {0, 0}}, {"text", {{"font", "f"}}}}; }));
+    REQUIRE(minimal.has_value());
+    CHECK(minimal->objects[1].text == (room::TextAppearance{"", "f"}));
+}
+
+SCHUIMM_TEST(RoomLoader_ValidatesTextAppearances)
+{
+    const auto withText = [](Json text, bool sprite = false) {
+        return mutated([&](Json& j) {
+            j["objects"][1] = {{"id", "sign"}, {"position", {0, 0}}, {"text", text}};
+            if (sprite) j["objects"][1]["sprite"] = "Rooms/Kitchen/Assets/cupboard.png";
+        });
+    };
+    CHECK_ERROR(withText({{"font", "f"}}, true), "objects[1].text: an object shows text, a static sprite or animations");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][1] = {{"id", "sign"}, {"position", {0, 0}}, {"pivot", {1, 1}}, {"text", {{"font", "f"}}}}; }),
+                "objects[1].pivot: a text object is placed by its alignment");
+    CHECK_ERROR(withText({{"value", "x"}}), "objects[1].text.font: missing required property");
+    CHECK_ERROR(withText({{"font", "f"}, {"color", "red"}}), "objects[1].text.color: 'red' is not a colour");
+    CHECK_ERROR(withText({{"font", "f"}, {"outline_color", "#12345"}}), "objects[1].text.outline_color:");
+    CHECK_ERROR(withText({{"font", "f"}, {"outline_width", 33}}), "objects[1].text.outline_width:");
+    CHECK_ERROR(withText({{"font", "f"}, {"outline_width", -1}}), "objects[1].text.outline_width:");
+    CHECK_ERROR(withText({{"font", "f"}, {"horizontal_alignment", "middle"}}), "unknown alignment 'middle'");
+    CHECK_ERROR(withText({{"font", "f"}, {"vertical_alignment", "center"}}), "unknown alignment 'center'");
+    CHECK_ERROR(withText({{"font", "f"}, {"max_width", -5}}), "objects[1].text.max_width: must be between 0 and");
+    CHECK_ERROR(withText({{"font", "f"}, {"line_spacing", 1e9}}), "objects[1].text.line_spacing: must be between 0 and");
+    CHECK_ERROR(withText({{"font", "f"}, {"size", 12}}), "objects[1].text.size: unknown property");
+}

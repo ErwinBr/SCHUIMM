@@ -299,8 +299,9 @@ visibility is still enabled.
 `get_screen_width`, `get_screen_height` and `get_screen_size` read the configured virtual
 resolution. An unconfigured headless viewport reports zero. `get_width`, `get_height`,
 `get_size` and `get_hotspot` measure the current unscaled artwork of an entity. Animated
-entities report source-frame dimensions and its authored pivot. Entities without artwork
-report zero dimensions and a zero anchor.
+entities report source-frame dimensions and its authored pivot. A text object reports its
+laid-out text (see [Text objects](#text-objects)). Entities without artwork report zero
+dimensions and a zero anchor.
 
 ```python
 func inventory_changed():
@@ -508,6 +509,34 @@ existing hit tests. [Room hit tests](Rooms.md#picking-entities)
 Modality affects this search boundary only. Scripts can use the room coordinates and query
 or change room entities while a modal scene is visible. Movement, rendering, animation and
 scheduler updates continue normally.
+
+## Text objects
+
+Room and interface objects authored with a `"text"` appearance show text in one of the game's
+fonts ([Text.md](Text.md#text-objects)). Scripts read and change it:
+
+| Function | Notes |
+|---|---|
+| `get_text(target: object) -> string` / `set_text(target, value: string)` | UTF-8; `"\n"` starts a line |
+| `get_text_font(target) -> string` / `set_text_font(target, font: string)` | a font id of the game; an unknown id is an error |
+| `get_text_color(target) -> string` / `set_text_color(target, color: string)` | `"#RRGGBB"` or `"#RRGGBBAA"` (straight alpha); returned in upper case, without `AA` when opaque |
+| `get_text_outline_color(target) -> string` / `set_text_outline_color(target, color: string)` | the same codes |
+| `get_text_outline_width(target) -> int` / `set_text_outline_width(target, width: int)` | 0 (no outline) to 32 pixels |
+| `get_text_max_width(target) -> float` / `set_text_max_width(target, width: float)` | wraps at this width, outline included; 0 = no wrapping; up to 100 000 |
+| `get_text_line_spacing(target) -> float` / `set_text_line_spacing(target, spacing: float)` | extra pixels between lines, 0 to 1 000 |
+| `get_text_horizontal_alignment(target) -> HorizontalAlignment` / `set_text_horizontal_alignment(target, a)` | `LEFT`, `CENTER`, `RIGHT`: which edge of the block is at the position, and how lines align |
+| `get_text_vertical_alignment(target) -> VerticalAlignment` / `set_text_vertical_alignment(target, a)` | `TOP`, `MIDDLE`, `BOTTOM` |
+
+Calling one on an object without a text appearance (or on another entity) is a script error;
+a script cannot turn a sprite object into text. Each change lays the text out again on its next
+use, so it can be measured at once:
+
+```python
+func show_reply(label: object, line: string, y: float) -> float:
+	set_text(label, line)
+	set_position(label, vec2(100, y))
+	return y + get_height(label) + 12
+```
 
 ## Software cursors
 

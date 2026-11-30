@@ -1045,8 +1045,8 @@ SCHUIMM_TEST(RoomActors_DrawListIsSortedAndSkipsInvisibleActors)
     REQUIRE(first.items.size() == second.items.size());
     for (std::size_t i = 0; i < first.items.size(); ++i) {
         CHECK_EQ(first.items[i].sequence, second.items[i].sequence);
-        CHECK(first.items[i].sprite.source == second.items[i].sprite.source);
-        CHECK(first.items[i].sprite.destination == second.items[i].sprite.destination);
+        CHECK(first.items[i].sprite->source == second.items[i].sprite->source);
+        CHECK(first.items[i].sprite->destination == second.items[i].sprite->destination);
     }
     CHECK_EQ(room->actors()[0].player().elapsedTicks(), std::uint64_t{0});
 }

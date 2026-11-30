@@ -71,7 +71,7 @@ picks in reverse draw order and captures button targets when the native transiti
 | `Source/Core/Common` | `schuimm_core` | `Error`/`Result`/`Status`, assertions, geometry, `Transform2D`, string helpers |
 | `Source/Core/Image` | `schuimm_core` | `Image`, `PixelFormat`: CPU-side pixel data, no graphics API |
 | `Source/Core/Audio` | `schuimm_core` | `SoundData`: CPU-side PCM samples, no audio API |
-| `Source/Core/Text` | `schuimm_core` | UTF-8 decoding and encoding |
+| `Source/Core/Text` | `schuimm_core` | UTF-8 decoding and encoding, colour codes, text block layout (`TextBlock`, [Text.md](Text.md)) |
 | `Source/Core/Logging` | `schuimm_core` | `Logger`, `LogSink`, `ConsoleSink`, `FileSink` |
 | `Source/Core/Timing` | `schuimm_core` | `Clock`, `FrameStatistics` |
 | `Source/Core/Input` | `schuimm_core` | `Key`, `MouseButton`, `ButtonState`, `InputState` |
@@ -79,7 +79,7 @@ picks in reverse draw order and captures button targets when the native transiti
 | `Source/Platform/FileSystem` | `schuimm_filesystem` | UTF-8 path manipulation and file operations (POSIX or Win32) |
 | `Source/Resource` | `schuimm_resource` | `AssetPath`, `AssetLocator`, `ResourceId`, `ResourceCache`; PNG, WAV and font loading ([Resources.md](Resources.md)) |
 | `Source/Graphics/Interface`, `Source/Graphics/Common` | `schuimm_graphics` | `GraphicsDevice`, `Renderer2D`, `Texture`, `RenderTarget`, `Sprite`; `Camera2D`, `SpriteBatcher`, `TextLayout` ([Graphics.md](Graphics.md)) |
-| `Source/GraphicsResources` | `schuimm_graphics_resources` | `TextureCache`, `Font`: assets → GPU resources through `Renderer2D` ([Text.md](Text.md)) |
+| `Source/GraphicsResources` | `schuimm_graphics_resources` | `TextureCache`, `Font`, `GlyphMetricsCache`, `drawTextBlock`: assets → GPU resources through `Renderer2D` ([Text.md](Text.md)) |
 | `Source/Audio` | `schuimm_audio` | `AudioDevice`, `Sound`, `Mixer`: playback without an audio API ([Audio.md](Audio.md)) |
 | `Source/Audio/Miniaudio` | `schuimm_audio_miniaudio` | audio output through miniaudio |
 | `Source/Script/Bytecode` | `schuimm_script_bytecode` | bytecode `Module`, opcodes, shared arithmetic semantics, reader/validator, writer, disassembler ([Bytecode.md](../Scripting/Bytecode.md)) |

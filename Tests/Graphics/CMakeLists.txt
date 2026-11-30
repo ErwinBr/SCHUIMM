@@ -5,6 +5,7 @@ schuimm_add_test(GraphicsTests
         CameraTests.cpp
         RoomGraphicsTests.cpp
         SpriteBatcherTests.cpp
+        TextBlockTests.cpp
         TextTests.cpp
         TextureValidationTests.cpp
         TextureCacheTests.cpp

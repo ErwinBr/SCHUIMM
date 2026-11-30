@@ -28,7 +28,11 @@ Script sources (`.sch`) are text; the compiled game program is a generated binar
     {"id": "default", "image": "Interface/Cursors/default.png", "hotspot": [0, 0]},
     {"id": "look", "image": "Interface/Cursors/look.png", "hotspot": [8, 8]}
   ],
-  "default_cursor": "default"
+  "default_cursor": "default",
+  "fonts": [
+    {"id": "speech", "file": "Fonts/Speech.ttf", "size": 20},
+    {"id": "interface", "file": "Fonts/Interface.ttf", "size": 16}
+  ]
 }
 ```
 
@@ -43,7 +47,11 @@ Script sources (`.sch`) are text; the compiled game program is a generated binar
 | `interfaces` | array of asset paths | persistent scene resources (`.interface.json`) in declaration order, with unique paths and scene IDs |
 | `cursors` | array of objects | each static cursor has a unique `id`, an `image` asset path and a `hotspot` |
 | `default_cursor` | identifier | starts the session with this declared cursor; omission starts with the native cursor |
+| `fonts` | array of objects | named fonts: a unique `id`, a font `file` (TrueType outlines: `.ttf`, `.otf` with TrueType outlines, `.ttc`) and a pixel `size` from 1 to 256. Text objects name them by id |
 | `pixel_perfect` | boolean | aligns the room camera translation, software cursor anchor and interface artwork to whole virtual pixels. Interface picking follows the aligned placements. Defaults to `false` |
+
+The game loader opens every font file once to check that it is a supported font, and the build
+checks that every text object names a declared font.
 
 A cursor hotspot is a pair of integer pixels measured right and down from the image's
 top-left corner. Both coordinates must lie inside the image. The game loader decodes each

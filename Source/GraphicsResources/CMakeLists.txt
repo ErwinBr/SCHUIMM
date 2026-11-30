@@ -4,6 +4,8 @@
 # depends on it.
 add_library(schuimm_graphics_resources STATIC
     Font.cpp
+    GlyphMetricsCache.cpp
+    TextDrawing.cpp
     TextureCache.cpp)
 add_library(Schuimm::GraphicsResources ALIAS schuimm_graphics_resources)
 target_link_libraries(schuimm_graphics_resources PUBLIC Schuimm::Graphics Schuimm::Resource)

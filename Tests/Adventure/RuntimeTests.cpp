@@ -11,6 +11,9 @@
 #include "Adventure/AdventureInterface.h"
 #include "Adventure/AdventureRuntime.h"
 #include "Adventure/GameBuild.h"
+#include "Adventure/InterfaceScene.h"
+#include "GraphicsResources/GlyphMetricsCache.h"
+#include "RoomGraphics/RoomRenderer.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
@@ -19,6 +22,7 @@
 #include "Script/Bytecode/BytecodeWriter.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <string_view>
 
@@ -3497,4 +3501,280 @@ func greet():
     g.runtime->leaveRoom();
     run("check");
     CHECK_EQ(g.joined(), std::string("False False False False\n"));
+}
+
+// --- Text objects (Text.md) -----------------------------------------------------------------
+
+namespace {
+
+constexpr std::string_view fontsSetting = R"("fonts": [{"id": "ui", "file": "Fonts/Noto.ttf", "size": 20},
+                                                    {"id": "big", "file": "Fonts/Noto.ttf", "size": 40}])";
+
+// The kitchen with a text object "label" (and the mug and oven), and the game's fonts.
+void addTextObjects(Game& g, std::string_view labelText = R"("value": "Hello", "font": "ui")")
+{
+    auto font = fs::readFile(path::join(SCHUIMM_DEMO_ASSET_DIR, "Fonts/NotoSans-Regular.ttf"));
+    REQUIRE(font.has_value());
+    g.write("Fonts/Noto.ttf", *font);
+    std::string kitchen(kitchenRoom);
+    kitchen.replace(kitchen.find(R"({ "id": "oven")"), 0,
+                    concat(R"({ "id": "label", "position": [100, 200], "text": {)", labelText, R"(} }, )"));
+    g.write("Rooms/Kitchen.room.json", kitchen);
+    g.write("Game.game.json", gameWithSettings(fontsSetting));
+}
+
+// The width the label's text has with font size `size`, as the engine lays it out.
+float layoutWidth(Game& g, std::string_view text, int size = 20, TextBlockSettings settings = {})
+{
+    auto face = loadFontFace(*g.locator, asset("Fonts/Noto.ttf"));
+    REQUIRE(face.has_value());
+    auto metrics = GlyphMetricsCache::create(std::make_shared<const FontFace>(std::move(*face)), size);
+    REQUIRE(metrics.has_value());
+    return layoutTextBlock(**metrics, text, settings).size.x;
+}
+
+} // namespace
+
+SCHUIMM_TEST(Runtime_TheBuildChecksFontsAndTextObjects)
+{
+    Game g;
+    addTextObjects(g, R"("value": "Hello", "font": "missing")");
+    auto unknown = compileGame(*g.locator, asset("Game.game.json"));
+    REQUIRE(!unknown.has_value());
+    CHECK(unknown.error().message.contains("Rooms/Kitchen.room.json: objects[1] ('label'): text.font: unknown font 'missing'"));
+    // Font resources: a file that is no font, a size out of range, a duplicate id.
+    addTextObjects(g);
+    g.write("Fonts/Noto.ttf", "not a font");
+    auto broken = compileGame(*g.locator, asset("Game.game.json"));
+    REQUIRE(!broken.has_value());
+    CHECK(broken.error().message.contains("Game.game.json: fonts[0].file:"));
+    const auto decode = [](std::string_view fonts) {
+        return decodeGameResource(bytesOf(gameWithSettings(fonts)), "Game.game.json");
+    };
+    CHECK(decode(R"("fonts": [{"id": "ui", "file": "a.ttf", "size": 0}])").error().message.contains("fonts[0].size"));
+    CHECK(decode(R"("fonts": [{"id": "ui", "file": "a.ttf", "size": 257}])").error().message.contains("fonts[0].size"));
+    CHECK(decode(R"("fonts": [{"id": "ui", "file": "a.ttf", "size": 9}, {"id": "ui", "file": "b.ttf", "size": 9}])")
+              .error()
+              .message.contains("duplicate"));
+    CHECK(decode(R"("fonts": [{"id": "ui", "size": 9}])").error().message.contains("fonts[0].file"));
+    auto good = decode(fontsSetting);
+    REQUIRE(good.has_value());
+    REQUIRE(good->fonts.size() == 2);
+    CHECK_EQ(good->fonts[1].size, 40);
+    CHECK(good->findFont("big") == &good->fonts[1]);
+    CHECK(good->findFont("none") == nullptr);
+}
+
+SCHUIMM_TEST(Runtime_TextObjectsAreMeasuredRightAfterAChange)
+{
+    Game g;
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+func measure():
+	print(get_width(label))
+	set_text(label, "Hello there, all of you")
+	print(get_width(label))
+	set_text_max_width(label, 120)
+	print(get_height(label))
+	set_visible(label, False)
+	print(get_height(label))
+	set_text(label, "")
+	print(get_size(label))
+	set_text(label, "Hi")
+	set_text_font(label, "big")
+	print(get_width(label))
+	print(get_text(label) + " " + get_text_font(label))
+
+func style():
+	set_text_color(label, "#ff000080")
+	set_text_outline_color(label, "#00FF00")
+	set_text_outline_width(label, 3)
+	set_text_line_spacing(label, 6.5)
+	set_text_horizontal_alignment(label, HorizontalAlignment.RIGHT)
+	set_text_vertical_alignment(label, VerticalAlignment.BOTTOM)
+	print(get_text_color(label) + " " + get_text_outline_color(label) + " " + str(get_text_outline_width(label)))
+	print(get_text_line_spacing(label))
+	print(get_text_horizontal_alignment(label) == HorizontalAlignment.RIGHT)
+	print(get_text_vertical_alignment(label) == VerticalAlignment.BOTTOM)
+	print(get_hotspot(label) == get_size(label))
+
+func misuse_font():
+	set_text_font(label, "nope")
+
+func misuse_color():
+	set_text_color(label, "red")
+
+func misuse_outline():
+	set_text_outline_width(label, 40)
+
+func misuse_object():
+	print(get_text(mug))
+)"));
+    addTextObjects(g);
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->start("measure").has_value());
+    g.frames();
+    const auto ceilWidth = [&](std::string_view text, int size = 20, TextBlockSettings settings = {}) {
+        return std::to_string(static_cast<int>(std::ceil(layoutWidth(g, text, size, settings))));
+    };
+    const std::string output = g.joined();
+    std::vector<std::string> lines;
+    for (std::size_t start = 0, end; (end = output.find('\n', start)) != std::string::npos; start = end + 1) {
+        lines.push_back(output.substr(start, end - start));
+    }
+    REQUIRE(lines.size() == 7);
+    CHECK_EQ(lines[0], ceilWidth("Hello"));
+    CHECK_EQ(lines[1], ceilWidth("Hello there, all of you"));
+    CHECK(std::stoi(lines[2]) > 40); // Wrapped onto several lines of about 27 pixels.
+    CHECK_EQ(lines[3], lines[2]);    // Hidden objects measure the same.
+    CHECK_EQ(lines[4], std::string("vec2(0.0, 0.0)"));
+    CHECK_EQ(lines[5], ceilWidth("Hi", 40));
+    CHECK_EQ(lines[6], std::string("Hi big"));
+
+    REQUIRE(g.runtime->start("style").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("#FF000080 #00FF00 3\n6.5\nTrue\nTrue\nTrue\n"));
+    for (const auto* function : {"misuse_font", "misuse_color", "misuse_outline", "misuse_object"}) {
+        REQUIRE(g.runtime->start(function).has_value());
+    }
+    g.frames();
+    REQUIRE(g.errors.size() == 4);
+    CHECK(g.errors[0].message.contains("unknown font 'nope'"));
+    CHECK(g.errors[1].message.contains("'red' is not a colour"));
+    CHECK(g.errors[2].message.contains("the outline width must be between 0 and 32 pixels, not 40"));
+    CHECK(g.errors[3].message.contains("object 'mug' has no text appearance"));
+    g.errors.clear();
+}
+
+SCHUIMM_TEST(Runtime_TextObjectsArePickedByTheirRectangle)
+{
+    Game g;
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+func lengthen():
+	set_text(label, "Hello there")
+
+func empty():
+	set_text(label, "")
+)"));
+    addTextObjects(g, R"("value": "W W", "font": "ui", "horizontal_alignment": "center", "vertical_alignment": "middle")");
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    room::RoomInstance& room = *g.runtime->activeRoom();
+    const auto label = room.object("label")->handle();
+    const auto bounds = room.object("label")->textBounds(room.textMetrics(), {100, 200});
+    REQUIRE(bounds.has_value());
+    CHECK(std::fabs(bounds->x + bounds->width * 0.5f - 100.0f) < 0.01f); // Centred on its position.
+    CHECK(std::fabs(bounds->y + bounds->height * 0.5f - 200.0f) < 0.01f);
+    // The space between the two letters picks the text, not what is behind it.
+    CHECK(room.entityAt({100, 200}).asReference() == label);
+    CHECK(room.entityAt({bounds->x + 0.5f, bounds->y + 0.5f}).asReference() == label);
+    CHECK(room.entityAt({bounds->x - 1.0f, 200}).asReference().isNull());
+    // A longer text reaches further right.
+    const float right = bounds->x + bounds->width;
+    CHECK(room.entityAt({right + 20.0f, 200}).asReference().isNull());
+    REQUIRE(g.runtime->start("lengthen").has_value());
+    g.frames();
+    CHECK(room.entityAt({right + 20.0f, 200}).asReference() == label);
+    // Empty text has no area.
+    REQUIRE(g.runtime->start("empty").has_value());
+    g.frames();
+    CHECK(room.entityAt({100, 200}).asReference().isNull());
+    // Not interactive or hidden: not picked.
+    room.object("label")->setVisible(false);
+    CHECK(room.entityAt({100, 200}).asReference().isNull());
+
+    // An authored hit area replaces the text rectangle.
+    addTextObjects(g, R"("value": "W W", "font": "ui"}, "hit_area": {"type": "rectangle", "position": [-50, -50], "size": [10, 10])");
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    room::RoomInstance& shaped = *g.runtime->activeRoom();
+    CHECK(shaped.entityAt({55, 155}).asReference() == shaped.object("label")->handle());
+    CHECK(shaped.entityAt({105, 205}).asReference().isNull());
+}
+
+SCHUIMM_TEST(Runtime_TextObjectsAreDrawnInRoomsAndInterfaces)
+{
+    test::FakeRenderer renderer;
+    Game g;
+    addTextObjects(g, R"("value": "Hi", "font": "ui", "color": "#FFFF00", "outline_width": 2)");
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","visible":true,"position":[10.25,20.5],
+       "objects":[{"id":"caption","position":[5.5,3.25],"text":{"value":"Go","font":"big","color":"#FFFFFF80"}}]})");
+    for (const bool pixelPerfect : {false, true}) {
+        g.write("Game.game.json", gameWithSettings(concat(fontsSetting, R"(, "interfaces": ["UI/Panel.interface.json"], "pixel_perfect": )",
+                                                          pixelPerfect ? "true" : "false")));
+        g.build();
+        g.newSession();
+        g.enter("Rooms/Kitchen.room.json");
+        ResourceCache<Image> images(*g.locator, loadImage);
+        TextureCache textures(renderer, images);
+        // The room: the label's outlines (black) under its fill (yellow), at room coordinates.
+        renderer.sprites.clear();
+        auto prepared = room::RoomTextures::prepare(textures, g.runtime->library().load(asset("Rooms/Kitchen.room.json")).value());
+        REQUIRE(prepared.has_value());
+        REQUIRE(room::drawRoom(renderer, g.runtime->activeRoom()->drawList(), *prepared, 0, g.runtime->fontLookup(renderer))
+                    .has_value());
+        std::vector<Sprite> text;
+        for (const Sprite& sprite : renderer.sprites) {
+            if (sprite.tint != Color::white()) text.push_back(sprite);
+        }
+        REQUIRE(text.size() == 4);
+        CHECK(text[0].tint == Color::black());
+        CHECK(text[2].tint == (Color{1, 1, 0, 1}));
+        CHECK(text[2].destination.x >= 100.0f);
+        CHECK(text[2].destination.y >= 200.0f);
+        // The interface: its caption, translucent, at the scene's position (snapped with pixel_perfect).
+        renderer.sprites.clear();
+        REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+        REQUIRE(renderer.sprites.size() == 2);
+        CHECK(renderer.sprites[0].tint == (Color{1, 1, 1, 128.0f / 255.0f}));
+        InterfaceScene* scene = g.runtime->interfaceScene("panel");
+        REQUIRE(scene != nullptr);
+        const auto bounds = scene->textScreenBounds(*scene->object("caption"));
+        REQUIRE(bounds.has_value());
+        CHECK_EQ(std::floor(bounds->x) == bounds->x, pixelPerfect);
+        CHECK(bounds->x == (pixelPerfect ? 16.0f : 15.75f));
+        // Picking uses the same rectangle as drawing.
+        const auto caption = scene->object("caption")->handle();
+        CHECK(g.runtime->context().entityAtScreen({bounds->x + 0.25f, bounds->y + 0.25f}).asReference() == caption);
+        CHECK(g.runtime->context().entityAtScreen({bounds->x - 0.25f, bounds->y + 0.25f}).asReference() != caption);
+        g.runtime->fonts().releaseDrawingFonts();
+    }
+}
+
+SCHUIMM_TEST(Runtime_HoverFollowsTextChangesUnderAStillPointer)
+{
+    Camera2D camera({400, 300});
+    camera.setPosition({200, 150}); // Screen and room coordinates coincide.
+    Game g({}, &camera);
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+func mouse_over_changed(target: entity):
+	if is_valid(target):
+		print("over " + get_name(target))
+	else:
+		print("over nothing")
+
+func lengthen():
+	set_text(label, "Hi, a much longer text")
+
+func shorten():
+	set_text(label, "Hi")
+)"));
+    addTextObjects(g, R"("value": "Hi", "font": "ui")");
+    g.build();
+    g.newSession(&camera);
+    auto& runtime = *g.runtime;
+    runtime.configureInput({400, 300}, {400, 300}, {.virtualResolution = {400, 300}}, true, false);
+    g.enter("Rooms/Kitchen.room.json");
+    runtime.collectInput(MouseMovedEvent{{160, 210}}); // Right of "Hi".
+    g.frames();
+    CHECK_EQ(g.joined(), std::string());
+    REQUIRE(runtime.start("lengthen").has_value());
+    g.frames(2);
+    CHECK_EQ(g.joined(), std::string("over label\n"));
+    REQUIRE(runtime.start("shorten").has_value());
+    g.frames(2);
+    CHECK_EQ(g.joined(), std::string("over nothing\n"));
 }

@@ -174,6 +174,7 @@ RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef
     , position_(definition.position)
     , interactive_(definition.interactive)
     , animations_(std::move(animations))
+    , text_(definition.text)
 {
     if (animations_) {
         // Validated when loading: the default animation exists.
@@ -196,7 +197,36 @@ RoomObject::RoomObject(const RoomObject& other)
     , animation_(other.animation_)
     , player_(other.player_)
     , reportedGeneration_(other.reportedGeneration_)
+    , text_(other.text_)
 {
+}
+
+Status RoomObject::setText(TextAppearance text)
+{
+    if (!text_) return makeError(ErrorCode::InvalidState, concat("object '", id(), "' has no text appearance"));
+    if (*text_ == text) return {};
+    text_ = std::move(text);
+    layout_.reset();
+    return {};
+}
+
+const TextBlock* RoomObject::textBlock(TextMetricsProvider* fonts) const
+{
+    if (!text_ || fonts == nullptr) return nullptr;
+    if (layout_ && layoutFonts_ == fonts) return &*layout_;
+    GlyphMetrics* metrics = fonts->metrics(text_->font);
+    if (metrics == nullptr) return nullptr;
+    layout_ = layoutTextBlock(*metrics, text_->value, layoutSettings(*text_));
+    layoutFonts_ = fonts;
+    return &*layout_;
+}
+
+std::optional<RectF> RoomObject::textBounds(TextMetricsProvider* fonts, Vec2 anchor) const
+{
+    const TextBlock* block = textBlock(fonts);
+    if (block == nullptr) return std::nullopt;
+    const Vec2 topLeft = alignBlock(anchor, block->size, text_->horizontal, text_->vertical);
+    return RectF{topLeft.x, topLeft.y, block->size.x, block->size.y};
 }
 
 void RoomObject::reportPlaybackChange(std::uint64_t before) noexcept
@@ -510,11 +540,32 @@ RoomDrawList RoomInstance::drawList() const
     const auto order = sceneOrder();
     list.items.reserve(order.size());
     for (const ScenePlacement& item : order) {
+        if (item.kind == RoomDrawKind::Object && objects_[item.index].hasText()) {
+            const RoomObject& object = objects_[item.index];
+            const TextBlock* block = object.textBlock(textMetrics_);
+            const TextAppearance* appearance = object.text();
+            if (block == nullptr || appearance == nullptr || block->glyphs.empty()) continue;
+            const TextAppearance& text = *appearance;
+            RoomDrawItem drawn;
+            drawn.kind = item.kind;
+            drawn.depth = item.depth;
+            drawn.sequence = item.sequence;
+            drawn.index = item.index;
+            drawn.text = RoomText{&text, block, alignBlock(object.position(), block->size, text.horizontal, text.vertical)};
+            list.items.push_back(std::move(drawn));
+            continue;
+        }
         if (auto sprite = spriteFor(item)) {
             list.items.push_back({item.kind, item.depth, item.sequence, item.index, std::move(*sprite)});
         }
     }
     return list;
+}
+
+bool textCovers(const std::optional<RectF>& bounds, Vec2 point) noexcept
+{
+    return bounds && bounds->width > 0.0f && bounds->height > 0.0f && point.x >= bounds->x && point.y >= bounds->y &&
+           point.x < bounds->x + bounds->width && point.y < bounds->y + bounds->height;
 }
 
 bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position,
@@ -562,6 +613,13 @@ script::Value RoomInstance::entityAt(Vec2 position) const
             }
         } else if (item.kind == RoomDrawKind::Object) {
             const RoomObject& object = objects_[item.index];
+            if (object.interactive() && !object.definition().hitArea && object.hasText()) {
+                // A text object without a hit area: the rectangle of its laid-out text.
+                if (textCovers(object.textBounds(textMetrics_, object.position()), position)) {
+                    return script::Value::fromObject(object.handle());
+                }
+                continue;
+            }
             if (object.interactive() && hits(item, object.definition().hitArea, object.position(), 1.0f)) {
                 return script::Value::fromObject(object.handle());
             }

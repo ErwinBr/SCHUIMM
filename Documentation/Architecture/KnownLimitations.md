@@ -33,6 +33,13 @@ Scope limits and platform caveats as of Milestone 4.6 (in progress).
 
 ## Text
 
+* Text objects use TrueType-outline fonts only. CFF/PostScript-outline OpenType fonts need
+  FreeType's CFF driver, which is not built. Bitmap fonts are not supported.
+* Wrapping breaks at spaces only (no Unicode line breaking, no hyphenation); a word wider than the
+  line is broken between code points.
+* Each game font has one pixel size and up to 8 atlas pages of 512×512; a glyph that does not
+  fit any more draws as nothing. Room text is scaled with the camera zoom (resampled).
+
 * No shaping, ligatures, bidirectional text, vertical text or automatic word wrapping. One code
   point is one glyph; combining characters are not composed.
 * Kerning: legacy `kern` tables and simple GPOS pair adjustment only (FreeType's basic support,

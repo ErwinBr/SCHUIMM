@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Room/RoomInstance.h"
+#include "RoomGraphics/RoomRenderer.h"
 #include "RoomGraphics/RoomTextures.h"
 
 namespace schuimm::adventure {
@@ -34,6 +35,14 @@ public:
                                                           std::vector<script::Value> arguments = {},
                                                           script::CompletionRef completion = {});
     void setEventListener(room::RoomEventListener* listener) noexcept { events_.listener = listener; }
+    // The fonts its text objects are laid out with (as RoomInstance::setTextMetrics).
+    void setTextMetrics(room::TextMetricsProvider* fonts) noexcept { textMetrics_ = fonts; }
+    [[nodiscard]] room::TextMetricsProvider* textMetrics() const noexcept { return textMetrics_; }
+    // A text object's rectangle on the virtual screen (alignment, outline and pixel snapping
+    // applied), as it is drawn and picked; nullopt without text or fonts.
+    [[nodiscard]] std::optional<RectF> textScreenBounds(const room::RoomObject& object) const;
+    // The ids of the fonts its text objects use that `known` rejects (empty if all are known).
+    [[nodiscard]] std::vector<std::string> unknownFonts(const std::function<bool(std::string_view)>& known) const;
     void update(double seconds);
 
     struct PickResult {
@@ -44,7 +53,7 @@ public:
     [[nodiscard]] Extent2D imageSize(const AssetPath& path) const noexcept;
 
     [[nodiscard]] Status prepareTextures(TextureCache& textures);
-    [[nodiscard]] Status draw(Renderer2D& renderer, std::span<ItemInstance* const> items) const;
+    [[nodiscard]] Status draw(Renderer2D& renderer, std::span<ItemInstance* const> items, const room::FontLookup& fonts = {}) const;
 
 private:
     [[nodiscard]] std::vector<room::ScenePlacement> sceneOrder(std::span<ItemInstance* const> items) const;
@@ -69,6 +78,7 @@ private:
     std::vector<std::shared_ptr<script::BehaviourInstance>> objectScripts_;
     std::shared_ptr<script::BehaviourInstance> script_;
     std::optional<room::RoomTextures> textures_;
+    room::TextMetricsProvider* textMetrics_ = nullptr;
 };
 
 } // namespace schuimm::adventure

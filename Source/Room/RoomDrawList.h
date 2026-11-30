@@ -4,7 +4,7 @@
 // into sprites). Built by RoomInstance::drawList(), which only reads the instance.
 //
 //   * The background, if the room has one, at the room origin, behind everything.
-//   * Every prop, every visible room object with a sprite, and every visible actor, sorted back to
+//   * Every prop, every visible room object with a sprite or text, and every visible actor, sorted back to
 //     front by depth (their ground y: lower on screen is in front) and, for equal depths, by
 //     sequence: props, then objects, then actors, each in the order of the room resource.
 //
@@ -13,6 +13,7 @@
 
 #include "Core/Common/Geometry.h"
 #include "Resource/AssetPath.h"
+#include "Room/TextAppearance.h"
 
 #include <cstddef>
 #include <map>
@@ -20,6 +21,14 @@
 #include <vector>
 
 namespace schuimm::room {
+
+// A text object to draw: its appearance and layout (owned by the object, valid while the list
+// is drawn) and the top-left corner of its block.
+struct RoomText {
+    const TextAppearance* appearance = nullptr;
+    const TextBlock* block = nullptr;
+    Vec2 topLeft;
+};
 
 // One image region drawn into a room-space rectangle.
 struct RoomSprite {
@@ -36,7 +45,8 @@ struct RoomDrawItem {
     float depth = 0.0f;       // Ground y.
     std::size_t sequence = 0; // Tie-breaker (see above).
     std::size_t index = 0;    // Into the room's props, objects or actors.
-    RoomSprite sprite;
+    std::optional<RoomSprite> sprite; // Every item but a text object has one.
+    std::optional<RoomText> text{};   // A text object: drawn instead of a sprite.
 };
 
 [[nodiscard]] inline bool sceneDepthBefore(float leftDepth, std::size_t leftSequence,

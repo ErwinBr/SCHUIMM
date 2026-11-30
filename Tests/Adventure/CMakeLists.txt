@@ -10,4 +10,5 @@ target_include_directories(AdventureTests PRIVATE
 target_compile_definitions(AdventureTests PRIVATE
     SCHUIMM_TEST_ASSET_DIR="${PROJECT_SOURCE_DIR}/Tests/Assets"
     SCHUIMM_TEST_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}"
-    SCHUIMM_ACTOR_DEMO_ASSET_DIR="${PROJECT_SOURCE_DIR}/Applications/ActorDemo/Assets")
+    SCHUIMM_ACTOR_DEMO_ASSET_DIR="${PROJECT_SOURCE_DIR}/Applications/ActorDemo/Assets"
+    SCHUIMM_DEMO_ASSET_DIR="${PROJECT_SOURCE_DIR}/Applications/EngineDemo/Assets")

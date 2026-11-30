@@ -6,6 +6,7 @@
 #include "Graphics/Interface/Renderer2D.h"
 #include "Resource/Font/FontFace.h"
 
+#include <map>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -53,6 +54,13 @@ public:
     [[nodiscard]] float kerning(const GlyphInfo& left, const GlyphInfo& right) override;
     [[nodiscard]] TextLineMetrics lineMetrics() const override { return lineMetrics_; }
 
+    // The image of glyph index `glyph` (as text layout returns it, Core/Text/TextBlock.h), and its
+    // outline mask: the glyph grown by `outlineWidth` pixels (FontFace::rasterizeOutline). Both
+    // are premultiplied white in the same atlas, so fill and outline take their colours from the
+    // tint, and a colour change needs no new image. Each (glyph, width) is rasterised once.
+    [[nodiscard]] const GlyphInfo& glyphImage(std::uint32_t glyph);
+    [[nodiscard]] const GlyphInfo& outlineImage(std::uint32_t glyph, int outlineWidth);
+
     [[nodiscard]] int pixelSize() const noexcept { return settings_.pixelSize; }
     [[nodiscard]] const FontFace& face() const noexcept { return *face_; }
     [[nodiscard]] std::size_t pageCount() const noexcept { return pages_.size(); }
@@ -66,6 +74,8 @@ private:
     Font(Renderer2D& renderer, std::shared_ptr<const FontFace> face, Settings settings);
     Status addPage();
     GlyphInfo makeGlyph(std::uint32_t glyphIndex);
+    GlyphInfo makeOutline(std::uint32_t glyphIndex, int outlineWidth);
+    GlyphInfo store(const GlyphBitmap& bitmap, std::uint32_t glyphIndex);
 
     Renderer2D& renderer_;
     std::shared_ptr<const FontFace> face_;
@@ -75,6 +85,8 @@ private:
     ShelfPacker packer_;
     std::unordered_map<char32_t, GlyphInfo> glyphs_;
     std::unordered_map<std::uint32_t, GlyphInfo> glyphsByIndex_; // shared by code points with the same glyph
+    std::unordered_map<std::uint32_t, GlyphInfo> images_;        // glyphImage(), by glyph index
+    std::map<std::pair<std::uint32_t, int>, GlyphInfo> outlines_; // outlineImage(), by glyph and width
     std::vector<char32_t> missing_;
     std::vector<std::uint8_t> scratch_;
     int failedGlyphs_ = 0;

@@ -126,6 +126,14 @@ private:
     [[nodiscard]] Result<Entity> resolveRoomEntity(const script::Value& reference) const;
     [[nodiscard]] Result<ItemInstance*> resolveItem(const script::Value& reference) const;
     void addInventoryNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addTextNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    // A text object and the fonts it is laid out with (TextNatives.cpp); an error for another
+    // entity or an object without a text appearance.
+    struct TextTarget {
+        room::RoomObject* object = nullptr;
+        room::TextMetricsProvider* fonts = nullptr;
+    };
+    [[nodiscard]] Result<TextTarget> resolveText(const script::Value& reference) const;
     [[nodiscard]] InterfaceScene* findInterface(std::string_view id) const noexcept;
     [[nodiscard]] Result<InterfaceScene*> resolveInterface(const script::Value& reference) const;
     [[nodiscard]] Result<Entity> resolveEventTarget(const script::Value& reference) const;

@@ -262,6 +262,24 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
             }
         }
     }
+    // Text objects name the game's fonts.
+    const auto checkFonts = [&](const std::vector<room::RoomObjectDefinition>& objects, std::string_view where) -> Status {
+        for (std::size_t i = 0; i < objects.size(); ++i) {
+            if (objects[i].text && out.game.findFont(objects[i].text->font) == nullptr) {
+                return makeError(ErrorCode::InvalidData, concat(where, ": objects[", i, "] ('", objects[i].id, "'): text.font: unknown font '",
+                                                                objects[i].text->font, "' (declare it in the game's \"fonts\")"));
+            }
+        }
+        return {};
+    };
+    for (const GameRoom& room : out.rooms) {
+        if (auto status = checkFonts(room.resource->objects, room.path.view()); !status) return std::unexpected(status.error());
+    }
+    for (std::size_t i = 0; i < out.interfaces.size(); ++i) {
+        if (auto status = checkFonts(out.interfaces[i].resource->objects, out.game.interfaces[i].view()); !status) {
+            return std::unexpected(status.error());
+        }
+    }
     auto identities = collectIdentities(out);
     if (!identities) return makeError(identities.error().code, concat(gameName, ": ", identities.error().message));
     out.identities = std::move(*identities);

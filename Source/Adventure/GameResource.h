@@ -50,6 +50,15 @@ struct CursorDefinition {
     Vec2 hotspot;
 };
 
+// A named font: a font file at one pixel size. Text objects and speech refer to it by id.
+struct FontDefinition {
+    std::string id;
+    AssetPath file;
+    int size = 0; // Pixels, 1..maxFontSize.
+};
+
+inline constexpr int maxFontSize = 256;
+
 struct GameResource {
     std::string id;
     AssetPath program;
@@ -60,13 +69,16 @@ struct GameResource {
     bool pixelPerfect = false;
     std::vector<AssetPath> items{};
     std::vector<AssetPath> interfaces{};
+    std::vector<FontDefinition> fonts{};
 
     [[nodiscard]] bool hasRoom(const AssetPath& room) const noexcept;
+    [[nodiscard]] const FontDefinition* findFont(std::string_view fontId) const noexcept;
     [[nodiscard]] std::optional<std::size_t> findCursor(std::string_view cursorId) const noexcept;
 };
 
 [[nodiscard]] Result<GameResource> decodeGameResource(std::span<const std::byte> data, std::string_view sourceName);
-// Reads and decodes `asset` (at most 1 MiB) and validates cursor image data and hotspot bounds.
+// Reads and decodes `asset` (at most 1 MiB), validates cursor image data and hotspot bounds, and
+// loads every font file once to check that it is a supported font (TrueType outlines).
 // A supplied image cache shares the decoded assets with the caller.
 [[nodiscard]] Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset,
                                                     ResourceCache<Image>* images = nullptr);

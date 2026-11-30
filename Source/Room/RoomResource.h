@@ -14,6 +14,7 @@
 #include "Room/Facing.h"
 #include "Room/HitArea.h"
 #include "Room/InteractionPoint.h"
+#include "Room/TextAppearance.h"
 
 #include <functional>
 #include <map>
@@ -60,16 +61,18 @@ struct ObjectAnimationConfig {
     friend bool operator==(const ObjectAnimationConfig&, const ObjectAnimationConfig&) = default;
 };
 
-// A room object's visual is one of three, chosen by the resource:
+// A room object's visual is one of four, chosen by the resource:
 //   * a static sprite (`sprite`, placed with `pivot`);
 //   * an animation configuration (`animation`; each frame carries its own pivot);
+//   * text (`text`, laid out at `position` by its alignment);
 //   * no artwork (an optional hit area can still make the object selectable).
-// A definition never has both a sprite and an animation configuration; the loader rejects it.
+// A definition has at most one of sprite, animation and text; the loader rejects more.
 // This constrains the definition, not what scripts may show at run time.
 struct RoomObjectDefinition {
     std::string id;
     std::optional<AssetPath> sprite;
     std::optional<ObjectAnimationConfig> animation;
+    std::optional<TextAppearance> text;
     Vec2 position;
     Vec2 pivot;
 

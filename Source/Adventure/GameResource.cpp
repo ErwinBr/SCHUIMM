@@ -1,6 +1,7 @@
 #include "Adventure/GameResource.h"
 
 #include "Core/Common/StringBuilder.h"
+#include "Resource/Font/FontFace.h"
 #include "Resource/Image/ImageLoader.h"
 #include "Resource/Json/JsonDecoder.h"
 #include "Resource/ResourceCache.h"
@@ -27,7 +28,7 @@ public:
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "game resource", gameResourceVersion, gameResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors",
-                                               "default_cursor", "pixel_perfect", "items", "interfaces"}));
+                                               "default_cursor", "pixel_perfect", "items", "interfaces", "fonts"}));
         std::string id;
         std::optional<AssetPath> program;
         std::vector<AssetPath> globalScripts;
@@ -58,6 +59,9 @@ public:
         if (const Json* cursors = optional(root, "cursors")) {
             SCHUIMM_JSON_TRY(readCursors(*cursors, game.cursors));
         }
+        if (const Json* fonts = optional(root, "fonts")) {
+            SCHUIMM_JSON_TRY(readFonts(*fonts, game.fonts));
+        }
         if (const Json* selection = optional(root, "default_cursor")) {
             std::string cursorId;
             SCHUIMM_JSON_TRY(readIdentifier(*selection, "default_cursor", cursorId));
@@ -71,6 +75,29 @@ public:
     }
 
 private:
+    Status readFonts(const Json& value, std::vector<FontDefinition>& fonts) const
+    {
+        SCHUIMM_JSON_TRY(readArray(value, "fonts"));
+        IdMap ids;
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            const auto& font = value[i];
+            const auto at = element("fonts", i);
+            SCHUIMM_JSON_TRY(onlyKnown(font, at, {"id", "file", "size"}));
+            std::string id;
+            SCHUIMM_JSON_TRY(readUniqueIdentifier(font, at, ids, id));
+            const Json* field = nullptr;
+            std::optional<AssetPath> file;
+            SCHUIMM_JSON_TRY(required(font, at, "file", field));
+            SCHUIMM_JSON_TRY(readAssetPath(*field, concat(at, ".file"), file));
+            if (!file) return fail(concat(at, ".file"), "expected a font file path");
+            int size = 0;
+            SCHUIMM_JSON_TRY(required(font, at, "size", field));
+            SCHUIMM_JSON_TRY(readInteger(*field, concat(at, ".size"), 1, maxFontSize, size));
+            fonts.push_back({std::move(id), std::move(*file), size});
+        }
+        return {};
+    }
+
     Status readCursors(const Json& value, std::vector<CursorDefinition>& cursors) const
     {
         SCHUIMM_JSON_TRY(readArray(value, "cursors"));
@@ -129,6 +156,12 @@ bool GameResource::hasRoom(const AssetPath& room) const noexcept
     return std::find(rooms.begin(), rooms.end(), room) != rooms.end();
 }
 
+const FontDefinition* GameResource::findFont(std::string_view fontId) const noexcept
+{
+    const auto found = std::find_if(fonts.begin(), fonts.end(), [fontId](const auto& font) { return font.id == fontId; });
+    return found != fonts.end() ? &*found : nullptr;
+}
+
 std::optional<std::size_t> GameResource::findCursor(std::string_view cursorId) const noexcept
 {
     const auto found = std::find_if(cursors.begin(), cursors.end(), [cursorId](const auto& cursor) { return cursor.id == cursorId; });
@@ -147,7 +180,18 @@ Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPa
     auto bytes = locator.readBytes(asset, maxGameFileBytes);
     if (!bytes) return std::unexpected(bytes.error());
     auto game = decodeGameResource(*bytes, asset.view());
-    if (!game || game->cursors.empty()) return game;
+    if (!game) return game;
+    for (std::size_t i = 0; i < game->fonts.size(); ++i) {
+        const auto& font = game->fonts[i];
+        auto face = loadFontFace(locator, font.file);
+        if (!face) {
+            return makeError(face.error().code, concat(asset.view(), ": ", element("fonts", i), ".file: ", face.error().message));
+        }
+        if (auto metrics = face->metrics(font.size); !metrics) {
+            return makeError(metrics.error().code, concat(asset.view(), ": ", element("fonts", i), ".size: ", metrics.error().message));
+        }
+    }
+    if (game->cursors.empty()) return game;
     ResourceCache<Image> localImages(locator, loadImage);
     auto& cache = images != nullptr ? *images : localImages;
     for (std::size_t i = 0; i < game->cursors.size(); ++i) {

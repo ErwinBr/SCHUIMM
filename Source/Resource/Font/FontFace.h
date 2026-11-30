@@ -67,11 +67,19 @@ public:
 
     [[nodiscard]] Result<FontMetrics> metrics(int pixelSize) const;
     [[nodiscard]] Result<GlyphBitmap> rasterize(std::uint32_t glyphIndex, int pixelSize) const;
+    // The glyph grown by `outlineWidth` pixels on every side (the fill plus a border, from the
+    // glyph's vector contours, with round joins): the mask an outline is drawn with, under the
+    // fill. outlineWidth 1..maxOutlineWidth. Same advance as rasterize().
+    [[nodiscard]] Result<GlyphBitmap> rasterizeOutline(std::uint32_t glyphIndex, int pixelSize, int outlineWidth) const;
+    // The pen advance of a glyph, without rendering it: the advance rasterize() reports. 0 for
+    // a glyph index the font does not have.
+    [[nodiscard]] float advance(std::uint32_t glyphIndex, int pixelSize) const;
     // Horizontal adjustment between two glyphs (usually negative), in pixels.
     [[nodiscard]] float kerning(std::uint32_t leftGlyph, std::uint32_t rightGlyph, int pixelSize) const;
 
-    // Largest accepted pixel size.
+    // Largest accepted pixel size and outline width.
     static constexpr int maxPixelSize = 512;
+    static constexpr int maxOutlineWidth = 32;
 
 private:
     struct Impl;
