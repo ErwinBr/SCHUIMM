@@ -12,7 +12,8 @@
 
 namespace schuimm::adventure {
 
-InterfaceScene::InterfaceScene(room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner)
+InterfaceScene::InterfaceScene(room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner,
+                               bool pixelPerfect)
     : loaded_(std::move(loaded))
     , host_(host)
     , owner_(owner)
@@ -20,6 +21,7 @@ InterfaceScene::InterfaceScene(room::LoadedInterface loaded, script::ScriptHost&
     , position_(loaded_.resource->position)
     , visible_(loaded_.resource->visible)
     , modal_(loaded_.resource->modal)
+    , pixelPerfect_(pixelPerfect)
     , layer_(loaded_.resource->layer)
 {
     const auto& definitions = loaded_.resource->objects;
@@ -33,13 +35,13 @@ InterfaceScene::InterfaceScene(room::LoadedInterface loaded, script::ScriptHost&
 
 Result<std::unique_ptr<InterfaceScene>> InterfaceScene::create(
     room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner,
-    const std::shared_ptr<script::GlobalState>& globals)
+    const std::shared_ptr<script::GlobalState>& globals, bool pixelPerfect)
 {
     const auto& program = *globals->program();
     if (auto status = room::validateInterfaceScript(*loaded.resource, program.module()); !status) {
         return std::unexpected(status.error());
     }
-    std::unique_ptr<InterfaceScene> scene(new InterfaceScene(std::move(loaded), host, owner));
+    std::unique_ptr<InterfaceScene> scene(new InterfaceScene(std::move(loaded), host, owner, pixelPerfect));
     const auto& source = scene->loaded_.resource->script;
     if (!source) return scene;
     const auto bind = [&](script::BehaviourKind kind, std::string_view name, script::Value self,
@@ -147,28 +149,54 @@ std::optional<room::RoomSprite> InterfaceScene::sprite(const room::ScenePlacemen
     return objects_[entry.index].sprite(loaded_.artwork.imageSizes);
 }
 
+Vec2 InterfaceScene::screenPosition(Vec2 local) const noexcept
+{
+    const Vec2 screen = position_ + local;
+    if (pixelPerfect_) return {std::round(screen.x), std::round(screen.y)};
+    return screen;
+}
+
+room::RoomSprite InterfaceScene::screenSprite(room::RoomSprite frame) const
+{
+    const Vec2 topLeft = screenPosition({frame.destination.x, frame.destination.y});
+    frame.destination.x = topLeft.x;
+    frame.destination.y = topLeft.y;
+    return frame;
+}
+
+Vec2 InterfaceScene::hitAreaOrigin(const room::RoomObject& object) const
+{
+    if (pixelPerfect_) {
+        if (const auto frame = object.sprite(loaded_.artwork.imageSizes)) {
+            // Apply the sprite's snap offset to the authored hit area, including fractional pivots.
+            const Vec2 topLeft{frame->destination.x, frame->destination.y};
+            return screenPosition(topLeft) + (object.position() - topLeft);
+        }
+    }
+    return screenPosition(object.position());
+}
+
 InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition, std::span<ItemInstance* const> items) const
 {
     if (!visible_ || !std::isfinite(screenPosition.x) || !std::isfinite(screenPosition.y)) return {};
-    const Vec2 local = screenPosition - position_;
     const auto order = sceneOrder(items);
     const auto spriteHits = [&](const room::ScenePlacement& entry) {
         const auto frame = sprite(entry);
-        return frame && room::sceneSpriteCovers(*frame, local, loaded_.artwork.alphaMasks);
+        return frame && room::sceneSpriteCovers(screenSprite(*frame), screenPosition, loaded_.artwork.alphaMasks);
     };
     for (auto entry = order.rbegin(); entry != order.rend(); ++entry) {
         if (entry->kind == room::RoomDrawKind::Prop) {
             if (loaded_.resource->props[entry->index].blocksPicking && spriteHits(*entry)) return {.blocked = true};
         } else if (entry->kind == room::RoomDrawKind::Item) {
             const auto& item = *items[entry->index];
-            if (item.interactive && room::sceneSpriteCovers(item.sprite(), local, *item.mask)) {
+            if (item.interactive && room::sceneSpriteCovers(screenSprite(item.sprite()), screenPosition, *item.mask)) {
                 return {script::Value::fromItem(item.handle)};
             }
         } else {
             const auto& object = objects_[entry->index];
             if (!object.interactive()) continue;
             const auto& area = object.definition().hitArea;
-            if (area ? room::sceneAreaCovers(*area, local, object.position(), 1.0f) : spriteHits(*entry)) {
+            if (area ? room::sceneAreaCovers(*area, screenPosition, hitAreaOrigin(object), 1.0f) : spriteHits(*entry)) {
                 return {script::Value::fromObject(object.handle())};
             }
         }
@@ -191,11 +219,9 @@ Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const>
             if (!item.texture) {
                 return makeError(ErrorCode::InvalidState, concat("item texture not prepared for '", item.resource->id, "'"));
             }
-            renderer.drawTexture(*item.texture, item.sprite(position_).destination);
-        } else if (auto frame = sprite(entry)) {
-            frame->destination.x += position_.x;
-            frame->destination.y += position_.y;
-            renderer.drawSprite(room::makeSprite(*frame, *textures_));
+            renderer.drawTexture(*item.texture, screenSprite(item.sprite()).destination);
+        } else if (const auto frame = sprite(entry)) {
+            renderer.drawSprite(room::makeSprite(screenSprite(*frame), *textures_));
         }
     }
     return {};

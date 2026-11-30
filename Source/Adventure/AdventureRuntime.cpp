@@ -78,7 +78,8 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     auto loaded = runtime->library_.loadInterfaces(runtime->game_.interfaces);
     if (!loaded) return std::unexpected(loaded.error());
     for (auto& entry : *loaded) {
-        auto scene = InterfaceScene::create(std::move(entry), host, runtime->owner_, runtime->globals_);
+        auto scene = InterfaceScene::create(std::move(entry), host, runtime->owner_, runtime->globals_,
+                                            runtime->game_.pixelPerfect);
         if (!scene) return std::unexpected(scene.error());
         runtime->interfaces_.push_back(std::move(*scene));
     }

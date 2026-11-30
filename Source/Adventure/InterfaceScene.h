@@ -11,7 +11,7 @@ class InterfaceScene {
 public:
     [[nodiscard]] static Result<std::unique_ptr<InterfaceScene>> create(
         room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner,
-        const std::shared_ptr<script::GlobalState>& globals);
+        const std::shared_ptr<script::GlobalState>& globals, bool pixelPerfect = false);
     ~InterfaceScene();
     InterfaceScene(const InterfaceScene&) = delete;
     InterfaceScene& operator=(const InterfaceScene&) = delete;
@@ -49,7 +49,10 @@ public:
 private:
     [[nodiscard]] std::vector<room::ScenePlacement> sceneOrder(std::span<ItemInstance* const> items) const;
     [[nodiscard]] std::optional<room::RoomSprite> sprite(const room::ScenePlacement& entry) const;
-    InterfaceScene(room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner);
+    [[nodiscard]] Vec2 screenPosition(Vec2 local) const noexcept;
+    [[nodiscard]] room::RoomSprite screenSprite(room::RoomSprite frame) const;
+    [[nodiscard]] Vec2 hitAreaOrigin(const room::RoomObject& object) const;
+    InterfaceScene(room::LoadedInterface loaded, script::ScriptHost& host, script::ExecutionOwner owner, bool pixelPerfect);
 
     room::LoadedInterface loaded_;
     script::ScriptHost& host_;
@@ -58,6 +61,7 @@ private:
     Vec2 position_;
     bool visible_;
     bool modal_;
+    const bool pixelPerfect_;
     std::int64_t layer_;
     room::RoomEventSink events_;
     animation::AnimationClock clock_;

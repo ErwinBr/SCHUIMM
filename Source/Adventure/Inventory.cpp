@@ -128,10 +128,10 @@ std::vector<ItemInstance*> Inventory::presentedItems(script::ObjectRef scene)
     return result;
 }
 
-room::RoomSprite ItemInstance::sprite(Vec2 origin) const
+room::RoomSprite ItemInstance::sprite() const
 {
     const auto size = resource->size;
-    const auto topLeft = origin + position - resource->hotspot;
+    const auto topLeft = position - resource->hotspot;
     return {resource->sprite, {0, 0, size.width, size.height},
             {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)}};
 }

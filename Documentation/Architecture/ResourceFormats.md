@@ -43,7 +43,7 @@ Script sources (`.sch`) are text; the compiled game program is a generated binar
 | `interfaces` | array of asset paths | persistent scene resources (`.interface.json`) in declaration order, with unique paths and scene IDs |
 | `cursors` | array of objects | each static cursor has a unique `id`, an `image` asset path and a `hotspot` |
 | `default_cursor` | identifier | starts the session with this declared cursor; omission starts with the native cursor |
-| `pixel_perfect` | boolean | rounds the room camera translation and software cursor artwork to whole virtual pixels. Defaults to `false` |
+| `pixel_perfect` | boolean | aligns the room camera translation, software cursor anchor and interface artwork to whole virtual pixels. Interface picking follows the aligned placements. Defaults to `false` |
 
 A cursor hotspot is a pair of integer pixels measured right and down from the image's
 top-left corner. Both coordinates must lie inside the image. The game loader decodes each

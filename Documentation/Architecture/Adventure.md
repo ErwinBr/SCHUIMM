@@ -310,6 +310,12 @@ before startup calls the host makes after session creation. They run on the ordi
 and may suspend. This lets startup code inspect global variables, items and other interfaces.
 An `init` handler is queued once per session, even for an initially hidden scene.
 
+If an interface `init` handler queries screen dimensions, the host must call
+`AdventureRuntime::configureInput` or `attachCursorDisplay` after creating the runtime
+and before the first `ScriptHost::update`. Until the viewport is configured, the
+screen dimension queries return zero. This also applies when the game starts with
+an interface and enters its first room later.
+
 The scene has a virtual-screen origin. Its objects and props use local positions, so moving the
 scene offsets all of its artwork. A scene and its objects retain their identities, display names,
 private state and playback across room changes. Hiding a scene leaves its object visibility
@@ -442,7 +448,9 @@ func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 
 Coordinate conversions use the camera's current transform, including zoom and pixel
 snapping. Without a camera or active room, explicit conversions return the supplied
-position. Button events use the virtual coordinates when the room or camera is absent.
+position. Button and motion events use virtual-screen coordinates when the room or camera
+is absent. Motion and wheel callbacks can run before the first room is entered, provided
+the pointer is in the playable viewport.
 [Focus and viewport behaviour](Input.md#adventure-games)
 
 Each button, key and scroll handler is a session-owned coroutine and can suspend
@@ -489,8 +497,11 @@ scheduler updates continue normally.
 remain available across room changes. The renderer places the artwork at the virtual-screen
 pointer position minus the authored hotspot. It uses the standard texture cache and
 premultiplied-alpha drawing, independent of the room camera and hit testing.
-`"pixel_perfect": true` rounds the cursor's drawn position and the camera's screen translation
-to whole virtual pixels. The pointer position used by input and picking retains its precision.
+`"pixel_perfect": true` rounds the cursor anchor, the camera's screen translation,
+and the final top-left of interface props, objects, and items to whole virtual pixels.
+Interface picking uses the same snapped placements. Authored hit areas move with the
+artwork, and an artwork-free object's hit area follows its snapped anchor. Script positions
+and the pointer coordinates used for input and picking retain their precision.
 
 | Script call | Result |
 |---|---|

@@ -111,12 +111,12 @@ void AdventureInput::collect(const WindowEvent& event, const Camera2D* camera, b
             }
         } else if constexpr (std::is_same_v<T, MouseMovedEvent>) {
             updatePointer(e.position);
-            if (const auto point = screenPosition(); point && hasRoom) {
+            if (const auto point = screenPosition()) {
                 move_ = Move{events_.size(), toRoom(*point)};
             }
         } else if constexpr (std::is_same_v<T, MouseWheelEvent>) {
             if (e.position) updatePointer(*e.position);
-            if (hasRoom && screenPosition() && std::isfinite(e.delta.x) && std::isfinite(e.delta.y)) {
+            if (screenPosition() && std::isfinite(e.delta.x) && std::isfinite(e.delta.y)) {
                 events_.push_back({InputHandler::MouseScrolled, e.delta});
             }
         }

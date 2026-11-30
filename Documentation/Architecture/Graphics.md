@@ -109,7 +109,7 @@ minimap camera).
 * `setPixelSnap(true)` rounds the screen translation to whole pixels, which stops nearest-
   filtered pixel art from shimmering while the camera moves. In an adventure session,
   [`pixel_perfect`](ResourceFormats.md#the-game-resource) configures this setting and
-  aligns software cursors to the same virtual pixel grid.
+  aligns software cursors and interface artwork to the same virtual pixel grid.
 * The camera does not rotate.
 
 ## Sprite batching

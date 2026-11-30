@@ -28,7 +28,7 @@ struct ItemInstance {
     const std::shared_ptr<const room::AlphaMask> mask{};
     TextureCache::Handle texture{};
 
-    [[nodiscard]] room::RoomSprite sprite(Vec2 origin = {}) const;
+    [[nodiscard]] room::RoomSprite sprite() const;
     [[nodiscard]] Status prepareTexture(TextureCache& textures);
 };
 

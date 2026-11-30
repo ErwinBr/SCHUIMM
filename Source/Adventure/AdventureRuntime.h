@@ -112,7 +112,9 @@ public:
     // ends with the session.
     [[nodiscard]] Result<script::CoroutineHandle> start(std::string_view function, std::vector<script::Value> arguments = {});
 
-    // Configure the initial native viewport, then forward drained events in window queue order.
+    // Set the initial viewport here or through attachCursorDisplay before the first ScriptHost
+    // update so queued interface init handlers can query its virtual resolution.
+    // Then forward drained events in window queue order.
     void configureInput(Extent2D window, Extent2D framebuffer, PresentationSettings presentation, bool focused,
                         bool minimized);
     void collectInput(const WindowEvent& event);

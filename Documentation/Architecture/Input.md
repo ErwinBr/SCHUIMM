@@ -76,8 +76,9 @@ held keys and buttons. Leaving the window or its playable viewport also clears h
 mouse buttons. These resets do not synthesize script release callbacks. A tracked
 pointer inside the viewport becomes eligible again when the window regains focus. A graphical
 session samples the native pointer on startup and restoration, including when it is stationary.
-Mouse callbacks use the focused, visible playable viewport. Motion and wheel callbacks
-also require an active room. Button and keyboard events remain queued across room changes.
+Mouse callbacks use the focused, visible playable viewport, including when no room is
+active. Button and motion positions use virtual-screen coordinates when there is no room
+or camera. Button and keyboard events remain queued across room changes.
 A captured reference to an entity from the previous room can expire before dispatch.
 
 See [Adventure scripting input](Adventure.md#global-input-handlers) for examples.

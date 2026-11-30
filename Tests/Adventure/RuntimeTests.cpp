@@ -2696,6 +2696,51 @@ func check_stale(old_scene: interface, old_button: object):
     CHECK_EQ(g.joined(), std::string("panel init\nTrue\n0\nother init\nFalse\nFalse\n"));
 }
 
+SCHUIMM_TEST(Runtime_RoomlessInterfaceReceivesPointerEventsAndInitialViewport)
+{
+    Camera2D camera({200, 100});
+    camera.setPosition({350, 240});
+    Game g(R"(func mouse_moved(position: vec2):
+	print(position)
+	print(get_name(get_mouse_over()))
+
+func mouse_scrolled(delta: vec2):
+	print(delta)
+
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	print(position)
+	print(get_name(target))
+)", &camera);
+    g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Title.interface.json"])"));
+    g.write("UI/Title.interface.json", R"({"version":1,"id":"title","visible":true,"script":"UI/Title.sch",
+        "objects":[{"id":"start","name":"Start","position":[90,20],
+        "hit_area":{"type":"rectangle","position":[0,0],"size":[20,20]}}]})");
+    g.write("UI/Title.sch", R"(interface:
+	func init():
+		print(get_screen_width())
+		print(get_screen_size())
+)");
+    g.build();
+    g.newSession(&camera);
+    auto& runtime = *g.runtime;
+    REQUIRE(runtime.activeRoom() == nullptr);
+    CHECK(g.joined().empty());
+    runtime.configureInput({300, 300}, {600, 600}, {.virtualResolution = {200, 100}}, true, false);
+    g.frames(1);
+    CHECK_EQ(g.joined(), std::string("200\nvec2(200.0, 100.0)\n"));
+
+    runtime.collectInput(MouseMovedEvent{{150, 10}}); // Letterbox.
+    runtime.collectInput(MouseWheelEvent{{0, 3}, std::nullopt});
+    g.frames(1);
+    CHECK(g.joined().empty());
+
+    runtime.collectInput(MouseMovedEvent{{150, 120}});
+    runtime.collectInput(MouseWheelEvent{{0, 2}, std::nullopt});
+    runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {150, 120}});
+    g.frames(1);
+    CHECK_EQ(g.joined(), std::string("vec2(100.0, 30.0)\nStart\nvec2(0.0, 2.0)\nvec2(100.0, 30.0)\nStart\n"));
+}
+
 SCHUIMM_TEST(Runtime_InterfaceDrawingUsesVirtualCoordinatesAndStableLayers)
 {
     test::MockWindow window;
@@ -2751,6 +2796,55 @@ SCHUIMM_TEST(Runtime_InterfaceDrawingUsesVirtualCoordinatesAndStableLayers)
     CHECK(renderer.sprites[2].destination == (RectF{12, 13, 64, 64}));
     CHECK(renderer.sprites[3].destination == (RectF{14, 17, 64, 64}));
     CHECK_EQ(renderer.texturesCreated, 3);
+}
+
+SCHUIMM_TEST(Runtime_PixelPerfectSnapsInterfaceDrawingAndPickingTogether)
+{
+    test::FakeRenderer renderer;
+    Game g(R"(func arrange():
+	var panel = get_interface("panel")
+	var key = get_item("key")
+	add_inventory(key)
+	set_interface(key, panel)
+	set_position(key, vec2(30.25, 0.25))
+)");
+    g.write("Art/tile.png", test::opaquePng(4, 4));
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","name":"Key","sprite":"Art/tile.png","hotspot":[0.75,0.75]})");
+    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","visible":true,"position":[10.25,20.25],
+       "props":[{"id":"trim","sprite":"Art/tile.png","position":[0,0],"pivot":[0.75,0.75]}],
+       "objects":[{"id":"under","position":[-1,-1],"hit_area":{"type":"rectangle","position":[0,0],"size":[8,8]}},
+         {"id":"painted","sprite":"Art/tile.png","position":[10,0.25],"pivot":[0.75,0.75]},
+         {"id":"shaped","sprite":"Art/tile.png","position":[20,0.25],"pivot":[0.75,0.75],
+          "hit_area":{"type":"rectangle","position":[-0.75,-0.75],"size":[4,4]}},
+         {"id":"invisible","position":[40.5,0.5],"hit_area":{"type":"rectangle","position":[0,0],"size":[4,4]}}]})");
+
+    for (const bool pixelPerfect : {false, true}) {
+        g.write("Game.game.json", gameWithSettings(concat(R"("interfaces":["UI/Panel.interface.json"],
+            "items":["Items/Key.item.json"],"pixel_perfect":)", pixelPerfect ? "true" : "false")));
+        g.build();
+        renderer.sprites.clear();
+        ResourceCache<Image> images(*g.locator, loadImage);
+        TextureCache textures(renderer, images);
+        g.newSession();
+        REQUIRE(g.runtime->start("arrange").has_value());
+        g.frames(1);
+        REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+        REQUIRE(renderer.sprites.size() == 4);
+        const float artY = pixelPerfect ? 20.0f : 19.75f;
+        CHECK(renderer.sprites[0].destination == (pixelPerfect ? RectF{10, 20, 4, 4} : RectF{9.5f, 19.5f, 4, 4}));
+        CHECK(renderer.sprites[1].destination == (RectF{pixelPerfect ? 20.0f : 19.5f, artY, 4, 4}));
+        CHECK(renderer.sprites[2].destination == (RectF{pixelPerfect ? 30.0f : 29.5f, artY, 4, 4}));
+        CHECK(renderer.sprites[3].destination == (RectF{pixelPerfect ? 40.0f : 39.75f, artY, 4, 4}));
+
+        const auto pick = [&](Vec2 point) { return g.runtime->context().entityAtScreen(point); };
+        CHECK(pick({9.75f, 20.5f}).asReference().isNull() != pixelPerfect); // Opaque trim over the object.
+        CHECK(pick({19.75f, 20.5f}).asReference().isNull() == pixelPerfect); // Sprite alpha.
+        CHECK(pick({29.75f, 20.5f}).asReference().isNull() == pixelPerfect); // Authored hit area with fractional pivot.
+        CHECK(pick({39.875f, 20.5f}).asReference().isNull() == pixelPerfect); // Item with fractional hotspot.
+        CHECK(pick({50.875f, 21.5f}).asReference().isNull() == pixelPerfect); // Artwork-free area.
+        CHECK(pick({40.25f, 20.5f}).is(script::ScriptType::Item));
+        g.runtime.reset(); // Release textures before the renderer.
+    }
 }
 
 SCHUIMM_TEST(Runtime_InterfaceLocalPickingUsesObjectAreasAndBlockingProps)

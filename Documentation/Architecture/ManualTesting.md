@@ -313,6 +313,10 @@ at arrival and cancellation without affecting a replacement walk.
 `AdventureTests` covers interface resource validation, deterministic startup, room changes
 during hidden-scene playback, stale handles, display names, local picking and draw order.
 The renderer double exercises virtual-screen positions, lazy texture creation and cursor order.
+Fractional placements exercise interface rendering and picking with pixel snapping enabled
+and disabled, including prop occlusion, authored hit areas and item hotspots. A roomless
+title screen fixture checks that interface initialization sees the configured virtual
+resolution and that motion, wheel and button events reach its scripts.
 
 ## Headless inventory
 
