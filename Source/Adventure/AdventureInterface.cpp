@@ -209,6 +209,7 @@ const script::NativeInterface& adventureInterface()
         add("resume_music", {}, None, immediate, "Resumes paused music.");
         add("restart_music", {}, None, immediate, "Plays the current track again from the beginning.");
         add("get_music", {}, String, immediate, "The current track, or \"\" without one.");
+        add("is_music_paused", {}, Bool, immediate, "Whether the music is paused.");
         // Speech.
         add("say", {Entity, String}, None, suspending, "The entity says the line and waits until it ends.");
         add("say", {Entity, String, Float}, None, suspending, "The entity says the line for this many seconds and waits.");

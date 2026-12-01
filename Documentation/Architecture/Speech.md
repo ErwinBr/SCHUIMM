@@ -4,7 +4,7 @@ Characters, objects, items and the narrator speak with `say()`. A line is outlin
 stands above its speaker, stays for a while and goes away; the script that said it waits until
 then. Speech is an engine mechanism: the engine never decides when the player may skip, never
 locks input and never queues lines. Conversations are ordinary scripts
-([Adventure.md](Adventure.md#speech)).
+([Conversations.md](Conversations.md)).
 
 ```python
 func conversation():

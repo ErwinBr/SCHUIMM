@@ -152,6 +152,10 @@ void AdventureContext::addAudioNatives(std::unordered_map<std::string, script::N
         }
         return NativeResult::returnValue();
     };
+    natives["is_music_paused"] = [this](NativeContext&, Arguments) {
+        if (music_ == nullptr) return NativeResult::error("the game session has no audio");
+        return NativeResult::returnValue(Value::fromBool(music_->isPaused()));
+    };
     natives["get_music"] = [this](NativeContext&, Arguments) {
         if (music_ == nullptr) return NativeResult::error("the game session has no audio");
         return NativeResult::returnValue(Value::fromString(music_->track()));

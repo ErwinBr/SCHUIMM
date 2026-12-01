@@ -60,6 +60,10 @@ Scope limits and platform caveats as of Milestone 4.6 (in progress).
   file's compressed bytes are kept in memory while it plays.
 * Three fixed buses (effects, speech, music) under the master volume; no designer-defined buses,
   routing, effects or equalisers.
+* Conversations have no engine support beyond speech, text objects, events and coroutines
+  ([Conversations.md](Conversations.md)): paging, scrolling and keyboard selection of replies are
+  the game's to write. Interface objects cannot be created at run time, so a dialogue interface
+  has a fixed maximum number of replies.
 * One music channel: no playlists, layers, stingers, adaptive or beat-synchronised transitions.
   Fades are linear in volume (no equal-power curve). Music always loops, and a new track always
   starts from its beginning.

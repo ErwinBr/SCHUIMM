@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "id": "dialogue",
+  "position": [12, 208],
+  "visible": false,
+  "modal": true,
+  "layer": 30,
+  "props": [
+    { "id": "dialogue_frame", "sprite": "Interface/dialogue-panel.png", "position": [0, 0], "pivot": [0, 0] }
+  ],
+  "objects": [
+    { "id": "reply_1", "position": [16, 10],
+      "text": { "value": "", "font": "ui", "color": "#F0E8D0", "outline_width": 1, "max_width": 584 } },
+    { "id": "reply_2", "position": [16, 30],
+      "text": { "value": "", "font": "ui", "color": "#F0E8D0", "outline_width": 1, "max_width": 584 } },
+    { "id": "reply_3", "position": [16, 50],
+      "text": { "value": "", "font": "ui", "color": "#F0E8D0", "outline_width": 1, "max_width": 584 } },
+    { "id": "reply_4", "position": [16, 70],
+      "text": { "value": "", "font": "ui", "color": "#F0E8D0", "outline_width": 1, "max_width": 584 } }
+  ],
+  "script": "Scripts/Dialogue.sch"
+}

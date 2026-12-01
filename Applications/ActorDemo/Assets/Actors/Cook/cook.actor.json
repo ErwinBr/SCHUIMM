@@ -1,0 +1,204 @@
+{
+  "version": 1,
+  "id": "cook",
+  "script": "Actors/Cook/cook.sch",
+  "animation_resources": {
+    "main": "Actors/Cook/cook.anim.json"
+  },
+  "animations": {
+    "idle": {
+      "north": {
+        "resource": "main",
+        "clip": "idle_north"
+      },
+      "south": {
+        "resource": "main",
+        "clip": "idle_south"
+      },
+      "east": {
+        "resource": "main",
+        "clip": "idle_east"
+      },
+      "west": {
+        "resource": "main",
+        "clip": "idle_east",
+        "flip_x": true
+      },
+      "north_east": {
+        "resource": "main",
+        "clip": "idle_east"
+      },
+      "south_east": {
+        "resource": "main",
+        "clip": "idle_east"
+      },
+      "north_west": {
+        "resource": "main",
+        "clip": "idle_east",
+        "flip_x": true
+      },
+      "south_west": {
+        "resource": "main",
+        "clip": "idle_east",
+        "flip_x": true
+      }
+    },
+    "walk": {
+      "north": {
+        "resource": "main",
+        "clip": "walk_north"
+      },
+      "south": {
+        "resource": "main",
+        "clip": "walk_south"
+      },
+      "east": {
+        "resource": "main",
+        "clip": "walk_east"
+      },
+      "west": {
+        "resource": "main",
+        "clip": "walk_east",
+        "flip_x": true
+      },
+      "north_east": {
+        "resource": "main",
+        "clip": "walk_east"
+      },
+      "south_east": {
+        "resource": "main",
+        "clip": "walk_east"
+      },
+      "north_west": {
+        "resource": "main",
+        "clip": "walk_east",
+        "flip_x": true
+      },
+      "south_west": {
+        "resource": "main",
+        "clip": "walk_east",
+        "flip_x": true
+      }
+    },
+    "talk": {
+      "south": {
+        "resource": "main",
+        "clip": "talk_south"
+      },
+      "east": {
+        "resource": "main",
+        "clip": "talk_east"
+      },
+      "west": {
+        "resource": "main",
+        "clip": "talk_east",
+        "flip_x": true
+      },
+      "north_east": {
+        "resource": "main",
+        "clip": "talk_east"
+      },
+      "south_east": {
+        "resource": "main",
+        "clip": "talk_east"
+      },
+      "north_west": {
+        "resource": "main",
+        "clip": "talk_east",
+        "flip_x": true
+      },
+      "south_west": {
+        "resource": "main",
+        "clip": "talk_east",
+        "flip_x": true
+      },
+      "fallback": "south"
+    },
+    "stir": {
+      "east": {
+        "resource": "main",
+        "clip": "stir_east"
+      },
+      "west": {
+        "resource": "main",
+        "clip": "stir_east",
+        "flip_x": true
+      },
+      "fallback": "west"
+    }
+  },
+  "default_animation": "idle",
+  "default_facing": "west",
+  "speech": {
+    "color": "#FFD27A",
+    "offset": [
+      0,
+      -74
+    ],
+    "animation": "talk"
+  },
+  "interaction": {
+    "north": {
+      "offset": [
+        0,
+        -31
+      ],
+      "direction": "south"
+    },
+    "north_east": {
+      "offset": [
+        27,
+        -25
+      ],
+      "direction": "south_west"
+    },
+    "east": {
+      "offset": [
+        38,
+        0
+      ],
+      "direction": "west"
+    },
+    "south_east": {
+      "offset": [
+        27,
+        25
+      ],
+      "direction": "north_west"
+    },
+    "south": {
+      "offset": [
+        0,
+        31
+      ],
+      "direction": "north"
+    },
+    "south_west": {
+      "offset": [
+        -27,
+        25
+      ],
+      "direction": "north_east"
+    },
+    "west": {
+      "offset": [
+        -38,
+        0
+      ],
+      "direction": "east"
+    },
+    "north_west": {
+      "offset": [
+        -27,
+        -25
+      ],
+      "direction": "south_east"
+    }
+  },
+  "movement": {
+    "speed": 80,
+    "walk_animation": "walk",
+    "idle_animation": "idle",
+    "perspective_speed": true
+  }
+}

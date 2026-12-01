@@ -10,6 +10,14 @@ enum Verb:
 var selected_verb: Verb = Verb.WALK
 var demonstration_task: coroutine
 
+# How speech is presented: the player's choice (key T).
+enum Presentation:
+	TEXT_AND_VOICE
+	TEXT_ONLY
+	VOICE_ONLY
+
+var presentation: Presentation = Presentation.TEXT_AND_VOICE
+
 
 func verb_name(verb: Verb) -> string:
 	if verb == Verb.WALK:
@@ -28,7 +36,24 @@ func player() -> actor:
 	return visitor
 
 
+# Whether `target` is in the room (not an interface object or an inventory item).
+func is_room_entity(target: entity) -> bool:
+	return is_valid(target) and target == get_entity_at(get_mouse_position())
+
+
+# The status line of the verb bar: an ordinary interface text object.
+func update_status_line(target: entity):
+	var text = verb_name(selected_verb)
+	if is_valid(selected_item):
+		text = "use " + get_name(selected_item) + " with"
+	if is_room_entity(target) and target != player():
+		text += " " + get_name(target)
+	set_text(status_line, text)
+
+
 func mouse_over_changed(target: entity):
+	highlight_reply(target)
+	update_status_line(target)
 	if is_valid(selected_item):
 		set_cursor(selected_item)
 	elif selected_verb != Verb.WALK and is_valid(target) and target != player():
@@ -40,6 +65,7 @@ func mouse_over_changed(target: entity):
 func choose_verb(verb: Verb):
 	selected_verb = verb
 	deselect_item()
+	update_status_line(get_mouse_over())
 	print("verb: " + verb_name(verb))
 
 
@@ -92,6 +118,15 @@ func toggle_verb_coin():
 
 
 func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	# During a conversation this game lets clicks skip speech and choose replies, and nothing
+	# else: the room and the verbs wait. Outside conversations speech is never skipped by a click.
+	if in_conversation:
+		if is_speaking():
+			skip_speech()
+		elif button == MouseButton.LEFT and is_valid(target) and is_visible(dialogue):
+			trigger_event(target, "click")
+		return
+
 	if is_visible(inventory):
 		if button == MouseButton.RIGHT:
 			deselect_item()
@@ -157,9 +192,64 @@ func mouse_scrolled(delta: vec2):
 	set_camera_zoom(get_camera_zoom() + delta.y * 0.1)
 
 
+func cycle_volume(bus: AudioBus, name: string):
+	var volume = get_volume(bus)
+	if volume > 0.75:
+		volume = 0.5
+	elif volume > 0.25:
+		volume = 0.0
+	else:
+		volume = 1.0
+	set_volume(bus, volume)
+	print(name + " volume: " + str(volume))
+
+
+func cycle_presentation():
+	if presentation == Presentation.TEXT_AND_VOICE:
+		presentation = Presentation.TEXT_ONLY
+		print("speech: text only")
+	elif presentation == Presentation.TEXT_ONLY:
+		presentation = Presentation.VOICE_ONLY
+		print("speech: voice only (lines without a recording still show their text)")
+	else:
+		presentation = Presentation.TEXT_AND_VOICE
+		print("speech: text and voice")
+	set_speech_text_enabled(presentation != Presentation.VOICE_ONLY)
+	set_speech_voice_enabled(presentation != Presentation.TEXT_ONLY)
+
+
 func key_pressed(key: Key):
 	if key == Key.B:
 		toggle_inventory()
+		return
+	if key == Key.A:
+		set_speech_auto_advance(not get_speech_auto_advance())
+		if get_speech_auto_advance():
+			print("speech: lines end by themselves")
+		else:
+			print("speech: lines wait for a click during conversations, or K")
+		return
+	if key == Key.K:
+		skip_speech()
+		return
+	if key == Key.T:
+		cycle_presentation()
+		return
+	if key == Key.N:
+		cycle_volume(AudioBus.MUSIC, "music")
+		return
+	if key == Key.E:
+		cycle_volume(AudioBus.EFFECTS, "effects")
+		return
+	if key == Key.X:
+		if get_music() == "":
+			return
+		if is_music_paused():
+			resume_music()
+			print("music: resumed")
+		else:
+			pause_music()
+			print("music: paused")
 		return
 	if key == Key.Q:
 		toggle_verb_coin()

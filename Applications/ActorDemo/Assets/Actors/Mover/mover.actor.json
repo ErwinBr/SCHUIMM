@@ -33,6 +33,7 @@
       "fallback": "east"
     }
   },
+  "speech": { "color": "#A8DCFF" },
   "default_animation": "idle",
   "default_facing": "south",
   "interaction": {

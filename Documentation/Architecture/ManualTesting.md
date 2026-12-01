@@ -117,6 +117,38 @@ bar, `coin_walk` … `coin_talk` on the verb coin, and the bar's status light is
    point even though the prop blocks the plaque. The inventory tray's front lip also
    occludes the bottom of the tethered key sprite.
 
+### The kitchen: speech, conversations and audio
+
+Press **Tab** three times from the courtyard to reach the kitchen. Run with sound.
+
+1. On entry the courtyard's music crossfades into the kitchen's over two seconds, the radio hums
+   quietly from the left, and a narration line appears near the top. Walking from the courtyard
+   to the garden and back never restarts the courtyard's theme; the hall keeps whatever plays.
+2. Hover over the cook, the stove and the radio: the verb bar's status line names them
+   ("talk to cook"). Interface buttons and inventory items add no name.
+3. **Talk** to the cook. The hero's and the cook's lines are voiced (babble), outlined and
+   coloured (blue, gold); the cook's mouth moves while it speaks and stops with the line. During
+   the conversation a click skips the current line, and clicks on the room or the verbs do
+   nothing.
+4. The dialogue panel shows four replies; the long first one wraps and pushes the others down.
+   The reply under the pointer turns yellow. Clicking quickly twice on a reply answers it once.
+5. "Have you seen my keys?": the cook talks while it walks to the window (its walk animation, not
+   the talking one) and back. "What's cooking?": the cook starts stirring in the middle of its
+   line and keeps stirring after it; the clang sounds before the question; answering "Yes,
+   please!" shows the next line higher up (a runtime speech offset). "What's on the radio?": the
+   radio's long forecast wraps and stays inside the left screen edge, the cook comments while it
+   plays, and the announcement replaces the forecast.
+6. Pick up the brass key in the courtyard and come back: the topics now offer "Which door does
+   this key open?". **Use** the cook for the sequential version of the chat.
+7. Keys: **A** switches to manual advancement (lines then wait for a click or **K**, voiced
+   lines too); **T** cycles text and voice, text only and voice only (a line without a recording
+   still shows its text); **N** and **E** step the music and effects volume (1, 0.5, 0); **X**
+   pauses and resumes the music, including a crossfade in progress.
+8. Use the radio to pause and resume its hum. Leave the kitchen in the middle of a conversation:
+   the dialogue closes, the hum stops, the music plays on, and clicks behave normally again.
+
+`Adventure_TheDemoKitchenConversations` drives the same scripts headlessly.
+
 `ActorDemoSmoke` invokes the courtyard's authored smoke callback and cycles through rooms.
 `Adventure_TheDemoGameRunsThroughItsRooms` covers the complete walkthrough headlessly.
 `Adventure_DemoPointAndClickInputsAndRoomReplacement` drives the shipped scripts with

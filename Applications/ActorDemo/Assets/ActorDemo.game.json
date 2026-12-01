@@ -5,12 +5,14 @@
   "program": "Scripts/ActorDemo.schb",
   "global_scripts": [
     "Scripts/Global.sch",
-    "Scripts/Interface.sch"
+    "Scripts/Interface.sch",
+    "Scripts/Conversation.sch"
   ],
   "rooms": [
     "Rooms/Courtyard.room.json",
     "Rooms/Hall.room.json",
-    "Rooms/Garden.room.json"
+    "Rooms/Garden.room.json",
+    "Rooms/Kitchen.room.json"
   ],
   "items": [
     "Items/Key.item.json",
@@ -21,11 +23,32 @@
   "interfaces": [
     "Interface/VerbBar.interface.json",
     "Interface/VerbCoin.interface.json",
-    "Interface/Inventory.interface.json"
+    "Interface/Inventory.interface.json",
+    "Interface/Dialogue.interface.json"
   ],
   "cursors": [
     { "id": "default", "image": "Interface/cursor-default.png", "hotspot": [1, 1] },
     { "id": "interact", "image": "Interface/cursor-interact.png", "hotspot": [7, 7] }
   ],
-  "default_cursor": "default"
+  "default_cursor": "default",
+  "fonts": [
+    { "id": "ui", "file": "Fonts/NotoSans-Regular.ttf", "size": 14 },
+    { "id": "speech", "file": "Fonts/NotoSans-Regular.ttf", "size": 16 }
+  ],
+  "speech": { "font": "speech", "outline_color": "#000000", "outline_width": 2, "max_width": 380, "margin": 12, "speed": 16 },
+  "audio": [
+    { "id": "hero_hello", "file": "Audio/Voices/hero_hello.wav" },
+    { "id": "hero_keys", "file": "Audio/Voices/hero_keys.wav" },
+    { "id": "cook_welcome", "file": "Audio/Voices/cook_welcome.ogg" },
+    { "id": "cook_soup", "file": "Audio/Voices/cook_soup.ogg" },
+    { "id": "cook_courtyard", "file": "Audio/Voices/cook_courtyard.ogg" },
+    { "id": "cook_chest", "file": "Audio/Voices/cook_chest.ogg" },
+    { "id": "cook_bye", "file": "Audio/Voices/cook_bye.ogg" },
+    { "id": "radio_weather", "file": "Audio/Voices/radio_weather.ogg" },
+    { "id": "radio_soup", "file": "Audio/Voices/radio_soup.ogg" },
+    { "id": "clang", "file": "Audio/Effects/clang.wav" },
+    { "id": "radio_hum", "file": "Audio/Effects/radio_hum.wav" },
+    { "id": "courtyard_theme", "file": "Audio/Music/courtyard_theme.ogg" },
+    { "id": "kitchen_theme", "file": "Audio/Music/kitchen_theme.ogg" }
+  ]
 }

@@ -11,6 +11,7 @@ room:
 	func ready():
 		visits_here += 1
 		rooms_entered += 1
+		play_music("courtyard_theme", 1.5)    # Already playing after the courtyard: nothing changes.
 		print("garden: visit " + str(visits_here) + " of this garden, courtyard visits so far: " + str(courtyard_visits))
 		describe_fountain()    # a global function of the courtyard's script
 

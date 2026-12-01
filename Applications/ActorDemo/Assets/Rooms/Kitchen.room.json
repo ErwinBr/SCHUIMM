@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "id": "kitchen",
+  "size": { "width": 640, "height": 360 },
+  "script": "Rooms/Kitchen/Kitchen.sch",
+  "background": { "image": "Rooms/Kitchen/background.png" },
+  "objects": [
+    { "id": "stove", "name": "stove", "sprite": "Rooms/Kitchen/stove.png", "position": [560, 214], "pivot": [48, 92],
+      "interaction": { "offset": [-70, 30], "direction": "east" } },
+    { "id": "radio", "name": "radio", "sprite": "Rooms/Kitchen/radio.png", "position": [56, 112], "pivot": [22, 30],
+      "speech": { "color": "#9CFF9C", "outline_color": "#103010" },
+      "interaction": { "offset": [40, 120], "direction": "north_west" } },
+    { "id": "menu_board", "position": [420, 60], "interactive": false,
+      "text": { "value": "TODAY\nMushroom soup", "font": "ui", "color": "#FFFFFF", "outline_color": "#203040",
+                "outline_width": 2, "horizontal_alignment": "center", "line_spacing": 2 } }
+  ],
+  "scale_map": {
+    "type": "linear",
+    "points": [ { "y": 222, "scale": 0.95 }, { "y": 350, "scale": 1.2 } ]
+  },
+  "navigation": {
+    "walkable_areas": [
+      { "id": "floor", "points": [[20, 222], [620, 222], [620, 350], [20, 350]] }
+    ]
+  },
+  "actors": [
+    { "id": "hero", "actor": "Actors/Mover/mover.actor.json", "position": [140, 310] },
+    { "id": "cook", "actor": "Actors/Cook/cook.actor.json", "position": [470, 262] }
+  ]
+}

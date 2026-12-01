@@ -28,6 +28,14 @@ Courtyard (Rooms/Courtyard/*.png): a 960 x 540 background with a raised balcony,
 Fan (Rooms/Courtyard/fan.png, 240 x 56): a standing fan in 48 x 56 cells: column 0 at rest,
 columns 1..4 the blades turning by 45 degrees per frame.
 
+Cook (Actors/Cook/cook.png, 192 x 256): the mover's build in white with a toque, in 32 x 64
+cells; rows north, south, east (west is east mirrored), columns idle, four walking frames and a
+talking frame (mouth open); row 3: four frames of stirring with a ladle (east).
+
+Kitchen (Rooms/Kitchen/*.png): a 640 x 360 background with a shelf at the left edge, a stove
+with a soup pot and a radio. The dialogue panel (Interface/dialogue-panel.png) is a 616 x 144
+panel for the conversation's replies.
+
 Cursors (Interface/*.png): an arrow for walking and a cyan diamond for interaction.
 
 Verb and inventory panels (Interface/*.png), item sprites (Items/*.png), and a stone
@@ -141,8 +149,12 @@ COAT_DARK = (130, 50, 45, 255)
 BOOT = (60, 40, 30, 255)
 
 
-def mover_figure(canvas, ox, oy, facing, phase):
-    """A 32 x 64 cell; the feet touch the cell's bottom edge. phase: None (standing) or 0..3."""
+def mover_figure(canvas, ox, oy, facing, phase, coat=None, coat_dark=None, hair=None):
+    """A 32 x 64 cell; the feet touch the cell's bottom edge. phase: None (standing) or 0..3.
+    The colours default to the mover's; the cook passes its own."""
+    COAT = coat or globals()["COAT"]
+    COAT_DARK = coat_dark or globals()["COAT_DARK"]
+    HAIR = hair or globals()["HAIR"]
     bottom = oy + 64
     swing = [0, 3, 0, -3][phase] if phase is not None else 0
     lift = [0, 2, 0, 2][phase] if phase is not None else 0
@@ -192,6 +204,111 @@ def mover_actions():
         canvas.outlined(ox + 16, 64 - 40, 6 + reach, 5, COAT_DARK)
         canvas.outlined(ox + 20 + reach, 64 - 41, 5, 6, SKIN)
     return canvas
+
+
+APRON = (238, 236, 228, 255)
+APRON_DARK = (196, 192, 182, 255)
+MOUSTACHE = (70, 45, 30, 255)
+MOUTH = (110, 30, 30, 255)
+LADLE = (160, 165, 175, 255)
+
+
+def cook_figure(canvas, ox, oy, facing, phase=None, mouth=False, stir=None):
+    """The cook in a 32 x 64 cell: the mover's build in white, with a toque and a moustache.
+    mouth: the mouth open (the second talking frame). stir: None, or the ladle's step 0..3."""
+    bottom = oy + 64
+    mover_figure(canvas, ox, oy, facing, phase, coat=APRON, coat_dark=APRON_DARK, hair=MOUSTACHE)
+    # The toque stands on the head; the figure's top is 6 pixels below the cell's top.
+    if facing == "east":
+        canvas.outlined(ox + 10, bottom - 64, 13, 8, APRON)
+        canvas.rect(ox + 19, bottom - 49, 5, 2, MOUSTACHE)
+        if mouth:
+            canvas.rect(ox + 20, bottom - 47, 3, 2, MOUTH)
+    elif facing == "south":
+        canvas.outlined(ox + 9, bottom - 64, 14, 8, APRON)
+        canvas.rect(ox + 12, bottom - 49, 8, 2, MOUSTACHE)
+        if mouth:
+            canvas.rect(ox + 14, bottom - 47, 4, 3, MOUTH)
+    else:
+        canvas.outlined(ox + 9, bottom - 64, 14, 8, APRON)
+    if stir is not None:
+        # Both hands on a ladle that circles in front of the cook (east).
+        dx, dy = [(0, 0), (3, -2), (6, 0), (3, 2)][stir]
+        canvas.outlined(ox + 20 + dx, bottom - 40 + dy, 3, 18, LADLE)
+        canvas.outlined(ox + 18 + dx, bottom - 40 + dy, 6, 4, SKIN)
+
+
+def cook():
+    """Rows north, south, east; columns idle, walk 0..3, talking (mouth open). Row 3: stirring."""
+    canvas = Canvas(192, 256)
+    for row, facing in enumerate(["north", "south", "east"]):
+        cook_figure(canvas, 0, row * 64, facing)
+        for phase in range(4):
+            cook_figure(canvas, (phase + 1) * 32, row * 64, facing, phase)
+        cook_figure(canvas, 160, row * 64, facing, mouth=facing != "north")
+    for step in range(4):
+        cook_figure(canvas, step * 32, 192, "east", stir=step)
+    return canvas
+
+
+TILE = (196, 206, 200, 255)
+WOOD = (150, 100, 60, 255)
+IRON = (70, 72, 80, 255)
+
+
+def kitchen_background():
+    random = Random(777)
+    canvas = Canvas(640, 360)
+    canvas.rect(0, 0, 640, 190, TILE)
+    for y in range(0, 190, 14):  # Wall tiles.
+        for x in range(0, 640, 14):
+            canvas.rect(x + 1, y + 1, 12, 12, shade(TILE, random.range(-10, 8)))
+    canvas.outlined(250, 40, 110, 80, (110, 150, 190, 255))  # Window.
+    canvas.rect(304, 42, 2, 76, (60, 80, 100, 255))
+    canvas.rect(252, 80, 106, 2, (60, 80, 100, 255))
+    canvas.outlined(0, 112, 120, 8, WOOD)  # Shelf for the radio, at the left edge.
+    for x in (8, 104):
+        canvas.rect(x, 120, 6, 12, shade(WOOD, -30))
+    floor = (120, 84, 60, 255)
+    canvas.rect(0, 190, 640, 170, floor)
+    for y in range(190, 360, 20):  # Floor boards.
+        canvas.rect(0, y, 640, 1, shade(floor, -30))
+        offset = (y // 20) % 3 * 50
+        for x in range(offset, 640, 150):
+            canvas.rect(x, y, 1, 20, shade(floor, -30))
+    canvas.outlined(150, 150, 70, 46, WOOD)  # A cupboard against the wall.
+    canvas.rect(184, 154, 2, 38, shade(WOOD, -30))
+    return canvas
+
+
+def stove():
+    canvas = Canvas(96, 92)
+    canvas.outlined(0, 26, 96, 66, IRON)
+    canvas.rect(6, 34, 84, 3, shade(IRON, 30))
+    canvas.outlined(14, 50, 68, 34, shade(IRON, -20))  # Oven door.
+    canvas.rect(40, 54, 16, 3, (200, 200, 210, 255))
+    # The soup pot on the hob, with steam.
+    canvas.outlined(26, 4, 44, 24, (120, 125, 135, 255))
+    canvas.rect(28, 6, 40, 4, (190, 160, 90, 255))
+    canvas.outlined(20, 10, 7, 4, (120, 125, 135, 255))
+    canvas.outlined(69, 10, 7, 4, (120, 125, 135, 255))
+    return canvas
+
+
+def radio():
+    canvas = Canvas(44, 30)
+    canvas.outlined(0, 4, 44, 26, (120, 70, 40, 255))
+    canvas.outlined(4, 8, 22, 18, (210, 190, 140, 255))  # Speaker cloth.
+    for y in range(10, 25, 3):
+        canvas.rect(6, y, 18, 1, (160, 140, 100, 255))
+    canvas.outlined(30, 9, 9, 9, CREAM)  # Dial.
+    canvas.outlined(30, 20, 9, 6, BRASS)
+    canvas.rect(8, 0, 2, 5, IRON)  # Aerial.
+    return canvas
+
+
+def dialogue_panel():
+    return panel(616, 144)
 
 
 FAN_METAL = (150, 155, 165, 255)
@@ -517,3 +634,8 @@ if __name__ == "__main__":
     write("../Items/cord.png", cord_sprite())
     write("../Items/coins.png", coins_sprite())
     write("../Rooms/Courtyard/plaque.png", plaque())
+    write("Cook/cook.png", cook())
+    write("../Rooms/Kitchen/background.png", kitchen_background())
+    write("../Rooms/Kitchen/stove.png", stove())
+    write("../Rooms/Kitchen/radio.png", radio())
+    write("../Interface/dialogue-panel.png", dialogue_panel())

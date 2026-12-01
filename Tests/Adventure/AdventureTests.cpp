@@ -15,12 +15,15 @@
 #include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
+#include "Resource/Audio/VorbisDecoder.h"
+#include "Resource/Audio/WavDecoder.h"
 #include "Room/RoomInstance.h"
 #include "Room/RoomLibrary.h"
 #include "Script/Bytecode/BytecodeWriter.h"
 #include "Script/Runtime/ScriptHost.h"
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -803,6 +806,257 @@ SCHUIMM_TEST(Adventure_TheDemoGameRunsThroughItsRooms)
         CHECK_EQ((*runtime)->sessionCoroutineCount(), std::size_t{1}); // The session clock.
         host.stopAll();
     }
+}
+
+// --- The ActorDemo kitchen: conversations written as scripts ------------------------------------
+
+namespace {
+
+// Test-only functions added to a copy of the demo game: they report what the demo's scripts did.
+constexpr std::string_view kitchenProbe = R"(
+func probe_layout():
+	for label in reply_labels():
+		if is_visible(label):
+			print("reply " + str(int(get_position(label).y)) + " " + str(get_height(label)) + " " + get_text(label))
+
+func probe_hover(index: int):
+	var labels = reply_labels()
+	mouse_over_changed(labels[index])
+	print(get_text_color(labels[0]) + " " + get_text_color(labels[1]))
+
+func probe_click_anywhere():
+	mouse_pressed(MouseButton.LEFT, vec2(300, 300), None)
+
+func probe_speaking():
+	print("speaking " + str(is_speaking(hero)) + " " + str(is_speaking(cook)) + " " + str(is_speaking(radio)))
+
+func probe_choose():
+	var answers: array[string] = ["Left", "Right"]
+	begin_conversation()
+	var picked: int = choose(answers)
+	print("chose " + str(picked) + ": " + answers[picked])
+	end_conversation()
+
+func give_key():
+	add_inventory(brass_key)
+)";
+
+} // namespace
+
+SCHUIMM_TEST(Adventure_TheDemoKitchenConversations)
+{
+    const std::string root = test::makeScratchDirectory("demo_kitchen");
+    copyTree(SCHUIMM_ACTOR_DEMO_ASSET_DIR, root);
+    REQUIRE(fs::writeFile(path::join(root, "Scripts/KitchenProbe.sch"), std::as_bytes(std::span(kitchenProbe))).has_value());
+    {
+        auto game = fs::readFile(path::join(root, "ActorDemo.game.json"));
+        REQUIRE(game.has_value());
+        std::string text(reinterpret_cast<const char*>(game->data()), game->size());
+        const std::string anchor = R"("Scripts/Conversation.sch")";
+        REQUIRE(text.contains(anchor));
+        text.replace(text.find(anchor), anchor.size(), anchor + R"(, "Scripts/KitchenProbe.sch")");
+        REQUIRE(fs::writeFile(path::join(root, "ActorDemo.game.json"), std::as_bytes(std::span(text))).has_value());
+    }
+    const AssetLocator locator = AssetLocator::create(root).value();
+    const AssetPath gamePath = AssetPath::parse("ActorDemo.game.json").value();
+    compileDemoGame(locator, gamePath);
+
+    Logger logger{LogLevel::Off};
+    script::ScriptHost host{logger};
+    std::vector<std::string> output;
+    std::vector<script::ScriptError> errors;
+    host.setOutputCallback([&](std::string_view, std::string_view text) { output.emplace_back(text); });
+    host.setEventCallback([&](const script::CoroutineEvent& event) {
+        if (event.kind == script::CoroutineEvent::Kind::Failed && event.error != nullptr) errors.push_back(*event.error);
+    });
+    auto natives = AdventureNatives::bind(host.natives());
+    REQUIRE(natives.has_value());
+    Camera2D camera{Extent2D{640, 360}};
+    auto created = AdventureRuntime::create(host, *natives, locator, gamePath, &camera);
+    if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
+    REQUIRE(created.has_value());
+    AdventureRuntime& runtime = **created;
+    const script::GlobalState& globals = *runtime.globals();
+    const double dt = 1.0 / 60.0;
+    const auto frame = [&] {
+        runtime.update(dt);
+        host.update(dt);
+    };
+    // Runs frames until `done` (at most `seconds` of game time); false if it never happened.
+    const auto until = [&](const std::function<bool()>& done, double seconds) {
+        for (double t = 0; t < seconds; t += dt) {
+            if (done()) return true;
+            frame();
+        }
+        return done();
+    };
+    const auto call = [&](std::string_view function, std::vector<script::Value> arguments = {}) {
+        REQUIRE(runtime.start(function, std::move(arguments)).has_value());
+        frame();
+    };
+    const auto flag = [&](std::string_view name) { return globals.find(name)->asBool(); };
+    const auto dialogueVisible = [&] {
+        const InterfaceScene* scene = runtime.interfaceScene("dialogue");
+        return scene != nullptr && scene->visible();
+    };
+    const auto take = [&] {
+        std::vector<std::string> taken = std::move(output);
+        output.clear();
+        return taken;
+    };
+    const auto enter = [&](std::string_view room) {
+        if (runtime.activeRoom() != nullptr) {
+            (void)runtime.dispatchRoom("exit");
+            frame();
+        }
+        REQUIRE(runtime.enterRoom(AssetPath::parse(room).value()).has_value());
+        (void)runtime.dispatchRoom("init");
+        (void)runtime.dispatchRoom("ready"); // The hall has no room script.
+        frame();
+    };
+
+    // Every recording of the demo decodes completely (the Ogg files come from ffmpeg's encoder).
+    for (const AudioDefinition& recording : runtime.game().audio) {
+        auto bytes = locator.readBytes(recording.file);
+        REQUIRE(bytes.has_value());
+        auto decoded = recording.file.extension() == ".ogg" ? decodeVorbis(*bytes, recording.file.view())
+                                                            : decodeWav(*bytes, recording.file.view());
+        if (!decoded) std::fprintf(stderr, "%s\n", decoded.error().message.c_str());
+        CHECK(decoded.has_value() && decoded->frameCount() > 0);
+    }
+
+    // Music: the courtyard's theme, the same in the garden (not restarted), crossfaded in the kitchen.
+    enter("Rooms/Courtyard.room.json");
+    CHECK_EQ(runtime.music().track(), std::string("courtyard_theme"));
+    const script::ObjectRef theme = runtime.music().incoming()->sound;
+    enter("Rooms/Garden.room.json");
+    CHECK(runtime.music().incoming()->sound == theme);
+    enter("Rooms/Kitchen.room.json");
+    CHECK_EQ(runtime.music().track(), std::string("kitchen_theme"));
+    CHECK_EQ(runtime.music().voiceCount(), 2); // Crossfading.
+    CHECK(until([&] { return runtime.music().voiceCount() == 1; }, 3.0));
+    // The radio's room-owned loop and the narration.
+    CHECK_EQ(runtime.audio().playbackCount(), std::size_t{2});
+    take();
+
+    // Event-driven: the cook talks with its talking animation, then the topics appear and the
+    // conversation's coroutine has finished: nothing waits for a choice.
+    call("talk_to_cook");
+    room::ActorInstance* cook = runtime.activeRoom()->actor("cook");
+    REQUIRE(cook != nullptr);
+    // A click skips the hero's line (the input policy of the demo's mouse_pressed).
+    call("probe_speaking");
+    CHECK_EQ(take(), std::vector<std::string>{"speaking True False False"});
+    call("probe_click_anywhere");
+    frame();
+    call("probe_speaking");
+    CHECK_EQ(take(), std::vector<std::string>{"speaking False True False"});
+    CHECK_EQ(cook->animation(), std::string("talk"));
+    CHECK(until([&] { return globals.find("reply_count")->asInt() > 0; }, 10.0));
+    CHECK_EQ(cook->animation(), std::string("idle")); // Back to idle with the line.
+    CHECK(flag("in_conversation"));
+    CHECK(!flag("replying"));
+    // Measured layout: the wrapped first reply pushes the others down by its height.
+    call("probe_layout");
+    auto layout = take();
+    REQUIRE(layout.size() == 4);
+    CHECK(contains(layout[0], "reply 10 "));
+    CHECK(contains(layout[0], "What's cooking?"));
+    CHECK(contains(layout[1], "Have you seen my keys?"));
+    CHECK(contains(layout[2], "What's on the radio?"));
+    CHECK(contains(layout[3], "Nothing. Goodbye."));
+    const auto replyY = [](const std::string& line) { return std::stoi(line.substr(6)); };
+    const auto replyHeight = [](const std::string& line) {
+        const auto first = line.find(' ', 6);
+        return std::stoi(line.substr(first + 1));
+    };
+    CHECK_EQ(replyY(layout[1]), 10 + replyHeight(layout[0]) + 4);
+    CHECK(replyHeight(layout[0]) > replyHeight(layout[1])); // It wraps.
+    CHECK_EQ(replyY(layout[2]), replyY(layout[1]) + replyHeight(layout[1]) + 4);
+    // Hover highlighting.
+    call("probe_hover", {script::Value::fromInt(1)});
+    CHECK_EQ(take(), std::vector<std::string>{"#F0E8D0 #FFE070"});
+    // Guards: a reply that is not shown, and clicks while a reply is being answered.
+    call("reply_clicked", {script::Value::fromInt(7)});
+    CHECK(!flag("replying"));
+    call("reply_clicked", {script::Value::fromInt(1)}); // "Have you seen my keys?"
+    CHECK(flag("replying"));
+    call("reply_clicked", {script::Value::fromInt(0)}); // Ignored: the dialogue is hidden.
+    CHECK(!globals.find("asked_about_cooking")->asBool());
+    // The cook talks while it walks: the walk animation, not the talking one.
+    CHECK(until([&] { return cook->isWalking(); }, 5.0));
+    CHECK_EQ(cook->animation(), std::string("walk"));
+    CHECK(until([&] { return !flag("replying"); }, 30.0));
+    CHECK(flag("in_conversation"));
+    // The inventory changes the topics: with the key, the cook is asked about its door instead.
+    call("give_key");
+    call("show_cook_topics");
+    call("probe_layout");
+    layout = take();
+    REQUIRE(layout.size() == 4);
+    CHECK(contains(layout[1], "Which door does this key open?"));
+    // The cooking topic: a sequential choose() inside the event-driven branch, an explicit
+    // animation that replaces the talking animation, and a sound the script waits for.
+    call("reply_clicked", {script::Value::fromInt(0)});
+    CHECK(until([&] { return cook->animation() == "stir"; }, 10.0));
+    CHECK(until([&] { return flag("choosing"); }, 10.0));
+    CHECK_EQ(cook->animation(), std::string("stir")); // The end of the line did not undo it.
+    call("probe_layout");
+    layout = take();
+    REQUIRE(layout.size() == 3);
+    CHECK(contains(layout[1], "No, thank you."));
+    for (int i = 0; i < 5; ++i) frame(); // choose() waits, one update at a time.
+    CHECK(flag("choosing"));
+    call("reply_clicked", {script::Value::fromInt(2)});
+    CHECK(until([&] { return !flag("replying"); }, 20.0));
+    CHECK(globals.find("asked_about_cooking")->asBool());
+    // Goodbye ends the conversation: the input policy is back to normal.
+    call("show_cook_topics");
+    call("probe_layout");
+    layout = take();
+    REQUIRE(layout.size() == 3); // Cooking was asked: one topic fewer.
+    call("reply_clicked", {script::Value::fromInt(2)});
+    CHECK(until([&] { return !flag("in_conversation"); }, 20.0));
+    CHECK(!dialogueVisible());
+
+    // A designer-written choose() returns an ordinary int.
+    call("probe_choose");
+    for (int i = 0; i < 3; ++i) frame();
+    CHECK(take().empty());
+    call("reply_clicked", {script::Value::fromInt(1)});
+    frame();
+    CHECK_EQ(take(), std::vector<std::string>{"chose 1: Right"});
+    CHECK(!flag("in_conversation"));
+
+    // Concurrent speech and replacement: the radio's forecast is replaced by its announcement.
+    REQUIRE(runtime.dispatchObject("radio", "talk_to")->handled);
+    frame();
+    call("probe_speaking");
+    CHECK_EQ(take(), std::vector<std::string>{"speaking False False True"});
+    CHECK(until([&] {
+        frame();
+        output.clear();
+        (void)runtime.start("probe_speaking");
+        frame();
+        return !output.empty() && output.back() == "speaking False True True";
+    }, 5.0));
+    take();
+
+    // Leaving in the middle of a conversation: the kitchen's exit() resets it, the cook's
+    // coroutines end with the room, and the radio's loop stops; the music plays on.
+    call("chat_with_cook");
+    CHECK(until([&] { return flag("choosing"); }, 20.0));
+    enter("Rooms/Hall.room.json");
+    CHECK(!flag("in_conversation"));
+    CHECK(!flag("choosing"));
+    CHECK(!dialogueVisible());
+    CHECK_EQ(runtime.music().track(), std::string("kitchen_theme"));
+    frame();
+    CHECK_EQ(runtime.audio().playbackCount(), std::size_t{1}); // The music only.
+
+    for (const script::ScriptError& error : errors) std::fprintf(stderr, "%s\n", script::describe(error).c_str());
+    CHECK(errors.empty());
+    host.stopAll();
 }
 
 SCHUIMM_TEST(Adventure_DemoPointAndClickInputsAndRoomReplacement)

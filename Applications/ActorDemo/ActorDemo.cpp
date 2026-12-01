@@ -105,6 +105,8 @@ Status ActorDemoListener::onInitialize(Application& app)
     app.logger().info(category, "Left-click: act   Right-click/C: cycle walk, look, use, talk   Wheel/Z: zoom   "
                                 "S: cancel and stop   F: use fan directly   M: move plate hotspot   P: scripted walkthrough   "
                                 "Tab/R: change/re-enter room   G: debug overlay   Esc: quit");
+    app.logger().info(category, "Kitchen and speech: A: automatic/manual speech   K: skip speech   T: text/voice   "
+                                "N/E: music/effects volume   X: pause music");
     return {};
 }
 

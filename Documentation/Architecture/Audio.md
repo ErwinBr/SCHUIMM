@@ -166,6 +166,7 @@ func silence():
 | `pause_music()` / `resume_music()` | pauses and resumes the music, including any fade in progress |
 | `restart_music()` | plays the track again from the beginning, at full volume, unpaused; nothing without a track |
 | `get_music() -> string` | the track, or `""` |
+| `is_music_paused() -> bool` | whether `pause_music()` holds the music |
 
 **The rules.**
 

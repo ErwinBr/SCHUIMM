@@ -50,6 +50,8 @@ room:
 		courtyard_visits += 1
 		courtyard_demonstrations = 0
 		rooms_entered += 1
+		# The garden asks for the same theme: walking between them never restarts it.
+		play_music("courtyard_theme", 1.5)
 		print("courtyard: the gardener starts its rounds")
 		spawn patrol(gardener)
 

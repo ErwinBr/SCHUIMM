@@ -547,6 +547,7 @@ One looping track at a time, on the music bus, for the whole session
 | `pause_music()`, `resume_music()` | immediate | both playbacks of a crossfade, and the fade itself |
 | `restart_music()` | immediate | the current track from the beginning, at full volume |
 | `get_music() -> string` | immediate | the current track, or `""` |
+| `is_music_paused() -> bool` | immediate | true after `pause_music()` until the music resumes (or a new track is asked for) |
 
 A literal track id the game does not declare is a build error, like `play_sound("x")`.
 Cancelling the coroutine that waits for a sound does not stop the sound.
@@ -554,7 +555,8 @@ Cancelling the coroutine that waits for a sound does not stop the sound.
 ## Speech
 
 `say()` shows a line for an entity, or without a speaker, and waits for it to end
-([Speech.md](Speech.md)).
+([Speech.md](Speech.md)). Conversations are built from it and from text objects, events and
+coroutines; there is no dialogue system ([Conversations.md](Conversations.md)).
 
 | Function | Category | Notes |
 |---|---|---|

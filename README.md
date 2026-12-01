@@ -167,7 +167,7 @@ See `EngineDemo --help`. Scripts: the demo runs `Applications/EngineDemo/Scripts
 Build\windows-msvc\bin\ActorDemo\Debug\ActorDemo.exe                  # Windows
 ```
 
-Three rooms with actors:
+Four rooms with actors:
 - **The courtyard:** click-to-walk through walkable areas around an island, with a separate
   balcony. It also shows perspective scaling and speed, depth sorting with props and objects, an
   animated fan, and a debug overlay (G). Its room script
@@ -175,6 +175,10 @@ Three rooms with actors:
   gardener's rounds. With P it runs a demonstration of the adventure API (spawned and cancelled
   coroutines, implicitly awaited walks, animation operations, camera), and F uses the fan.
 - **The hall and the garden:** they share one walker resource and one lamp resource.
+- **The kitchen:** a cook to talk to, in both conversation styles of
+  [Conversations.md](Documentation/Architecture/Conversations.md): outlined, coloured and voiced
+  speech, a talking animation, a dialogue interface of text objects, a radio with concurrent and
+  replaced speech, sound effects and music that crossfades from the courtyard's theme.
 
 It shows:
 - directional animation and mirroring;
@@ -189,7 +193,9 @@ coin. Combine the two items in the bag, then use the tethered key on the chest. 
 [play checklist](Documentation/Architecture/ManualTesting.md#actordemo) covers selection,
 coins, snapshots and room changes. `--auto` runs a timed
 sequence of the same actions, and `--frames N` quits after N frames. Regenerate the art with
-`python3 Applications/ActorDemo/Tools/generate_actor_demo_assets.py`. Formats and architecture:
+`python3 Applications/ActorDemo/Tools/generate_actor_demo_assets.py` and the sounds and music with
+`python3 Applications/ActorDemo/Tools/generate_actor_demo_audio.py` (its Ogg files need ffmpeg).
+The font is Noto Sans (SIL OFL). Formats and architecture:
 [Actors.md](Documentation/Architecture/Actors.md),
 [Animation.md](Documentation/Architecture/Animation.md) and
 [Navigation.md](Documentation/Architecture/Navigation.md).
@@ -222,7 +228,9 @@ system was available, so runtime support there is unverified.
 * [Adventure scripting API](Documentation/Architecture/Adventure.md): actors, objects, walking, animation operations and the camera for scripts; update order
 * [Graphics](Documentation/Architecture/Graphics.md): coordinate systems, textures and the texture cache, camera, sprite batching, render targets, the OpenGL backend
 * [Text](Documentation/Architecture/Text.md): UTF-8, fonts, glyph atlases, layout
-* [Audio](Documentation/Architecture/Audio.md): architecture, formats, threading, ownership
+* [Audio](Documentation/Architecture/Audio.md): architecture, formats, threading, ownership; sounds and music for scripts
+* [Speech](Documentation/Architecture/Speech.md): `say()`, timing, skipping, voices and talking animations
+* [Conversations](Documentation/Architecture/Conversations.md): writing conversations as ordinary scripts
 * [Application lifecycle and main loop](Documentation/Architecture/Lifecycle.md)
 * [Input handling](Documentation/Architecture/Input.md)
 * [Build instructions](Documentation/Architecture/Building.md)
