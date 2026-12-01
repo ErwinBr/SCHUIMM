@@ -200,6 +200,15 @@ const script::NativeInterface& adventureInterface()
         add("set_pan", {Sound, Float}, None, immediate, "The playback's balance: -1 left, 0 as recorded, 1 right.");
         add("get_pan", {Sound}, Float, immediate, "The playback's balance (0 once it ended).");
         add("wait", {Sound}, None, suspending, "Waits until the playback ends (plays out or is stopped).");
+        // Music: one logical, looping track on the music bus (the session's).
+        add("play_music", {String}, None, immediate, "Plays a track (looping); the current track again does nothing.");
+        add("play_music", {String, Float}, None, immediate, "Fades a track in, crossfading from the current one, over this many seconds.");
+        add("stop_music", {}, None, immediate, "Stops the music.");
+        add("stop_music", {Float}, None, immediate, "Fades the music out over this many seconds.");
+        add("pause_music", {}, None, immediate, "Pauses the music (and its fades).");
+        add("resume_music", {}, None, immediate, "Resumes paused music.");
+        add("restart_music", {}, None, immediate, "Plays the current track again from the beginning.");
+        add("get_music", {}, String, immediate, "The current track, or \"\" without one.");
         // Speech.
         add("say", {Entity, String}, None, suspending, "The entity says the line and waits until it ends.");
         add("say", {Entity, String, Float}, None, suspending, "The entity says the line for this many seconds and waits.");

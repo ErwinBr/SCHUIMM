@@ -534,6 +534,21 @@ func open_door():
 
 A playback started by a room's or actor's coroutine stops when the room is left; one started by
 a session coroutine (global functions, items, interfaces) plays on until the session ends.
+
+## Music
+
+One looping track at a time, on the music bus, for the whole session
+([Audio.md](Audio.md#music)).
+
+| Function | Category | Notes |
+|---|---|---|
+| `play_music(id: string)`, `play_music(id, fade: float)` | immediate | the current track again does nothing; another one crossfades over `fade` seconds (0: at once) |
+| `stop_music()`, `stop_music(fade: float)` | immediate | `get_music()` is `""` at once; the track stops or fades out |
+| `pause_music()`, `resume_music()` | immediate | both playbacks of a crossfade, and the fade itself |
+| `restart_music()` | immediate | the current track from the beginning, at full volume |
+| `get_music() -> string` | immediate | the current track, or `""` |
+
+A literal track id the game does not declare is a build error, like `play_sound("x")`.
 Cancelling the coroutine that waits for a sound does not stop the sound.
 
 ## Speech

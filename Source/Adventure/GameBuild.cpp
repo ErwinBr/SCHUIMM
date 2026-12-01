@@ -95,12 +95,12 @@ void validateGameProgram(GameBuild& build)
             }
         }
     }
-    // Recordings named by literals: play_sound("door") and the voice of say(hero, "Hi.", "hero_001").
+    // Recordings named by literals: play_sound("door"), play_music("theme") and the voice of say(hero, "Hi.", "hero_001").
     for (const script::Expr* call : semantics.nativeCalls()) {
         const auto& signature = semantics.natives()[semantics.expression(*call).callee];
         if (signature.interfaceName != adventureInterface().name) continue;
         const script::Expr* recording = nullptr;
-        if (signature.name == "play_sound") recording = call->arguments.front().get();
+        if (signature.name == "play_sound" || signature.name == "play_music") recording = call->arguments.front().get();
         const auto& parameters = signature.parameters;
         const bool voiced = signature.name == "say" && parameters.size() >= 2 && parameters.back() == script::Type::String &&
                             (parameters.size() == 3 || parameters.front() == script::Type::String);

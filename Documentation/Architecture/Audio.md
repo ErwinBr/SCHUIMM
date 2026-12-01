@@ -140,6 +140,63 @@ music) decides its bus. `GameAudio` (`Source/Adventure/GameAudio.h`) plays them 
 
 The script API is in [Adventure.md](Adventure.md#sounds).
 
+## Music
+
+A game session has **one logical music channel** (`MusicPlayer`,
+`Source/Adventure/MusicPlayer.h`). Music belongs to the session: it plays on across room changes
+and stops when the session ends. No room starts or stops it; the scripts decide. A track is a
+recording of the game's `"audio"`; it always loops and plays on the music bus. An Ogg Vorbis
+track streams whatever its size; a WAV track is decoded whole.
+
+```python
+func enter():
+	play_music("kitchen_theme")       # The garden asks for its own theme the same way.
+
+func storm():
+	play_music("storm_theme", 2.0)    # Crossfades over 2 seconds.
+
+func silence():
+	stop_music(3.0)                   # Fades out over 3 seconds.
+```
+
+| Function | Effect |
+|---|---|
+| `play_music(id)`, `play_music(id, fade: float)` | makes `id` the track; with a fade it fades in (and the old track out) |
+| `stop_music()`, `stop_music(fade: float)` | no track; the music stops, or fades out |
+| `pause_music()` / `resume_music()` | pauses and resumes the music, including any fade in progress |
+| `restart_music()` | plays the track again from the beginning, at full volume, unpaused; nothing without a track |
+| `get_music() -> string` | the track, or `""` |
+
+**The rules.**
+
+* **The track** is the last track asked for. `get_music()` reports it from the moment it is asked
+  for, while it fades in; after `stop_music()` it is `""` at once, while the old track fades out.
+* **Asking for the track again does nothing.** It does not restart, does not change a fade in
+  progress (not even its speed) and does not resume paused music: use `resume_music()` or
+  `restart_music()`. This lets every room ask for its own music on entry: a neighbouring room
+  with the same music does not interrupt it.
+* **Another track** fades in while the old one fades out, both over the given time (a crossfade).
+  Without music it simply fades in. A fade of 0 (or none) is immediate. Negative or non-finite
+  fades are errors.
+* **A track that is still fading out** (after `stop_music()` or a crossfade) is not restarted
+  when it is asked for again: it fades back in from where it is.
+* **Interruptions.** At most two playbacks exist: the track and the one fading out. A request
+  in the middle of a crossfade drops the older fading track at once and fades the current one out
+  from its present volume, so there is never a third voice and no jump in the track that was
+  loudest. A track that has faded out is stopped and released.
+* **Pausing** holds both playbacks and their fades; asking for another track while paused
+  resumes the music and starts the crossfade.
+
+**Fades.** A fade of `t` seconds moves a playback's volume linearly by `1/t` per second, so a
+track fading out from half volume is silent after `t/2`. The volume is set once per game update
+and ramped by the mixer over each audio buffer, so fades do not step audibly. The music
+playbacks' volumes multiply with the `MUSIC` and `MASTER` bus volumes, so the player's volume
+settings and the fades never interfere. Fades run on the game clock of
+`AdventureRuntime::update` (before the playbacks are checked), like speech timers.
+
+Music playbacks belong to no script owner: leaving a room never stops them, and they are not
+`sound` handles a script can reach.
+
 ## API
 
 ```cpp

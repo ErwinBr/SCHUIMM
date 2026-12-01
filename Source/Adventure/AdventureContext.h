@@ -63,6 +63,7 @@ namespace schuimm::adventure {
 struct GameResource;
 class GameFonts;
 class GameAudio;
+class MusicPlayer;
 class Inventory;
 class InterfaceScene;
 struct ItemInstance;
@@ -329,6 +330,7 @@ private:
 
     GameFonts* fonts_ = nullptr; // The session's (set by AdventureRuntime).
     GameAudio* audio_ = nullptr; // The session's (set by AdventureRuntime).
+    MusicPlayer* music_ = nullptr; // The session's music channel (set by AdventureRuntime).
     script::ExecutionOwner sessionOwner_ = script::noExecutionOwner;
     std::vector<SpeechLine> speech_;
     std::unordered_map<std::uint64_t, SpeechOverride> speechOverrides_; // By entity handle id.

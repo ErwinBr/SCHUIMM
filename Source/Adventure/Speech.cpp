@@ -119,16 +119,16 @@ NativeResult AdventureContext::say(const NativeContext& context, const Value* sp
                                    std::optional<double> duration, std::optional<std::string> voice)
 {
     if (voice && (audio_ == nullptr || !audio_->contains(*voice))) {
-        return NativeResult::error(concat("say(): unknown audio '", *voice, "' (declare it in the game's \"audio\")"));
+        return NativeResult::error(concat("unknown audio '", *voice, "' (declare it in the game's \"audio\")"));
     }
     if (duration && (!std::isfinite(*duration) || *duration < 0.0)) {
-        return NativeResult::error(concat("say(): the duration must be a finite number of seconds >= 0, not ", *duration));
+        return NativeResult::error(concat("the duration must be a finite number of seconds >= 0, not ", *duration));
     }
     SpeechLine line;
     room::SpeechStyle style;
     if (speaker != nullptr) {
         auto entity = resolve(*speaker);
-        if (!entity) return NativeResult::error(concat("say(): ", entity.error().message));
+        if (!entity) return NativeResult::error(entity.error().message);
         style = resourceSpeechStyle(*entity);
         line.speaker = speaker->asReference();
         line.speakerValue = *speaker;
@@ -162,7 +162,7 @@ NativeResult AdventureContext::say(const NativeContext& context, const Value* sp
         GameAudio::Settings settings;
         settings.bus = AudioBus::Speech;
         auto playback = audio_->play(*voice, callerOwner(context), settings);
-        if (!playback) return NativeResult::error(concat("say(): ", playback.error().message));
+        if (!playback) return NativeResult::error(playback.error().message);
         line.voice = *playback;
     }
     line.showText = speechTextEnabled_ || line.voice.isNull();
@@ -367,7 +367,7 @@ void AdventureContext::addSpeechNatives(std::unordered_map<std::string, script::
     natives["set_speech_speed"] = [this](NativeContext&, Arguments a) {
         const double speed = a[0].asFloat();
         if (!std::isfinite(speed) || speed < static_cast<double>(minSpeechSpeed) || speed > static_cast<double>(maxSpeechSpeed)) {
-            return NativeResult::error(concat("set_speech_speed(): the speed must be between ", minSpeechSpeed, " and ",
+            return NativeResult::error(concat("the speed must be between ", minSpeechSpeed, " and ",
                                               maxSpeechSpeed, " characters per second, not ", speed));
         }
         speechSpeed_ = speed;
@@ -443,7 +443,7 @@ void AdventureContext::addSpeechNatives(std::unordered_map<std::string, script::
     natives["set_narration_position"] = [this](NativeContext&, Arguments a) {
         const Vec2 position{static_cast<float>(a[0].vec2X()), static_cast<float>(a[0].vec2Y())};
         if (!std::isfinite(position.x) || !std::isfinite(position.y)) {
-            return NativeResult::error("set_narration_position(): the position must be finite");
+            return NativeResult::error("the position must be finite");
         }
         narrationAnchor_ = SpeechAnchor{position, static_cast<SpeechSpace>(a[1].enumOrdinal())};
         return NativeResult::returnValue();

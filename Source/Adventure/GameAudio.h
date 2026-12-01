@@ -86,7 +86,8 @@ public:
     // records their outcome in `recorded` (AdventureRuntime::update, before publish()).
     void update(double deltaSeconds, std::vector<script::CompletionRef>& recorded);
     // Stops the playbacks of the owners `ended` selects; their waits are cancelled with
-    // `reason` (recorded in `recorded`).
+    // `reason` (recorded in `recorded`). Playbacks of noExecutionOwner (music) are left alone:
+    // only their player stops them, and the destructor.
     void stopOwned(const std::function<bool(script::ExecutionOwner)>& ended, std::string_view reason,
                    std::vector<script::CompletionRef>& recorded);
 

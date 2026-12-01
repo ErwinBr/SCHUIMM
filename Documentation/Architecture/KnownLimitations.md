@@ -60,6 +60,9 @@ Scope limits and platform caveats as of Milestone 4.6 (in progress).
   file's compressed bytes are kept in memory while it plays.
 * Three fixed buses (effects, speech, music) under the master volume; no designer-defined buses,
   routing, effects or equalisers.
+* One music channel: no playlists, layers, stingers, adaptive or beat-synchronised transitions.
+  Fades are linear in volume (no equal-power curve). Music always loops, and a new track always
+  starts from its beginning.
 * Resampling to the device rate is linear interpolation (adequate for effects, not mastering
   quality). There is no per-voice pitch, effects or 3D positioning; panning is a stereo balance.
 * 32 simultaneous voices; `play()` returns an invalid instance when all are busy (no voice

@@ -295,7 +295,7 @@ void GameAudio::stopOwned(const std::function<bool(script::ExecutionOwner)>& end
                           std::vector<script::CompletionRef>& recorded)
 {
     std::erase_if(playbacks_, [&](Playback& playback) {
-        if (!ended(playback.owner)) return false;
+        if (playback.owner == script::noExecutionOwner || !ended(playback.owner)) return false;
         if (playback.instance.isValid() && !playback.ended) device_->stop(playback.instance);
         if (playback.token && playback.token->isPending()) {
             playback.token->recordCancelled(std::string(reason));

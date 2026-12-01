@@ -82,6 +82,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
     runtime->fonts_ = std::move(*fonts);
     runtime->audio_ = std::make_unique<GameAudio>(locator, runtime->game_.audio, audio);
+    runtime->music_ = std::make_unique<MusicPlayer>(*runtime->audio_);
     const auto knownFont = [&fontsOwner = *runtime->fonts_](std::string_view font) { return fontsOwner.contains(font); };
     if (auto status = runtime->inventory_.initialize(*items, runtime->globals_, runtime->library_); !status) {
         return std::unexpected(status.error());
@@ -103,6 +104,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     natives.context().inventory_ = &runtime->inventory_;
     natives.context().fonts_ = runtime->fonts_.get();
     natives.context().audio_ = runtime->audio_.get();
+    natives.context().music_ = runtime->music_.get();
     natives.context().sessionOwner_ = runtime->owner_;
     natives.context().resetSpeech(&runtime->game_);
     natives.context().refreshExternals();
@@ -129,6 +131,7 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().resetSpeech(nullptr);
     natives_.context().fonts_ = nullptr;
     natives_.context().audio_ = nullptr;
+    natives_.context().music_ = nullptr;
     natives_.context().sessionOwner_ = script::noExecutionOwner;
     natives_.context().refreshExternals();
     natives_.context().setCamera(nullptr);
@@ -335,7 +338,9 @@ void AdventureRuntime::update(double deltaSeconds)
     if (room_) room_->update(deltaSeconds);
     for (const auto& scene : interfaces_) scene->update(deltaSeconds);
     // Speech timers run on the same clock as the room: their outcomes are delivered just below.
-    // Audio first: a voiced line ends in the same update as its recording.
+    // Audio first: a voiced line ends in the same update as its recording. Music fades first
+    // of all, so a faded-out voice is released in the same update.
+    if (music_) music_->update(deltaSeconds);
     if (audio_) audio_->update(deltaSeconds, context().recorded_);
     context().updateSpeech(deltaSeconds);
     context().publish();

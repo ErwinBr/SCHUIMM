@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -4198,10 +4199,14 @@ public:
     int sampleRate() const override { return 22050; }
     std::string backendName() const override { return "Manual"; }
     std::string deviceName() const override { return "test"; }
-    void render(std::uint32_t frames)
+    // Renders `frames` frames; returns the loudest sample.
+    float render(std::uint32_t frames)
     {
         std::vector<float> out(frames * 2);
         if (callback_ != nullptr) callback_(user_, out.data(), frames);
+        float peak = 0.0f;
+        for (const float sample : out) peak = std::max(peak, std::abs(sample));
+        return peak;
     }
 
 private:
@@ -4503,6 +4508,273 @@ SCHUIMM_TEST(Sound_TheBuildChecksRecordings)
     CHECK(fails(R"("audio": [{"id": "a", "file": "Audio/a.ogg"}, {"id": "a", "file": "Audio/b.ogg"}])", "duplicate"));
 }
 
+// --- Music (Audio.md, "Music") ---------------------------------------------------------------
+
+namespace {
+
+constexpr std::string_view musicScript = R"(
+func music(id: string, fade: float):
+	play_music(id, fade)
+
+func stop(fade: float):
+	stop_music(fade)
+
+func show():
+	print("music '" + get_music() + "'")
+)";
+
+bool near(float a, float b) { return std::abs(a - b) < 1e-4f; }
+
+} // namespace
+
+SCHUIMM_TEST(Music_OneLoopingTrackThatOutlivesRooms)
+{
+    Game g;
+    addRecordings(g, concat(musicScript, R"(
+func theme():
+	play_music("tune")
+
+func from_the_start():
+	restart_music()
+)"));
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    MusicPlayer& music = g.runtime->music();
+    REQUIRE(g.runtime->start("theme").has_value());
+    REQUIRE(g.runtime->start("show").has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("music 'tune'\n"));
+    REQUIRE(music.incoming().has_value());
+    const script::ObjectRef first = music.incoming()->sound;
+    CHECK(near(music.incoming()->gain, 1.0f));
+    // It loops (the recording is 2 s long) and plays on in the next room.
+    g.frames(30, 0.1);
+    g.enter("Rooms/Garden.room.json");
+    g.frames(2, 0.1);
+    CHECK(g.runtime->audio().isActive(first));
+    // Asking for it again (the next room does the same) does not restart it.
+    REQUIRE(g.runtime->start("theme").has_value());
+    g.frames(1, 0.0);
+    CHECK(music.incoming()->sound == first);
+    CHECK_EQ(music.voiceCount(), 1);
+    // restart_music() starts it again from the beginning.
+    REQUIRE(g.runtime->start("from_the_start").has_value());
+    g.frames(1, 0.0);
+    CHECK(music.incoming()->sound != first);
+    CHECK(!g.runtime->audio().isActive(first));
+    CHECK_EQ(music.voiceCount(), 1);
+    // Stopping at once: no track, no playback left.
+    REQUIRE(g.runtime->start("stop", {script::Value::fromFloat(0.0)}).has_value());
+    REQUIRE(g.runtime->start("show").has_value());
+    g.frames(2, 0.0);
+    CHECK_EQ(g.joined(), std::string("music ''\n"));
+    CHECK_EQ(music.voiceCount(), 0);
+    CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{0});
+}
+
+SCHUIMM_TEST(Music_FadesCrossfadesAndInterruptedTransitions)
+{
+    Game g;
+    addRecordings(g, std::string(musicScript));
+    g.newSession();
+    MusicPlayer& music = g.runtime->music();
+    const auto request = [&](std::string_view id, double fade) {
+        REQUIRE(g.runtime->start("music", {script::Value::fromString(std::string(id)), script::Value::fromFloat(fade)}).has_value());
+        g.frames(1, 0.0);
+    };
+    const auto stop = [&](double fade) {
+        REQUIRE(g.runtime->start("stop", {script::Value::fromFloat(fade)}).has_value());
+        g.frames(1, 0.0);
+    };
+    // Fade-in from silence.
+    request("tune", 1.0);
+    CHECK(near(music.incoming()->gain, 0.0f));
+    g.frames(5, 0.1);
+    CHECK(near(music.incoming()->gain, 0.5f));
+    // The same track during its fade-in: the fade goes on undisturbed.
+    const script::ObjectRef tune = music.incoming()->sound;
+    request("tune", 3.0);
+    CHECK(music.incoming()->sound == tune);
+    g.frames(5, 0.1);
+    CHECK(near(music.incoming()->gain, 1.0f));
+    // A crossfade: two voices, one logical track (the new one).
+    request("blip", 2.0);
+    CHECK_EQ(music.track(), std::string("blip"));
+    CHECK_EQ(music.voiceCount(), 2);
+    g.frames(10, 0.1);
+    CHECK(near(music.incoming()->gain, 0.5f));
+    CHECK(near(music.outgoing()->gain, 0.5f));
+    CHECK(music.outgoing()->sound == tune);
+    // Interrupted by a third track: the oldest voice goes at once, never a third voice; the
+    // middle one fades out from where it was.
+    const script::ObjectRef blip = music.incoming()->sound;
+    request("door", 1.0);
+    CHECK_EQ(music.voiceCount(), 2);
+    CHECK(!g.runtime->audio().isActive(tune));
+    CHECK(music.outgoing()->sound == blip);
+    CHECK(near(music.outgoing()->gain, 0.5f));
+    CHECK(near(music.incoming()->gain, 0.0f));
+    g.frames(1, 0.0);
+    CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{2});
+    // Back to the track that is fading out: it returns from its gain, not from the start.
+    g.frames(2, 0.1);
+    request("blip", 1.0);
+    CHECK(music.incoming()->sound == blip);
+    CHECK(near(music.incoming()->gain, 0.3f));
+    const std::string fading = music.outgoing()->track; // A copy: outgoing() returns a temporary.
+    CHECK_EQ(fading, std::string("door"));
+    CHECK(near(music.outgoing()->gain, 0.2f));
+    // A faded-out voice is stopped and released.
+    g.frames(3, 0.1);
+    CHECK_EQ(music.voiceCount(), 1);
+    g.frames(1, 0.0);
+    CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{1});
+    g.frames(5, 0.1);
+    CHECK(near(music.incoming()->gain, 1.0f));
+    // A fade-out: no logical track at once; the same track asked for again fades back in.
+    stop(2.0);
+    CHECK_EQ(music.track(), std::string());
+    g.frames(10, 0.1);
+    CHECK(near(music.outgoing()->gain, 0.5f));
+    request("blip", 0.0);
+    CHECK(music.incoming()->sound == blip);
+    CHECK(near(music.incoming()->gain, 1.0f));
+    CHECK_EQ(music.voiceCount(), 1);
+    // Zero durations are immediate.
+    request("tune", 0.0);
+    CHECK_EQ(music.voiceCount(), 1);
+    CHECK(near(music.incoming()->gain, 1.0f));
+    CHECK(!g.runtime->audio().isActive(blip));
+    stop(1.0);
+    g.frames(10, 0.1);
+    CHECK_EQ(music.voiceCount(), 0);
+    // The voices are ordinary playbacks: their volume is the fade gain.
+    request("door", 1.0);
+    g.frames(4, 0.1);
+    CHECK(near(g.runtime->audio().volume(music.incoming()->sound), 0.4f));
+}
+
+SCHUIMM_TEST(Music_PauseAndResumeHoldBothVoices)
+{
+    Game g;
+    addRecordings(g, std::string(musicScript));
+    g.newSession();
+    MusicPlayer& music = g.runtime->music();
+    GameAudio& audio = g.runtime->audio();
+    music.update(0.0);
+    REQUIRE(music.play("tune", 0.0).has_value());
+    REQUIRE(music.play("blip", 1.0).has_value());
+    g.frames(3, 0.1);
+    music.pause();
+    CHECK(audio.isPaused(music.incoming()->sound));
+    CHECK(audio.isPaused(music.outgoing()->sound));
+    // Paused: the fades wait, and asking for the same track changes nothing.
+    g.frames(5, 0.1);
+    CHECK(near(music.incoming()->gain, 0.3f));
+    REQUIRE(music.play("blip", 0.0).has_value());
+    CHECK(music.isPaused());
+    CHECK(near(music.incoming()->gain, 0.3f));
+    music.resume();
+    CHECK(audio.isPlaying(music.incoming()->sound));
+    CHECK(audio.isPlaying(music.outgoing()->sound));
+    g.frames(2, 0.1);
+    CHECK(near(music.incoming()->gain, 0.5f));
+    // restart_music() while paused plays the track from the beginning at full gain.
+    music.pause();
+    REQUIRE(music.restart().has_value());
+    CHECK(!music.isPaused());
+    CHECK_EQ(music.voiceCount(), 1);
+    CHECK(near(music.incoming()->gain, 1.0f));
+    // Another track while paused resumes and crossfades.
+    music.pause();
+    REQUIRE(music.play("door", 1.0).has_value());
+    CHECK(!music.isPaused());
+    CHECK(audio.isPlaying(music.outgoing()->sound));
+    CHECK(audio.isPlaying(music.incoming()->sound));
+}
+
+SCHUIMM_TEST(Music_PlaysOnTheMusicBusWithAtMostTwoVoices)
+{
+    Logger logger{LogLevel::Error};
+    auto backend = std::make_unique<ManualAudioBackend>();
+    ManualAudioBackend& manual = *backend;
+    auto device = AudioDevice::create(std::move(backend), logger);
+    REQUIRE(device.has_value());
+    Game g;
+    addRecordings(g, std::string(musicScript));
+    g.newSession(nullptr, device->get());
+    AudioDevice& audio = **device;
+    MusicPlayer& music = g.runtime->music();
+    const auto listen = [&] {
+        audio.update();
+        (void)manual.render(512); // Gain changes ramp over one buffer.
+        float peak = 0.0f;
+        for (int i = 0; i < 4; ++i) {
+            audio.update(); // Keeps the stream's buffer filled.
+            peak = std::max(peak, manual.render(512));
+        }
+        return peak;
+    };
+    REQUIRE(music.play("tune", 0.0).has_value());
+    CHECK(listen() > 0.05f);
+    // The music bus silences it; the effects bus does not.
+    g.runtime->audio().setBusVolume(ScriptAudioBus::Effects, 0.0f);
+    CHECK(listen() > 0.05f);
+    g.runtime->audio().setBusVolume(ScriptAudioBus::Music, 0.0f);
+    CHECK(listen() == 0.0f);
+    // A fade during a bus change: the device gain is the fade's, the bus multiplies it.
+    g.runtime->audio().setBusVolume(ScriptAudioBus::Music, 1.0f);
+    REQUIRE(music.play("blip", 1.0).has_value());
+    g.frames(5, 0.1);
+    g.runtime->audio().setBusVolume(ScriptAudioBus::Music, 0.5f);
+    g.frames(2, 0.1);
+    CHECK(near(audio.volume(g.runtime->audio().instance(music.incoming()->sound)), 0.7f));
+    CHECK(near(audio.volume(g.runtime->audio().instance(music.outgoing()->sound)), 0.3f));
+    CHECK_EQ(audio.busVolume(AudioBus::Music), 0.5f);
+    CHECK(listen() > 0.0f);
+    // Request after request in the middle of crossfades: never more than two voices.
+    for (int i = 0; i < 12; ++i) {
+        REQUIRE(music.play(i % 3 == 0 ? "tune" : i % 3 == 1 ? "blip" : "door", 0.5).has_value());
+        g.frames(2, 0.1);
+        (void)listen();
+        CHECK(music.voiceCount() <= 2);
+        CHECK(audio.activeVoiceCount() <= 2);
+    }
+    // The session's end stops the music.
+    g.runtime.reset();
+    (void)manual.render(512);
+    audio.update();
+    CHECK_EQ(audio.activeVoiceCount(), 0);
+}
+
+SCHUIMM_TEST(Music_ChecksItsArguments)
+{
+    Game g;
+    addRecordings(g, concat(musicScript, R"(
+func unknown():
+	play_music("the" + "me")
+
+func none():
+	restart_music()
+	pause_music()
+	resume_music()
+	stop_music()
+	print("nothing to do")
+)"));
+    g.newSession();
+    REQUIRE(g.runtime->start("music", {script::Value::fromString("tune"), script::Value::fromFloat(-1.0)}).has_value());
+    REQUIRE(g.runtime->start("stop", {script::Value::fromFloat(std::numeric_limits<double>::infinity())}).has_value());
+    REQUIRE(g.runtime->start("unknown").has_value());
+    REQUIRE(g.runtime->start("none").has_value());
+    g.frames(2, 0.0);
+    const std::string text = g.joined();
+    CHECK(text.contains("nothing to do\n"));
+    CHECK(text.contains("Native function error in 'music': play_music(): the fade must be a finite number of seconds >= 0, not -1\n"));
+    CHECK(text.contains("in 'stop': stop_music(): the fade must be a finite number of seconds >= 0, not inf"));
+    CHECK(text.contains("in 'unknown': play_music(): unknown audio 'theme'"));
+    CHECK_EQ(g.runtime->music().voiceCount(), 0);
+}
+
 // --- Voiced speech and talking animations (Speech.md) --------------------------------------
 
 namespace {
@@ -4760,6 +5032,7 @@ func lines():
 	say(cook, "Hi", "hero_001")
 	say("Later...", "narrator_9")
 	play_sound("dor")
+	play_music("theme")
 	say(cook, "Fine", "door")
 )"));
     auto built = compileGame(*g->locator, asset("Game.game.json"));
@@ -4769,5 +5042,6 @@ func lines():
     CHECK(text.contains("Unknown audio 'hero_001' in game 'kitchen_game'."));
     CHECK(text.contains("Unknown audio 'narrator_9'"));
     CHECK(text.contains("Unknown audio 'dor'"));
+    CHECK(text.contains("Unknown audio 'theme'"));
     CHECK(!text.contains("'door'"));
 }
