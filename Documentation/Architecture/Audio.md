@@ -72,6 +72,19 @@ correct values. Unknown chunks are skipped.
 
 Malformed files fail with `InvalidData`. No FLAC or MP3 ([KnownLimitations.md](KnownLimitations.md)).
 
+**A whole decode is all or nothing.** `decodeVorbis` never returns a partly decoded recording:
+* **Memory limit:** at most `maxDecodedVorbisBytes` (128 MiB of float samples, about 6 minutes of
+  stereo at 44.1 kHz). A small compressed file can state, or decode to, far more (silence
+  compresses extremely well), so the limit is checked against the length the file states before
+  anything is reserved, and again while decoding. Longer recordings stream (the adventure layer
+  streams Ogg files over 256 KiB, and all music).
+* **Damage:** a decoding error, or fewer frames than the file states, fails as "damaged" or
+  "truncated". This catches a file cut in the middle of a page, a file cut exactly between pages
+  (it has no page marked as the last one any more) and overwritten packet data. stb_vorbis also
+  checks every page's CRC: a page whose checksum is wrong counts as missing.
+* A stream (`VorbisStream`) that meets the same damage ends there, and `failed()` says so.
+  `AudioDevice` then ends the playback without looping it and logs a warning naming the file.
+
 ## Buses and pan
 
 Every playback goes to one **bus**: `AudioBus::Effects`, `Speech` or `Music`. Its gain is
@@ -107,6 +120,18 @@ adventure layer adapts `VorbisStream`) without decoding it whole:
 * **Looping** rewinds the source when it runs out, without a gap. **Pausing** stops consuming
   the buffer. Stopping and destruction follow the normal voice protocol: the buffer and source
   are released by `update()` only after the mixer has finished with them.
+* **Cost on the main thread.** Filling allocates nothing once its scratch buffers have grown to
+  their working size (they belong to the playback). Measured with the ActorDemo's music (Ogg
+  Vorbis at 22.05 kHz, stereo, converted for a 48 kHz device), Release builds:
+
+  | Machine | First fill (1 s of audio, when the playback starts) | Fill per 60 Hz frame (mean, worst) |
+  |---|---|---|
+  | MacBook (Apple M3, macOS) | 0.5 ms | 0.007 ms, 0.08 ms |
+  | debian (Intel Pentium Gold G5500T, Linux, GCC) | 1.1 ms | 0.016 ms, 0.17 ms |
+  | Windows laptop (Intel Core i5-12500H, MSVC) | 0.9 ms | 0.010 ms, 0.11 ms |
+
+  So starting a track costs about a millisecond or less on the game thread, and keeping it playing
+  costs almost nothing. There is no decoding thread; measure again before adding one.
 
 ## Adventure audio
 

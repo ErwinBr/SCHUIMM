@@ -23,6 +23,8 @@ public:
     int sampleRate() const override { return stream_->sampleRate(); }
     std::size_t read(float* out, std::size_t frames) override { return stream_->read(out, frames); }
     bool rewind() override { return stream_->rewind(); }
+    bool failed() const override { return stream_->failed(); }
+    std::string_view name() const override { return stream_->name(); }
 
 private:
     std::unique_ptr<VorbisStream> stream_;

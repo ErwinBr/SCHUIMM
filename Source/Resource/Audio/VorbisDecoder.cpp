@@ -57,19 +57,38 @@ Result<SoundData> decodeVorbis(std::span<const std::byte> data, std::string_view
     if (!handle) return std::unexpected(handle.error());
     Opened opened{*handle};
     const stb_vorbis_info info = stb_vorbis_get_info(opened.handle);
-    const int channels = info.channels;
+    const auto channels = static_cast<std::size_t>(info.channels);
+    const auto tooLarge = [&](std::size_t frames) {
+        return makeError(ErrorCode::InvalidData,
+                         concat(sourceName, ": decodes to more than ", maxDecodedVorbisBytes / (1024 * 1024),
+                                " MiB (", frames, " frames); recordings that long must stream"));
+    };
+    const std::size_t maxFrames = maxDecodedVorbisBytes / (sizeof(float) * channels);
+    // The length the file states (from its last page); 0 if it states none.
+    const auto length = static_cast<std::size_t>(stb_vorbis_stream_length_in_samples(opened.handle));
+    if (length > maxFrames) return tooLarge(length);
     std::vector<float> samples;
-    if (const unsigned length = stb_vorbis_stream_length_in_samples(opened.handle); length > 0) {
-        samples.reserve(static_cast<std::size_t>(length) * static_cast<std::size_t>(channels));
-    }
-    std::vector<float> chunk(4096 * static_cast<std::size_t>(channels));
+    samples.reserve(length * channels);
+    std::vector<float> chunk(4096 * channels);
     for (;;) {
-        const int frames = stb_vorbis_get_samples_float_interleaved(opened.handle, channels, chunk.data(), static_cast<int>(chunk.size()));
+        const int frames = stb_vorbis_get_samples_float_interleaved(opened.handle, info.channels, chunk.data(), static_cast<int>(chunk.size()));
         if (frames <= 0) break;
-        samples.insert(samples.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(frames) * channels);
+        if (samples.size() / channels + static_cast<std::size_t>(frames) > maxFrames) return tooLarge(samples.size() / channels + static_cast<std::size_t>(frames));
+        samples.insert(samples.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(frames) * info.channels);
+    }
+    // The end of the data is not necessarily the end of the recording: a decoding error, or fewer
+    // frames than the file states, means a damaged or truncated file.
+    const std::size_t decoded = samples.size() / channels;
+    if (const int error = stb_vorbis_get_error(opened.handle); error != VORBIS__no_error) {
+        return makeError(ErrorCode::InvalidData, concat(sourceName, ": damaged Ogg Vorbis data after ", decoded,
+                                                        " frames (stb_vorbis error ", error, ")"));
+    }
+    if (length > 0 && decoded < length) {
+        return makeError(ErrorCode::InvalidData, concat(sourceName, ": truncated or damaged Ogg Vorbis file (", decoded,
+                                                        " of ", length, " frames decoded)"));
     }
     if (samples.empty()) return makeError(ErrorCode::InvalidData, concat(sourceName, ": the Ogg Vorbis file has no audio"));
-    return SoundData::create(channels, static_cast<int>(info.sample_rate), std::move(samples));
+    return SoundData::create(info.channels, static_cast<int>(info.sample_rate), std::move(samples));
 }
 
 Result<std::unique_ptr<VorbisStream>> VorbisStream::open(std::vector<std::byte> data, std::string sourceName)
@@ -102,14 +121,20 @@ std::size_t VorbisStream::read(float* out, std::size_t frames)
         const std::size_t want = std::min<std::size_t>(frames - done, 1u << 16);
         const int got = stb_vorbis_get_samples_float_interleaved(decoder_->handle, channels_, out + done * static_cast<std::size_t>(channels_),
                                                                  static_cast<int>(want * static_cast<std::size_t>(channels_)));
-        if (got <= 0) break;
+        if (got <= 0) {
+            // The end, or an error: a decoding error, or fewer frames than the file states.
+            failed_ = failed_ || stb_vorbis_get_error(decoder_->handle) != VORBIS__no_error || (frames_ > 0 && decoded_ + done < frames_);
+            break;
+        }
         done += static_cast<std::size_t>(got);
     }
+    decoded_ += done;
     return done;
 }
 
 bool VorbisStream::rewind()
 {
+    decoded_ = 0;
     return stb_vorbis_seek_start(decoder_->handle) != 0;
 }
 

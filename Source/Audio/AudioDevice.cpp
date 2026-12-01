@@ -202,9 +202,10 @@ void AudioDevice::fill(Streaming& streaming)
     const std::size_t writable = buffer.writableFrames();
     if (writable == 0) return;
     const int channels = streaming.source->channels();
-    std::vector<float> converted;
+    std::vector<float>& converted = streaming.converted;
+    converted.clear();
     converted.reserve(writable * 2);
-    std::vector<float> chunk;
+    std::vector<float>& chunk = streaming.chunk;
     constexpr std::size_t chunkFrames = 4096;
     bool over = false;
     while (converted.size() / 2 < writable) {
@@ -214,8 +215,13 @@ void AudioDevice::fill(Streaming& streaming)
             // Decode more (rewinding at the end of a looping stream, so the loop is seamless).
             chunk.resize(chunkFrames * static_cast<std::size_t>(channels));
             std::size_t got = streaming.source->read(chunk.data(), chunkFrames);
-            if (got == 0 && streaming.loop && streaming.source->rewind()) got = streaming.source->read(chunk.data(), chunkFrames);
+            const bool damaged = got == 0 && streaming.source->failed();
+            if (got == 0 && !damaged && streaming.loop && streaming.source->rewind()) got = streaming.source->read(chunk.data(), chunkFrames);
             if (got == 0) {
+                if (damaged || streaming.source->failed()) {
+                    logger_.warning(category, concat("The stream '", streaming.source->name(),
+                                                     "' ended early: its data is damaged"));
+                }
                 streaming.sourceEnded = true;
                 continue;
             }

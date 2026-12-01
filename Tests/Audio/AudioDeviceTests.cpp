@@ -2,10 +2,13 @@
 // plays the role of the audio thread by calling render(). No audio hardware is involved.
 
 #include "Audio/AudioDevice.h"
+#include "Core/Logging/LogSink.h"
 #include "Core/Logging/Logger.h"
 #include "TestFramework.h"
 
+#include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 using namespace schuimm;
@@ -455,11 +458,17 @@ public:
     bool rewind() override
     {
         ++rewinds;
+        if (rewindsSeen != nullptr) ++*rewindsSeen;
         position_ = 0;
         return true;
     }
+    // A damaged source: its end is a decoding error, not the real end.
+    bool failed() const override { return damaged && position_ == frames_; }
+    std::string_view name() const override { return "counting.ogg"; }
     std::size_t reads = 0;
     int rewinds = 0;
+    bool damaged = false;
+    int* rewindsSeen = nullptr; // Counts rewinds where the test can read them after the source is gone.
 
 private:
     std::size_t frames_;
@@ -560,6 +569,45 @@ SCHUIMM_TEST(AudioDevice_AnUnderrunIsSilenceNotTheEnd)
     (void)f.backend->render(1);
     f.device->update();
     CHECK(f.device->state(instance) == PlaybackState::Stopped);
+}
+
+// Keeps the messages a logger writes.
+class KeptMessages final : public LogSink {
+public:
+    explicit KeptMessages(std::vector<std::string>& messages)
+        : messages_(messages)
+    {
+    }
+    void write(const LogRecord&, std::string_view line) override { messages_.emplace_back(line); }
+
+private:
+    std::vector<std::string>& messages_;
+};
+
+SCHUIMM_TEST(AudioDevice_ADamagedStreamEndsWithAWarningInsteadOfLooping)
+{
+    std::vector<std::string> messages;
+    Logger logger{LogLevel::Warning};
+    logger.addSink(std::make_unique<KeptMessages>(messages));
+    auto backend = std::make_unique<ManualBackend>(1000);
+    ManualBackend& manual = *backend;
+    auto device = AudioDevice::create(std::move(backend), logger).value();
+    auto source = std::make_unique<CountingSource>(30);
+    source->damaged = true;
+    int rewinds = 0;
+    source->rewindsSeen = &rewinds; // The device releases the source when the playback ends.
+    const SoundInstance instance = device->stream(std::move(source), {.loop = true}, 0.05);
+    REQUIRE(instance.isValid());
+    for (int period = 0; period < 4 && device->state(instance) != PlaybackState::Stopped; ++period) {
+        (void)manual.render(50);
+        device->update();
+    }
+    CHECK(device->state(instance) == PlaybackState::Stopped); // Played what it had, then ended.
+    CHECK_EQ(rewinds, 0);
+    const bool warned = std::any_of(messages.begin(), messages.end(), [](const std::string& m) {
+        return m.contains("The stream 'counting.ogg' ended early: its data is damaged");
+    });
+    CHECK(warned);
 }
 
 SCHUIMM_TEST(AudioDevice_LoopingStreamsRewindTheirSourceAndConvertTheRate)

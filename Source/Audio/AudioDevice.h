@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <vector>
 #include <string>
 
@@ -58,6 +59,10 @@ public:
     [[nodiscard]] virtual std::size_t read(float* out, std::size_t frames) = 0;
     // Back to the start (for looping); false if impossible (the stream then ends).
     [[nodiscard]] virtual bool rewind() = 0;
+    // Whether the source ended because its data is damaged (not at its real end). A damaged
+    // stream ends, without looping, and the device logs a warning naming it.
+    [[nodiscard]] virtual bool failed() const { return false; }
+    [[nodiscard]] virtual std::string_view name() const { return {}; }
 };
 
 // Handle of one playback. A value: copying it does not copy the playback. Once the playback
@@ -144,7 +149,9 @@ private:
     struct Streaming {
         std::unique_ptr<AudioStreamSource> source;
         std::unique_ptr<StreamBuffer> buffer;
-        std::vector<float> pending; // Source frames decoded, as stereo, not yet converted.
+        std::vector<float> pending;   // Source frames decoded, as stereo, not yet converted.
+        std::vector<float> chunk;     // fill()'s scratch buffers, kept so filling allocates nothing
+        std::vector<float> converted; // once they have grown to their working size.
         double position = 0.0;      // In `pending`, in source frames.
         double ratio = 1.0;         // Source frames per device frame.
         bool loop = false;
