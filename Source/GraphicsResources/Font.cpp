@@ -115,6 +115,17 @@ GlyphInfo Font::store(const GlyphBitmap& source, std::uint32_t glyphIndex)
     }
     if (!region) {
         ++failedGlyphs_; // atlas full or glyph larger than a page
+        if (!reportedFull_ && settings_.logger != nullptr) {
+            reportedFull_ = true;
+            const bool tooLarge = bitmap->width > settings_.pageSize.width || bitmap->height > settings_.pageSize.height;
+            const std::string font = concat("Font '", settings_.name, "' (", settings_.pixelSize, " px)");
+            settings_.logger->warning("Text", tooLarge ? concat(font, ": glyph ", glyphIndex, " (", bitmap->width, "x", bitmap->height,
+                                                                ") is larger than an atlas page (", settings_.pageSize.width, "x",
+                                                                settings_.pageSize.height, "); it is drawn as nothing")
+                                                       : concat(font, ": the glyph atlas is full (", settings_.maxPages, " pages of ",
+                                                                settings_.pageSize.width, "x", settings_.pageSize.height,
+                                                                "); glyphs added from now on are drawn as nothing"));
+        }
         return info;
     }
 

@@ -33,8 +33,7 @@ Scope limits and platform caveats as of Milestone 4.6 (in progress).
 
 ## Text
 
-* Text objects use TrueType-outline fonts only. CFF/PostScript-outline OpenType fonts need
-  FreeType's CFF driver, which is not built. Bitmap fonts are not supported.
+* Bitmap fonts are not supported (TrueType and OpenType outline fonts are).
 * Wrapping breaks at spaces only (no Unicode line breaking, no hyphenation); a word wider than the
   line is broken between code points.
 * Speech is not paginated, never shrinks its font, and simultaneous lines may overlap; a line
@@ -47,8 +46,7 @@ Scope limits and platform caveats as of Milestone 4.6 (in progress).
 * Kerning: legacy `kern` tables and simple GPOS pair adjustment only (FreeType's basic support,
   locally patched to tolerate contextual lookups, see `ThirdParty/README.md`). Class-based
   context-dependent kerning is not applied.
-* TrueType-outline fonts only (no CFF/PostScript outlines, colour or bitmap fonts, variable font
-  axes are not exposed).
+* No colour fonts, and variable font axes are not exposed.
 * A `Font` has one pixel size. Text scaled by camera zoom or by the window scale is resampled,
   not re-rasterised. The atlas has a fixed number of pages (4 × 512² by default); glyphs that do
   not fit are drawn as nothing. Glyphs are never evicted.

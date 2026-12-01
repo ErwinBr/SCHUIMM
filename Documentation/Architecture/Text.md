@@ -33,9 +33,9 @@ ResourceCache<FontFace> fonts(locator, loadFontFace);
 auto face = fonts.load(ResourceId<FontFace>::parse("Fonts/NotoSans-Regular.ttf").value());
 ```
 
-* Loads TrueType-outline fonts (`.ttf`, `.otf` with TrueType outlines, the first face of a
-  `.ttc`) from memory; the bytes are kept for FreeType. Other data fails with `InvalidData`.
-  CFF/PostScript-outline fonts need FreeType's CFF driver, which is not built.
+* Loads TrueType and OpenType fonts (`.ttf`; `.otf` with TrueType or CFF/PostScript outlines;
+  the first face of a `.ttc`) from memory; the bytes are kept for FreeType. Designers need not
+  know which outline format a font uses. Other data fails with `InvalidData`.
 * One FreeType library per face: no global state. Rasterising changes FreeType's state, so a
   face is used from one thread at a time.
 * `rasterize(glyph, pixelSize)` produces an 8-bit coverage bitmap with bearings and advance.
@@ -145,6 +145,12 @@ border of `outline_width` pixels (1 to 32) in its own colour around every glyph.
   fringe, and the anti-aliased edges of fill and outline blend correctly.
 * **Placement.** Glyph images land on whole units of the current view (the pen position is
   rounded, the bearings are whole pixels), so under an identity view text maps 1:1 onto pixels.
+* **Checked by eye** (Milestone 4.6 review): Noto Sans (TrueType) at 14 and 32 px and Source
+  Sans 3 (CFF) at 32 px, with outline widths 1, 2 and 4, magnified from an ActorDemo frame. The
+  border is even all round, joins are round, accents get their own border, and there is no gap
+  or dark seam between fill and outline. A wide outline on small text fills the small counters
+  (the holes of `e` and `g` at 14 px with width 4): choose about 1 pixel of outline per 8 to 10
+  pixels of font size for small text.
 
 ## Text objects
 
@@ -153,8 +159,11 @@ one of the game's **fonts** (`"fonts"` in the game resource: an id, a file and a
 sets the text's appearance ([Rooms.md](Rooms.md#room-objects),
 [ResourceFormats.md](ResourceFormats.md#the-game-resource)). The adventure session loads each
 font once (`Adventure/GameFonts`): its face and metrics for layout at session start, its drawing
-`Font` (atlas) when a renderer first draws with it. Up to 8 atlas pages of 512×512 per font; a
-glyph that no longer fits draws as nothing.
+`Font` (atlas) when a renderer first draws with it. Up to 8 atlas pages of 512×512 per game font
+(the low-level `Font` defaults to 4); a glyph that no longer fits draws as nothing, and the first
+time that happens the session logs a warning naming the font ("the glyph atlas is full", or "a
+glyph is larger than an atlas page"). Glyphs are never evicted and the atlas does not grow beyond
+its pages; filled and outlined glyphs (one mask per outline width) share it.
 
 * The object keeps a mutable copy of its appearance (`RoomObject::setText`) and its laid-out
   block, computed on first use after a change. Nothing is laid out again while it does not change.

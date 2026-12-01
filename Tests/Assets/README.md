@@ -45,4 +45,9 @@ stereo only. Tests check durations, channel counts and signal levels, not exact 
 | `tone_stereo_44100_2s.ogg` | 330 Hz, 2 s, 44.1 kHz: full decoding, streaming, rewinding, durations |
 | `tone_stereo_22050_quarter.ogg` | 880 Hz, 0.25 s, 22.05 kHz: a short effect, resampling |
 
-Font tests use the EngineDemo's `Assets/Fonts/NotoSans-Regular.ttf` instead of a copy.
+Font tests use the EngineDemo's `Assets/Fonts/NotoSans-Regular.ttf` (TrueType outlines) instead
+of a copy. For CFF (PostScript) outlines, `Fonts/SourceSans3-Regular.otf` is Adobe's Source Sans 3
+Regular, version 3.052, under the SIL Open Font License 1.1 (`Fonts/SourceSans3-LICENSE.md`).
+It was downloaded on 2026-12-01 from the `release` branch of
+<https://github.com/adobe-fonts/source-sans> (`OTF/SourceSans3-Regular.otf`, SHA-256
+`08df266400933d3178d081a45f94a08814c3e55b4b7dd2e0ff69cb1329f13ab6`).

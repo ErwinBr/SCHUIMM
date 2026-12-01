@@ -4,9 +4,11 @@
 
 namespace schuimm::adventure {
 
-Result<std::unique_ptr<GameFonts>> GameFonts::load(const AssetLocator& locator, std::span<const FontDefinition> fonts)
+Result<std::unique_ptr<GameFonts>> GameFonts::load(const AssetLocator& locator, std::span<const FontDefinition> fonts,
+                                                   Logger* logger)
 {
     auto result = std::unique_ptr<GameFonts>(new GameFonts());
+    result->logger_ = logger;
     for (const FontDefinition& definition : fonts) {
         auto face = loadFontFace(locator, definition.file);
         if (!face) return makeError(face.error().code, concat("font '", definition.id, "': ", face.error().message));
@@ -49,6 +51,8 @@ Font* GameFonts::font(std::string_view font, Renderer2D& renderer)
     settings.pixelSize = entry->size;
     settings.preloadLatin1 = false; // Glyphs are rasterised by index when text uses them.
     settings.maxPages = 8;
+    settings.logger = logger_;
+    settings.name = entry->id;
     auto created = Font::create(renderer, entry->face, settings);
     if (!created) return nullptr;
     entry->drawing = std::move(*created);

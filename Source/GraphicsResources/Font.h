@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Core/Logging/Logger.h"
+
 #include "Core/Common/Error.h"
 #include "Graphics/Common/ShelfPacker.h"
 #include "Graphics/Common/TextLayout.h"
@@ -37,6 +39,10 @@ public:
         // Rasterise printable ASCII and Latin-1 (U+0020..U+007E, U+00A0..U+00FF) up front, so
         // typical Western European text does not add glyphs while a frame is drawn.
         bool preloadLatin1 = true;
+        // Where the first glyph that cannot be stored is reported (once per font): the atlas is
+        // full, or the glyph is larger than a page. `name` identifies the font in the message.
+        Logger* logger = nullptr;
+        std::string name = {};
     };
 
     [[nodiscard]] static Result<std::unique_ptr<Font>> create(Renderer2D& renderer, std::shared_ptr<const FontFace> face,
@@ -90,6 +96,7 @@ private:
     std::vector<char32_t> missing_;
     std::vector<std::uint8_t> scratch_;
     int failedGlyphs_ = 0;
+    bool reportedFull_ = false;
 };
 
 } // namespace schuimm

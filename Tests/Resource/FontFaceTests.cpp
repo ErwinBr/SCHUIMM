@@ -86,6 +86,31 @@ SCHUIMM_TEST(FontFace_RasterisesGlyphsWithMetrics)
     CHECK(space->advance > 0.0f);
 }
 
+// OpenType with CFF (PostScript) outlines: Source Sans 3 (Tests/Assets/Fonts, SIL OFL).
+SCHUIMM_TEST(FontFace_OpenTypeFontsWithCffOutlines)
+{
+    auto face = loadFontFace(AssetLocator::create(SCHUIMM_TEST_ASSET_DIR).value(),
+                             AssetPath::parse("Fonts/SourceSans3-Regular.otf").value());
+    if (!face) std::fprintf(stderr, "  %s\n", describe(face.error()).c_str());
+    REQUIRE(face.has_value());
+    CHECK_EQ(face->familyName(), std::string("Source Sans 3"));
+    CHECK(face->glyphIndex(U'A') != 0u);
+    CHECK(face->glyphIndex(U'é') != 0u);
+    auto metrics = face->metrics(32);
+    REQUIRE(metrics.has_value());
+    CHECK(metrics->ascender > 20.0f && metrics->ascender < 40.0f);
+    auto a = face->rasterize(face->glyphIndex(U'A'), 32);
+    REQUIRE(a.has_value());
+    CHECK(a->width > 10 && a->width < 32);
+    CHECK(coveredPixels(*a) > 50);
+    CHECK(face->advance(face->glyphIndex(U'A'), 32) == a->advance);
+    // The stroker outlines CFF glyphs too: the outline covers the fill and reaches further.
+    auto outline = face->rasterizeOutline(face->glyphIndex(U'A'), 32, 2);
+    REQUIRE(outline.has_value());
+    CHECK(outline->width >= a->width + 3);
+    CHECK(coveredPixels(*outline) > coveredPixels(*a));
+}
+
 SCHUIMM_TEST(FontFace_KerningPairs)
 {
     const FontFace face = loadNoto();

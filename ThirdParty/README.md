@@ -36,10 +36,14 @@ build. miniaudio's CoreAudio backend links CoreFoundation, CoreAudio and AudioTo
   configuration, which includes the simplified `png_image` API).
 
 * **FreeType**: `include/` (public and internal headers) and the `.c`/`.h` files of
-  `src/base`, `src/truetype`, `src/sfnt`, `src/smooth`, `src/autofit` and `src/psnames`, plus
-  `LICENSE.TXT` and `docs/FTL.TXT`. Only these are compiled: `ftbase`, `ftbbox`, `ftbitmap`,
-  `ftdebug`, `ftglyph`, `ftinit`, `ftmm`, `ftstroke` (the stroker, for outlined text), `ftsystem`, and the `autofit`, `psnames`, `sfnt`,
-  `smooth` and `truetype` modules.
+  `src/base`, `src/truetype`, `src/cff`, `src/psaux`, `src/pshinter`, `src/sfnt`, `src/smooth`,
+  `src/autofit` and `src/psnames`, plus `LICENSE.TXT` and `docs/FTL.TXT`. Only these are
+  compiled: `ftbase`, `ftbbox`, `ftbitmap`, `ftdebug`, `ftglyph`, `ftinit`, `ftmm`, `ftstroke`
+  (the stroker, for outlined text), `ftsystem`, and the `autofit`, `cff`, `psaux`, `pshinter`,
+  `psnames`, `sfnt`, `smooth` and `truetype` modules.
+  * `src/cff`, `src/psaux` and `src/pshinter` (OpenType fonts with CFF outlines) were added on
+    2026-12-01 from the same `freetype-2.15.0.tar.xz` (its SHA-256 checked against the one
+    above), unmodified.
   * Configuration is selected without editing upstream headers.
     `config/schuimm_ftmodule.h` (the module list) is passed as `FT_CONFIG_MODULES_H`, and
     `config/schuimm_ftoption.h` as `FT_CONFIG_OPTIONS_H`. The latter is a copy of

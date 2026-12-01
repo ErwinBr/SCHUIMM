@@ -5,6 +5,8 @@
 #include "Graphics/Common/ShelfPacker.h"
 #include "Graphics/Common/TextLayout.h"
 #include "GraphicsResources/Font.h"
+#include "Core/Logging/LogSink.h"
+#include "Core/Logging/Logger.h"
 #include "TestFramework.h"
 
 #include <map>
@@ -205,6 +207,49 @@ SCHUIMM_TEST(Font_GrowsByAddingPagesAndHandlesMissingGlyphs)
     CHECK_EQ(renderer.liveTextures, 3);
     font->reset();
     CHECK_EQ(renderer.liveTextures, 0);
+}
+
+namespace {
+
+class KeptLines final : public LogSink {
+public:
+    explicit KeptLines(std::vector<std::string>& lines)
+        : lines_(lines)
+    {
+    }
+    void write(const LogRecord&, std::string_view line) override { lines_.emplace_back(line); }
+
+private:
+    std::vector<std::string>& lines_;
+};
+
+} // namespace
+
+SCHUIMM_TEST(Font_ReportsAFullAtlasOnce)
+{
+    std::vector<std::string> lines;
+    Logger logger{LogLevel::Warning};
+    logger.addSink(std::make_unique<KeptLines>(lines));
+    FakeRenderer renderer;
+    Font::Settings settings{48, TextureFilter::Linear, {128, 128}, 2, false};
+    settings.logger = &logger;
+    settings.name = "speech";
+    auto font = Font::create(renderer, noto(), settings);
+    REQUIRE(font.has_value());
+    for (char32_t c = U'A'; c <= U'z'; ++c) (void)(*font)->glyph(c);
+    CHECK((*font)->failedGlyphCount() > 1);
+    REQUIRE(lines.size() == 1); // Once, not once per glyph.
+    CHECK(lines[0].contains("Font 'speech' (48 px): the glyph atlas is full (2 pages of 128x128)"));
+    // A glyph larger than a page says so.
+    lines.clear();
+    Font::Settings tiny{48, TextureFilter::Linear, {16, 16}, 1, false};
+    tiny.logger = &logger;
+    tiny.name = "big";
+    auto small = Font::create(renderer, noto(), tiny);
+    REQUIRE(small.has_value());
+    (void)(*small)->glyph(U'W');
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].contains("is larger than an atlas page (16x16)"));
 }
 
 SCHUIMM_TEST(Font_RejectsInvalidSettings)

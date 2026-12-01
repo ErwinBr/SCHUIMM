@@ -24,8 +24,9 @@ namespace schuimm::adventure {
 class GameFonts final : public room::TextMetricsProvider {
 public:
     // Loads every face (InvalidData for an unsupported file, the locator's error otherwise).
+    // `logger` (optional) is told when a drawing font's atlas is full.
     [[nodiscard]] static Result<std::unique_ptr<GameFonts>> load(const AssetLocator& locator,
-                                                                 std::span<const FontDefinition> fonts);
+                                                                 std::span<const FontDefinition> fonts, Logger* logger = nullptr);
 
     [[nodiscard]] GlyphMetrics* metrics(std::string_view font) override;
     [[nodiscard]] bool contains(std::string_view font) const noexcept { return find(font) != nullptr; }
@@ -50,6 +51,7 @@ private:
     [[nodiscard]] const Entry* find(std::string_view font) const noexcept;
 
     std::vector<Entry> entries_;
+    Logger* logger_ = nullptr;
 };
 
 } // namespace schuimm::adventure

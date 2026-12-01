@@ -74,7 +74,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
             return makeError(ErrorCode::InvalidData, inputHandlerSignatureError(signature));
         }
     }
-    auto fonts = GameFonts::load(locator, resource->fonts);
+    auto fonts = GameFonts::load(locator, resource->fonts, &host.logger());
     if (!fonts) return makeError(fonts.error().code, concat(game.view(), ": ", fonts.error().message));
     auto items = loadGameItems(locator, resource->items);
     if (!items) return makeError(items.error().code, concat(game.view(), ": ", items.error().message));

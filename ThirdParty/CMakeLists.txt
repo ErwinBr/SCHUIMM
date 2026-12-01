@@ -74,8 +74,8 @@ if(UNIX AND NOT APPLE)
 endif()
 schuimm_third_party_target(schuimm_png)
 
-# FreeType 2.15.0: TrueType driver, SFNT, anti-aliasing rasteriser, auto-hinter, stroker (text
-# outlines) and PostScript glyph names only (see freetype/config/schuimm_ftmodule.h). The upstream configuration headers
+# FreeType 2.15.0: TrueType and CFF drivers (with the PostScript helpers the CFF driver needs),
+# SFNT, anti-aliasing rasteriser, auto-hinter, stroker (text outlines) and PostScript glyph names only (see freetype/config/schuimm_ftmodule.h). The upstream configuration headers
 # are left untouched; ours are selected with FT_CONFIG_MODULES_H / FT_CONFIG_OPTIONS_H, which
 # must also be visible to code that includes the FreeType headers (hence PUBLIC).
 add_library(schuimm_freetype STATIC
@@ -89,6 +89,9 @@ add_library(schuimm_freetype STATIC
     freetype/src/base/ftstroke.c
     freetype/src/base/ftsystem.c
     freetype/src/autofit/autofit.c
+    freetype/src/cff/cff.c
+    freetype/src/psaux/psaux.c
+    freetype/src/pshinter/pshinter.c
     freetype/src/psnames/psnames.c
     freetype/src/sfnt/sfnt.c
     freetype/src/smooth/smooth.c

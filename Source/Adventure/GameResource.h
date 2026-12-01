@@ -105,7 +105,7 @@ struct GameResource {
 
 [[nodiscard]] Result<GameResource> decodeGameResource(std::span<const std::byte> data, std::string_view sourceName);
 // Reads and decodes `asset` (at most 1 MiB), validates cursor image data and hotspot bounds, and
-// loads every font file once to check that it is a supported font (TrueType outlines).
+// loads every font file once to check that it is a supported font (TrueType or OpenType).
 // A supplied image cache shares the decoded assets with the caller.
 [[nodiscard]] Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset,
                                                     ResourceCache<Image>* images = nullptr);

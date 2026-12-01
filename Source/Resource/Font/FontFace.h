@@ -38,7 +38,8 @@ struct GlyphBitmap {
 // FreeType. It knows nothing about textures or the GPU; glyph atlases are built from its
 // bitmaps by the graphics layer (GraphicsResources/Font).
 //
-// Supported: TrueType-outline fonts (.ttf, .otf with TrueType outlines, .ttc: the first face).
+// Supported: TrueType and OpenType fonts (.ttf, .otf with TrueType or CFF/PostScript outlines,
+// .ttc: the first face).
 // Kerning comes from the legacy 'kern' table or GPOS pair adjustment; there is no shaping.
 //
 // Glyph index 0 is the font's ".notdef" glyph, which glyphIndex() returns for code points the
