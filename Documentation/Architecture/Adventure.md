@@ -545,6 +545,9 @@ Cancelling the coroutine that waits for a sound does not stop the sound.
 |---|---|---|
 | `say(speaker: entity, text: string)`, `say(speaker, text, seconds: float)` | suspending | one line per speaker; a new line replaces the old one (whose `say` is cancelled) |
 | `say(text: string)`, `say(text, seconds: float)` | suspending | a line without a speaker (one at a time) |
+| `say(speaker: entity, text: string, voice: string)`, `say(text: string, voice: string)` | suspending | a voiced line: lasts as long as the recording `voice` (a game audio id) |
+| `set_speech_text_enabled(on: bool)` / `is_speech_text_enabled() -> bool` | immediate | off: voiced lines that start later show no text |
+| `set_speech_voice_enabled(on: bool)` / `is_speech_voice_enabled() -> bool` | immediate | off: lines that start later play no recording |
 | `skip_speech()`, `skip_speech(speaker: entity)` | immediate | ends the current lines successfully; never the lines that start because of it |
 | `is_speaking() -> bool`, `is_speaking(speaker: entity) -> bool` | immediate | |
 | `set_speech_speed(speed: float)` / `get_speech_speed() -> float` | immediate | characters per second (1 to 1000) for lines that start later |

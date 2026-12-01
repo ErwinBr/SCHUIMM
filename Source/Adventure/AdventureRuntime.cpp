@@ -335,8 +335,9 @@ void AdventureRuntime::update(double deltaSeconds)
     if (room_) room_->update(deltaSeconds);
     for (const auto& scene : interfaces_) scene->update(deltaSeconds);
     // Speech timers run on the same clock as the room: their outcomes are delivered just below.
-    context().updateSpeech(deltaSeconds);
+    // Audio first: a voiced line ends in the same update as its recording.
     if (audio_) audio_->update(deltaSeconds, context().recorded_);
+    context().updateSpeech(deltaSeconds);
     context().publish();
     if (inventory_.takeChange()) queueInput(InputHandler::InventoryChanged, {});
     for (auto& event : context().input().takeEvents()) {

@@ -205,6 +205,12 @@ const script::NativeInterface& adventureInterface()
         add("say", {Entity, String, Float}, None, suspending, "The entity says the line for this many seconds and waits.");
         add("say", {String}, None, suspending, "Shows the line without a speaker and waits until it ends.");
         add("say", {String, Float}, None, suspending, "Shows the line without a speaker for this many seconds and waits.");
+        add("say", {Entity, String, String}, None, suspending, "The entity says the line with a recorded voice (an audio id) and waits.");
+        add("say", {String, String}, None, suspending, "Shows the line without a speaker with a recorded voice and waits.");
+        add("set_speech_text_enabled", {Bool}, None, immediate, "Whether lines that start from now on show their text.");
+        add("is_speech_text_enabled", {}, Bool, immediate, "Whether lines show their text.");
+        add("set_speech_voice_enabled", {Bool}, None, immediate, "Whether lines that start from now on play their recorded voice.");
+        add("is_speech_voice_enabled", {}, Bool, immediate, "Whether lines play their recorded voice.");
         add("skip_speech", {}, None, immediate, "Ends every line spoken now (their say() calls continue).");
         add("skip_speech", {Entity}, None, immediate, "Ends the entity's line (its say() call continues).");
         add("is_speaking", {}, Bool, immediate, "Whether any line is spoken now.");

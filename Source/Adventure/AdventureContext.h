@@ -180,8 +180,15 @@ private:
         int outlineWidth = 0;
         TextBlock block;           // Laid out for layoutWidth.
         float layoutWidth = -1.0f;
+        bool showText = true;      // False: voice only (the text is not drawn).
+        script::ObjectRef voice;   // The recorded voice's playback (null: no voice).
+        // The talking animation's playback generation, while the line started it on its actor.
+        std::optional<std::uint64_t> talking;
     };
-    [[nodiscard]] script::NativeResult say(const script::Value* speaker, std::string text, std::optional<double> duration);
+    [[nodiscard]] script::NativeResult say(const script::NativeContext& context, const script::Value* speaker, std::string text,
+                                           std::optional<double> duration, std::optional<std::string> voice);
+    // Back to idle if the line still owns its actor's animation (no walk, no other animation since).
+    void endTalking(const SpeechLine& line);
     [[nodiscard]] room::SpeechStyle resourceSpeechStyle(const Entity& entity) const;
     // The effective look of an entity's speech: its override, its resource, the game.
     [[nodiscard]] std::string speechFont(script::ObjectRef speaker, const room::SpeechStyle& resource) const;
@@ -328,6 +335,8 @@ private:
     std::optional<SpeechAnchor> narrationAnchor_;
     double speechSpeed_ = 20.0;
     bool speechAutoAdvance_ = true;
+    bool speechTextEnabled_ = true;
+    bool speechVoiceEnabled_ = true;
     std::uint64_t nextSpeechLine_ = 1;
 };
 

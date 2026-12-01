@@ -66,7 +66,7 @@ its clips and images are in the same folder.
 |---|---|---|
 | `version` | integer, **required** | must be `1` (formats are provisional before release: [ResourceFormats.md](ResourceFormats.md)) |
 | `id` | identifier, **required** | names the actor *definition*, not an instance |
-| `speech` | object | how its actors speak: optional `font`, `color`, `outline_color`, `outline_width`, `offset` (from the ground point, scaled with the actor) and `animation` (an animation of this resource, played while speaking). Anything left out comes from the game ([Speech.md](Speech.md)) |
+| `speech` | object | how its actors speak: optional `font`, `color`, `outline_color`, `outline_width`, `offset` (from the ground point, scaled with the actor) and `animation` (an animation of this resource, played while speaking; the actor returns to idle when the line ends unless a walk or another animation took over). Anything left out comes from the game ([Speech.md](Speech.md#talking-animations)) |
 | `name` | string | initial display name used when a placement supplies none |
 | `script` | asset path | the actor script source (`.sch`): its `actor:` declaration is the behaviour of every actor using this resource. See [Scripts](#scripts). |
 | `animation_resources` | object, **required** | at least one; a local name (identifier) maps to an `*.anim.json` asset |

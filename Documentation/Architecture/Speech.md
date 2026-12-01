@@ -66,6 +66,54 @@ speed and the advancement are captured when a line starts: changing them never e
 line already on screen. Re-enabling automatic advancement applies to the next line; the current
 one still waits for a skip.
 
+## Voice
+
+`say(speaker, text, voice)` and `say(text, voice)` give a line a recording: `voice` is the id of
+a recording in the game's `"audio"` ([Audio.md](Audio.md)). The voice plays on the speech bus
+while the text is shown.
+
+```python
+say(cook, "Soup's ready!", "cook_soup")
+say("Meanwhile, in the cellar...", "narrator_cellar")
+```
+
+* **Timing.** With automatic advancement a voiced line lasts exactly as long as its recording,
+  not as long as its text. With manual advancement it stays until it is skipped, after the voice
+  has ended too.
+* **The voice belongs to its line.** Skipping, replacing or cancelling the line stops its voice;
+  nothing else does. A muted or quiet speech bus changes nothing about the timing.
+* **Checked ids.** A literal id that the game does not declare is a build error
+  (`Unknown audio 'x' in game 'y'.`); a computed id is checked when the line starts (a runtime
+  error).
+
+**Preferences.** Players may want text, voice or both; the game offers the choice and sets it:
+
+| Function | Effect on lines that start later |
+|---|---|
+| `set_speech_text_enabled(on: bool)` / `is_speech_text_enabled() -> bool` | off: voiced lines show no text |
+| `set_speech_voice_enabled(on: bool)` / `is_speech_voice_enabled() -> bool` | off: no recording plays; lines are timed by their text |
+
+Both are on at the start of a session. They are captured when a line starts, like its timing. A
+line without a recording always shows its text, so with both preferences off every line is still
+shown (and timed by its text). A line whose text is hidden is not drawn, but it is still a line:
+`is_speaking()` reports it and `skip_speech()` ends it.
+
+## Talking animations
+
+An actor resource may name a talking animation (`"speech": {"animation": "talk"}`,
+[Actors.md](Actors.md)). When a line of a standing actor starts, the actor plays that animation
+(in its current facing, like every actor animation). When the line ends, by any means, the actor
+returns to its idle animation, but only if nothing else has taken over in between:
+
+* an actor that **walks** while it speaks walks with its walk animation, and keeps walking when
+  the line ends; an actor that is already walking when the line starts does not play the talking
+  animation at all (speech never stops a walk);
+* an **explicit animation** (`play_animation`) during the line replaces the talking animation and
+  stays when the line ends.
+
+There is no animation stack and no priority: the latest request wins, and the end of a line only
+undoes its own talking animation.
+
 ## Ownership
 
 A line belongs to its speaker and to the call that said it:
@@ -119,6 +167,6 @@ speech. Lines are never picked and never block clicks. Drawing reads only: it ad
 
 ## Frame order
 
-`AdventureRuntime::update(dt)` advances movement and animation, then the speech timers, then
-publishes the recorded outcomes (completions, cancellations) to their waiters. The waiting
+`AdventureRuntime::update(dt)` advances movement and animation, then the audio playbacks, then
+the speech timers (so a voiced line ends in the same update as its recording), then publishes the recorded outcomes (completions, cancellations) to their waiters. The waiting
 scripts resume in the following scheduler update.

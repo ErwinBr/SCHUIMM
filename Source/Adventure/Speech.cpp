@@ -5,6 +5,7 @@
 // cancelled. say() waits for its line through a completion token, like walk_to.
 
 #include "Adventure/AdventureContext.h"
+#include "Adventure/GameAudio.h"
 #include "Adventure/GameFonts.h"
 #include "Adventure/GameResource.h"
 #include "Adventure/InterfaceScene.h"
@@ -45,6 +46,8 @@ void AdventureContext::resetSpeech(const GameResource* game)
     narrationAnchor_.reset();
     speechSpeed_ = game != nullptr ? static_cast<double>(game->speech.speed) : 20.0;
     speechAutoAdvance_ = game != nullptr ? game->speech.autoAdvance : true;
+    speechTextEnabled_ = true;
+    speechVoiceEnabled_ = true;
 }
 
 bool AdventureContext::persistentEntity(script::ObjectRef handle) const
@@ -79,10 +82,23 @@ std::string AdventureContext::speechFont(script::ObjectRef speaker, const room::
     return {};
 }
 
+void AdventureContext::endTalking(const SpeechLine& line)
+{
+    if (!line.talking || line.speaker.isNull() || room_ == nullptr) return;
+    room::ActorInstance* actor = room_->actor(line.speaker);
+    // A walk or another animation took over: leave it alone. No animation is restored.
+    if (actor == nullptr || actor->isWalking() || actor->player().playbackGeneration() != *line.talking) return;
+    const auto& resource = actor->resource();
+    (void)actor->playAnimation(resource.movement ? resource.movement->idleAnimation : resource.defaultAnimation);
+}
+
 void AdventureContext::endSpeech(std::size_t index, bool completed, std::string_view reason)
 {
     SpeechLine line = std::move(speech_[index]);
     speech_.erase(speech_.begin() + static_cast<std::ptrdiff_t>(index));
+    // Its voice and its talking animation end with it (skipped, replaced, cancelled or played out).
+    if (!line.voice.isNull() && audio_ != nullptr) audio_->stop(line.voice);
+    endTalking(line);
     if (completed) {
         line.token->recordCompleted();
     } else {
@@ -99,8 +115,12 @@ void AdventureContext::endSpeechWhere(const std::function<bool(const SpeechLine&
     }
 }
 
-NativeResult AdventureContext::say(const Value* speaker, std::string text, std::optional<double> duration)
+NativeResult AdventureContext::say(const NativeContext& context, const Value* speaker, std::string text,
+                                   std::optional<double> duration, std::optional<std::string> voice)
 {
+    if (voice && (audio_ == nullptr || !audio_->contains(*voice))) {
+        return NativeResult::error(concat("say(): unknown audio '", *voice, "' (declare it in the game's \"audio\")"));
+    }
     if (duration && (!std::isfinite(*duration) || *duration < 0.0)) {
         return NativeResult::error(concat("say(): the duration must be a finite number of seconds >= 0, not ", *duration));
     }
@@ -136,6 +156,23 @@ NativeResult AdventureContext::say(const Value* speaker, std::string text, std::
         const auto it = std::find_if(speech_.begin(), speech_.end(), [id](const SpeechLine& l) { return l.id == id; });
         if (it != speech_.end()) endSpeech(static_cast<std::size_t>(it - speech_.begin()), false, "cancelled");
     });
+    // Text and voice preferences are fixed when the line starts, like its timing. A line without
+    // a recording always shows its text, and so does every line when both are off.
+    if (voice && speechVoiceEnabled_) {
+        GameAudio::Settings settings;
+        settings.bus = AudioBus::Speech;
+        auto playback = audio_->play(*voice, callerOwner(context), settings);
+        if (!playback) return NativeResult::error(concat("say(): ", playback.error().message));
+        line.voice = *playback;
+    }
+    line.showText = speechTextEnabled_ || line.voice.isNull();
+    // An actor that is not walking plays its talking animation while it speaks. A walking actor
+    // keeps walking (speech never stops a walk).
+    if (speaker != nullptr) {
+        if (auto entity = resolve(*speaker); entity && entity->actor != nullptr && style.animation && !entity->actor->isWalking()) {
+            if (entity->actor->playAnimation(*style.animation)) line.talking = entity->actor->player().playbackGeneration();
+        }
+    }
     script::CompletionRef token = line.token;
     speech_.push_back(std::move(line));
     return NativeResult::await(std::move(token), true);
@@ -150,6 +187,11 @@ void AdventureContext::updateSpeech(double deltaSeconds)
             continue;
         }
         if (!line.timed) continue;
+        if (!line.voice.isNull()) {
+            // A voiced line lasts as long as its recording (a muted bus changes nothing).
+            if (audio_ == nullptr || !audio_->isActive(line.voice)) endSpeech(i, true);
+            continue;
+        }
         line.remaining -= deltaSeconds;
         if (line.remaining <= 0.0) endSpeech(i, true);
     }
@@ -222,7 +264,7 @@ std::optional<Vec2> AdventureContext::speechAnchor(const SpeechLine& line)
 
 std::optional<AdventureContext::SpeechView> AdventureContext::placeSpeech(SpeechLine& line)
 {
-    if (fonts_ == nullptr) return std::nullopt;
+    if (fonts_ == nullptr || !line.showText) return std::nullopt;
     GlyphMetrics* metrics = fonts_->metrics(line.font);
     if (metrics == nullptr) return std::nullopt;
     const SpeechSettings settings = cursorGame_ != nullptr ? cursorGame_->speech : SpeechSettings{};
@@ -281,14 +323,31 @@ void AdventureContext::drawSpeech(Renderer2D& renderer, GameFonts& fonts)
 void AdventureContext::addSpeechNatives(std::unordered_map<std::string, script::NativeImplementation>& natives)
 {
     natives["say"] = [this](NativeContext& context, Arguments a) {
-        // say(entity, text), say(entity, text, seconds), say(text), say(text, seconds).
+        // say(entity, text[, seconds | voice]), say(text[, seconds | voice]).
         const bool withSpeaker = !context.argumentTypes.empty() && context.argumentTypes[0].kind != script::ScriptType::String;
         const Value* speaker = withSpeaker ? &a[0] : nullptr;
         const std::size_t textIndex = withSpeaker ? 1 : 0;
         std::optional<double> duration;
-        if (a.size() > textIndex + 1) duration = a[textIndex + 1].asFloat();
-        return say(speaker, std::string(a[textIndex].asString()), duration);
+        std::optional<std::string> voice;
+        if (a.size() > textIndex + 1) {
+            if (context.argumentTypes[textIndex + 1].kind == script::ScriptType::String) {
+                voice = std::string(a[textIndex + 1].asString());
+            } else {
+                duration = a[textIndex + 1].asFloat();
+            }
+        }
+        return say(context, speaker, std::string(a[textIndex].asString()), duration, std::move(voice));
     };
+    natives["set_speech_text_enabled"] = [this](NativeContext&, Arguments a) {
+        speechTextEnabled_ = a[0].asBool();
+        return NativeResult::returnValue();
+    };
+    natives["is_speech_text_enabled"] = [this](NativeContext&, Arguments) { return NativeResult::returnValue(Value::fromBool(speechTextEnabled_)); };
+    natives["set_speech_voice_enabled"] = [this](NativeContext&, Arguments a) {
+        speechVoiceEnabled_ = a[0].asBool();
+        return NativeResult::returnValue();
+    };
+    natives["is_speech_voice_enabled"] = [this](NativeContext&, Arguments) { return NativeResult::returnValue(Value::fromBool(speechVoiceEnabled_)); };
     natives["skip_speech"] = [this](NativeContext&, Arguments a) {
         if (a.empty()) {
             // The lines speaking now; lines their callers start next are not touched.

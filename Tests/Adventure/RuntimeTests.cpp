@@ -3801,6 +3801,8 @@ func shorten():
 
 namespace {
 
+std::vector<std::byte> halfSecondWav();
+
 // A game with the fonts, speech settings, a talking cook (yellow) and an item that can speak;
 // the screen is 640 x 360 and the camera shows room coordinates 1:1.
 struct SpeechGame {
@@ -3820,8 +3822,13 @@ struct SpeechGame {
         g.write("UI/Panel.interface.json",
                 R"({"version":1,"id":"panel","visible":true,"position":[400,300],
                     "objects":[{"id":"panel_button","position":[10,10],"sprite":"Art/sheet.png"}]})");
+        g.write("Audio/door.wav", halfSecondWav());
+        auto blip = fs::readFile(path::join(SCHUIMM_TEST_ASSET_DIR, "Audio/tone_stereo_22050_quarter.ogg"));
+        REQUIRE(blip.has_value());
+        g.write("Audio/blip.ogg", *blip);
         g.write("Game.game.json", gameWithSettings(concat(fontsSetting, R"(, "items": ["Items/Cup.item.json"],
-            "interfaces": ["UI/Panel.interface.json"], "speech": {"font": "ui", )", speech, "}")));
+            "interfaces": ["UI/Panel.interface.json"], "speech": {"font": "ui", )", speech, R"(},
+            "audio": [{"id": "door", "file": "Audio/door.wav"}, {"id": "blip", "file": "Audio/blip.ogg"}])")));
         g.build();
         g.newSession(&camera);
         g.runtime->configureInput({640, 360}, {640, 360}, {.virtualResolution = {640, 360}}, true, false);
@@ -4334,7 +4341,7 @@ func misuse():
 	stop_sound(nothing)
 
 func unknown():
-	var s = play_sound("missing")
+	var s = play_sound("miss" + "ing") # Computed: only the runtime can check it.
 
 func loud():
 	set_volume(effect, 1.5)
@@ -4494,4 +4501,273 @@ SCHUIMM_TEST(Sound_TheBuildChecksRecordings)
     CHECK(fails(R"("audio": [{"id": "a", "file": "Audio/broken.wav"}])", "audio[0] ('a'): cannot decode WAV 'Audio/broken.wav'"));
     CHECK(fails(R"("audio": [{"id": "a", "file": "Audio/a.mp3"}])", "audio[0].file: expected a WAV (.wav) or Ogg Vorbis (.ogg) file"));
     CHECK(fails(R"("audio": [{"id": "a", "file": "Audio/a.ogg"}, {"id": "a", "file": "Audio/b.ogg"}])", "duplicate"));
+}
+
+// --- Voiced speech and talking animations (Speech.md) --------------------------------------
+
+namespace {
+
+// The speech game with recordings ("door": 0.5 s, "blip": 0.25 s) and a cook that talks with a
+// directional "talk" animation (south: frame x 32, north: x 48).
+void addVoices(SpeechGame& speech)
+{
+    Game& g = *speech;
+    g.write("Art/cook.anim.json", R"({ "version": 1, "clips": {
+      "idle": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
+      "walk": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
+      "talk_south": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
+      "talk_north": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [48, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
+      "wave": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "duration": 6 } ] }
+    } })");
+    g.write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch",
+      "animation_resources": { "main": "Art/cook.anim.json" },
+      "animations": { "idle": { "any": { "resource": "main", "clip": "idle" } },
+                      "walk": { "any": { "resource": "main", "clip": "walk" } },
+                      "wave": { "any": { "resource": "main", "clip": "wave" } },
+                      "talk": { "south": { "resource": "main", "clip": "talk_south" },
+                                "north": { "resource": "main", "clip": "talk_north" }, "fallback": "south" } },
+      "default_animation": "idle", "default_facing": "south", "perspective_scale": false,
+      "movement": { "speed": 100, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false },
+      "speech": { "color": "#FFFF80", "animation": "talk" } })");
+    std::string manifest = gameWithSettings(concat(fontsSetting, R"(, "items": ["Items/Cup.item.json"],
+        "interfaces": ["UI/Panel.interface.json"], "speech": {"font": "ui", "max_width": 300, "speed": 10},
+        "audio": [{"id": "door", "file": "Audio/door.wav"}, {"id": "blip", "file": "Audio/blip.ogg"}])"));
+    g.write("Game.game.json", manifest);
+    g.build();
+    g.newSession(&speech.camera);
+    g.runtime->configureInput({640, 360}, {640, 360}, {.virtualResolution = {640, 360}}, true, false);
+    g.enter("Rooms/Kitchen.room.json");
+}
+
+int frameX(Game& g, std::string_view actor)
+{
+    return g.runtime->activeRoom()->actor(actor)->player().currentFrame().source.x;
+}
+
+} // namespace
+
+SCHUIMM_TEST(Voice_AVoicedLineLastsAsLongAsItsRecording)
+{
+    SpeechGame g(R"(
+func voiced():
+	say(cook, "A very long line that would take many seconds to read at ten characters a second.", "door")
+	print("voiced done")
+
+func two_voices():
+	spawn say(cook, "One", "door")
+	spawn say(cook_2, "Two", "blip")
+
+func narration():
+	say("And so it began.", "blip")
+	print("narration done")
+
+func computed():
+	say(cook, "Hi", "do" + "or2")
+)");
+    addVoices(g);
+    g.start("voiced");
+    CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{1});
+    g->frames(7, 0.1); // The recording's 0.5 s, not the text's 8 s.
+    CHECK_EQ(g->joined(), std::string("voiced done\n"));
+    CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{0});
+    // Several speakers with their own voices at once.
+    g.start("two_voices");
+    CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{2});
+    CHECK_EQ(g.views().size(), std::size_t{2});
+    g->frames(7, 0.1);
+    CHECK(g.views().empty());
+    g.start("narration");
+    g->frames(4, 0.1);
+    CHECK_EQ(g->joined(), std::string("narration done\n"));
+    // An unknown recording: a build error for a literal (tested below), a runtime error otherwise.
+    g.start("computed");
+    REQUIRE(g->errors.size() == 1);
+    CHECK(g->errors[0].message.contains("unknown audio 'door2'"));
+    g->errors.clear();
+}
+
+SCHUIMM_TEST(Voice_TextAndVoicePreferences)
+{
+    SpeechGame g(R"(
+func text_only():
+	set_speech_voice_enabled(False)
+	say(cook, "Text only.", "door")
+	print("text done")
+	set_speech_voice_enabled(True)
+
+func voice_only():
+	set_speech_text_enabled(False)
+	spawn say(cook, "Voice only.", "door")
+	spawn say(cook_2, "No recording, so shown.")
+
+func neither():
+	set_speech_voice_enabled(False)
+	spawn say(cook, "Shown anyway.", "door")
+
+func prefs():
+	print(str(is_speech_text_enabled()) + " " + str(is_speech_voice_enabled()))
+)");
+    addVoices(g);
+    // Text only: no voice; the text's duration (10 characters at 10 per second + 0.5 s).
+    g.start("text_only");
+    CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{0});
+    REQUIRE(g.views().size() == 1);
+    g->frames(14, 0.1);
+    CHECK_EQ(g->joined(), std::string());
+    g->frames(3, 0.1);
+    CHECK_EQ(g->joined(), std::string("text done\n"));
+    // Voice only: the voiced line is heard, not shown; a line without a recording is shown.
+    g.start("voice_only");
+    CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{1});
+    auto views = g.views();
+    REQUIRE(views.size() == 1);
+    CHECK_EQ(views[0].text, std::string("No recording, so shown."));
+    g.start("prefs");
+    CHECK_EQ(g->joined(), std::string("False True\n"));
+    g->frames(40, 0.1);
+    // Neither: the text is shown rather than nothing.
+    g.start("neither");
+    views = g.views();
+    REQUIRE(views.size() == 1);
+    CHECK_EQ(views[0].text, std::string("Shown anyway."));
+    CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{0});
+}
+
+SCHUIMM_TEST(Voice_ManualAdvanceSkipAndCancelStopTheVoice)
+{
+    SpeechGame g(R"(
+var task: coroutine
+
+func manual():
+	set_speech_auto_advance(False)
+	say(cook, "Wait.", "door")
+	print("skipped")
+	set_speech_auto_advance(True)
+
+func skip_all():
+	skip_speech()
+
+func cancellable():
+	task = spawn say(cook, "Cut off.", "door")
+
+func cut():
+	cancel(task)
+)");
+    addVoices(g);
+    g.start("manual");
+    g->frames(10, 0.1); // The recording ends; the line stays.
+    CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{0});
+    CHECK_EQ(g.views().size(), std::size_t{1});
+    CHECK_EQ(g->joined(), std::string());
+    g.start("skip_all");
+    g->frames(1, 0.0);
+    CHECK_EQ(g->joined(), std::string("skipped\n"));
+    // Skipping a line stops its voice at once.
+    g.start("cancellable");
+    CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{1});
+    g.start("skip_all");
+    g->frames(1, 0.0);
+    CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{0});
+    // So does cancelling its caller.
+    g.start("cancellable");
+    g.start("cut");
+    g->frames(1, 0.0);
+    CHECK(g.views().empty());
+    CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{0});
+}
+
+SCHUIMM_TEST(Voice_TalkingAnimationsBelongToTheirLine)
+{
+    SpeechGame g(R"(
+var task: coroutine
+
+func talk():
+	say(cook, "Hello there.")
+
+func talk_north():
+	set_direction(cook, Direction.NORTH)
+	say(cook, "Up here.")
+
+func walk_while_talking():
+	spawn say(cook, "Walking and talking for quite a while.")
+	walk_to(cook, vec2(300, 200))
+
+func talk_while_walking():
+	spawn walk_to(cook, vec2(150, 150))
+	say(cook, "I keep walking.")
+
+func wave_while_talking():
+	task = spawn say(cook, "Watch this wave, it lasts.")
+
+func wave():
+	play_animation(cook, "wave")
+
+func stop_talk():
+	cancel(task)
+
+func skip_all():
+	skip_speech()
+)");
+    addVoices(g);
+    room::ActorInstance* cook = g->runtime->activeRoom()->actor("cook");
+    // Idle -> talk (the directional clip for its facing) -> idle.
+    g.start("talk");
+    CHECK_EQ(cook->animation(), std::string("talk"));
+    CHECK_EQ(frameX(*g, "cook"), 32);
+    g.start("skip_all");
+    g->frames(1, 0.0);
+    CHECK_EQ(cook->animation(), std::string("idle"));
+    g.start("talk_north");
+    CHECK_EQ(frameX(*g, "cook"), 48);
+    g->frames(30, 0.1);
+    CHECK_EQ(cook->animation(), std::string("idle"));
+    // Walking during speech: the walk replaces the talking, speech goes on, the walk ends in
+    // idle, and the talking does not come back.
+    g.start("walk_while_talking");
+    CHECK_EQ(cook->animation(), std::string("walk"));
+    CHECK_EQ(g.views().size(), std::size_t{1});
+    g->frames(30, 0.1);
+    CHECK(!cook->isWalking());
+    CHECK_EQ(cook->animation(), std::string("idle"));
+    g->frames(30, 0.1);
+    CHECK_EQ(cook->animation(), std::string("idle"));
+    // Speech never stops a walk, nor replaces its animation.
+    g.start("talk_while_walking");
+    CHECK(cook->isWalking());
+    CHECK_EQ(cook->animation(), std::string("walk"));
+    g->frames(40, 0.1);
+    CHECK_EQ(cook->animation(), std::string("idle"));
+    // Another animation replaces the talking; neither the end nor a cancellation of the line
+    // touches it.
+    g.start("wave_while_talking");
+    CHECK_EQ(cook->animation(), std::string("talk"));
+    g.start("wave");
+    CHECK_EQ(cook->animation(), std::string("wave"));
+    g.start("stop_talk");
+    g->frames(1, 0.0);
+    CHECK(g.views().empty());
+    CHECK_EQ(cook->animation(), std::string("wave"));
+    // Objects and lines without a speaker have no talking animation.
+    CHECK(g->errors.empty());
+}
+
+SCHUIMM_TEST(Voice_TheBuildChecksLiteralRecordings)
+{
+    SpeechGame g("");
+    addVoices(g);
+    g->write("Scripts/Interface.sch", concat(interfaceScript, R"(
+func lines():
+	say(cook, "Hi", "hero_001")
+	say("Later...", "narrator_9")
+	play_sound("dor")
+	say(cook, "Fine", "door")
+)"));
+    auto built = compileGame(*g->locator, asset("Game.game.json"));
+    REQUIRE(built.has_value());
+    CHECK(!(*built)->result.success);
+    const std::string text = script::formatDiagnostics((*built)->result);
+    CHECK(text.contains("Unknown audio 'hero_001' in game 'kitchen_game'."));
+    CHECK(text.contains("Unknown audio 'narrator_9'"));
+    CHECK(text.contains("Unknown audio 'dor'"));
+    CHECK(!text.contains("'door'"));
 }
