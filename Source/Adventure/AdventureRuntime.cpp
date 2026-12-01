@@ -48,7 +48,8 @@ AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& n
 
 Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::ScriptHost& host, AdventureNatives& natives,
                                                                    const AssetLocator& locator, const AssetPath& game,
-                                                                   Camera2D* camera, ResourceCache<Image>* images)
+                                                                   Camera2D* camera, ResourceCache<Image>* images,
+                                                                   AudioDevice* audio)
 {
     if (natives.inSession()) {
         return makeError(ErrorCode::InvalidState, "another adventure game session is running");
@@ -80,6 +81,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     std::unique_ptr<AdventureRuntime> runtime(
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
     runtime->fonts_ = std::move(*fonts);
+    runtime->audio_ = std::make_unique<GameAudio>(locator, runtime->game_.audio, audio);
     const auto knownFont = [&fontsOwner = *runtime->fonts_](std::string_view font) { return fontsOwner.contains(font); };
     if (auto status = runtime->inventory_.initialize(*items, runtime->globals_, runtime->library_); !status) {
         return std::unexpected(status.error());
@@ -100,6 +102,8 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     natives.context().setInterfaces(&runtime->interfaces_);
     natives.context().inventory_ = &runtime->inventory_;
     natives.context().fonts_ = runtime->fonts_.get();
+    natives.context().audio_ = runtime->audio_.get();
+    natives.context().sessionOwner_ = runtime->owner_;
     natives.context().resetSpeech(&runtime->game_);
     natives.context().refreshExternals();
     natives.state_->session = true;
@@ -124,6 +128,8 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().inventory_ = nullptr;
     natives_.context().resetSpeech(nullptr);
     natives_.context().fonts_ = nullptr;
+    natives_.context().audio_ = nullptr;
+    natives_.context().sessionOwner_ = script::noExecutionOwner;
     natives_.context().refreshExternals();
     natives_.context().setCamera(nullptr);
     natives_.context().cursorTextureCache_ = nullptr;
@@ -330,6 +336,7 @@ void AdventureRuntime::update(double deltaSeconds)
     for (const auto& scene : interfaces_) scene->update(deltaSeconds);
     // Speech timers run on the same clock as the room: their outcomes are delivered just below.
     context().updateSpeech(deltaSeconds);
+    if (audio_) audio_->update(deltaSeconds, context().recorded_);
     context().publish();
     if (inventory_.takeChange()) queueInput(InputHandler::InventoryChanged, {});
     for (auto& event : context().input().takeEvents()) {

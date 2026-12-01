@@ -2,6 +2,7 @@
 # graphics and of any audio API; headless-testable with a manual backend.
 add_library(schuimm_audio STATIC
     AudioDevice.cpp
+    StreamBuffer.cpp
     Mixer.cpp)
 add_library(Schuimm::Audio ALIAS schuimm_audio)
 target_link_libraries(schuimm_audio PUBLIC Schuimm::Core)

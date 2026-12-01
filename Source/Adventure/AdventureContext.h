@@ -62,6 +62,7 @@ namespace schuimm::adventure {
 
 struct GameResource;
 class GameFonts;
+class GameAudio;
 class Inventory;
 class InterfaceScene;
 struct ItemInstance;
@@ -147,6 +148,9 @@ private:
     void addInventoryNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addTextNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addSpeechNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addAudioNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    // The execution owner of the calling coroutine (the session's when unknown).
+    [[nodiscard]] script::ExecutionOwner callerOwner(const script::NativeContext& context) const;
 
     struct SpeechAnchor {
         Vec2 position;
@@ -317,6 +321,8 @@ private:
     std::array<ExternalTable, 4> externals_{}; // Actor, Object, Item, Interface.
 
     GameFonts* fonts_ = nullptr; // The session's (set by AdventureRuntime).
+    GameAudio* audio_ = nullptr; // The session's (set by AdventureRuntime).
+    script::ExecutionOwner sessionOwner_ = script::noExecutionOwner;
     std::vector<SpeechLine> speech_;
     std::unordered_map<std::uint64_t, SpeechOverride> speechOverrides_; // By entity handle id.
     std::optional<SpeechAnchor> narrationAnchor_;

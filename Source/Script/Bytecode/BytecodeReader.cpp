@@ -828,6 +828,7 @@ struct Validator {
             const ScriptType left = types[in.b].kind;
             const ScriptType right = types[in.c].kind;
             if (left == Interface && right == Interface) return {};
+            if (left == Sound && right == Sound) return {};
             if (!isEntityReference(left) || !isEntityReference(right)) return bad("operands must be entity references");
             if (left != right && left != Entity && right != Entity) {
                 return bad(left == Item || right == Item

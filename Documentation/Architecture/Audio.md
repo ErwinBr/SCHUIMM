@@ -63,8 +63,82 @@ Fewer valid bits than the container (20 bits in 24, 24 in 32) are supported. The
 them left-aligned with the padding bits low, so decoding at the container size gives the
 correct values. Unknown chunks are skipped.
 
-No other formats (Ogg Vorbis, FLAC, MP3) yet; see [KnownLimitations.md](KnownLimitations.md).
-A decoder would be added next to `WavDecoder` and produce `SoundData`.
+**Ogg Vorbis** (`Resource/Audio/VorbisDecoder`, stb_vorbis 1.22, see
+[`ThirdParty/README.md`](../../ThirdParty/README.md)) is decoded from memory, mono or stereo:
+* `decodeVorbis(bytes, name)` decodes a whole file into `SoundData` (effects, voice lines);
+* `VorbisStream::open(bytes, name)` decodes a little at a time (`read`, `rewind`): only the
+  compressed file and the decoder's state stay in memory, never the decoded recording;
+* `vorbisDuration(bytes, name)` reads the length without decoding the audio.
+
+Malformed files fail with `InvalidData`. No FLAC or MP3 ([KnownLimitations.md](KnownLimitations.md)).
+
+## Buses and pan
+
+Every playback goes to one **bus**: `AudioBus::Effects`, `Speech` or `Music`. Its gain is
+
+    playback volume × bus volume × master volume
+
+all linear, all ramped over one audio period when they change, so a fade or a mute never
+clicks. Muting a bus (volume 0) does not pause its playbacks: they play on silently and end when
+they would have ended.
+
+**Pan** is a balance from −1 (left) through 0 to +1 (right). At 0 both channels keep their gain,
+so a stereo recording plays exactly as recorded. Towards +1 the left channel fades out linearly
+(gain 1 − pan), towards −1 the right one (gain 1 + pan); the near channel stays at full gain.
+Mono recordings are duplicated to both channels when converted, so the same law applies and a
+centred mono sound is as loud as before. There is no positional (3D) audio.
+
+## Streaming
+
+`AudioDevice::stream(source, settings, bufferSeconds = 1)` plays an `AudioStreamSource` (the
+adventure layer adapts `VorbisStream`) without decoding it whole:
+
+* The playback owns a **ring buffer** (`StreamBuffer`) of about `bufferSeconds` of converted
+  audio (stereo, device rate). It is filled before the voice starts, and `AudioDevice::update()`
+  tops it up once per frame on the main thread: decoding, resampling and file data never touch
+  the audio thread.
+* The ring is single-producer, single-consumer: the main thread writes samples, then its write
+  index (release); the audio thread reads the index (acquire), then the samples, then stores its
+  read index (release). Neither side blocks or allocates.
+* **Underruns:** if the buffer runs dry (the main thread stalled for longer than the buffer), the
+  rest of the period is silent and an underrun is counted (`AudioDevice::underruns`); playback
+  goes on where it was when data returns. Only "the producer has finished and the buffer is
+  empty" ends a streaming voice, so an underrun is never mistaken for the end.
+* **Looping** rewinds the source when it runs out, without a gap. **Pausing** stops consuming
+  the buffer. Stopping and destruction follow the normal voice protocol: the buffer and source
+  are released by `update()` only after the mixer has finished with them.
+
+## Adventure audio
+
+The game resource names its recordings (`"audio": [{"id": "door_open", "file":
+"Audio/door.wav"}]`). A recording is a file, not a playback; how it is played (effect, voice,
+music) decides its bus. `GameAudio` (`Source/Adventure/GameAudio.h`) plays them for scripts:
+
+* Recordings load when first played, never at startup. WAV files and Ogg Vorbis files up to
+  256 KiB are decoded whole and cached; larger Ogg Vorbis files stream. The game build checks
+  that every file exists and decodes (its headers).
+* A script's `sound` value is a **playback handle**: a process-unique id, never reused, so a
+  stale handle never controls a newer playback. Many playbacks of one recording can run at once.
+* Without an `AudioDevice` (headless sessions, `--no-audio`, tests) playbacks run silently on the
+  game clock for their recording's duration, so scripts behave the same. When all 32 voices are
+  busy a playback also runs silently.
+* **Waiting.** `wait(sound)` completes when the playback plays out or is stopped; at once for one
+  that already ended; several coroutines may wait for one playback; pausing holds the wait. A
+  looping playback is refused (it never ends by itself). Cancelling the waiting coroutine leaves
+  the sound playing.
+* **Ownership.** A playback belongs to the execution owner of the coroutine that started it
+  (room, actor, or session: items and interfaces run as the session). Finishing that coroutine
+  stops nothing; destroying its owner (leaving the room, ending the session) stops the playback
+  and cancels its waits.
+* **Completion.** `GameAudio::update()` (in `AdventureRuntime::update`, before `publish()`) asks
+  the device whether each voice has ended (the mixer's ended generation, so a newer playback on
+  the same voice never looks like an older one). It records the outcome in the playback's
+  completion token; `publish()` delivers it and the waiting coroutine resumes in the next
+  scheduler update. No script runs on the audio thread, and nothing polls from the VM. A
+  playback that ended is forgotten once its waiters are told: queries on its handle report a
+  terminal playback (`is_playing` false, volume and pan 0).
+
+The script API is in [Adventure.md](Adventure.md#sounds).
 
 ## API
 
@@ -72,10 +146,13 @@ A decoder would be added next to `WavDecoder` and produce `SoundData`.
 auto audio = createMiniaudioAudioDevice({}, logger);          // or nullptr: run silently
 ResourceCache<SoundData> sounds(locator, loadSound);
 auto chime = (*audio)->createSound(**sounds.load(chimeId));   // convert once, at load time
-SoundInstance i = (*audio)->play(*chime, {0.8f /* volume */, false /* loop */});
+SoundInstance i = (*audio)->play(*chime, {.volume = 0.8f, .loop = false, .bus = AudioBus::Effects});
 (*audio)->pause(i); (*audio)->resume(i); (*audio)->setVolume(i, 0.5f); (*audio)->stop(i);
 (*audio)->state(i);              // Playing, Paused or Stopped
+(*audio)->setPan(i, -0.5f);      // balance, see "Buses and pan"
 (*audio)->setMasterVolume(0.7f);
+(*audio)->setBusVolume(AudioBus::Music, 0.5f);
+SoundInstance s = (*audio)->stream(std::move(source), {.loop = true, .bus = AudioBus::Music});
 ```
 
 * `createSound` converts `SoundData` to the device format on the calling (main) thread:
@@ -104,8 +181,9 @@ Two threads touch audio:
 
 They communicate without locks, through fixed state that cannot overflow:
 
-* **Main → audio:** per voice, atomics for the playback's generation, sound, loop flag, desired
-  state (playing, paused or stopped) and volume; plus the master volume and "all paused".
+* **Main → audio:** per voice, atomics for the playback's generation, sound or stream buffer,
+  loop flag, bus, desired state (playing, paused or stopped), volume and pan; plus the bus
+  volumes, the master volume and "all paused".
   Controls are *state*, not events: `mix()` reads the latest values once per period, and a newer
   value simply supersedes an older one. No control call can be dropped, so `state()` and
   `volume()` always report what the next period applies.

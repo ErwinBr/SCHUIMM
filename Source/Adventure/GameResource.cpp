@@ -31,7 +31,7 @@ public:
         SCHUIMM_JSON_TRY(readVersion(root, "game resource", gameResourceVersion, gameResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors",
                                                "default_cursor", "pixel_perfect", "items", "interfaces", "fonts",
-                                               "speech"}));
+                                               "speech", "audio"}));
         std::string id;
         std::optional<AssetPath> program;
         std::vector<AssetPath> globalScripts;
@@ -68,6 +68,9 @@ public:
         if (const Json* speech = optional(root, "speech")) {
             SCHUIMM_JSON_TRY(readSpeech(*speech, game));
         }
+        if (const Json* audio = optional(root, "audio")) {
+            SCHUIMM_JSON_TRY(readAudio(*audio, game.audio));
+        }
         if (const Json* selection = optional(root, "default_cursor")) {
             std::string cursorId;
             SCHUIMM_JSON_TRY(readIdentifier(*selection, "default_cursor", cursorId));
@@ -100,6 +103,28 @@ private:
             SCHUIMM_JSON_TRY(required(font, at, "size", field));
             SCHUIMM_JSON_TRY(readInteger(*field, concat(at, ".size"), 1, maxFontSize, size));
             fonts.push_back({std::move(id), std::move(*file), size});
+        }
+        return {};
+    }
+
+    Status readAudio(const Json& value, std::vector<AudioDefinition>& audio) const
+    {
+        SCHUIMM_JSON_TRY(readArray(value, "audio"));
+        IdMap ids;
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            const auto& entry = value[i];
+            const auto at = element("audio", i);
+            SCHUIMM_JSON_TRY(onlyKnown(entry, at, {"id", "file"}));
+            std::string id;
+            SCHUIMM_JSON_TRY(readUniqueIdentifier(entry, at, ids, id));
+            const Json* field = nullptr;
+            std::optional<AssetPath> file;
+            SCHUIMM_JSON_TRY(required(entry, at, "file", field));
+            SCHUIMM_JSON_TRY(readAssetPath(*field, concat(at, ".file"), file));
+            if (!file || (file->extension() != ".wav" && file->extension() != ".ogg")) {
+                return fail(concat(at, ".file"), "expected a WAV (.wav) or Ogg Vorbis (.ogg) file");
+            }
+            audio.push_back({std::move(id), std::move(*file)});
         }
         return {};
     }
@@ -196,6 +221,12 @@ private:
 bool GameResource::hasRoom(const AssetPath& room) const noexcept
 {
     return std::find(rooms.begin(), rooms.end(), room) != rooms.end();
+}
+
+const AudioDefinition* GameResource::findAudio(std::string_view audioId) const noexcept
+{
+    const auto found = std::find_if(audio.begin(), audio.end(), [audioId](const auto& entry) { return entry.id == audioId; });
+    return found != audio.end() ? &*found : nullptr;
 }
 
 const FontDefinition* GameResource::findFont(std::string_view fontId) const noexcept

@@ -12,6 +12,7 @@
 #include "Adventure/AdventureRuntime.h"
 #include "Adventure/GameBuild.h"
 #include "Adventure/InterfaceScene.h"
+#include "Audio/AudioDevice.h"
 #include "GraphicsResources/GlyphMetricsCache.h"
 #include "RoomGraphics/RoomRenderer.h"
 #include "Core/Common/StringBuilder.h"
@@ -274,10 +275,10 @@ struct Game {
         write("Scripts/Game.schb", *bytes);
     }
 
-    void newSession(Camera2D* camera = nullptr)
+    void newSession(Camera2D* camera = nullptr, AudioDevice* audio = nullptr)
     {
         runtime.reset();
-        auto created = AdventureRuntime::create(host, *natives, *locator, asset("Game.game.json"), camera);
+        auto created = AdventureRuntime::create(host, *natives, *locator, asset("Game.game.json"), camera, nullptr, audio);
         if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
         REQUIRE(created.has_value());
         runtime = std::move(*created);
@@ -4171,4 +4172,326 @@ func bad_font():
     g.start("looks");
     CHECK_EQ(g->joined(), std::string("#FFFF80 #FFFFFF #80FFFF\n1 2 ui\n#FF8080 big #0000FF\n"));
     g->runtime->fonts().releaseDrawingFonts();
+}
+
+// --- Sounds (Audio.md) ------------------------------------------------------------------------
+
+namespace {
+
+// Renders the device by hand, so tests decide when the audio thread runs.
+class ManualAudioBackend final : public AudioBackend {
+public:
+    Status start(RenderCallback callback, void* user) override
+    {
+        callback_ = callback;
+        user_ = user;
+        return {};
+    }
+    void stop() override { callback_ = nullptr; }
+    int sampleRate() const override { return 22050; }
+    std::string backendName() const override { return "Manual"; }
+    std::string deviceName() const override { return "test"; }
+    void render(std::uint32_t frames)
+    {
+        std::vector<float> out(frames * 2);
+        if (callback_ != nullptr) callback_(user_, out.data(), frames);
+    }
+
+private:
+    RenderCallback callback_ = nullptr;
+    void* user_ = nullptr;
+};
+
+// A 0.5 s mono WAV at 8000 Hz.
+std::vector<std::byte> halfSecondWav()
+{
+    std::vector<std::byte> out;
+    const auto u32 = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::byte>((v >> (8 * i)) & 0xFF));
+    };
+    const auto u16 = [&](std::uint16_t v) {
+        out.push_back(static_cast<std::byte>(v & 0xFF));
+        out.push_back(static_cast<std::byte>(v >> 8));
+    };
+    const auto tag = [&](const char* t) {
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::byte>(t[i]));
+    };
+    const std::uint32_t frames = 4000;
+    tag("RIFF");
+    u32(36 + frames * 2);
+    tag("WAVE");
+    tag("fmt ");
+    u32(16);
+    u16(1);
+    u16(1);
+    u32(8000);
+    u32(16000);
+    u16(2);
+    u16(16);
+    tag("data");
+    u32(frames * 2);
+    for (std::uint32_t i = 0; i < frames; ++i) u16(static_cast<std::uint16_t>((i % 40) * 400));
+    return out;
+}
+
+// The kitchen game with recordings: "door" (0.5 s WAV), "blip" (0.25 s Ogg) and "tune" (2 s Ogg).
+void addRecordings(Game& g, std::string_view script)
+{
+    g.write("Audio/door.wav", halfSecondWav());
+    for (const auto& [name, file] : {std::pair{"Audio/blip.ogg", "tone_stereo_22050_quarter.ogg"},
+                                     std::pair{"Audio/tune.ogg", "tone_stereo_44100_2s.ogg"}}) {
+        auto bytes = fs::readFile(path::join(SCHUIMM_TEST_ASSET_DIR, concat("Audio/", file)));
+        REQUIRE(bytes.has_value());
+        g.write(name, *bytes);
+    }
+    g.write("Scripts/Interface.sch", concat(interfaceScript, "\n", script));
+    g.write("Game.game.json", gameWithSettings(R"("audio": [{"id": "door", "file": "Audio/door.wav"},
+        {"id": "blip", "file": "Audio/blip.ogg"}, {"id": "tune", "file": "Audio/tune.ogg"}])"));
+    g.build();
+}
+
+} // namespace
+
+SCHUIMM_TEST(Sound_PlaybacksAreHandlesThatEndOnTheGameClockWithoutADevice)
+{
+    Game g;
+    addRecordings(g, R"(
+var effect: sound
+var second: sound
+
+func open_door():
+	effect = play_sound("door")
+	second = play_sound("door")
+	print(effect == second)
+	print(is_playing(effect))
+	wait(effect)
+	print("door open")
+	print(is_playing(effect))
+	print(get_volume(effect))
+	wait(effect)
+	print("again at once")
+
+func also_wait():
+	wait(effect)
+	print("second waiter")
+
+func both():
+	wait(play_sound("blip"))
+	print("blip done")
+)");
+    g.newSession();
+    REQUIRE(g.runtime->start("open_door").has_value());
+    REQUIRE(g.runtime->start("also_wait").has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("False\nTrue\n"));
+    g.frames(4, 0.1);
+    CHECK_EQ(g.joined(), std::string());
+    g.frames(2, 0.1); // 0.5 s: the recording's duration.
+    CHECK_EQ(g.joined(), std::string("door open\nFalse\n0.0\nagain at once\nsecond waiter\n"));
+    REQUIRE(g.runtime->start("both").has_value());
+    g.frames(4, 0.1);
+    CHECK_EQ(g.joined(), std::string("blip done\n"));
+    CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{0}); // Ended playbacks are forgotten.
+}
+
+SCHUIMM_TEST(Sound_StopPauseLoopAndCancelledWaiters)
+{
+    Game g;
+    addRecordings(g, R"(
+var effect: sound
+var task: coroutine
+
+func start_effect():
+	effect = play_sound("door")
+
+func waiter():
+	wait(effect)
+	print("ended")
+
+func start_waiter():
+	task = spawn waiter()
+
+func stop_waiter():
+	cancel(task)
+
+func pause_it():
+	pause_sound(effect)
+	print(is_playing(effect))
+	print(is_paused(effect))
+
+func resume_it():
+	resume_sound(effect)
+
+func stop_it():
+	stop_sound(effect)
+
+func loop():
+	effect = play_sound("blip", True)
+	wait(effect)
+
+func misuse():
+	var nothing: sound
+	stop_sound(nothing)
+
+func unknown():
+	var s = play_sound("missing")
+
+func loud():
+	set_volume(effect, 1.5)
+
+func far():
+	set_pan(effect, -2.0)
+)");
+    g.newSession();
+    const auto run = [&](std::string_view f) {
+        REQUIRE(g.runtime->start(f).has_value());
+        g.frames(2, 0.0);
+    };
+    // Pausing holds the wait; resuming lets the clock run on.
+    run("start_effect");
+    run("start_waiter");
+    run("pause_it");
+    CHECK_EQ(g.joined(), std::string("False\nTrue\n"));
+    g.frames(10, 0.1);
+    CHECK_EQ(g.joined(), std::string());
+    run("resume_it");
+    g.frames(6, 0.1);
+    CHECK_EQ(g.joined(), std::string("ended\n"));
+    // Cancelling a waiter leaves the sound playing; stopping completes the remaining waits.
+    run("start_effect");
+    run("start_waiter");
+    run("stop_waiter");
+    CHECK(g.runtime->audio().playbackCount() == 1);
+    run("start_waiter");
+    run("stop_it");
+    g.frames(2, 0.0);
+    CHECK_EQ(g.joined(), std::string("ended\n"));
+    // Errors: waiting for a loop, a null handle, an unknown recording, values out of range.
+    run("loop");
+    run("misuse");
+    run("unknown");
+    run("start_effect");
+    run("loud");
+    run("far");
+    REQUIRE(g.errors.size() == 5);
+    CHECK(g.errors[0].message.contains("a looping sound never ends by itself"));
+    CHECK(g.errors[1].message.contains("the sound reference is null"));
+    CHECK(g.errors[2].message.contains("unknown audio 'missing'"));
+    CHECK(g.errors[3].message.contains("the volume must be between 0 and 1"));
+    CHECK(g.errors[4].message.contains("the pan must be between -1 and 1"));
+    g.errors.clear();
+}
+
+SCHUIMM_TEST(Sound_PlaybacksStopWithTheirOwner)
+{
+    Game g;
+    addRecordings(g, R"(
+var session_sound: sound
+
+func session_loop():
+	session_sound = play_sound("tune", True)
+	print(is_playing(session_sound))
+
+func check_session():
+	print(is_playing(session_sound))
+)");
+    // The kitchen's room script plays a loop; the room's coroutine waits on a one-shot.
+    g.write("Rooms/Kitchen.sch", concat(kitchenScript, R"(
+var room_loop: sound
+
+func room_ambience():
+	room_loop = play_sound("blip", True)
+	wait(play_sound("tune"))
+	print("never")
+)"));
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->activeRoom()->start("room_ambience").has_value());
+    REQUIRE(g.runtime->start("session_loop").has_value());
+    g.frames(2, 0.0);
+    CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{3});
+    // Leaving the room stops its sounds (and cancels its waits); the session's loop plays on.
+    g.enter("Rooms/Garden.room.json");
+    g.frames(2, 0.0);
+    CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{1});
+    REQUIRE(g.runtime->start("check_session").has_value());
+    g.frames(2, 0.0);
+    CHECK_EQ(g.joined(), std::string("True\nTrue\n"));
+    // The session's end stops it.
+    g.runtime.reset();
+}
+
+SCHUIMM_TEST(Sound_TheDeviceHearsVolumePanBusesAndStreams)
+{
+    Logger logger{LogLevel::Error};
+    auto backend = std::make_unique<ManualAudioBackend>();
+    ManualAudioBackend& manual = *backend;
+    auto device = AudioDevice::create(std::move(backend), logger);
+    REQUIRE(device.has_value());
+    Game g;
+    addRecordings(g, R"(
+var effect: sound
+
+func start():
+	effect = play_sound("door")
+	set_volume(effect, 0.25)
+	set_pan(effect, 0.5)
+	set_volume(AudioBus.EFFECTS, 0.5)
+	set_volume(AudioBus.MASTER, 0.75)
+	print(str(get_volume(effect)) + " " + str(get_pan(effect)) + " " + str(get_volume(AudioBus.EFFECTS)) + " " + str(get_volume(AudioBus.MASTER)))
+	wait(effect)
+	print("heard")
+)");
+    g.newSession(nullptr, device->get());
+    REQUIRE(g.runtime->start("start").has_value());
+    g.frames(2, 0.0);
+    CHECK_EQ(g.joined(), std::string("0.25 0.5 0.5 0.75\n"));
+    AudioDevice& audio = **device;
+    CHECK_EQ(audio.busVolume(AudioBus::Effects), 0.5f);
+    CHECK_EQ(audio.masterVolume(), 0.75f);
+    CHECK_EQ(audio.activeVoiceCount(), 1);
+    // The playback ends when the device has played it (0.5 s at 22050 Hz), not by the game clock.
+    g.frames(10, 0.1);
+    CHECK_EQ(g.joined(), std::string());
+    manual.render(11025);
+    manual.render(100);
+    g.frames(2, 0.0);
+    CHECK_EQ(g.joined(), std::string("heard\n"));
+    // A streamed recording: only a buffer of it is decoded at a time.
+    auto streamed = g.runtime->audio().play("tune", g.runtime->sessionOwner(), {.stream = true});
+    REQUIRE(streamed.has_value());
+    const SoundInstance instance = g.runtime->audio().instance(*streamed);
+    REQUIRE(instance.isValid());
+    for (int period = 0; period < 50 && audio.state(instance) != PlaybackState::Stopped; ++period) {
+        manual.render(2205);
+        audio.update();
+    }
+    CHECK(audio.state(instance) == PlaybackState::Stopped);
+    CHECK_EQ(audio.underruns(instance), 0u);
+    g.runtime.reset();
+    audio.update();
+    CHECK_EQ(audio.activeVoiceCount(), 0);
+}
+
+SCHUIMM_TEST(Sound_TheBuildChecksRecordings)
+{
+    Game g;
+    const auto fails = [&](std::string_view setting, std::string_view message) {
+        g.write("Game.game.json", gameWithSettings(setting));
+        auto built = compileGame(*g.locator, asset("Game.game.json"));
+        const std::string got = built ? std::string("success") : built.error().message;
+        if (!got.contains(message)) {
+            std::fprintf(stderr, "  got: %s\n", got.c_str());
+            return false;
+        }
+        return true;
+    };
+    g.write("Audio/broken.ogg", "not audio");
+    g.write("Audio/broken.wav", "not audio");
+    CHECK(fails(R"("audio": [{"id": "a", "file": "Audio/missing.ogg"}])", "audio[0] ('a'):"));
+    CHECK(fails(R"("audio": [{"id": "a", "file": "Audio/broken.ogg"}])", "audio[0] ('a'): Audio/broken.ogg: not a valid Ogg Vorbis file"));
+    CHECK(fails(R"("audio": [{"id": "a", "file": "Audio/broken.wav"}])", "audio[0] ('a'): cannot decode WAV 'Audio/broken.wav'"));
+    CHECK(fails(R"("audio": [{"id": "a", "file": "Audio/a.mp3"}])", "audio[0].file: expected a WAV (.wav) or Ogg Vorbis (.ogg) file"));
+    CHECK(fails(R"("audio": [{"id": "a", "file": "Audio/a.ogg"}, {"id": "a", "file": "Audio/b.ogg"}])", "duplicate"));
 }

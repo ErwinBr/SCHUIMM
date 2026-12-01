@@ -105,6 +105,14 @@ target_compile_definitions(schuimm_freetype
         FT2_BUILD_LIBRARY)
 schuimm_third_party_target(schuimm_freetype)
 
+# stb_vorbis 1.22 (as shipped in miniaudio 0.11.26's extras/): the Ogg Vorbis decoder, from memory
+# only (no stdio, no push-data API). Engine code includes stb_vorbis.c with STB_VORBIS_HEADER_ONLY.
+add_library(schuimm_stb_vorbis STATIC stb_vorbis/stb_vorbis.c)
+add_library(Schuimm::ThirdParty::StbVorbis ALIAS schuimm_stb_vorbis)
+target_include_directories(schuimm_stb_vorbis SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/stb_vorbis")
+target_compile_definitions(schuimm_stb_vorbis PUBLIC STB_VORBIS_NO_STDIO STB_VORBIS_NO_PUSHDATA_API)
+schuimm_third_party_target(schuimm_stb_vorbis)
+
 # miniaudio 0.11.26: only the low-level device API (playback through the platform's audio
 # backend). Decoding, encoding, the engine, node graph and resource manager are compiled out;
 # SCHUIMM decodes and mixes audio itself (Source/Audio).

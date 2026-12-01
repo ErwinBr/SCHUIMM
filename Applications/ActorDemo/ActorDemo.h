@@ -36,6 +36,7 @@ namespace schuimm::actordemo {
 struct Options {
     std::uint64_t frames = 0; // Quit after this many frames (0: run until closed).
     bool automatic = false;   // Run authored smoke callbacks and cycle through the rooms.
+    bool audio = true;        // --no-audio: no output device (sounds run silently).
     std::string assetRoot;
     std::string screenshotPath; // With frames: the last frame as a PPM image.
     bool showHelp = false;

@@ -10,6 +10,7 @@ target_link_libraries(ActorDemo PRIVATE
     Schuimm::GraphicsOpenGL
     Schuimm::Platform
     Schuimm::Adventure
+    Schuimm::AudioMiniaudio
     Schuimm::RoomGraphics)
 target_include_directories(ActorDemo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../EngineDemo")
 schuimm_configure_target(ActorDemo)

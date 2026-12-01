@@ -1,4 +1,5 @@
 #include "Adventure/AdventureContext.h"
+#include "Adventure/GameAudio.h"
 
 #include "Adventure/GameResource.h"
 #include "Adventure/InterfaceScene.h"
@@ -94,6 +95,12 @@ void AdventureContext::cancelAll(const std::string& reason, bool includeInterfac
     std::erase_if(speechOverrides_, [&](const auto& entry) {
         return includeInterfaces || !persistentEntity(script::ObjectRef{entry.first});
     });
+    // Sounds started by the room's and its actors' coroutines stop with the room; the session's
+    // play on (until the session ends).
+    if (audio_ != nullptr) {
+        audio_->stopOwned([&](script::ExecutionOwner owner) { return includeInterfaces || owner != sessionOwner_; }, reason,
+                          recorded_);
+    }
     // Move the records out first: delivering notifies schedulers, whose abandon handlers may
     // reach the room and report events back here.
     std::vector<Walk> walks = std::move(walks_);
@@ -575,6 +582,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     addInventoryNatives(natives);
     addTextNatives(natives);
     addSpeechNatives(natives);
+    addAudioNatives(natives);
     addInterfaceNatives(natives);
 
 

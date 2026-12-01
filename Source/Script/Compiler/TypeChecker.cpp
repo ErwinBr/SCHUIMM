@@ -72,7 +72,8 @@ SourceRange noRange()
 
 bool isEqualityType(Type type) noexcept
 {
-    return type == Type::Bool || type == Type::String || type == Type::Vec2 || isEnum(type) || isReference(type) || type == Type::Interface;
+    return type == Type::Bool || type == Type::String || type == Type::Vec2 || isEnum(type) || isReference(type) ||
+           type == Type::Interface || type == Type::Sound;
 }
 
 } // namespace
@@ -128,7 +129,7 @@ private:
     [[nodiscard]] bool isReservedVariableName(const std::string& name) const
     {
         const auto intrinsic = intrinsicFromName(name);
-        return (intrinsic && *intrinsic < Intrinsic::ArrayLength) || (name != "item" && name != "interface" && typeFromName(name)) || name == "range";
+        return (intrinsic && *intrinsic < Intrinsic::ArrayLength) || (name != "item" && name != "interface" && name != "sound" && typeFromName(name)) || name == "range";
     }
 
     [[nodiscard]] std::string quoted(Type type) const { return concat("'", model_.typeName(type), "'"); }
@@ -229,6 +230,7 @@ private:
         case ScriptType::Actor: return Type::Actor;
         case ScriptType::Item: return Type::Item;
         case ScriptType::Interface: return Type::Interface;
+        case ScriptType::Sound: return Type::Sound;
         case ScriptType::Entity: return Type::Entity;
         case ScriptType::Vec2: return Type::Vec2;
         case ScriptType::Coroutine: return Type::Coroutine;
@@ -1361,8 +1363,8 @@ private:
             info.type = Type::Bool;
             if (isNumeric(left) && isNumeric(right)) {
                 unifyNumeric(expression, left, right);
-            } else if ((left == Type::Null && (isReference(right) || right == Type::Interface)) ||
-                       ((isReference(left) || left == Type::Interface) && right == Type::Null)) {
+            } else if ((left == Type::Null && (isReference(right) || right == Type::Interface || right == Type::Sound)) ||
+                       ((isReference(left) || left == Type::Interface || left == Type::Sound) && right == Type::Null)) {
                 // "target == None": None becomes the null reference of the other operand's type.
                 const Expr& none = left == Type::Null ? *expression.left : *expression.right;
                 model_.expressions_[&none].type = left == Type::Null ? right : left;

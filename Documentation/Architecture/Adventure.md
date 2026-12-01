@@ -510,6 +510,32 @@ Modality affects this search boundary only. Scripts can use the room coordinates
 or change room entities while a modal scene is visible. Movement, rendering, animation and
 scheduler updates continue normally.
 
+## Sounds
+
+The game's recordings (`"audio"`) play as **sound effects** on the effects bus
+([Audio.md](Audio.md#adventure-audio)). A `sound` is a handle to one playback, not to the
+recording: the same recording can play several times at once.
+
+| Function | Category | Notes |
+|---|---|---|
+| `play_sound(id: string) -> sound`, `play_sound(id, loop: bool) -> sound` | background | starts at once; the caller continues. An unknown id is an error |
+| `wait(s: sound)` | suspending | until it plays out or is stopped; at once if it already ended; an error for a looping sound |
+| `stop_sound(s)`, `pause_sound(s)`, `resume_sound(s)` | immediate | no effect on a playback that ended; a null handle is an error |
+| `is_playing(s) -> bool`, `is_paused(s) -> bool` | immediate | both false once it ended |
+| `set_volume(s: sound, volume: float)` / `get_volume(s) -> float` | immediate | 0 to 1; 0 once it ended |
+| `set_pan(s: sound, pan: float)` / `get_pan(s) -> float` | immediate | −1 (left) to 1 (right) |
+| `set_volume(bus: AudioBus, volume: float)` / `get_volume(bus) -> float` | immediate | `AudioBus.MASTER`, `MUSIC`, `EFFECTS`, `SPEECH`; affects playing and future sounds |
+
+```python
+func open_door():
+	wait(play_sound("door_open"))
+	say(hero, "It's open.")
+```
+
+A playback started by a room's or actor's coroutine stops when the room is left; one started by
+a session coroutine (global functions, items, interfaces) plays on until the session ends.
+Cancelling the coroutine that waits for a sound does not stop the sound.
+
 ## Speech
 
 `say()` shows a line for an entity, or without a speaker, and waits for it to end

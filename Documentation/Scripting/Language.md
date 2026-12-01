@@ -1,12 +1,14 @@
-# SCHUIMM Script — language specification (version 4.3)
+# SCHUIMM Script — language specification (version 4.4)
 
 SCHUIMM Script is a small, statically typed scripting language with Python-inspired syntax,
 made for 2D adventure games: readable scripts that call engine functions and wait without
 blocking the game. It is **not** Python; see [Differences from Python](#differences-from-python).
 
 This document describes the language as implemented by `schuimmc` and the SCHUIMM runtime.
-The language version (4.3) is recorded in every bytecode file and is independent of the bytecode
+The language version (4.4) is recorded in every bytecode file and is independent of the bytecode
 format version ([Bytecode.md](Bytecode.md)).
+
+Version 4.4 adds the `sound` type: a handle to one playback of a recording (§3.3).
 
 Version 4.3 adds authored identifiers: the scripts of a game name its actors, objects, items and
 interfaces by their ids (§3.8).
@@ -239,6 +241,11 @@ whether a reference still names a live entity. [Global input handlers](../Archit
 * A reference only names an entity. The entity's state belongs to the engine and is read and
   changed through engine functions. A reference to an entity that no longer exists does not move
   to another entity: an engine function given it reports an error.
+
+A `sound` handle refers to one playback of a recording (`play_sound`). It is nullable, can be
+compared with `==` and `!=` and waited for with `wait(sound)`. A playback that ended keeps its
+handle, which then reports a terminal playback; a handle never refers to a newer playback.
+[Sounds](../Architecture/Adventure.md#sounds)
 
 An `interface` handle refers to the scene container. It can be compared to another
 `interface` or `None`. Its objects use `object` references, which widen to `entity`.
@@ -1059,7 +1066,7 @@ Deliberate, so that scripts stay predictable and fast to check:
 * Function parameters require types; there are no default or keyword arguments.
 * `wait`/`yield` are functions provided by the engine, not keywords.
 
-## 12. Limitations (version 4.3)
+## 12. Limitations (version 4.4)
 
 * No nested arrays, array slicing, dictionaries or general structures.
 * No `break`/`continue`, `//=` or `%=`.

@@ -13,6 +13,7 @@ namespace schuimm::script {
 bool equalReferences(const Value& left, const Value& right) noexcept
 {
     if (left.is(ScriptType::Interface) && right.is(ScriptType::Interface)) return left.asReference() == right.asReference();
+    if (left.is(ScriptType::Sound) && right.is(ScriptType::Sound)) return left.asReference() == right.asReference();
     if (!left.matches(ScriptType::Entity) || !right.matches(ScriptType::Entity)) return false;
     const ObjectRef a = left.asReference();
     const ObjectRef b = right.asReference();
@@ -25,7 +26,7 @@ std::int64_t liveArrays = 0;
 
 bool equalElements(const Value& left, const Value& right) noexcept
 {
-    if (left.matches(ScriptType::Entity) || left.is(ScriptType::Interface)) return equalReferences(left, right);
+    if (left.matches(ScriptType::Entity) || left.is(ScriptType::Interface) || left.is(ScriptType::Sound)) return equalReferences(left, right);
     if (left.type() != right.type()) return false;
     switch (left.type()) {
     case ScriptType::Bool: return left.asBool() == right.asBool();
@@ -158,7 +159,8 @@ void Value::copyPayload(const Value& other) noexcept
     case ScriptType::Object:
     case ScriptType::Actor:
     case ScriptType::Item:
-    case ScriptType::Interface: object_ = other.object_; break;
+    case ScriptType::Interface:
+    case ScriptType::Sound: object_ = other.object_; break;
     case ScriptType::Vec2: vec2_ = other.vec2_; break;
     case ScriptType::Enum: enum_ = other.enum_; break;
     case ScriptType::Coroutine: coroutine_ = other.coroutine_; break;
@@ -274,6 +276,14 @@ Value Value::fromObject(ObjectRef object) noexcept
     return v;
 }
 
+Value Value::fromSound(ObjectRef playback) noexcept
+{
+    Value v;
+    v.type_ = ScriptType::Sound;
+    v.object_ = playback.id;
+    return v;
+}
+
 Value Value::fromInterface(ObjectRef scene) noexcept
 {
     Value v;
@@ -335,6 +345,7 @@ std::string toDisplayString(const Value& value)
     case ScriptType::Actor: return "actor#" + std::to_string(value.asReference().id);
     case ScriptType::Item: return "item#" + std::to_string(value.asReference().id);
     case ScriptType::Interface: return "interface#" + std::to_string(value.asReference().id);
+    case ScriptType::Sound: return "sound#" + std::to_string(value.asReference().id);
     case ScriptType::Vec2: return "vec2(" + formatFloat(value.vec2X()) + ", " + formatFloat(value.vec2Y()) + ")";
     case ScriptType::Enum: return "enum#" + std::to_string(value.enumIndex()) + "." + std::to_string(value.enumOrdinal());
     case ScriptType::Coroutine:

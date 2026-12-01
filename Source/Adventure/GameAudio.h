@@ -1,0 +1,132 @@
+#pragma once
+
+// The recordings of a game session (GameResource::audio) and their playbacks (Audio.md,
+// "Adventure audio"). A script's `sound` value is a playback handle: a process-unique id that is
+// never reused, so a stale handle can never control a newer playback.
+//
+//   * Recordings are loaded when first played, never at startup. A WAV file and a short Ogg
+//     Vorbis file are decoded whole (and cached); a long Ogg Vorbis file is streamed: only its
+//     compressed bytes and about a second of decoded audio are in memory while it plays.
+//   * With an AudioDevice playbacks are heard; without one (headless sessions, tests) they run
+//     silently on the game clock for the recording's duration, so scripts behave the same.
+//   * Each playback belongs to the execution owner of the coroutine that started it. When that
+//     owner ends (its room is destroyed, the session ends) the playback stops and waits on it
+//     are cancelled. Finishing the coroutine itself stops nothing.
+//   * A playback that ended (naturally or stopped) is forgotten once its waiters are told:
+//     queries on its handle report a terminal playback.
+
+#include "Adventure/GameResource.h"
+#include "Audio/AudioDevice.h"
+#include "Core/Common/Error.h"
+#include "Resource/AssetLocator.h"
+#include "Script/Runtime/Completion.h"
+#include "Script/Runtime/RuntimeTypes.h"
+#include "Script/Runtime/Value.h"
+
+#include <array>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace schuimm::adventure {
+
+// The script enum AudioBus: MASTER, MUSIC, EFFECTS, SPEECH (in this order).
+enum class ScriptAudioBus : std::uint8_t { Master, Music, Effects, Speech };
+
+class GameAudio {
+public:
+    // Ogg Vorbis files larger than this are streamed instead of decoded whole.
+    static constexpr std::size_t streamThresholdBytes = 256 * 1024;
+
+    GameAudio(const AssetLocator& locator, std::vector<AudioDefinition> recordings, AudioDevice* device);
+    ~GameAudio();
+    GameAudio(const GameAudio&) = delete;
+    GameAudio& operator=(const GameAudio&) = delete;
+
+    [[nodiscard]] bool contains(std::string_view id) const;
+    [[nodiscard]] AudioDevice* device() const noexcept { return device_; }
+
+    struct Settings {
+        bool loop = false;
+        AudioBus bus = AudioBus::Effects;
+        float volume = 1.0f;
+        float pan = 0.0f;
+        bool stream = false; // Always stream (music), whatever the file's size.
+    };
+    // Starts a playback of recording `id` for `owner`. NotFound for an unknown id; the loader's
+    // error for a file that cannot be read or decoded. When every voice is busy the playback is
+    // started silent (it still lasts its duration), and a warning is logged.
+    [[nodiscard]] Result<script::ObjectRef> play(std::string_view id, script::ExecutionOwner owner, const Settings& settings);
+
+    // Controls: no effect on a playback that ended (or a handle the session never gave out).
+    void stop(script::ObjectRef sound);
+    void pause(script::ObjectRef sound);
+    void resume(script::ObjectRef sound);
+    void setVolume(script::ObjectRef sound, float volume);
+    void setPan(script::ObjectRef sound, float pan);
+    [[nodiscard]] bool isPlaying(script::ObjectRef sound) const;
+    [[nodiscard]] bool isPaused(script::ObjectRef sound) const;
+    [[nodiscard]] bool isLooping(script::ObjectRef sound) const;
+    [[nodiscard]] bool isActive(script::ObjectRef sound) const; // Playing or paused.
+    [[nodiscard]] float volume(script::ObjectRef sound) const;  // 0 once ended.
+    [[nodiscard]] float pan(script::ObjectRef sound) const;
+
+    // A completion token that resolves when the playback ends (completed when it plays out or
+    // is stopped, cancelled when its owner ends). Null for an ended playback.
+    [[nodiscard]] script::CompletionRef endToken(script::ObjectRef sound);
+
+    void setBusVolume(ScriptAudioBus bus, float volume);
+    [[nodiscard]] float busVolume(ScriptAudioBus bus) const noexcept { return buses_[static_cast<std::size_t>(bus)]; }
+
+    // Finds playbacks that ended (the device's state, or the game clock when silent) and
+    // records their outcome in `recorded` (AdventureRuntime::update, before publish()).
+    void update(double deltaSeconds, std::vector<script::CompletionRef>& recorded);
+    // Stops the playbacks of the owners `ended` selects; their waits are cancelled with
+    // `reason` (recorded in `recorded`).
+    void stopOwned(const std::function<bool(script::ExecutionOwner)>& ended, std::string_view reason,
+                   std::vector<script::CompletionRef>& recorded);
+
+    [[nodiscard]] std::size_t playbackCount() const noexcept { return playbacks_.size(); }
+    // The device instance of a playback (tests); invalid for a silent or ended one.
+    [[nodiscard]] SoundInstance instance(script::ObjectRef sound) const;
+
+private:
+    struct Playback {
+        script::ObjectRef handle;
+        script::ExecutionOwner owner = script::noExecutionOwner;
+        SoundInstance instance;     // Invalid: silent.
+        AudioBus bus = AudioBus::Effects;
+        bool loop = false;
+        bool paused = false;
+        bool ended = false;         // Stopped or played out; removed at the next update().
+        float volume = 1.0f;
+        float pan = 0.0f;
+        double remaining = 0.0;     // Silent playbacks: seconds left.
+        script::CompletionRef token;
+    };
+    struct Recording {
+        const AudioDefinition* definition = nullptr;
+        std::shared_ptr<const Sound> sound; // Decoded for this device (whole recordings).
+        std::optional<double> duration;     // Seconds (for silent playbacks).
+        std::optional<bool> streamed;
+    };
+
+    [[nodiscard]] Playback* find(script::ObjectRef sound);
+    [[nodiscard]] const Playback* find(script::ObjectRef sound) const;
+    [[nodiscard]] Result<Recording*> recording(std::string_view id);
+    [[nodiscard]] Result<double> duration(Recording& recording);
+    void applyBusVolumes();
+
+    const AssetLocator& locator_;
+    std::vector<AudioDefinition> definitions_;
+    std::map<std::string, Recording, std::less<>> recordings_;
+    AudioDevice* device_;
+    std::vector<Playback> playbacks_;
+    std::array<float, 4> buses_{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
+} // namespace schuimm::adventure

@@ -7,6 +7,7 @@ schuimm_add_test(ResourceTests
         FontFaceTests.cpp
         ImageDecoderTests.cpp
         ResourceCacheTests.cpp
+        VorbisDecoderTests.cpp
         WavDecoderTests.cpp
     LIBRARIES Schuimm::Resource
     LABELS unit)

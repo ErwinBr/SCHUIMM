@@ -2,6 +2,7 @@
 // runs ActorDemoListener.
 
 #include "ActorDemo.h"
+#include "Audio/Miniaudio/MiniaudioAudioDevice.h"
 #include "Core/Application/Application.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Logging/Logger.h"
@@ -27,6 +28,7 @@ constexpr const char* usage =
     "  --auto          run scripted smoke callbacks and cycle rooms\n"
     "  --assets PATH   asset root (default: next to the executable)\n"
     "  --screenshot F  with --frames: save the last frame as a PPM image\n"
+    "  --no-audio      run without opening an audio device\n"
     "  --help          show this text\n";
 
 Result<actordemo::Options> parseOptions(int argc, char** argv)
@@ -38,6 +40,8 @@ Result<actordemo::Options> parseOptions(int argc, char** argv)
             options.showHelp = true;
         } else if (argument == "--auto") {
             options.automatic = true;
+        } else if (argument == "--no-audio") {
+            options.audio = false;
         } else if ((argument == "--frames" || argument == "--assets" || argument == "--screenshot") && i + 1 < argc) {
             const std::string_view value = argv[++i];
             if (argument == "--assets") {
@@ -114,13 +118,23 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    // Audio is optional: without an output device the game's sounds run silently.
+    std::unique_ptr<AudioDevice> audio;
+    if (options->audio) {
+        if (auto device = createMiniaudioAudioDevice(AudioDeviceSettings{}, logger)) {
+            audio = std::move(*device);
+        } else {
+            logger.warning("ActorDemo", concat("Audio unavailable, continuing without sound: ", describe(device.error())));
+        }
+    }
+
     // One scheduler for room, actor, item, interface and global scripts.
     script::ScriptHost scripts(logger);
 
     int exitCode = 0;
     {
         actordemo::ActorDemoListener listener(*options, *assets);
-        Application application({logger, **platform, **window, **graphics, nullptr, &scripts}, listener);
+        Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener);
         if (auto status = application.run(); !status) {
             logger.error("ActorDemo", concat("Application failed: ", describe(status.error())));
             exitCode = 1;

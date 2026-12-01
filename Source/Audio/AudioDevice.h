@@ -9,6 +9,8 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <vector>
 #include <string>
 
 namespace schuimm {
@@ -41,6 +43,21 @@ struct PlaybackSettings {
     float volume = 1.0f; // linear gain, >= 0
     bool loop = false;
     bool startPaused = false;
+    float pan = 0.0f;    // -1 (left) .. 0 (as recorded) .. 1 (right); clamped
+    AudioBus bus = AudioBus::Effects;
+};
+
+// A recording decoded a little at a time for a streaming playback (AudioDevice::stream). Main
+// thread only: AudioDevice::update() reads it to keep the playback's buffer filled.
+class AudioStreamSource {
+public:
+    virtual ~AudioStreamSource() = default;
+    [[nodiscard]] virtual int channels() const = 0;   // 1 or 2
+    [[nodiscard]] virtual int sampleRate() const = 0;
+    // Up to `frames` interleaved frames; fewer only at the end (0 once it is over).
+    [[nodiscard]] virtual std::size_t read(float* out, std::size_t frames) = 0;
+    // Back to the start (for looping); false if impossible (the stream then ends).
+    [[nodiscard]] virtual bool rewind() = 0;
 };
 
 // Handle of one playback. A value: copying it does not copy the playback. Once the playback
@@ -87,12 +104,25 @@ public:
     [[nodiscard]] Result<std::shared_ptr<const Sound>> createSound(const SoundData& data) const;
 
     [[nodiscard]] SoundInstance play(std::shared_ptr<const Sound> sound, PlaybackSettings settings = {});
+    // Plays a recording decoded while it plays: about `bufferSeconds` of it is kept decoded
+    // ahead (update() refills it), never the whole. It is converted to the device format on the
+    // way (linear resampling). Looping rewinds the source. An invalid instance when all voices
+    // are busy or the source is unusable.
+    [[nodiscard]] SoundInstance stream(std::unique_ptr<AudioStreamSource> source, PlaybackSettings settings = {},
+                                       double bufferSeconds = 1.0);
     void stop(SoundInstance instance);
     void pause(SoundInstance instance);
     void resume(SoundInstance instance);
     void setVolume(SoundInstance instance, float volume);
+    void setPan(SoundInstance instance, float pan);
     [[nodiscard]] PlaybackState state(SoundInstance instance) const;
     [[nodiscard]] float volume(SoundInstance instance) const;
+    [[nodiscard]] float pan(SoundInstance instance) const;
+    // How often a streaming playback found its buffer empty before its end (diagnostics, tests).
+    [[nodiscard]] std::uint32_t underruns(SoundInstance instance) const;
+
+    void setBusVolume(AudioBus bus, float volume);
+    [[nodiscard]] float busVolume(AudioBus bus) const noexcept { return busVolumes_[static_cast<std::size_t>(bus)]; }
 
     void setMasterVolume(float volume);
     [[nodiscard]] float masterVolume() const noexcept { return masterVolume_; }
@@ -102,24 +132,41 @@ public:
     void resumeAll();
     [[nodiscard]] bool isPausedAll() const noexcept { return pausedAll_; }
 
-    // Collects playbacks that ended and releases their sounds. Call once per frame.
+    // Refills the streaming playbacks' buffers, collects playbacks that ended and releases their
+    // sounds and sources. Call once per frame.
     void update();
 
     // Playbacks that have not ended (playing or paused).
     [[nodiscard]] int activeVoiceCount() const noexcept;
 
 private:
+    // A streaming playback's producer side: its source and the conversion state.
+    struct Streaming {
+        std::unique_ptr<AudioStreamSource> source;
+        std::unique_ptr<StreamBuffer> buffer;
+        std::vector<float> pending; // Source frames decoded, as stereo, not yet converted.
+        double position = 0.0;      // In `pending`, in source frames.
+        double ratio = 1.0;         // Source frames per device frame.
+        bool loop = false;
+        bool sourceEnded = false;
+    };
+
     struct VoiceSlot {
         std::shared_ptr<const Sound> sound; // keeps the sound alive while the mixer may read it
+        std::unique_ptr<Streaming> streaming; // the same for a streaming playback
         std::uint32_t generation = 0;
         PlaybackState state = PlaybackState::Stopped;
         float volume = 1.0f;
+        float pan = 0.0f;
         bool inUse = false; // until the mixer confirmed it is done with the sound
     };
 
     AudioDevice(std::unique_ptr<AudioBackend> backend, Logger& logger);
     static void render(void* user, float* out, std::uint32_t frames);
     VoiceSlot* slotFor(SoundInstance instance);
+    [[nodiscard]] std::optional<std::uint32_t> freeVoice();
+    SoundInstance publish(std::uint32_t voice, const PlaybackSettings& settings);
+    void fill(Streaming& streaming);
     [[nodiscard]] const VoiceSlot* slotFor(SoundInstance instance) const;
 
     std::unique_ptr<AudioBackend> backend_;
@@ -128,6 +175,7 @@ private:
     std::array<VoiceSlot, Mixer::voiceCount> slots_{};
     std::uint32_t nextGeneration_ = 1;
     float masterVolume_ = 1.0f;
+    std::array<float, audioBusCount> busVolumes_{1.0f, 1.0f, 1.0f};
     bool pausedAll_ = false;
     bool started_ = false;
     int sampleRate_ = 0;

@@ -20,8 +20,9 @@ add_library(Schuimm::GameBuild ALIAS schuimm_game_build)
 target_link_libraries(schuimm_game_build PUBLIC Schuimm::GameResource Schuimm::ScriptCompiler Schuimm::Room Schuimm::AdventureApi)
 schuimm_configure_target(schuimm_game_build)
 
-add_library(schuimm_adventure STATIC AdventureContext.cpp AdventureInput.cpp AdventureRuntime.cpp AuthoredIdentifiers.cpp GameFonts.cpp Interactions.cpp InterfaceScene.cpp Inventory.cpp Speech.cpp TextNatives.cpp)
+add_library(schuimm_adventure STATIC AdventureContext.cpp AdventureInput.cpp AdventureRuntime.cpp AuthoredIdentifiers.cpp GameAudio.cpp GameFonts.cpp Interactions.cpp InterfaceScene.cpp Inventory.cpp Speech.cpp AudioNatives.cpp TextNatives.cpp)
 add_library(Schuimm::Adventure ALIAS schuimm_adventure)
 target_link_libraries(schuimm_adventure PUBLIC Schuimm::AdventureApi Schuimm::GameResource Schuimm::Room Schuimm::Graphics
-                      Schuimm::ScriptRuntime Schuimm::PlatformInterface Schuimm::GraphicsResources PRIVATE Schuimm::RoomGraphics)
+                      Schuimm::ScriptRuntime Schuimm::PlatformInterface Schuimm::GraphicsResources Schuimm::Audio
+                      PRIVATE Schuimm::RoomGraphics)
 schuimm_configure_target(schuimm_adventure)

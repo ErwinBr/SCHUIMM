@@ -1,5 +1,8 @@
 #include "Adventure/GameBuild.h"
 
+#include "Resource/Audio/VorbisDecoder.h"
+#include "Resource/Audio/WavDecoder.h"
+
 #include "Adventure/AdventureInterface.h"
 #include "Core/Common/StringBuilder.h"
 #include "Room/ActorLibrary.h"
@@ -297,6 +300,23 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
     for (std::size_t i = 0; i < out.interfaces.size(); ++i) {
         if (auto status = checkFonts(out.interfaces[i].resource->objects, out.game.interfaces[i].view()); !status) {
             return std::unexpected(status.error());
+        }
+    }
+    // Every recording exists and decodes (its headers; the audio is decoded when it plays).
+    for (std::size_t i = 0; i < out.game.audio.size(); ++i) {
+        const AudioDefinition& audio = out.game.audio[i];
+        auto bytes = locator.readBytes(audio.file);
+        if (!bytes) {
+            return makeError(bytes.error().code, concat(gameName, ": audio[", i, "] ('", audio.id, "'): ", bytes.error().message));
+        }
+        std::optional<Error> problem;
+        if (audio.file.extension() == ".ogg") {
+            if (auto duration = vorbisDuration(*bytes, audio.file.view()); !duration) problem = duration.error();
+        } else if (auto decoded = decodeWav(*bytes, audio.file.view()); !decoded) {
+            problem = decoded.error();
+        }
+        if (problem) {
+            return makeError(problem->code, concat(gameName, ": audio[", i, "] ('", audio.id, "'): ", problem->message));
         }
     }
     auto identities = collectIdentities(out);

@@ -1,4 +1,4 @@
-# Bytecode format (.schb), version 4.3
+# Bytecode format (.schb), version 4.4
 
 Compiled scripts are stored in a platform-independent binary format. It is written and read
 **byte by byte**: no C++ structure is ever serialised, so the format does not depend on
@@ -10,8 +10,8 @@ padding, alignment, endianness, compiler ABI or pointer size. Implementation:
 
 | Version | Meaning | Where |
 |---|---|---|
-| Format `major.minor` (4.3) | binary layout and instruction set | header bytes 4–7 |
-| Language `major.minor` (4.3) | source language the compiler accepted ([Language.md](Language.md)) | header bytes 8–11 |
+| Format `major.minor` (4.4) | binary layout and instruction set | header bytes 4–7 |
+| Language `major.minor` (4.4) | source language the compiler accepted ([Language.md](Language.md)) | header bytes 8–11 |
 | Compiler version (0.4.0) | informational: `major << 16 \| minor << 8 \| patch` | header bytes 12–15 |
 
 The runtime accepts format `4.x` with `x` ≤ its own minor version and language `4.x` likewise.
@@ -29,6 +29,7 @@ changes. They are independent.
 | 4.1 | persistent item reference, item source role and item behaviour kind |
 | 4.2 | interface reference, interface source role, interface scene and interface object behaviour kinds |
 | 4.3 | section 11 (Externals) and `LoadExternal`: the authored identifiers of a game. A 4.0–4.2 file has 10 sections and no externals |
+| 4.4 | type tag 16, `sound` (a playback handle): nullable, compared with `EqRef`/`NeRef` |
 
 The compiler always writes the current version. Recompile scripts from source to load games
 built with formats 1.x through 3.x. Language 4.0 adds typed arrays and overload resolution
@@ -122,7 +123,7 @@ has at least one source, and paths are unique.
 
 A **type** is a kind byte, followed by `enum index u16` for kind 10 (an index into the Enums
 section). Kinds: 0 None, 1 bool, 2 int, 3 float, 4 string, 5 any (native parameters only),
-6 object, 7 actor, 8 entity, 9 vec2, 10 enum, 11 coroutine, 12 operation, 13 array, 14 item, 15 interface.
+6 object, 7 actor, 8 entity, 9 vec2, 10 enum, 11 coroutine, 12 operation, 13 array, 14 item, 15 interface, 16 sound (format 4.4).
 
 ### Enums
 
@@ -312,7 +313,7 @@ UndefinedBehaviorSanitizer.
 `disassemble(module)` (or `schuimmc --disasm`):
 
 ```text
-; SCHUIMM bytecode 4.3, language 4.3, source "counter.sch"
+; SCHUIMM bytecode 4.4, language 4.4, source "counter.sch"
 constants:
   k0 string "Welcome to SCHUIMM!"
   k1 int 0

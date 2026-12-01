@@ -1,10 +1,12 @@
 # Resource layer: asset location, identification, CPU-side loading and decoding, caching.
 # Depends on Core and the file system layer only: no windowing, no graphics API. libpng and zlib
 # are private implementation details (only Image/PngDecoder.cpp includes png.h). FreeType is
-# private too (only Font/FontFace.cpp includes its headers).
+# private too (only Font/FontFace.cpp includes its headers), and so is stb_vorbis (only
+# Audio/VorbisDecoder.cpp).
 add_library(schuimm_resource STATIC
     AssetLocator.cpp
     AssetPath.cpp
+    Audio/VorbisDecoder.cpp
     Audio/WavDecoder.cpp
     Font/FontFace.cpp
     Image/ImageDecoder.cpp
@@ -13,7 +15,7 @@ add_library(schuimm_resource STATIC
 add_library(Schuimm::Resource ALIAS schuimm_resource)
 target_link_libraries(schuimm_resource
     PUBLIC Schuimm::Core Schuimm::FileSystem
-    PRIVATE Schuimm::ThirdParty::PNG Schuimm::ThirdParty::FreeType)
+    PRIVATE Schuimm::ThirdParty::PNG Schuimm::ThirdParty::FreeType Schuimm::ThirdParty::StbVorbis)
 schuimm_configure_target(schuimm_resource)
 
 # Shared decoding helpers for the engine's JSON resource formats (rooms, animations, actors).

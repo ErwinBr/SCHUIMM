@@ -16,12 +16,12 @@ namespace schuimm::script {
 // Format 4.0 adds array types, initializers and instructions, and typed variadic import signatures.
 // Language 4.0 adds typed arrays and calls to overloaded and variadic natives. Version 4.1
 // adds item references and item behaviours. Version 4.3 adds external symbols (the Externals
-// section and LoadExternal), for the authored identifiers of a game. Earlier major formats
-// require recompilation.
+// section and LoadExternal), for the authored identifiers of a game. Version 4.4 adds the
+// sound type (playback handles). Earlier major formats require recompilation.
 inline constexpr std::uint16_t bytecodeFormatMajor = 4;
-inline constexpr std::uint16_t bytecodeFormatMinor = 3;
+inline constexpr std::uint16_t bytecodeFormatMinor = 4;
 inline constexpr std::uint16_t languageVersionMajor = 4;
-inline constexpr std::uint16_t languageVersionMinor = 3;
+inline constexpr std::uint16_t languageVersionMinor = 4;
 inline constexpr std::uint32_t compilerVersion = 0x000400; // 0.4.0 as (major << 16 | minor << 8 | patch)
 
 struct Instruction {

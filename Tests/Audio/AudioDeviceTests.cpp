@@ -160,7 +160,7 @@ SCHUIMM_TEST(AudioDevice_PauseResumeAndStop)
 {
     Fixture f;
     auto sound = f.constant(0.25f, 100);
-    const SoundInstance instance = f.device->play(sound, {1.0f, false, true}); // starts paused
+    const SoundInstance instance = f.device->play(sound, {.volume = 1.0f, .startPaused = true}); // starts paused
     CHECK(f.device->state(instance) == PlaybackState::Paused);
     CHECK_EQ(f.backend->firstSample(2), 0.0f);
     f.device->resume(instance);
@@ -388,15 +388,15 @@ SCHUIMM_TEST(Mixer_IgnoresARepublishedGeneration)
     Mixer mixer;
     const Sound sound(1000, {0.5f, 0.5f, 0.5f, 0.5f}); // two frames
     std::vector<float> out(2);
-    mixer.start(0, 7, &sound, 1.0f, false, false);
+    mixer.start(0, 7, {.sound = &sound});
     mixer.mix(out.data(), 1);
     CHECK_EQ(out[0], 0.5f);
     mixer.mix(out.data(), 1);
     CHECK_EQ(mixer.endedGeneration(0), 7u);
-    mixer.start(0, 7, &sound, 1.0f, false, false);
+    mixer.start(0, 7, {.sound = &sound});
     mixer.mix(out.data(), 1);
     CHECK_EQ(out[0], 0.0f);
-    mixer.start(0, 8, &sound, 1.0f, false, false);
+    mixer.start(0, 8, {.sound = &sound});
     mixer.mix(out.data(), 1);
     CHECK_EQ(out[0], 0.5f);
 }
@@ -424,4 +424,171 @@ SCHUIMM_TEST(AudioDevice_DestructionStopsBackendAndSoundsMayOutliveIt)
     CHECK(stopped);
     CHECK_EQ(sound.use_count(), 1);
     CHECK_EQ(sound->frameCount(), std::size_t{2});
+}
+
+namespace {
+
+// A stream source of `frames` frames: frame i holds (i + 1) / 10000 on the left and its negation
+// on the right (or that value alone, mono), so the order of the output is visible.
+class CountingSource final : public AudioStreamSource {
+public:
+    CountingSource(std::size_t frames, int channels = 2, int rate = 1000)
+        : frames_(frames)
+        , channels_(channels)
+        , rate_(rate)
+    {
+    }
+    int channels() const override { return channels_; }
+    int sampleRate() const override { return rate_; }
+    std::size_t read(float* out, std::size_t frames) override
+    {
+        const std::size_t count = std::min(frames, frames_ - position_);
+        for (std::size_t i = 0; i < count; ++i) {
+            const float value = static_cast<float>(position_ + i + 1) / 10000.0f;
+            out[i * static_cast<std::size_t>(channels_)] = value;
+            if (channels_ == 2) out[i * 2 + 1] = -value;
+        }
+        position_ += count;
+        reads += count;
+        return count;
+    }
+    bool rewind() override
+    {
+        ++rewinds;
+        position_ = 0;
+        return true;
+    }
+    std::size_t reads = 0;
+    int rewinds = 0;
+
+private:
+    std::size_t frames_;
+    std::size_t position_ = 0;
+    int channels_;
+    int rate_;
+};
+
+} // namespace
+
+SCHUIMM_TEST(AudioDevice_PanIsABalanceAndBusesScaleTheirVoices)
+{
+    Fixture f;
+    auto sound = f.constant(0.5f, 1000);
+    const SoundInstance centred = f.device->play(sound, {.loop = true});
+    REQUIRE(centred.isValid());
+    auto out = f.backend->render(4);
+    CHECK_EQ(out[6], 0.5f); // Centre: both channels as recorded.
+    CHECK_EQ(out[7], 0.5f);
+    f.device->setPan(centred, 1.0f);
+    CHECK_EQ(f.device->pan(centred), 1.0f);
+    (void)f.backend->render(4); // Ramp.
+    out = f.backend->render(4);
+    CHECK_EQ(out[0], 0.0f); // Hard right: the left channel is silent.
+    CHECK_EQ(out[1], 0.5f);
+    f.device->setPan(centred, -0.5f);
+    (void)f.backend->render(4);
+    out = f.backend->render(4);
+    CHECK_EQ(out[0], 0.5f);
+    CHECK_EQ(out[1], 0.25f);
+    f.device->setPan(centred, 7.0f); // Clamped.
+    CHECK_EQ(f.device->pan(centred), 1.0f);
+    f.device->stop(centred);
+    (void)f.backend->render(4);
+    f.device->update();
+
+    // Buses: effects at half, speech muted; master over everything.
+    const SoundInstance effect = f.device->play(sound, {.loop = true});
+    const SoundInstance voice = f.device->play(sound, {.loop = true, .bus = AudioBus::Speech});
+    f.device->setBusVolume(AudioBus::Effects, 0.5f);
+    f.device->setBusVolume(AudioBus::Speech, 0.0f);
+    CHECK_EQ(f.device->busVolume(AudioBus::Effects), 0.5f);
+    (void)f.backend->render(4);
+    out = f.backend->render(4);
+    CHECK_EQ(out[0], 0.25f);
+    f.device->setMasterVolume(0.5f);
+    (void)f.backend->render(4);
+    out = f.backend->render(4);
+    CHECK_EQ(out[0], 0.125f);
+    // A muted voice still plays: it ends on time.
+    CHECK(f.device->state(voice) == PlaybackState::Playing);
+    f.device->stop(effect);
+    f.device->stop(voice);
+}
+
+SCHUIMM_TEST(AudioDevice_StreamsPlayInOrderAndEndAfterTheirLastFrame)
+{
+    Fixture f;
+    auto source = std::make_unique<CountingSource>(9000);
+    CountingSource& counting = *source;
+    const SoundInstance instance = f.device->stream(std::move(source), {}, 1.0); // 1000-frame buffer.
+    REQUIRE(instance.isValid());
+    CHECK(counting.reads >= 1000);
+    CHECK(counting.reads < 9000); // Not the whole recording at once.
+    std::vector<float> played;
+    for (int period = 0; period < 100 && f.device->state(instance) != PlaybackState::Stopped; ++period) {
+        const auto out = f.backend->render(100);
+        for (std::size_t i = 0; i < 100; ++i) played.push_back(out[i * 2]);
+        f.device->update(); // Refills.
+    }
+    CHECK(f.device->state(instance) == PlaybackState::Stopped);
+    REQUIRE(played.size() >= 9000);
+    for (std::size_t i = 0; i < 9000; ++i) {
+        if (std::fabs(played[i] - static_cast<float>(i + 1) / 10000.0f) > 1e-6f) {
+            CHECK(!"stream frames out of order");
+            break;
+        }
+    }
+    CHECK_EQ(f.device->underruns(instance), 0u);
+}
+
+SCHUIMM_TEST(AudioDevice_AnUnderrunIsSilenceNotTheEnd)
+{
+    Fixture f;
+    const SoundInstance instance = f.device->stream(std::make_unique<CountingSource>(5000), {}, 0.1); // 100 frames.
+    REQUIRE(instance.isValid());
+    // Played faster than the main thread refills: silence after the buffer, but still playing.
+    auto out = f.backend->render(300);
+    CHECK(out[2 * 50] != 0.0f);
+    CHECK_EQ(out[2 * 150], 0.0f);
+    CHECK(f.device->underruns(instance) >= 1u);
+    CHECK(f.device->state(instance) == PlaybackState::Playing);
+    // Refilled, it goes on where it was.
+    f.device->update();
+    out = f.backend->render(10);
+    CHECK(std::fabs(out[0] - 101.0f / 10000.0f) < 1e-6f);
+    f.device->stop(instance);
+    (void)f.backend->render(1);
+    f.device->update();
+    CHECK(f.device->state(instance) == PlaybackState::Stopped);
+}
+
+SCHUIMM_TEST(AudioDevice_LoopingStreamsRewindTheirSourceAndConvertTheRate)
+{
+    Fixture f(2000);
+    auto source = std::make_unique<CountingSource>(10, 1, 1000); // Mono, half the device rate.
+    CountingSource& counting = *source;
+    const SoundInstance instance = f.device->stream(std::move(source), {.loop = true}, 0.05);
+    REQUIRE(instance.isValid());
+    std::vector<float> played;
+    for (int period = 0; period < 4; ++period) {
+        const auto out = f.backend->render(50);
+        for (std::size_t i = 0; i < 50; ++i) played.push_back(out[i * 2]);
+        CHECK_EQ(out[1], out[0]); // Mono on both channels.
+        f.device->update();
+    }
+    CHECK(counting.rewinds >= 2);
+    CHECK(f.device->state(instance) == PlaybackState::Playing);
+    // Doubled: each source frame, then the midpoint to the next one.
+    CHECK(std::fabs(played[0] - 0.0001f) < 1e-7f);
+    CHECK(std::fabs(played[1] - 0.00015f) < 1e-7f);
+    CHECK(std::fabs(played[2] - 0.0002f) < 1e-7f);
+    // The loop is seamless: after frame 10 comes frame 1 again.
+    CHECK(std::fabs(played[20] - 0.0001f) < 1e-7f);
+    f.device->stop(instance);
+    // Paused streams are not consumed.
+    const SoundInstance paused = f.device->stream(std::make_unique<CountingSource>(100), {.startPaused = true});
+    (void)f.backend->render(50);
+    f.device->resume(paused);
+    const auto out = f.backend->render(4);
+    CHECK(std::fabs(out[0] - 0.0001f) < 1e-7f);
 }

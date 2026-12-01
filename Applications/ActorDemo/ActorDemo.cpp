@@ -89,7 +89,8 @@ Status ActorDemoListener::onInitialize(Application& app)
     images_ = std::make_unique<ResourceCache<Image>>(assets_, loadImage);
     textures_ = std::make_unique<TextureCache>(app.graphics().renderer(), *images_);
     auto runtime = adventure::AdventureRuntime::create(*app.scripts(), *natives_, assets_,
-                                                       AssetPath::parse("ActorDemo.game.json").value(), &camera_, images_.get());
+                                                       AssetPath::parse("ActorDemo.game.json").value(), &camera_, images_.get(),
+                                                       app.audio());
     if (!runtime) return std::unexpected(runtime.error());
     runtime_ = std::move(*runtime);
     rooms_ = runtime_->game().rooms;

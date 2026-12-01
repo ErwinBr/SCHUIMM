@@ -31,6 +31,7 @@
 // Headless: no graphics device or audio is needed (the camera is plain state).
 
 #include "Adventure/AdventureContext.h"
+#include "Adventure/GameAudio.h"
 #include "Adventure/GameFonts.h"
 #include "Adventure/GameResource.h"
 #include "Adventure/InterfaceScene.h"
@@ -86,7 +87,8 @@ public:
     [[nodiscard]] static Result<std::unique_ptr<AdventureRuntime>> create(script::ScriptHost& host, AdventureNatives& natives,
                                                                           const AssetLocator& locator, const AssetPath& game,
                                                                           Camera2D* camera = nullptr,
-                                                                          ResourceCache<Image>* images = nullptr);
+                                                                          ResourceCache<Image>* images = nullptr,
+                                                                          AudioDevice* audio = nullptr);
     ~AdventureRuntime();
     AdventureRuntime(const AdventureRuntime&) = delete;
     AdventureRuntime& operator=(const AdventureRuntime&) = delete;
@@ -141,6 +143,8 @@ public:
     [[nodiscard]] room::FontLookup fontLookup(Renderer2D& renderer) { return fonts_->lookup(renderer); }
     // The game's fonts (layout metrics; drawing fonts once a renderer asks).
     [[nodiscard]] GameFonts& fonts() noexcept { return *fonts_; }
+    // The game's recordings and their playbacks.
+    [[nodiscard]] GameAudio& audio() noexcept { return *audio_; }
 
     // Advances the active room by `deltaSeconds` and publishes the recorded operation outcomes
     // (the step before the ScriptHost update; see the frame order above).
@@ -172,6 +176,7 @@ private:
     std::shared_ptr<script::GlobalState> globals_;
     room::RoomLibrary library_;
     std::unique_ptr<GameFonts> fonts_; // Before the rooms and interfaces that lay out text with it.
+    std::unique_ptr<GameAudio> audio_; // The session's recordings and playbacks (optional device).
     script::ExecutionOwner owner_;
     Inventory inventory_;
     std::vector<std::unique_ptr<InterfaceScene>> interfaces_;

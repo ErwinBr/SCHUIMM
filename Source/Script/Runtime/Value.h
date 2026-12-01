@@ -86,6 +86,7 @@ public:
     [[nodiscard]] static Value fromActor(ObjectRef actor) noexcept;
     [[nodiscard]] static Value fromItem(ObjectRef item) noexcept;
     [[nodiscard]] static Value fromInterface(ObjectRef scene) noexcept;
+    [[nodiscard]] static Value fromSound(ObjectRef playback) noexcept; // A sound playback handle.
     [[nodiscard]] static Value fromVec2(double x, double y) noexcept;
     [[nodiscard]] static Value fromEnum(std::uint16_t enumIndex, std::uint32_t ordinal) noexcept;
     [[nodiscard]] static Value fromCoroutine(CoroutineHandle handle) noexcept;

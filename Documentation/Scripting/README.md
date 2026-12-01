@@ -78,6 +78,7 @@ Language 2.0 (Milestone 4.4) added:
 Language 4.0 adds [typed arrays](Language.md#37-arrays) and
 [overloaded and variadic native calls](Language.md#61-native-engine-functions).
 Language and bytecode 4.2 support persistent item and interface references and their behaviour sources.
+Language and bytecode 4.4 add the `sound` playback handle type.
 Language and bytecode 4.3 add [authored identifiers](Language.md#38-authored-identifiers): the scripts of a game name its entities by their ids.
 
 | Document | Contents |

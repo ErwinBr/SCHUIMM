@@ -94,7 +94,7 @@ SCHUIMM_TEST(NullBackend_ControlStormWhileTheAudioThreadRuns)
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
     for (std::uint32_t i = 0; std::chrono::steady_clock::now() < deadline; ++i) {
         const bool looping = (i % 3) == 0;
-        const SoundInstance instance = device->play(looping ? loop : blip, {0.5f, looping});
+        const SoundInstance instance = device->play(looping ? loop : blip, {.volume = 0.5f, .loop = looping});
         if (instance.isValid()) {
             ++played;
             device->setVolume(instance, static_cast<float>(i % 10) / 10.0f);

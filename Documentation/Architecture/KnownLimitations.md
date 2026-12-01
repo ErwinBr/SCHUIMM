@@ -55,10 +55,13 @@ Scope limits and platform caveats as of Milestone 4.6 (in progress).
 
 ## Audio
 
-* WAV (PCM 8/16/24/32-bit integer, 32-bit float; mono/stereo) is the only format. No Ogg Vorbis,
-  FLAC or MP3, and no streaming: sounds are fully decoded into memory.
+* WAV (PCM 8/16/24/32-bit integer, 32-bit float; mono/stereo) and Ogg Vorbis (mono/stereo) only.
+  No FLAC or MP3. Only Ogg Vorbis files stream; WAV files are always decoded whole. A streamed
+  file's compressed bytes are kept in memory while it plays.
+* Three fixed buses (effects, speech, music) under the master volume; no designer-defined buses,
+  routing, effects or equalisers.
 * Resampling to the device rate is linear interpolation (adequate for effects, not mastering
-  quality). There is no per-voice pitch, panning, effects or 3D positioning.
+  quality). There is no per-voice pitch, effects or 3D positioning; panning is a stereo balance.
 * 32 simultaneous voices; `play()` returns an invalid instance when all are busy (no voice
   stealing or priorities).
 * The output device is chosen once (the system default). Device changes (headphones plugged in)

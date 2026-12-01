@@ -85,10 +85,12 @@ const script::NativeInterface& adventureInterface()
         result.enums.push_back({"HorizontalAlignment", {"LEFT", "CENTER", "RIGHT"}});
         result.enums.push_back({"VerticalAlignment", {"TOP", "MIDDLE", "BOTTOM"}});
         result.enums.push_back({"SpeechSpace", {"ROOM", "SCREEN"}});
+        result.enums.push_back({"AudioBus", {"MASTER", "MUSIC", "EFFECTS", "SPEECH"}});
         const NativeType direction(Enum, "Direction");
         const NativeType horizontal(Enum, "HorizontalAlignment");
         const NativeType vertical(Enum, "VerticalAlignment");
         const NativeType speechSpace(Enum, "SpeechSpace");
+        const NativeType audioBus(Enum, "AudioBus");
         const auto add = [&](std::string name, std::vector<NativeType> parameters, NativeType returnType,
                              NativeCategory category, std::string documentation, bool variadic = false) {
             result.functions.push_back({std::move(name), std::move(parameters), std::move(returnType), category, false,
@@ -182,8 +184,23 @@ const script::NativeInterface& adventureInterface()
         add("get_height", {Entity}, Int, immediate, "Height of the current unscaled artwork.");
         add("get_size", {Entity}, Vec2, immediate, "Dimensions of the current unscaled artwork.");
         add("get_hotspot", {Entity}, Vec2, immediate, "The artwork-local anchor of the current artwork.");
-        // Speech.
+        // Sounds (playback handles of the game's named recordings).
         const NativeCategory suspending = NativeCategory::Suspending;
+        add("play_sound", {String}, Sound, NativeCategory::Background, "Plays a recording once on the effects bus; returns its playback.");
+        add("play_sound", {String, Bool}, Sound, NativeCategory::Background, "Plays a recording, looping if asked; returns its playback.");
+        add("stop_sound", {Sound}, None, immediate, "Stops the playback (its waits complete).");
+        add("pause_sound", {Sound}, None, immediate, "Pauses the playback (its waits keep waiting).");
+        add("resume_sound", {Sound}, None, immediate, "Resumes a paused playback.");
+        add("is_playing", {Sound}, Bool, immediate, "Whether the playback is playing (not paused, not ended).");
+        add("is_paused", {Sound}, Bool, immediate, "Whether the playback is paused.");
+        add("set_volume", {Sound, Float}, None, immediate, "The playback's own volume, 0 to 1.");
+        add("get_volume", {Sound}, Float, immediate, "The playback's own volume (0 once it ended).");
+        add("set_volume", {audioBus, Float}, None, immediate, "A bus volume, 0 to 1 (MASTER applies to every bus).");
+        add("get_volume", {audioBus}, Float, immediate, "A bus volume.");
+        add("set_pan", {Sound, Float}, None, immediate, "The playback's balance: -1 left, 0 as recorded, 1 right.");
+        add("get_pan", {Sound}, Float, immediate, "The playback's balance (0 once it ended).");
+        add("wait", {Sound}, None, suspending, "Waits until the playback ends (plays out or is stopped).");
+        // Speech.
         add("say", {Entity, String}, None, suspending, "The entity says the line and waits until it ends.");
         add("say", {Entity, String, Float}, None, suspending, "The entity says the line for this many seconds and waits.");
         add("say", {String}, None, suspending, "Shows the line without a speaker and waits until it ends.");

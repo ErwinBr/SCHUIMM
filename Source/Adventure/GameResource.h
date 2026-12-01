@@ -60,6 +60,13 @@ struct FontDefinition {
 
 inline constexpr int maxFontSize = 256;
 
+// A named recording (`"audio"`): an id and a WAV or Ogg Vorbis file. The same recording can be a
+// sound effect, a voice line or music; how it is played decides its bus.
+struct AudioDefinition {
+    std::string id;
+    AssetPath file;
+};
+
 // The game-wide speech settings (`"speech"`): how lines look, where they may go, how long they
 // stay. Entities override the look (room::SpeechStyle); scripts change the speed and advancement.
 struct SpeechSettings {
@@ -88,9 +95,11 @@ struct GameResource {
     std::vector<AssetPath> interfaces{};
     std::vector<FontDefinition> fonts{};
     SpeechSettings speech{};
+    std::vector<AudioDefinition> audio{};
 
     [[nodiscard]] bool hasRoom(const AssetPath& room) const noexcept;
     [[nodiscard]] const FontDefinition* findFont(std::string_view fontId) const noexcept;
+    [[nodiscard]] const AudioDefinition* findAudio(std::string_view audioId) const noexcept;
     [[nodiscard]] std::optional<std::size_t> findCursor(std::string_view cursorId) const noexcept;
 };
 
