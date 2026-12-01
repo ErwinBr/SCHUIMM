@@ -5084,7 +5084,7 @@ func second():
     CHECK(!text.contains("never"));
 }
 
-SCHUIMM_TEST(Voice_ALineOwnsItsTalkingAnimationByName)
+SCHUIMM_TEST(Voice_ALineOwnsItsTalkingAnimationSelection)
 {
     SpeechGame g(R"(
 var task: coroutine
@@ -5098,28 +5098,52 @@ func turn_north():
 func talk_again():
 	play_animation(cook, "talk")
 
+func wave_now():
+	play_animation(cook, "wave")
+
 func end_line():
 	skip_speech()
+
+func back_to_idle():
+	play_animation(cook, "idle")
 )");
     addVoices(g);
     room::ActorInstance* cook = g->runtime->activeRoom()->actor("cook");
-    // A facing change keeps the talking animation (its clip for the new facing); the line still
-    // ends it.
+    const auto endLine = [&] {
+        g.start("end_line");
+        g->frames(1, 0.0);
+    };
+    // A facing change is not a new request: the talking animation goes on in the new facing
+    // (another clip), and the line still ends it.
     g.start("talk_long");
     CHECK_EQ(frameX(*g, "cook"), 32);
     g.start("turn_north");
     CHECK_EQ(cook->animation(), std::string("talk"));
     CHECK_EQ(frameX(*g, "cook"), 48);
-    g.start("end_line");
-    g->frames(1, 0.0);
+    endLine();
     CHECK_EQ(cook->animation(), std::string("idle"));
-    // The talking animation requested explicitly during the line is the same animation: the
-    // line ends it too (request it after the line to keep it).
+    // Another animation, then the talking animation again: both are the designer's requests, so
+    // the line's end leaves the talking alone (the latest request wins).
+    g.start("talk_long");
+    g.start("wave_now");
+    CHECK_EQ(cook->animation(), std::string("wave"));
+    g.start("talk_again");
+    CHECK_EQ(cook->animation(), std::string("talk"));
+    endLine();
+    CHECK_EQ(cook->animation(), std::string("talk"));
+    // Requesting the talking animation while the line's plays is a no-op, not a new request:
+    // the line still ends it.
+    g.start("back_to_idle");
     g.start("talk_long");
     g.start("talk_again");
-    g.start("end_line");
-    g->frames(1, 0.0);
+    endLine();
     CHECK_EQ(cook->animation(), std::string("idle"));
+    // The talking animation selected by the designer before the line: the line's request is a
+    // no-op, the line owns nothing, and the talking stays after it.
+    g.start("talk_again");
+    g.start("talk_long");
+    endLine();
+    CHECK_EQ(cook->animation(), std::string("talk"));
 }
 
 SCHUIMM_TEST(Voice_TalkingAnimationsBelongToTheirLine)

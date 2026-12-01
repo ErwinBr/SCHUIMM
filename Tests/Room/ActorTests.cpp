@@ -401,6 +401,48 @@ SCHUIMM_TEST(Actor_PlayingTheCurrentAnimationDoesNotRestart)
     CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{0});
 }
 
+SCHUIMM_TEST(Actor_AnimationSelectionIdentifiesTheLogicalRequest)
+{
+    const auto owner = makeActor("hero", heroResource());
+    ActorInstance& actor = *owner;
+    std::uint64_t selection = actor.animationSelection();
+    const auto changed = [&] {
+        const bool result = actor.animationSelection() != selection;
+        selection = actor.animationSelection();
+        return result;
+    };
+    // A facing change keeps the selection, even when it changes the clip (and the playback).
+    const std::uint64_t playback = actor.player().playbackGeneration();
+    REQUIRE(actor.setFacing(Facing::West).has_value());
+    CHECK(clipName(actor) == "idle_west");
+    CHECK(actor.player().playbackGeneration() != playback);
+    CHECK(!changed());
+    // Another animation is a new selection; the animation that is already playing is not.
+    REQUIRE(actor.playAnimation("wave").has_value());
+    CHECK(changed());
+    REQUIRE(actor.playAnimation("wave").has_value());
+    CHECK(!changed());
+    REQUIRE(actor.setAnimation("wave", Facing::South).has_value());
+    CHECK(!changed());
+    // A finished animation played again, an explicit restart and a stop are new requests.
+    CHECK(actor.update(100).finished);
+    REQUIRE(actor.setAnimation("wave", Facing::South).has_value()); // Re-asserting: still finished.
+    CHECK(!changed());
+    REQUIRE(actor.playAnimation("wave").has_value());
+    CHECK(changed());
+    actor.restartAnimation();
+    CHECK(changed());
+    actor.stopAnimation();
+    CHECK(changed());
+    actor.stopAnimation(); // Already stopped: nothing changes.
+    CHECK(!changed());
+    // A failed request changes nothing.
+    CHECK(!actor.playAnimation("missing").has_value());
+    CHECK(!changed());
+    REQUIRE(actor.setAnimation("idle", Facing::South).has_value());
+    CHECK(changed());
+}
+
 SCHUIMM_TEST(Actor_FacingChanges)
 {
     const auto actorOwner = makeActor("hero", heroResource());

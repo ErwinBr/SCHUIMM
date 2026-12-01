@@ -183,10 +183,10 @@ private:
         float layoutWidth = -1.0f;
         bool showText = true;      // False: voice only (the text is not drawn).
         script::ObjectRef voice;   // The recorded voice's playback (null: no voice).
-        // The talking animation's name, when the line started it on its actor. The line still
-        // owns the actor's animation at its end if that is still the current animation (in any
-        // facing) and the actor is not walking.
-        std::optional<std::string> talking;
+        // The actor's animation selection when the line selected its talking animation. The line
+        // still owns the animation at its end if nothing has been selected since (a facing change
+        // is not a selection) and the actor is not walking.
+        std::optional<std::uint64_t> talking;
     };
     [[nodiscard]] script::NativeResult say(const script::NativeContext& context, const script::Value* speaker, std::string text,
                                            std::optional<double> duration, std::optional<std::string> voice);

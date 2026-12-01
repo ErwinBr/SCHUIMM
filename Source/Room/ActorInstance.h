@@ -23,6 +23,13 @@
 //   * playAnimation(name) is setAnimation(name, current facing), except that it also restarts the
 //     resolved clip if that clip is stopped or finished ("play this"): a finished wave plays again.
 //     A clip that is playing or paused continues untouched.
+//   * animationSelection() identifies the current logical animation request, independently of
+//     its directional clip: it changes when another animation is selected (by a script or by a
+//     walk), when the same animation is explicitly restarted (playAnimation of a stopped or
+//     finished clip, restartAnimation) or stopped (stopAnimation). A facing change keeps it
+//     (the clip, and with it the player's playbackGeneration(), may change), and so does a
+//     request of the animation that is already playing (a no-op). Speech uses it to tell whether
+//     the talking animation it selected is still the latest request.
 //   * Visibility affects drawing and hit testing. Invisible actors keep animating.
 //   * update(ticks) advances playback; nothing else does (drawing is read-only).
 
@@ -135,6 +142,8 @@ public:
 
     // --- Animation -----------------------------------------------------------------------------
     [[nodiscard]] const std::string& animation() const noexcept { return animation_; }
+    // The logical animation request's identity (see the class comment).
+    [[nodiscard]] std::uint64_t animationSelection() const noexcept { return animationSelection_; }
     // Whether the resolved clip is drawn mirrored.
     [[nodiscard]] bool flipX() const noexcept { return flipX_; }
     // NotFound if the actor has no such animation or it has no clip for the current facing.
@@ -195,6 +204,7 @@ private:
     // generation whose end was reported.
     const RoomEventSink* events_ = nullptr;
     std::uint64_t reportedGeneration_ = 0;
+    std::uint64_t animationSelection_ = 0;
 };
 
 } // namespace schuimm::room

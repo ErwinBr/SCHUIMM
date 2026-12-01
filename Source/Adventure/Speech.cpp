@@ -86,9 +86,10 @@ void AdventureContext::endTalking(const SpeechLine& line)
 {
     if (!line.talking || line.speaker.isNull() || room_ == nullptr) return;
     room::ActorInstance* actor = room_->actor(line.speaker);
-    // A walk or another animation took over: leave it alone. No animation is restored. A facing
-    // change keeps the talking animation (in the new facing), so the line still ends it.
-    if (actor == nullptr || actor->isWalking() || actor->animation() != *line.talking) return;
+    // A walk or any later animation request took over (even one of the talking animation itself):
+    // leave it alone. No animation is restored. A facing change is not a request, so the line
+    // still ends its talking animation in the new facing.
+    if (actor == nullptr || actor->isWalking() || actor->animationSelection() != *line.talking) return;
     const auto& resource = actor->resource();
     (void)actor->playAnimation(resource.movement ? resource.movement->idleAnimation : resource.defaultAnimation);
 }
@@ -174,7 +175,12 @@ NativeResult AdventureContext::say(const NativeContext& context, const Value* sp
     // keeps walking (speech never stops a walk).
     if (speaker != nullptr) {
         if (auto entity = resolve(*speaker); entity && entity->actor != nullptr && style.animation && !entity->actor->isWalking()) {
-            if (entity->actor->playAnimation(*style.animation)) line.talking = *style.animation;
+            // The line owns the animation only if its request selected it: if the talking animation
+            // was already the actor's (a designer's request), the request is a no-op.
+            const std::uint64_t before = entity->actor->animationSelection();
+            if (entity->actor->playAnimation(*style.animation) && entity->actor->animationSelection() != before) {
+                line.talking = entity->actor->animationSelection();
+            }
         }
     }
     script::CompletionRef token = line.token;

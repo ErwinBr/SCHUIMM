@@ -196,6 +196,15 @@ south clip:
   last frame.
 - **Playback controls:** `restartAnimation`, `pauseAnimation`, `resumeAnimation`,
   `stopAnimation`.
+- **Two identities.** `player().playbackGeneration()` names the *clip playback*: it changes
+  whenever the clip starts, restarts or stops, including when a facing change selects another
+  directional clip. `animationSelection()` names the *logical animation request*: it changes
+  when another animation is selected (by a script or a walk), when the same animation is
+  explicitly played again from stopped or finished, restarted or stopped. A facing change keeps
+  it, and so does a request of the animation already playing (a no-op). Operations that need to
+  know whether their request is still the latest one compare the selection (speech's talking
+  animation, [Speech.md](Speech.md#talking-animations)); waits for a playback use the playback
+  generation.
 - **Advancing:** `update(ticks)` advances playback; nothing else does.
 
 **Position and scale:**

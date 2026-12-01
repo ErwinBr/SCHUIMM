@@ -157,6 +157,7 @@ void ActorInstance::restartAnimation() noexcept
 {
     const std::uint64_t before = player_.playbackGeneration();
     player_.restart();
+    if (player_.playbackGeneration() != before) ++animationSelection_; // An explicit request.
     reportPlaybackChange(before);
 }
 
@@ -164,6 +165,7 @@ void ActorInstance::stopAnimation() noexcept
 {
     const std::uint64_t before = player_.playbackGeneration();
     player_.stop();
+    if (player_.playbackGeneration() != before) ++animationSelection_;
     reportPlaybackChange(before);
 }
 
@@ -242,18 +244,23 @@ Status ActorInstance::changeAnimation(std::string_view name, Facing facing, Rest
     // Resolve the whole combination first: nothing changes unless it resolves.
     auto clip = resource_->resolve(name, facing);
     if (!clip) return std::unexpected(clip.error());
-    // `name` may refer to animation_ itself (setFacing): copy before assigning.
+    // `name` may refer to animation_ itself (setFacing): compare and copy before assigning.
+    const bool otherAnimation = name != animation_;
     std::string animation(name);
     animation_ = std::move(animation);
     facing_ = facing;
     flipX_ = clip->flipX;
+    bool restarted = false;
     if (!(clip->clip == player_.clip()) || restart == RestartFinished::Yes) {
         // A different clip starts from its beginning; for the same clip, play() restarts it only
         // if it is stopped or finished and leaves it untouched if it is playing or paused.
         const std::uint64_t before = player_.playbackGeneration();
-        player_.play(std::move(clip->clip));
+        restarted = player_.play(std::move(clip->clip));
         reportPlaybackChange(before);
     }
+    // A new logical request: another animation, or the same one explicitly played again. A
+    // facing change (same animation, perhaps another clip) is not one.
+    if (otherAnimation || (restart == RestartFinished::Yes && restarted)) ++animationSelection_;
     return {};
 }
 

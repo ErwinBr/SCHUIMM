@@ -107,19 +107,25 @@ still a line: `is_speaking()` reports it and `skip_speech()` ends it.
 An actor resource may name a talking animation (`"speech": {"animation": "talk"}`,
 [Actors.md](Actors.md)). When a line of a standing actor starts, the actor plays that animation
 (in its current facing, like every actor animation). When the line ends, by any means, the actor
-returns to its idle animation if it is still playing the talking animation, in any facing (a
-`set_direction` during the line keeps it talking, in the new direction), and is not walking:
+returns to its idle animation only if the line's request is still the actor's **latest animation
+request** and the actor is not walking. The line remembers the actor's animation selection
+([Actors.md](Actors.md), "Two identities"), so:
 
+* a `set_direction` during the line is not a new request: the actor goes on talking in the new
+  direction, and the end of the line still returns it to idle;
 * an actor that **walks** while it speaks walks with its walk animation, and keeps walking when
   the line ends; an actor that is already walking when the line starts does not play the talking
   animation at all (speech never stops a walk);
-* an **explicit animation** (`play_animation`) during the line replaces the talking animation and
-  stays when the line ends.
+* **any other animation request** during the line takes over and stays when the line ends. That
+  includes the talking animation requested again after another one (`talk`, then `gesture`, then
+  `talk`): the last `talk` is the designer's, and the line leaves it alone;
+* a `play_animation` of the talking animation *while the line's* plays is a no-op, not a new
+  request: the end of the line ends it. Equally, if the actor already plays the talking animation
+  when the line starts (selected by the designer), the line's request is a no-op and the line
+  leaves the animation alone at its end.
 
-A `play_animation` of the talking animation itself during the line is the same animation: the
-end of the line ends it too. To keep an actor talking after a line, play it after the line.
 There is no animation stack and no priority: the latest request wins, and the end of a line only
-undoes the talking animation.
+undoes its own talking animation.
 
 ## Ownership
 
