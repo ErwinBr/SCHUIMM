@@ -1,12 +1,15 @@
-# SCHUIMM Script — language specification (version 4.4)
+# SCHUIMM Script — language specification (version 4.5)
 
 SCHUIMM Script is a small, statically typed scripting language with Python-inspired syntax,
 made for 2D adventure games: readable scripts that call engine functions and wait without
 blocking the game. It is **not** Python; see [Differences from Python](#differences-from-python).
 
 This document describes the language as implemented by `schuimmc` and the SCHUIMM runtime.
-The language version (4.4) is recorded in every bytecode file and is independent of the bytecode
+The language version (4.5) is recorded in every bytecode file and is independent of the bytecode
 format version ([Bytecode.md](Bytecode.md)).
+
+Version 4.5 adds the `room` type: an authored room, named by its id like other authored entities
+(§3.3, §3.8).
 
 Version 4.4 adds the `sound` type: a handle to one playback of a recording (§3.3).
 
@@ -247,6 +250,12 @@ compared with `==` and `!=` and waited for with `wait(sound)`. A playback that e
 handle, which then reports a terminal playback; a handle never refers to a newer playback.
 [Sounds](../Architecture/Adventure.md#sounds)
 
+A `room` refers to one of the game's rooms as authored: its definition, not a live instance. It
+is valid whether or not the room is entered, so `kitchen` is the same room before, during and
+after a visit. It is nullable (`get_room("nowhere")` is `None`), can be compared with `==` and
+`!=`, and stored in variables. A room reference belongs to its game session: after a restart
+the old reference names nothing. [Rooms](../Architecture/Adventure.md#rooms)
+
 An `interface` handle refers to the scene container. It can be compared to another
 `interface` or `None`. Its objects use `object` references, which widen to `entity`.
 [Interface natives](../Architecture/Adventure.md#persistent-interface-scenes)
@@ -368,11 +377,12 @@ mutation functions return no value. Direct iteration uses a snapshot (§5.2).
 
 In a game, every entity that a resource declares has an id, and the scripts can use that id as
 a name. The game build ([Adventure.md](../Architecture/Adventure.md#the-game-build)) declares
-one **authored identifier** for each actor placement, room object, interface scene, interface
-object and inventory item, with its type:
+one **authored identifier** for each room, actor placement, room object, interface scene,
+interface object and inventory item, with its type:
 
 | Declared in | Example | Type |
 |---|---|---|
+| the game's `rooms` (each room resource's `id`) | `kitchen` | `room` |
 | a room's `actors` | `hero` | `actor` |
 | a room's `objects` | `radio` | `object` |
 | an interface's `objects` | `close_button` | `object` |
@@ -1066,7 +1076,7 @@ Deliberate, so that scripts stay predictable and fast to check:
 * Function parameters require types; there are no default or keyword arguments.
 * `wait`/`yield` are functions provided by the engine, not keywords.
 
-## 12. Limitations (version 4.4)
+## 12. Limitations (version 4.5)
 
 * No nested arrays, array slicing, dictionaries or general structures.
 * No `break`/`continue`, `//=` or `%=`.

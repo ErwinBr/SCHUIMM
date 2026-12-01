@@ -159,6 +159,23 @@ A spawned coroutine has its spawner's owner. A room handler that spawns the glob
 `delayed_reward()` gives the room a coroutine that ends with the room. The same function started
 with `start()` survives room changes.
 
+### Game startup
+
+`AdventureRuntime::startGame()` starts the game: it runs the global function `start_game()`, if
+the game has one, once per session, as a session coroutine. It may suspend, play audio, show
+interfaces and speech, and enter rooms; a game does not need a starting room. A game without
+`start_game()` is valid (`startGame()` returns false). `create()` never calls it, so hosts call it
+after configuring the viewport, and tests can build a runtime without it.
+
+```python
+func start_game():
+	set_cursor("default")
+	play_music("menu_music")
+```
+
+`start_game()` and the room and interface lifecycle handlers (`init`, `ready`, `exit`) take no
+arguments and return nothing; the game build reports any other signature.
+
 ### Room lifecycle handlers
 
 `init`, `ready` and `exit` are the room handler names of the intended room lifecycle (a later
@@ -251,6 +268,38 @@ the session.
 `as_item(e)` to get a matching live reference. Each returns a typed null for a different
 entity kind or an expired reference. Room movement, position and animation operations require
 a suitable room entity.
+
+## Rooms
+
+A `room` value names one of the game's rooms as authored: its resource's `id` is its authored
+identifier (`kitchen`), valid whether or not the room is entered. Room ids share the game-wide
+namespace of authored identifiers, so no actor, object, item or interface may use a room's id.
+Each game session gives its rooms fresh handles: a room reference from an earlier session names
+nothing.
+
+| Function | Category | Notes |
+|---|---|---|
+| `get_room(id: string) -> room` | immediate | `None` for an unknown id; a literal unknown id is a build error |
+| `get_current_room() -> room` | immediate | the entered room, or `None` |
+| `get_previous_room() -> room` | immediate | the room the current one was entered from; `None` when it was entered from no room. Re-entering a room makes it its own previous room |
+| `is_transitioning() -> bool` | immediate | whether a room transition is in progress |
+| `is_valid(r: room) -> bool` | immediate | whether `r` names one of this session's rooms |
+
+### Interaction positions and directions
+
+The position and direction an actor takes to interact with an entity (the approach of
+`interact()`, [Approaching an entity](#approaching-an-entity)) can be queried, for instance to
+place an actor at a door:
+
+| Function | Notes |
+|---|---|
+| `has_interaction_position(target: entity) -> bool` | an object's authored `interaction.offset`; an actor's for its current facing |
+| `get_interaction_position(target: entity) -> vec2` | room coordinates (an actor's offset scaled with it); an error when there is none |
+| `has_interaction_direction(target: entity) -> bool` | an object's `interaction.direction`; an actor's for its current facing |
+| `get_interaction_direction(target: entity) -> Direction` | an error when there is none |
+
+Actors use their current facing's interaction definition only: no fallback to another facing
+and no mirroring. Interface objects and items have no interaction position or direction.
 
 ## Inventory and item behaviours
 

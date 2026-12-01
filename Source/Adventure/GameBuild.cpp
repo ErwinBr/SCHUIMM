@@ -84,9 +84,29 @@ void validateGameProgram(GameBuild& build)
             result.diagnostics.error(script::DiagnosticPhase::Semantic, at, status.error().message);
         }
     }
+    // Lifecycle handlers: the engine calls them with nothing and expects nothing back.
+    for (const script::BehaviourEntry& behaviour : result.module.behaviours) {
+        for (const script::HandlerEntry& handler : behaviour.handlers) {
+            const std::string& name = result.module.string(handler.nameIndex);
+            if (!isLifecycleHandler(behaviour.kind, name) || hasLifecycleSignature(result.module.functions[handler.function])) {
+                continue;
+            }
+            const auto& handlerDeclaration = semantics.functions()[handler.function].declaration;
+            result.diagnostics.error(script::DiagnosticPhase::Semantic,
+                                     handlerDeclaration != nullptr ? handlerDeclaration->nameRange : script::SourceRange{},
+                                     concat("The ", script::toString(behaviour.kind), " handler '", name,
+                                            "' must take no arguments and return nothing."),
+                                     {"The engine calls it during the lifecycle (Adventure.md)."});
+        }
+    }
     for (std::size_t i = 0; i < semantics.functions().size(); ++i) {
         const auto& function = semantics.functions()[i];
         if (function.isHandler()) continue;
+        if (function.declaration->name == startGameFunction && !hasLifecycleSignature(result.module.functions[i])) {
+            result.diagnostics.error(script::DiagnosticPhase::Semantic, function.declaration->nameRange,
+                                     "Invalid start_game signature. Expected func start_game() with no parameters and no return value.",
+                                     {"The engine calls start_game() once when a game session starts."});
+        }
         for (const auto& signature : inputHandlers()) {
             if (function.declaration->name == signature.name &&
                 !matchesInputHandler(result.module, result.module.functions[i], signature)) {
@@ -112,6 +132,18 @@ void validateGameProgram(GameBuild& build)
         result.diagnostics.error(script::DiagnosticPhase::Semantic, recording->range,
                                  concat("Unknown audio '", recording->text, "' in game '", build.sources.game.id, "'."),
                                  {"Declare the recording in the game resource's \"audio\"."});
+    }
+    // Rooms named by literals: get_room("kitchen").
+    for (const script::Expr* call : semantics.nativeCalls()) {
+        const auto& signature = semantics.natives()[semantics.expression(*call).callee];
+        if (signature.name != "get_room" || signature.interfaceName != adventureInterface().name) continue;
+        const auto& argument = *call->arguments.front();
+        if (argument.kind != script::ExprKind::StringLiteral) continue;
+        const bool known = std::ranges::any_of(build.sources.rooms, [&](const GameRoom& room) { return room.resource->id == argument.text; });
+        if (known) continue;
+        result.diagnostics.error(script::DiagnosticPhase::Semantic, argument.range,
+                                 concat("Unknown room '", argument.text, "' in game '", build.sources.game.id, "'."),
+                                 {"A room's id is the \"id\" of its room resource, listed in the game resource's \"rooms\"."});
     }
     for (const script::Expr* call : semantics.nativeCalls()) {
         const auto& signature = semantics.natives()[semantics.expression(*call).callee];
@@ -159,6 +191,11 @@ Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources&
         out.push_back({id, type, std::move(origin)});
         return {};
     };
+    for (const GameRoom& room : sources.rooms) {
+        if (auto status = add(room.resource->id, script::ScriptType::Room, "room", room.path.view()); !status) {
+            return std::unexpected(status.error());
+        }
+    }
     for (const GameRoom& room : sources.rooms) {
         for (const room::ActorPlacement& placement : room.resource->actors) {
             if (auto status = add(placement.id, script::ScriptType::Actor, "actor", room.path.view(),

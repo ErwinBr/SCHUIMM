@@ -491,7 +491,7 @@ private:
         case Type::String: return static_cast<IrOp>(static_cast<int>(IrOp::EqString) + index);
         case Type::Vec2: return op == BinaryOp::Equal ? IrOp::EqVec2 : IrOp::NeVec2;
         default:
-            if (isReference(type) || type == Type::Interface || type == Type::Sound) return op == BinaryOp::Equal ? IrOp::EqRef : IrOp::NeRef;
+            if (isReference(type) || type == Type::Interface || type == Type::Sound || type == Type::Room) return op == BinaryOp::Equal ? IrOp::EqRef : IrOp::NeRef;
             if (isEnum(type)) return op == BinaryOp::Equal ? IrOp::EqEnum : IrOp::NeEnum;
             return op == BinaryOp::Equal ? IrOp::EqBool : IrOp::NeBool;
         }

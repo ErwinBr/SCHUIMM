@@ -335,6 +335,7 @@ struct Validator {
     {
         if (type.kind == ScriptType::Interface && module.formatMinor < 2) return bad("interface types require bytecode 4.2");
         if (type.kind == ScriptType::Item && module.formatMinor == 0) return bad("item types require bytecode 4.1");
+        if (type.kind == ScriptType::Room && module.formatMinor < 5) return bad("room types require bytecode 4.5");
         if (type.kind == ScriptType::Array) {
             if (!isArrayElement(type.elementKind) || (type.elementKind != ScriptType::Enum && type.enumIndex != 0)) {
                 return bad("invalid array element type");
@@ -585,7 +586,7 @@ struct Validator {
             if (external.nameIndex >= module.strings.size()) {
                 return invalid(concat("external symbol ", i, " refers to a missing name"));
             }
-            if (!isEntityReference(external.type) && external.type != ScriptType::Interface) {
+            if (!isEntityReference(external.type) && external.type != ScriptType::Interface && external.type != ScriptType::Room) {
                 return invalid(concat("external symbol '", module.strings[external.nameIndex], "' has no reference type"));
             }
             if (!externalNames.emplace(module.strings[external.nameIndex]).second) {
@@ -829,6 +830,7 @@ struct Validator {
             const ScriptType right = types[in.c].kind;
             if (left == Interface && right == Interface) return {};
             if (left == Sound && right == Sound) return {};
+            if (left == Room && right == Room) return {};
             if (!isEntityReference(left) || !isEntityReference(right)) return bad("operands must be entity references");
             if (left != right && left != Entity && right != Entity) {
                 return bad(left == Item || right == Item

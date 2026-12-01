@@ -38,4 +38,10 @@ struct InputHandlerSignature {
                                        const InputHandlerSignature& signature);
 [[nodiscard]] std::string inputHandlerSignatureError(const InputHandlerSignature& signature);
 
+// The conventional lifecycle functions and handlers the engine calls (Adventure.md, "Game
+// startup", "Room lifecycle", "Interface lifecycle"). Each takes no arguments and returns nothing.
+inline constexpr std::string_view startGameFunction = "start_game";
+[[nodiscard]] bool isLifecycleHandler(script::BehaviourKind kind, std::string_view handler) noexcept;
+[[nodiscard]] bool hasLifecycleSignature(const script::Function& function) noexcept;
+
 } // namespace schuimm::adventure

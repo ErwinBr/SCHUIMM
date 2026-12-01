@@ -124,6 +124,12 @@ public:
     // ends with the session.
     [[nodiscard]] Result<script::CoroutineHandle> start(std::string_view function, std::vector<script::Value> arguments = {});
 
+    // Starts the game: the global function start_game(), once per session, as a session coroutine
+    // that may suspend (Adventure.md, "Game startup"). Hosts call it after create() (and after
+    // configuring the viewport); tests may leave it out. True if the game has a start_game();
+    // a game without one is valid. A second call does nothing.
+    [[nodiscard]] Result<bool> startGame();
+
     // Set the initial viewport here or through attachCursorDisplay before the first ScriptHost
     // update so queued interface init handlers can query its virtual resolution.
     // Then forward drained events in window queue order.
@@ -180,6 +186,7 @@ private:
     std::unique_ptr<GameFonts> fonts_; // Before the rooms and interfaces that lay out text with it.
     std::unique_ptr<GameAudio> audio_; // The session's recordings and playbacks (optional device).
     std::unique_ptr<MusicPlayer> music_; // After audio_: destroyed first, stopping its playbacks.
+    bool started_ = false;               // startGame() has run.
     script::ExecutionOwner owner_;
     Inventory inventory_;
     std::vector<std::unique_ptr<InterfaceScene>> interfaces_;

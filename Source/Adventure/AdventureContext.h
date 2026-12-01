@@ -141,6 +141,20 @@ public:
     // reference.
     [[nodiscard]] Result<Entity> resolve(const script::Value& reference) const;
 
+    // The game's rooms in this session (AdventureRuntime::create): authored identities, valid
+    // whether or not a room is entered. Each session gives its rooms fresh handles, so a room
+    // reference never resolves in another session.
+    struct SessionRoom {
+        std::string id;
+        AssetPath path;
+        script::ObjectRef handle;
+    };
+    [[nodiscard]] const SessionRoom* findRoom(script::ObjectRef handle) const noexcept;
+    [[nodiscard]] const SessionRoom* findRoom(std::string_view id) const noexcept;
+    [[nodiscard]] const SessionRoom* findRoomByPath(const AssetPath& path) const noexcept;
+    [[nodiscard]] script::ObjectRef currentRoom() const noexcept { return currentRoom_; }
+    [[nodiscard]] script::ObjectRef previousRoom() const noexcept { return previousRoom_; }
+
 private:
     friend class AdventureRuntime;
 
@@ -150,6 +164,7 @@ private:
     void addTextNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addSpeechNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addAudioNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addRoomNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     // The execution owner of the calling coroutine (the session's when unknown).
     [[nodiscard]] script::ExecutionOwner callerOwner(const script::NativeContext& context) const;
 
@@ -328,7 +343,12 @@ private:
         std::vector<script::ObjectRef> handles;             // Per slot: the current entity.
         std::unordered_map<std::string, std::uint32_t> slots; // id -> slot.
     };
-    std::array<ExternalTable, 4> externals_{}; // Actor, Object, Item, Interface.
+    std::array<ExternalTable, 5> externals_{}; // Actor, Object, Item, Interface, Room.
+
+    std::vector<SessionRoom> rooms_;  // The session's rooms (empty outside a session).
+    script::ObjectRef currentRoom_;   // The entered room's identity, or none.
+    script::ObjectRef previousRoom_;  // The room it was entered from, or none.
+    bool transitioning_ = false;      // A room transition is in progress (the coordinator's).
 
     GameFonts* fonts_ = nullptr; // The session's (set by AdventureRuntime).
     GameAudio* audio_ = nullptr; // The session's (set by AdventureRuntime).

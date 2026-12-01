@@ -179,7 +179,7 @@ Status NativeRegistry::bind(const NativeInterface& interface,
 
 Status NativeRegistry::bindExternals(ScriptType type, ExternalResolver resolver)
 {
-    if (!isEntityReference(type) && type != ScriptType::Interface) {
+    if (!isEntityReference(type) && type != ScriptType::Interface && type != ScriptType::Room) {
         return makeError(ErrorCode::InvalidArgument,
                          concat("External symbols must have a reference type, not '", toString(type), "'"));
     }

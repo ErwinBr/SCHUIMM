@@ -28,6 +28,7 @@ enum class ScriptType : std::uint8_t {
     Item = 14,      // Reference to a persistent inventory item.
     Interface = 15, // Reference to a persistent interface scene.
     Sound = 16,     // Reference to one playback of a recording (format 4.4).
+    Room = 17,      // An authored room definition, valid whether or not it is entered (format 4.5).
 };
 
 [[nodiscard]] const char* toString(ScriptType type) noexcept;
@@ -73,7 +74,7 @@ struct TypeRef {
 
 [[nodiscard]] constexpr bool isArrayElement(ScriptType type) noexcept
 {
-    return type == ScriptType::Item || type == ScriptType::Interface || type == ScriptType::Sound || (type >= ScriptType::Bool && type < ScriptType::Array && type != ScriptType::Any);
+    return type == ScriptType::Item || type == ScriptType::Interface || type == ScriptType::Sound || type == ScriptType::Room || (type >= ScriptType::Bool && type < ScriptType::Array && type != ScriptType::Any);
 }
 
 // Whether a value statically typed `from` may be stored where `to` is declared, without any
@@ -82,7 +83,7 @@ struct TypeRef {
 // Types whose values include null: entity references, coroutines and operations.
 [[nodiscard]] constexpr bool isNullableType(ScriptType type) noexcept
 {
-    return isEntityReference(type) || type == ScriptType::Interface || type == ScriptType::Sound || type == ScriptType::Coroutine ||
+    return isEntityReference(type) || type == ScriptType::Interface || type == ScriptType::Sound || type == ScriptType::Room || type == ScriptType::Coroutine ||
            type == ScriptType::Operation;
 }
 

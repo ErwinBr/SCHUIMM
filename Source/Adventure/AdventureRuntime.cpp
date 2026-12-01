@@ -3,6 +3,8 @@
 #include "Adventure/AdventureInterface.h"
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
+#include "Room/RoomResourceLoader.h"
+#include "Script/Runtime/EntityHandles.h"
 
 #include <cmath>
 
@@ -107,6 +109,14 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     natives.context().music_ = runtime->music_.get();
     natives.context().sessionOwner_ = runtime->owner_;
     natives.context().resetSpeech(&runtime->game_);
+    // The game's rooms: authored identities for this session (fresh handles, so a room reference
+    // from an earlier session never resolves).
+    natives.context().rooms_.clear();
+    for (const AssetPath& path : runtime->game_.rooms) {
+        auto roomResource = room::loadRoomResource(locator, path);
+        if (!roomResource) return makeError(roomResource.error().code, concat(game.view(), ": ", roomResource.error().message));
+        natives.context().rooms_.push_back({roomResource->id, path, script::allocateEntityHandle()});
+    }
     natives.context().refreshExternals();
     natives.state_->session = true;
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
@@ -133,6 +143,9 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().audio_ = nullptr;
     natives_.context().music_ = nullptr;
     natives_.context().sessionOwner_ = script::noExecutionOwner;
+    natives_.context().rooms_.clear();
+    natives_.context().currentRoom_ = {};
+    natives_.context().previousRoom_ = {};
     natives_.context().refreshExternals();
     natives_.context().setCamera(nullptr);
     natives_.context().cursorTextureCache_ = nullptr;
@@ -159,10 +172,16 @@ Status AdventureRuntime::enterRoom(const AssetPath& room)
     // A room without scripts has no program in LoadedRoom; it still shares the session's.
     auto instance = room::RoomInstance::create(*loaded, host_, loaded->script ? globals_ : nullptr);
     if (!instance) return std::unexpected(instance.error());
+    const script::ObjectRef from = natives_.context().currentRoom_;
     leaveRoom();
     room_ = std::move(*instance);
     room_->setTextMetrics(fonts_.get());
-    natives_.context().setActiveRoom(room_.get());
+    // Current and previous rooms before anything of the new room runs.
+    AdventureContext& context = natives_.context();
+    const auto* entered = context.findRoomByPath(room);
+    context.previousRoom_ = from;
+    context.currentRoom_ = entered != nullptr ? entered->handle : script::ObjectRef{};
+    context.setActiveRoom(room_.get());
     return {};
 }
 
@@ -171,6 +190,7 @@ void AdventureRuntime::leaveRoom()
     SCHUIMM_VERIFY(!host_.isUpdating(), "rooms must not be left while the ScriptHost updates");
     if (!room_) return;
     natives_.context().setActiveRoom(nullptr);
+    natives_.context().currentRoom_ = {};
     room_.reset();
 }
 
@@ -207,6 +227,23 @@ Result<script::DispatchResult> AdventureRuntime::dispatchItem(std::string_view i
 Result<script::CoroutineHandle> AdventureRuntime::start(std::string_view function, std::vector<script::Value> arguments)
 {
     return host_.start(globals_, function, std::move(arguments), owner_);
+}
+
+Result<bool> AdventureRuntime::startGame()
+{
+    if (started_) return true;
+    const auto index = program_->findFunction(startGameFunction);
+    if (!index) {
+        started_ = true;
+        return false; // A game without start_game() starts with nothing running.
+    }
+    if (!hasLifecycleSignature(program_->module().functions[*index])) {
+        return makeError(ErrorCode::InvalidData, "Invalid start_game signature. Expected func start_game() with no parameters and no return value.");
+    }
+    auto started = host_.start(globals_, startGameFunction, {}, owner_, script::Suspension::Allowed);
+    if (!started) return std::unexpected(started.error());
+    started_ = true;
+    return true;
 }
 
 void AdventureRuntime::configureInput(Extent2D window, Extent2D framebuffer, PresentationSettings presentation,

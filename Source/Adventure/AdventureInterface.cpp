@@ -44,6 +44,18 @@ const std::array<InputHandlerSignature, static_cast<std::size_t>(InputHandler::C
     return signatures;
 }
 
+bool isLifecycleHandler(script::BehaviourKind kind, std::string_view handler) noexcept
+{
+    if (kind == script::BehaviourKind::Room) return handler == "init" || handler == "ready" || handler == "exit";
+    if (kind == script::BehaviourKind::Interface) return handler == "init" || handler == "exit";
+    return false;
+}
+
+bool hasLifecycleSignature(const script::Function& function) noexcept
+{
+    return function.parameters.empty() && function.returnType.kind == script::ScriptType::None;
+}
+
 bool matchesInputHandler(const script::Module& module, const script::Function& function,
                          const InputHandlerSignature& signature)
 {
@@ -101,6 +113,16 @@ const script::NativeInterface& adventureInterface()
         add("get_actor", {String}, Actor, immediate, "The actor with this id in the active room; a null reference if none.");
         add("get_object", {String}, Object, immediate, "The room object with this id in the active room; a null reference if none.");
         add("get_item", {String}, Item, immediate, "The declared item with this id, or a null reference.");
+        // Rooms: authored identities, valid whether or not they are entered.
+        add("get_room", {String}, Room, immediate, "The game's room with this id, or a null reference.");
+        add("get_current_room", {}, Room, immediate, "The entered room, or a null reference without one.");
+        add("get_previous_room", {}, Room, immediate, "The room the current one was entered from, or a null reference.");
+        add("is_transitioning", {}, Bool, immediate, "Whether a room transition is in progress.");
+        add("is_valid", {Room}, Bool, immediate, "Whether the reference names one of this session's rooms.");
+        // Interaction positions and directions (the approach of interact()).
+        add("has_interaction_position", {Entity}, Bool, immediate, "Whether the entity has an interaction position.");
+        add("get_interaction_position", {Entity}, Vec2, immediate, "Where an actor stands to interact with the entity (room coordinates).");
+        add("has_interaction_direction", {Entity}, Bool, immediate, "Whether the entity has an interaction direction.");
         add("is_valid", {Entity}, Bool, immediate, "Whether the reference names a live entity in this session.");
         add("as_actor", {Entity}, Actor, immediate, "Return the entity as an actor, or a null actor.");
         add("as_object", {Entity}, Object, immediate, "Return the entity as a room object, or a null object.");
@@ -150,6 +172,7 @@ const script::NativeInterface& adventureInterface()
         add("set_interactive", {Entity, Bool}, None, immediate, "Changes hit-test eligibility independently of visibility.");
         // Direction.
         add("get_direction", {Actor}, direction, immediate, "The direction the actor faces.");
+        add("get_interaction_direction", {Entity}, direction, immediate, "The direction an actor faces to interact with the entity.");
         add("set_direction", {Actor, direction}, None, immediate,
             "Turns the actor; its animation must have a clip for the direction (a walk stops).");
         // Animation.

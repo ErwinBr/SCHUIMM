@@ -85,8 +85,11 @@ Status validateInterfaceScript(const InterfaceResource& scene, const script::Mod
             }
         } else if (behaviour.kind == script::BehaviourKind::Interface) {
             for (const auto& handler : behaviour.handlers) {
-                if (program.string(handler.nameIndex) == "init" && !program.functions[handler.function].parameters.empty()) {
-                    return fail("the init handler must take zero explicit arguments");
+                const auto& name = program.string(handler.nameIndex);
+                if (name != "init" && name != "exit") continue;
+                const script::Function& function = program.functions[handler.function];
+                if (!function.parameters.empty() || function.returnType.kind != script::ScriptType::None) {
+                    return fail(concat("the ", name, " handler must take no arguments and return nothing"));
                 }
             }
         }

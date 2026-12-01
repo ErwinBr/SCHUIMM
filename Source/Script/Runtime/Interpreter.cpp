@@ -298,7 +298,8 @@ struct Interpreter {
             case Opcode::EqRef:
             case Opcode::NeRef: {
                 const bool interfaces = (r[in.b].is(ScriptType::Interface) && r[in.c].is(ScriptType::Interface)) ||
-                                        (r[in.b].is(ScriptType::Sound) && r[in.c].is(ScriptType::Sound));
+                                        (r[in.b].is(ScriptType::Sound) && r[in.c].is(ScriptType::Sound)) ||
+                                        (r[in.b].is(ScriptType::Room) && r[in.c].is(ScriptType::Room));
                 if (!interfaces && (!r[in.b].matches(ScriptType::Entity) || !r[in.c].matches(ScriptType::Entity))) return typeMismatch();
                 const bool same = equalReferences(r[in.b], r[in.c]);
                 r[in.a] = Value::fromBool(in.opcode == Opcode::EqRef ? same : !same);

@@ -2598,7 +2598,7 @@ SCHUIMM_TEST(Runtime_InterfaceResourcesAndScriptsAreValidated)
     const auto init = compile();
     REQUIRE(init.has_value());
     CHECK(!(*init)->result.success);
-    CHECK(script::formatDiagnostics((*init)->result).contains("init handler must take zero explicit arguments"));
+    CHECK(script::formatDiagnostics((*init)->result).contains("init handler must take no arguments and return nothing"));
 
     g.write("UI/Panel.sch", "interface:\n\tfunc ping():\n\t\tpass\n");
     g.write("UI/Other.interface.json", R"({"version":1,"id":"panel"})");
@@ -3376,6 +3376,8 @@ SCHUIMM_TEST(Runtime_TheBuildDeclaresEveryAuthoredIdentityOnce)
     // The cook is placed in the kitchen and in the garden: one identity.
     using Identities = std::vector<std::pair<std::string, ScriptType>>;
     const Identities expected = {
+                                        {"kitchen", ScriptType::Room},
+                                        {"garden", ScriptType::Room},
                                         {"cook", ScriptType::Actor},
                                         {"cook_2", ScriptType::Actor},
                                         {"mug", ScriptType::Object},
@@ -3385,8 +3387,172 @@ SCHUIMM_TEST(Runtime_TheBuildDeclaresEveryAuthoredIdentityOnce)
                                         {"panel_button", ScriptType::Object},
                                     };
     CHECK(identitiesOf(*sources) == expected);
-    CHECK_EQ(sources->identities[0].origin, std::string("actor 'cook' (Rooms/Kitchen.room.json)"));
-    CHECK_EQ(sources->identities[6].origin, std::string("interface object 'panel_button' (UI/Panel.interface.json)"));
+    CHECK_EQ(sources->identities[0].origin, std::string("room 'kitchen' (Rooms/Kitchen.room.json)"));
+    CHECK_EQ(sources->identities[2].origin, std::string("actor 'cook' (Rooms/Kitchen.room.json)"));
+    CHECK_EQ(sources->identities[8].origin, std::string("interface object 'panel_button' (UI/Panel.interface.json)"));
+}
+
+// --- Rooms as authored identities, startup and interaction queries (Adventure.md) -------------
+
+SCHUIMM_TEST(Rooms_AreAuthoredIdentitiesWhetherOrNotEntered)
+{
+    Game g;
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+var saved: room
+
+func rooms():
+	print(kitchen == get_room("kitchen"))
+	print(kitchen != garden)
+	print(is_valid(garden))
+	print(get_room("now" + "here") == None)
+	print(is_valid(get_room("now" + "here")))
+	saved = garden
+
+func where():
+	print(str(get_current_room() == kitchen) + " " + str(get_current_room() == garden) + " " + str(get_current_room() == None))
+	print(str(get_previous_room() == kitchen) + " " + str(get_previous_room() == garden) + " " + str(get_previous_room() == None))
+	print(is_transitioning())
+)"));
+    g.build();
+    g.newSession();
+    const auto run = [&](std::string_view f) {
+        REQUIRE(g.runtime->start(f).has_value());
+        g.frames(1, 0.0);
+        return g.joined();
+    };
+    // Without a room: the rooms are all there, none is current.
+    CHECK_EQ(run("rooms"), std::string("True\nTrue\nTrue\nTrue\nFalse\n"));
+    CHECK_EQ(run("where"), std::string("False False True\nFalse False True\nFalse\n"));
+    g.enter("Rooms/Kitchen.room.json");
+    CHECK_EQ(run("where"), std::string("True False False\nFalse False True\nFalse\n"));
+    g.enter("Rooms/Garden.room.json");
+    CHECK_EQ(run("where"), std::string("False True False\nTrue False False\nFalse\n"));
+    // Re-entering the same room: it is its own previous room.
+    g.enter("Rooms/Garden.room.json");
+    CHECK_EQ(run("where"), std::string("False True False\nFalse True False\nFalse\n"));
+    // A room reference of an earlier session resolves to nothing in a new one.
+    const script::Value saved = *g.runtime->globals()->find("saved");
+    REQUIRE(g.runtime->context().findRoom(saved.asReference()) != nullptr);
+    g.newSession();
+    CHECK(g.runtime->context().findRoom(saved.asReference()) == nullptr);
+    CHECK(g.runtime->context().findRoom("garden") != nullptr);
+}
+
+SCHUIMM_TEST(Rooms_TheBuildChecksRoomIdsAndLifecycleSignatures)
+{
+    Game g;
+    const auto diagnostics = [&]() -> std::string {
+        auto built = compileGame(*g.locator, asset("Game.game.json"));
+        if (!built) return built.error().message;
+        return (*built)->result.success ? std::string("success") : script::formatDiagnostics((*built)->result);
+    };
+    // A room id is a game-wide identity: an object may not share it.
+    std::string kitchen(kitchenRoom);
+    kitchen.replace(kitchen.find(R"("id": "mug")"), 11, R"("id": "garden")");
+    g.write("Rooms/Kitchen.room.json", kitchen);
+    CHECK(diagnostics().contains("object 'garden' (Rooms/Kitchen.room.json) has the same id as room 'garden'"));
+    g.write("Rooms/Kitchen.room.json", kitchenRoom);
+    // Unknown literal rooms, and lifecycle functions with the wrong signature.
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+func start_game(level: int):
+	var r = get_room("nowhere")
+	var k = get_room("kitchen")
+)"));
+    g.write("Rooms/Garden.sch", "room:\n\tfunc init(x: int):\n\t\tpass\n\n\tfunc exit() -> int:\n\t\treturn 1\n");
+    const std::string text = diagnostics();
+    CHECK(text.contains("Unknown room 'nowhere' in game 'kitchen_game'."));
+    CHECK(!text.contains("Unknown room 'kitchen'"));
+    CHECK(text.contains("Invalid start_game signature."));
+    CHECK(text.contains("The room handler 'init' must take no arguments and return nothing."));
+    CHECK(text.contains("The room handler 'exit' must take no arguments and return nothing."));
+}
+
+SCHUIMM_TEST(Rooms_StartGameRunsOnceWithoutARoom)
+{
+    Game g;
+    g.build();
+    g.newSession();
+    // A game without start_game() is valid.
+    auto none = g.runtime->startGame();
+    REQUIRE(none.has_value());
+    CHECK(!*none);
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+var starts: int = 0
+
+func start_game():
+	starts += 1
+	print("menu " + str(starts) + " " + str(get_current_room() == None))
+	wait(0.5)
+	print("intro done")
+)"));
+    g.build();
+    g.newSession();
+    auto started = g.runtime->startGame();
+    REQUIRE(started.has_value());
+    CHECK(*started);
+    auto again = g.runtime->startGame();
+    REQUIRE(again.has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("menu 1 True\n"));
+    g.frames(6, 0.1);
+    CHECK_EQ(g.joined(), std::string("intro done\n"));
+    CHECK(g.runtime->activeRoom() == nullptr);
+}
+
+SCHUIMM_TEST(Rooms_InteractionPositionsAndDirectionsCanBeQueried)
+{
+    Game g;
+    std::string kitchen(kitchenRoom);
+    const std::string mug = R"({ "id": "mug", "position": [50, 50] })";
+    kitchen.replace(kitchen.find(mug), mug.size(),
+                    R"({ "id": "mug", "position": [50, 50], "interaction": { "offset": [10, 20], "direction": "west" } },
+                       { "id": "door", "position": [80, 60], "interaction": { "offset": [0, 15] } },
+                       { "id": "rug", "position": [90, 90], "interaction": { "direction": "north" } })");
+    g.write("Rooms/Kitchen.room.json", kitchen);
+    std::string cook(cookActor);
+    cook.replace(cook.size() - 1, 1, R"(, "interaction": { "south": { "offset": [0, 30], "direction": "north" } } })");
+    g.write("Actors/Cook.actor.json", cook);
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+func show(target: entity):
+	var text = ""
+	if has_interaction_position(target):
+		text += str(get_interaction_position(target).x) + "," + str(get_interaction_position(target).y)
+	else:
+		text += "no position"
+	if has_interaction_direction(target):
+		text += " " + str(get_interaction_direction(target) == Direction.WEST) + " " + str(get_interaction_direction(target) == Direction.NORTH)
+	else:
+		text += " no direction"
+	print(text)
+
+func queries():
+	show(mug)
+	show(door)
+	show(rug)
+	show(oven)
+	show(cook)
+
+func turn():
+	set_direction(cook, Direction.EAST)
+	show(cook)
+
+func absent():
+	print(get_interaction_direction(door))
+)"));
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->start("queries").has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("60.0,70.0 True False\n80.0,75.0 no direction\nno position False True\n"
+                                     "no position no direction\n100.0,130.0 False True\n"));
+    // An actor's interaction comes from its current facing, without a fallback.
+    REQUIRE(g.runtime->start("turn").has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("no position no direction\n"));
+    REQUIRE(g.runtime->start("absent").has_value());
+    g.frames(1, 0.0);
+    CHECK(g.joined().contains("the entity has no interaction direction"));
 }
 
 SCHUIMM_TEST(Runtime_TwoEntitiesCannotShareAnId)

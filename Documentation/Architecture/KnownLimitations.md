@@ -153,7 +153,7 @@ See [Navigation.md](Navigation.md) and [Actors.md](Actors.md#movement).
 
 ## Scripting
 
-Language scope (version 4.4, see [Language.md](../Scripting/Language.md#12-limitations-version-44)):
+Language scope (version 4.5, see [Language.md](../Scripting/Language.md#12-limitations-version-45)):
 * no `break`/`continue`, `//=`, `%=`, nested arrays, dictionaries, general structures,
   constants or exception handling (the files of a game form one program, without imports);
 * no joining of coroutines (`wait(coroutine)`), spawned blocks, closures or coroutine groups;
@@ -167,7 +167,7 @@ Language scope (version 4.4, see [Language.md](../Scripting/Language.md#12-limit
   only until the next frame (zoom is kept);
 * a game is compiled in one run (no incremental build cache); natives are linked by exact
   signature, and engine enums by qualified name and members.
-* Bytecode format 4.4 reads 4.0 to 4.3 bytecode ([Bytecode.md](../Scripting/Bytecode.md)).
+* Bytecode format 4.5 reads 4.0 to 4.4 bytecode ([Bytecode.md](../Scripting/Bytecode.md)).
   Bytecode from earlier major versions requires recompilation.
 * Conversations have no engine support beyond speech, text objects, events and coroutines
   ([Conversations.md](Conversations.md)): paging, scrolling and keyboard selection of replies are

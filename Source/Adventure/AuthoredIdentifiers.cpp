@@ -13,8 +13,8 @@ namespace {
 
 using script::ScriptType;
 
-constexpr std::array<ScriptType, 4> externalTypes{ScriptType::Actor, ScriptType::Object, ScriptType::Item,
-                                                  ScriptType::Interface};
+constexpr std::array<ScriptType, 5> externalTypes{ScriptType::Actor, ScriptType::Object, ScriptType::Item,
+                                                  ScriptType::Interface, ScriptType::Room};
 
 std::size_t tableIndex(ScriptType type) noexcept
 {
@@ -22,7 +22,8 @@ std::size_t tableIndex(ScriptType type) noexcept
     case ScriptType::Actor: return 0;
     case ScriptType::Object: return 1;
     case ScriptType::Item: return 2;
-    default: return 3; // Interface (bindExternals registers only these four).
+    case ScriptType::Room: return 4;
+    default: return 3; // Interface (bindExternals registers only these five types).
     }
 }
 
@@ -32,6 +33,7 @@ script::Value referenceValue(ScriptType type, script::ObjectRef handle) noexcept
     case ScriptType::Actor: return script::Value::fromActor(handle);
     case ScriptType::Object: return script::Value::fromObject(handle);
     case ScriptType::Item: return script::Value::fromItem(handle);
+    case ScriptType::Room: return script::Value::fromRoom(handle);
     default: return script::Value::fromInterface(handle);
     }
 }
@@ -100,10 +102,39 @@ script::ObjectRef AdventureContext::findAuthored(ScriptType type, std::string_vi
             if (const auto* item = inventory_->find(id)) return item->handle;
         }
         return {};
+    case ScriptType::Room:
+        // A room is an authored definition: it resolves whether or not it is entered.
+        if (const SessionRoom* room = findRoom(id)) return room->handle;
+        return {};
     default:
         if (const auto* scene = findInterface(id)) return scene->handle();
         return {};
     }
+}
+
+const AdventureContext::SessionRoom* AdventureContext::findRoom(script::ObjectRef handle) const noexcept
+{
+    if (handle.isNull()) return nullptr;
+    for (const SessionRoom& room : rooms_) {
+        if (room.handle == handle) return &room;
+    }
+    return nullptr;
+}
+
+const AdventureContext::SessionRoom* AdventureContext::findRoom(std::string_view id) const noexcept
+{
+    for (const SessionRoom& room : rooms_) {
+        if (room.id == id) return &room;
+    }
+    return nullptr;
+}
+
+const AdventureContext::SessionRoom* AdventureContext::findRoomByPath(const AssetPath& path) const noexcept
+{
+    for (const SessionRoom& room : rooms_) {
+        if (room.path == path) return &room;
+    }
+    return nullptr;
 }
 
 } // namespace schuimm::adventure

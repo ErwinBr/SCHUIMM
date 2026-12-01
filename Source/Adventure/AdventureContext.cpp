@@ -583,6 +583,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     addTextNatives(natives);
     addSpeechNatives(natives);
     addAudioNatives(natives);
+    addRoomNatives(natives);
     addInterfaceNatives(natives);
 
 
@@ -596,8 +597,9 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         return NativeResult::returnValue(Value::fromObject(object != nullptr ? object->handle() : script::ObjectRef{}));
     };
     natives["is_valid"] = [this](NativeContext&, Arguments a) {
-        const bool valid = a[0].is(script::ScriptType::Interface) ? resolveInterface(a[0]).has_value()
-                                                                  : resolve(a[0]).has_value();
+        const bool valid = a[0].is(script::ScriptType::Room)        ? findRoom(a[0].asReference()) != nullptr
+                           : a[0].is(script::ScriptType::Interface) ? resolveInterface(a[0]).has_value()
+                                                                    : resolve(a[0]).has_value();
         return NativeResult::returnValue(Value::fromBool(valid));
     };
 
