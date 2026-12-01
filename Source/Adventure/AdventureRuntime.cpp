@@ -81,7 +81,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     std::unique_ptr<AdventureRuntime> runtime(
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
     runtime->fonts_ = std::move(*fonts);
-    runtime->audio_ = std::make_unique<GameAudio>(locator, runtime->game_.audio, audio);
+    runtime->audio_ = std::make_unique<GameAudio>(locator, runtime->game_.audio, audio, &host.logger());
     runtime->music_ = std::make_unique<MusicPlayer>(*runtime->audio_);
     const auto knownFont = [&fontsOwner = *runtime->fonts_](std::string_view font) { return fontsOwner.contains(font); };
     if (auto status = runtime->inventory_.initialize(*items, runtime->globals_, runtime->library_); !status) {

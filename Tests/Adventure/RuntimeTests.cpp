@@ -4605,8 +4605,8 @@ SCHUIMM_TEST(Music_FadesCrossfadesAndInterruptedTransitions)
     CHECK(near(music.incoming()->gain, 0.5f));
     CHECK(near(music.outgoing()->gain, 0.5f));
     CHECK(music.outgoing()->sound == tune);
-    // Interrupted by a third track: the oldest voice goes at once, never a third voice; the
-    // middle one fades out from where it was.
+    // Interrupted by a third track: the quieter voice goes at once (on a tie, the one fading
+    // out), never a third voice; the other fades out from where it was.
     const script::ObjectRef blip = music.incoming()->sound;
     request("door", 1.0);
     CHECK_EQ(music.voiceCount(), 2);
@@ -4616,35 +4616,55 @@ SCHUIMM_TEST(Music_FadesCrossfadesAndInterruptedTransitions)
     CHECK(near(music.incoming()->gain, 0.0f));
     g.frames(1, 0.0);
     CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{2});
-    // Back to the track that is fading out: it returns from its gain, not from the start.
+    // A fade takes the time asked for, from wherever it is: blip, at 0.5, reaches 0 after 1 s.
     g.frames(2, 0.1);
+    CHECK(near(music.outgoing()->gain, 0.4f));
+    CHECK(near(music.incoming()->gain, 0.2f));
+    // Back to the track that is fading out: it returns from its gain, not from the start, and
+    // reaches full volume in the second asked for.
     request("blip", 1.0);
     CHECK(music.incoming()->sound == blip);
-    CHECK(near(music.incoming()->gain, 0.3f));
+    CHECK(near(music.incoming()->gain, 0.4f));
     const std::string fading = music.outgoing()->track; // A copy: outgoing() returns a temporary.
     CHECK_EQ(fading, std::string("door"));
     CHECK(near(music.outgoing()->gain, 0.2f));
+    g.frames(5, 0.1);
+    CHECK(near(music.incoming()->gain, 0.7f));
+    CHECK(near(music.outgoing()->gain, 0.1f));
     // A faded-out voice is stopped and released.
-    g.frames(3, 0.1);
+    g.frames(5, 0.1);
     CHECK_EQ(music.voiceCount(), 1);
+    CHECK(near(music.incoming()->gain, 1.0f));
     g.frames(1, 0.0);
     CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{1});
+    // Stopping in the middle of a crossfade fades both voices out from where they are.
+    request("door", 2.0);
+    g.frames(5, 0.1); // blip 0.75, door 0.25
+    stop(1.0);
+    CHECK_EQ(music.track(), std::string());
+    CHECK_EQ(music.voiceCount(), 2);
     g.frames(5, 0.1);
-    CHECK(near(music.incoming()->gain, 1.0f));
+    CHECK_EQ(music.voiceCount(), 2);
+    CHECK(near(music.outgoing()->gain, 0.375f)); // blip, the louder, halfway down
+    g.frames(5, 0.1);
+    CHECK_EQ(music.voiceCount(), 0);
+    request("blip", 0.0);
+    const script::ObjectRef again = music.incoming()->sound;
+    CHECK(again != blip); // It had faded out completely: a new playback.
     // A fade-out: no logical track at once; the same track asked for again fades back in.
     stop(2.0);
     CHECK_EQ(music.track(), std::string());
     g.frames(10, 0.1);
     CHECK(near(music.outgoing()->gain, 0.5f));
     request("blip", 0.0);
-    CHECK(music.incoming()->sound == blip);
+    CHECK(music.incoming()->sound == again);
     CHECK(near(music.incoming()->gain, 1.0f));
     CHECK_EQ(music.voiceCount(), 1);
     // Zero durations are immediate.
     request("tune", 0.0);
     CHECK_EQ(music.voiceCount(), 1);
     CHECK(near(music.incoming()->gain, 1.0f));
-    CHECK(!g.runtime->audio().isActive(blip));
+    CHECK(!g.runtime->audio().isActive(again));
     stop(1.0);
     g.frames(10, 0.1);
     CHECK_EQ(music.voiceCount(), 0);
@@ -4745,6 +4765,57 @@ SCHUIMM_TEST(Music_PlaysOnTheMusicBusWithAtMostTwoVoices)
     (void)manual.render(512);
     audio.update();
     CHECK_EQ(audio.activeVoiceCount(), 0);
+}
+
+SCHUIMM_TEST(Music_ARequestWithoutAFreeVoiceIsRefusedAndChangesNothing)
+{
+    Logger logger{LogLevel::Off};
+    auto backend = std::make_unique<ManualAudioBackend>();
+    ManualAudioBackend& manual = *backend;
+    auto device = AudioDevice::create(std::move(backend), logger);
+    REQUIRE(device.has_value());
+    Game g;
+    addRecordings(g, std::string(musicScript));
+    g.newSession(nullptr, device->get());
+    MusicPlayer& music = g.runtime->music();
+    GameAudio& audio = g.runtime->audio();
+    REQUIRE(music.play("tune", 0.0).has_value());
+    REQUIRE(music.play("blip", 1.0).has_value());
+    g.frames(3, 0.1); // tune 0.7, blip 0.3
+    // Effects take every other voice.
+    std::vector<script::ObjectRef> effects;
+    for (;;) {
+        auto effect = audio.play("door", g.runtime->sessionOwner(), {.loop = true});
+        REQUIRE(effect.has_value());
+        if (!audio.isAudible(*effect)) break;
+        effects.push_back(*effect);
+    }
+    CHECK_EQ(static_cast<int>(effects.size()), Mixer::voiceCount - 2);
+    // A new track, and a restart, cannot get a voice: refused, and nothing changes.
+    const auto before = music.incoming()->sound;
+    auto refused = music.play("door", 1.0);
+    REQUIRE(!refused.has_value());
+    CHECK(refused.error().message.contains("no free audio voice for 'door'"));
+    CHECK_EQ(music.track(), std::string("blip"));
+    CHECK_EQ(music.voiceCount(), 2);
+    CHECK(music.incoming()->sound == before);
+    CHECK(near(music.incoming()->gain, 0.3f));
+    CHECK(near(music.outgoing()->gain, 0.7f));
+    CHECK(!music.restart().has_value());
+    CHECK(music.incoming()->sound == before);
+    g.frames(2, 0.1); // The crossfade goes on: blip 0.5, tune 0.5.
+    CHECK(near(music.incoming()->gain, 0.5f));
+    // One voice freed (the mixer must let go of it first): the request succeeds, the quieter
+    // voice (on a tie, the one fading out) goes, and there are never more than two.
+    audio.stop(effects.back());
+    (void)manual.render(256);
+    (void)device->get()->activeVoiceCount();
+    REQUIRE(music.play("door", 1.0).has_value());
+    CHECK_EQ(music.track(), std::string("door"));
+    CHECK_EQ(music.voiceCount(), 2);
+    CHECK(music.outgoing()->sound == before);
+    CHECK(audio.isAudible(music.incoming()->sound));
+    g.runtime.reset();
 }
 
 SCHUIMM_TEST(Music_ChecksItsArguments)
@@ -4888,12 +4959,12 @@ func prefs():
     CHECK_EQ(g->joined(), std::string());
     g->frames(3, 0.1);
     CHECK_EQ(g->joined(), std::string("text done\n"));
-    // Voice only: the voiced line is heard, not shown; a line without a recording is shown.
+    // Voice only, in a session without an audio device: the recording runs (simulated) but
+    // nobody hears it, so its text is shown too, like the line without a recording.
     g.start("voice_only");
     CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{1});
     auto views = g.views();
-    REQUIRE(views.size() == 1);
-    CHECK_EQ(views[0].text, std::string("No recording, so shown."));
+    REQUIRE(views.size() == 2);
     g.start("prefs");
     CHECK_EQ(g->joined(), std::string("False True\n"));
     g->frames(40, 0.1);
@@ -4946,6 +5017,109 @@ func cut():
     g->frames(1, 0.0);
     CHECK(g.views().empty());
     CHECK_EQ(g->runtime->audio().playbackCount(), std::size_t{0});
+}
+
+SCHUIMM_TEST(Voice_AVoiceOnlyLineShowsItsTextWhenItsRecordingIsNotHeard)
+{
+    Logger logger{LogLevel::Off};
+    auto backend = std::make_unique<ManualAudioBackend>();
+    auto device = AudioDevice::create(std::move(backend), logger);
+    REQUIRE(device.has_value());
+    SpeechGame g(R"(
+func voice_only():
+	set_speech_text_enabled(False)
+	spawn say(cook, "Heard, not shown.", "door")
+
+func busy_voice():
+	set_speech_text_enabled(False)
+	spawn say(cook, "No voice left: shown.", "door")
+
+func skip_all_lines():
+	skip_speech()
+)");
+    addVoices(g);
+    g->newSession(&g.camera, device->get());
+    g->enter("Rooms/Kitchen.room.json");
+    // A heard recording: its text is hidden.
+    g.start("voice_only");
+    CHECK(g.views().empty());
+    g.start("skip_all_lines");
+    g->frames(2, 0.0);
+    // Every device voice busy: the line cannot be heard, so it is shown, timed by its recording.
+    for (int i = 0; i < Mixer::voiceCount; ++i) {
+        REQUIRE(g->runtime->audio().play("blip", g->runtime->sessionOwner(), {.loop = true}).has_value());
+    }
+    g.start("busy_voice");
+    const auto views = g.views();
+    REQUIRE(views.size() == 1);
+    CHECK_EQ(views[0].text, std::string("No voice left: shown."));
+    g->frames(6, 0.1); // 0.5 s: the recording's duration (simulated).
+    CHECK(g.views().empty());
+    g->runtime.reset();
+}
+
+SCHUIMM_TEST(Voice_AFailedReplacementLeavesTheCurrentLine)
+{
+    SpeechGame g(R"(
+func first():
+	say(cook, "I am still talking.")
+	print("first done")
+
+func second():
+	say(cook, "This one fails.", "door")
+	print("never")
+)");
+    addVoices(g);
+    g.start("first");
+    // The recording disappears after the build: the replacement cannot load it.
+    REQUIRE(fs::remove(path::join(g->root, "Audio/door.wav")).has_value());
+    g.start("second");
+    auto views = g.views();
+    REQUIRE(views.size() == 1);
+    CHECK_EQ(views[0].text, std::string("I am still talking."));
+    g->frames(30, 0.1);
+    const std::string text = g->joined();
+    CHECK(text.contains("first done"));
+    CHECK(text.contains("Audio/door.wav"));
+    CHECK(!text.contains("never"));
+}
+
+SCHUIMM_TEST(Voice_ALineOwnsItsTalkingAnimationByName)
+{
+    SpeechGame g(R"(
+var task: coroutine
+
+func talk_long():
+	task = spawn say(cook, "A long line to turn around in, really quite long.")
+
+func turn_north():
+	set_direction(cook, Direction.NORTH)
+
+func talk_again():
+	play_animation(cook, "talk")
+
+func end_line():
+	skip_speech()
+)");
+    addVoices(g);
+    room::ActorInstance* cook = g->runtime->activeRoom()->actor("cook");
+    // A facing change keeps the talking animation (its clip for the new facing); the line still
+    // ends it.
+    g.start("talk_long");
+    CHECK_EQ(frameX(*g, "cook"), 32);
+    g.start("turn_north");
+    CHECK_EQ(cook->animation(), std::string("talk"));
+    CHECK_EQ(frameX(*g, "cook"), 48);
+    g.start("end_line");
+    g->frames(1, 0.0);
+    CHECK_EQ(cook->animation(), std::string("idle"));
+    // The talking animation requested explicitly during the line is the same animation: the
+    // line ends it too (request it after the line to keep it).
+    g.start("talk_long");
+    g.start("talk_again");
+    g.start("end_line");
+    g->frames(1, 0.0);
+    CHECK_EQ(cook->animation(), std::string("idle"));
 }
 
 SCHUIMM_TEST(Voice_TalkingAnimationsBelongToTheirLine)

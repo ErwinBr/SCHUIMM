@@ -3,25 +3,30 @@
 // The game session's one logical music channel (Audio.md, "Music"). Music belongs to the session:
 // it survives room changes and stops when the session ends; no room starts or stops it.
 //
-// Internally a track plays on at most two looping, streamed playbacks on the MUSIC bus: the
-// incoming voice (the logical track) and, during a crossfade or fade-out, the outgoing voice.
+// Internally the music plays on at most two looping, streamed playbacks (voices) on the MUSIC
+// bus: the logical track's voice and, during a crossfade or a fade-out, one that is fading out.
 // Fades are linear ramps of each voice's own volume, set once per update and smoothed per audio
 // buffer by the mixer, so they combine with the MUSIC and MASTER bus volumes by multiplication.
 //
 // Rules:
 //   * play(id) for the logical track does nothing: not while it fades in, not while paused.
-//   * play(id) for another track: the old incoming voice fades out from its current gain while
-//     the new one fades in; an older outgoing voice is dropped at once. A track that is still
-//     fading out (after stop() or a crossfade) is not restarted: it fades back in from its gain.
-//   * A fade of `seconds` moves a voice's gain by 1/seconds per second; 0 is immediate.
+//   * play(id) for another track fades it in while every other voice fades out. A track that is
+//     still fading out comes back from its current gain without restarting. A new track that
+//     needs a voice while both are in use takes the place of the quieter one, which stops at once.
+//   * stop() fades every voice out; the logical track is "" at once.
+//   * A fade of `seconds` takes that long from wherever the voice's gain is; 0 is immediate.
 //   * Pausing pauses both voices and their fades; a request for another track resumes.
+//   * A request that cannot get a voice from the device is refused (an error) and changes
+//     nothing. Without a device the voices are simulated, as every playback is.
 
 #include "Adventure/GameAudio.h"
 #include "Core/Common/Error.h"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace schuimm::adventure {
 
@@ -53,6 +58,7 @@ public:
         script::ObjectRef sound;
         float gain = 0.0f;
     };
+    // The logical track's voice, and the other voice (fading out).
     [[nodiscard]] std::optional<VoiceState> incoming() const;
     [[nodiscard]] std::optional<VoiceState> outgoing() const;
 
@@ -72,11 +78,12 @@ private:
     void release(Voice& voice);
     void fade(Voice& voice, float target, double seconds);
     void apply(const Voice& voice);
+    [[nodiscard]] const Voice* current() const;
+    [[nodiscard]] static std::optional<VoiceState> state(const Voice* voice);
 
     GameAudio& audio_;
     std::string track_;
-    Voice incoming_;
-    Voice outgoing_;
+    std::array<Voice, 2> voices_;
     bool paused_ = false;
 };
 

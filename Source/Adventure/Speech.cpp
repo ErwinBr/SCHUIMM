@@ -86,8 +86,9 @@ void AdventureContext::endTalking(const SpeechLine& line)
 {
     if (!line.talking || line.speaker.isNull() || room_ == nullptr) return;
     room::ActorInstance* actor = room_->actor(line.speaker);
-    // A walk or another animation took over: leave it alone. No animation is restored.
-    if (actor == nullptr || actor->isWalking() || actor->player().playbackGeneration() != *line.talking) return;
+    // A walk or another animation took over: leave it alone. No animation is restored. A facing
+    // change keeps the talking animation (in the new facing), so the line still ends it.
+    if (actor == nullptr || actor->isWalking() || actor->animation() != *line.talking) return;
     const auto& resource = actor->resource();
     (void)actor->playAnimation(resource.movement ? resource.movement->idleAnimation : resource.defaultAnimation);
 }
@@ -148,6 +149,19 @@ NativeResult AdventureContext::say(const NativeContext& context, const Value* sp
     line.text = std::move(text);
     line.id = nextSpeechLine_++;
     line.token = script::CompletionToken::create();
+    // Text and voice preferences are fixed when the line starts, like its timing. A line shows
+    // its text unless the text is turned off and its recording is heard: without a recording,
+    // with both preferences off, or when the recording cannot be heard (no audio device, no free
+    // voice) the text is shown. The voice starts before anything else changes: if it cannot be
+    // loaded, the say() fails and the speaker's current line goes on.
+    if (voice && speechVoiceEnabled_) {
+        GameAudio::Settings settings;
+        settings.bus = AudioBus::Speech;
+        auto playback = audio_->play(*voice, callerOwner(context), settings);
+        if (!playback) return NativeResult::error(playback.error().message);
+        line.voice = *playback;
+    }
+    line.showText = speechTextEnabled_ || line.voice.isNull() || !audio_->isAudible(line.voice);
     // An entity says one line at a time, and there is one line without a speaker: a new line
     // replaces the old one, whose say() is cancelled.
     endSpeechWhere([&](const SpeechLine& other) { return other.speaker == line.speaker; }, false, "replaced");
@@ -156,21 +170,11 @@ NativeResult AdventureContext::say(const NativeContext& context, const Value* sp
         const auto it = std::find_if(speech_.begin(), speech_.end(), [id](const SpeechLine& l) { return l.id == id; });
         if (it != speech_.end()) endSpeech(static_cast<std::size_t>(it - speech_.begin()), false, "cancelled");
     });
-    // Text and voice preferences are fixed when the line starts, like its timing. A line without
-    // a recording always shows its text, and so does every line when both are off.
-    if (voice && speechVoiceEnabled_) {
-        GameAudio::Settings settings;
-        settings.bus = AudioBus::Speech;
-        auto playback = audio_->play(*voice, callerOwner(context), settings);
-        if (!playback) return NativeResult::error(playback.error().message);
-        line.voice = *playback;
-    }
-    line.showText = speechTextEnabled_ || line.voice.isNull();
     // An actor that is not walking plays its talking animation while it speaks. A walking actor
     // keeps walking (speech never stops a walk).
     if (speaker != nullptr) {
         if (auto entity = resolve(*speaker); entity && entity->actor != nullptr && style.animation && !entity->actor->isWalking()) {
-            if (entity->actor->playAnimation(*style.animation)) line.talking = entity->actor->player().playbackGeneration();
+            if (entity->actor->playAnimation(*style.animation)) line.talking = *style.animation;
         }
     }
     script::CompletionRef token = line.token;

@@ -85,6 +85,8 @@ say("Meanwhile, in the cellar...", "narrator_cellar")
 * **Checked ids.** A literal id that the game does not declare is a build error
   (`Unknown audio 'x' in game 'y'.`); a computed id is checked when the line starts (a runtime
   error).
+* **A failed line changes nothing.** If the recording cannot be loaded, that `say()` fails
+  before it touches anything: the speaker's current line goes on.
 
 **Preferences.** Players may want text, voice or both; the game offers the choice and sets it:
 
@@ -93,17 +95,20 @@ say("Meanwhile, in the cellar...", "narrator_cellar")
 | `set_speech_text_enabled(on: bool)` / `is_speech_text_enabled() -> bool` | off: voiced lines show no text |
 | `set_speech_voice_enabled(on: bool)` / `is_speech_voice_enabled() -> bool` | off: no recording plays; lines are timed by their text |
 
-Both are on at the start of a session. They are captured when a line starts, like its timing. A
-line without a recording always shows its text, so with both preferences off every line is still
-shown (and timed by its text). A line whose text is hidden is not drawn, but it is still a line:
-`is_speaking()` reports it and `skip_speech()` ends it.
+Both are on at the start of a session. They are captured when a line starts, like its timing.
+**A line hides its text only when its recording is heard.** A line without a recording always
+shows its text, so with both preferences off every line is still shown (and timed by its text).
+A voiced line whose recording cannot be heard (no audio device, or every voice busy) shows its
+text too, still timed by its recording. A line whose text is hidden is not drawn, but it is
+still a line: `is_speaking()` reports it and `skip_speech()` ends it.
 
 ## Talking animations
 
 An actor resource may name a talking animation (`"speech": {"animation": "talk"}`,
 [Actors.md](Actors.md)). When a line of a standing actor starts, the actor plays that animation
 (in its current facing, like every actor animation). When the line ends, by any means, the actor
-returns to its idle animation, but only if nothing else has taken over in between:
+returns to its idle animation if it is still playing the talking animation, in any facing (a
+`set_direction` during the line keeps it talking, in the new direction), and is not walking:
 
 * an actor that **walks** while it speaks walks with its walk animation, and keeps walking when
   the line ends; an actor that is already walking when the line starts does not play the talking
@@ -111,8 +116,10 @@ returns to its idle animation, but only if nothing else has taken over in betwee
 * an **explicit animation** (`play_animation`) during the line replaces the talking animation and
   stays when the line ends.
 
+A `play_animation` of the talking animation itself during the line is the same animation: the
+end of the line ends it too. To keep an actor talking after a line, play it after the line.
 There is no animation stack and no priority: the latest request wins, and the end of a line only
-undoes its own talking animation.
+undoes the talking animation.
 
 ## Ownership
 

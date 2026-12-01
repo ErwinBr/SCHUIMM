@@ -1,6 +1,7 @@
 #include "Adventure/MusicPlayer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace schuimm::adventure {
@@ -12,8 +13,7 @@ MusicPlayer::MusicPlayer(GameAudio& audio)
 
 MusicPlayer::~MusicPlayer()
 {
-    release(incoming_);
-    release(outgoing_);
+    for (Voice& voice : voices_) release(voice);
 }
 
 Status MusicPlayer::start(Voice& voice, std::string_view id, float gain)
@@ -23,6 +23,7 @@ Status MusicPlayer::start(Voice& voice, std::string_view id, float gain)
     settings.bus = AudioBus::Music;
     settings.volume = gain;
     settings.stream = true;
+    settings.requireVoice = true; // Never replace music by music nobody hears.
     // Music belongs to no script: only this player stops it (and the session's end).
     auto sound = audio_.play(id, script::noExecutionOwner, settings);
     if (!sound) return std::unexpected(sound.error());
@@ -44,7 +45,8 @@ void MusicPlayer::release(Voice& voice)
 void MusicPlayer::fade(Voice& voice, float target, double seconds)
 {
     voice.target = target;
-    voice.rate = seconds > 0.0 ? 1.0 / seconds : 0.0;
+    // The whole remaining distance in `seconds`, wherever the gain is now.
+    voice.rate = seconds > 0.0 ? std::abs(static_cast<double>(target - voice.gain)) / seconds : 0.0;
     if (seconds <= 0.0) voice.gain = target;
     apply(voice);
 }
@@ -54,26 +56,54 @@ void MusicPlayer::apply(const Voice& voice)
     audio_.setVolume(voice.sound, voice.gain);
 }
 
+const MusicPlayer::Voice* MusicPlayer::current() const
+{
+    if (track_.empty()) return nullptr;
+    for (const Voice& voice : voices_) {
+        if (voice.active && voice.track == track_) return &voice;
+    }
+    return nullptr;
+}
+
 Status MusicPlayer::play(std::string_view id, double fadeSeconds)
 {
     if (id == track_) return {}; // The logical track already: whatever it is doing goes on.
-    if (outgoing_.active && outgoing_.track == id) {
-        // Still fading out: it comes back from where it is, without restarting.
-        std::swap(incoming_, outgoing_);
-    } else {
-        // Start the new track first: if it cannot play, nothing changes.
+    Voice* chosen = nullptr;
+    for (Voice& voice : voices_) {
+        if (voice.active && voice.track == id) chosen = &voice; // Still fading out: it comes back.
+    }
+    if (chosen == nullptr) {
+        // The new voice starts first: if the device has no voice for it, nothing changes.
         Voice next;
         if (auto started = start(next, id, fadeSeconds > 0.0 ? 0.0f : 1.0f); !started) return started;
-        release(outgoing_);
-        std::swap(outgoing_, incoming_);
-        std::swap(incoming_, next);
+        // Its place: a free slot, or the quieter of the two (it stops at once). On a tie the one
+        // that is not the logical track goes.
+        Voice* slot = nullptr;
+        for (Voice& voice : voices_) {
+            if (!voice.active) slot = &voice;
+        }
+        if (slot == nullptr) {
+            const Voice* logical = current();
+            Voice& a = voices_[0];
+            Voice& b = voices_[1];
+            if (a.gain != b.gain) {
+                slot = a.gain < b.gain ? &a : &b;
+            } else {
+                slot = &a == logical ? &b : &a;
+            }
+            release(*slot);
+        }
+        std::swap(*slot, next);
+        chosen = slot;
+        if (paused_) audio_.pause(chosen->sound); // resume() below resumes every voice together.
     }
     resume(); // Another track while paused resumes the music.
     track_ = std::string(id);
-    fade(incoming_, 1.0f, fadeSeconds);
-    if (outgoing_.active) {
-        fade(outgoing_, 0.0f, fadeSeconds);
-        if (outgoing_.gain <= 0.0f) release(outgoing_);
+    fade(*chosen, 1.0f, fadeSeconds);
+    for (Voice& voice : voices_) {
+        if (&voice == chosen || !voice.active) continue;
+        fade(voice, 0.0f, fadeSeconds);
+        if (voice.gain <= 0.0f) release(voice);
     }
     return {};
 }
@@ -81,75 +111,86 @@ Status MusicPlayer::play(std::string_view id, double fadeSeconds)
 void MusicPlayer::stop(double fadeSeconds)
 {
     track_.clear();
-    if (incoming_.active) {
-        release(outgoing_);
-        std::swap(outgoing_, incoming_);
+    // Every voice fades out from where it is: a crossfade in progress fades out as a whole.
+    for (Voice& voice : voices_) {
+        if (!voice.active) continue;
+        fade(voice, 0.0f, fadeSeconds);
+        if (voice.gain <= 0.0f) release(voice);
     }
-    if (outgoing_.active) {
-        fade(outgoing_, 0.0f, fadeSeconds);
-        if (outgoing_.gain <= 0.0f) release(outgoing_);
-    }
-    if (!outgoing_.active) paused_ = false; // Nothing left to pause.
+    if (voiceCount() == 0) paused_ = false; // Nothing left to pause.
 }
 
 void MusicPlayer::pause()
 {
-    if (paused_ || (!incoming_.active && !outgoing_.active)) return;
+    if (paused_ || voiceCount() == 0) return;
     paused_ = true;
-    if (incoming_.active) audio_.pause(incoming_.sound);
-    if (outgoing_.active) audio_.pause(outgoing_.sound);
+    for (const Voice& voice : voices_) {
+        if (voice.active) audio_.pause(voice.sound);
+    }
 }
 
 void MusicPlayer::resume()
 {
     if (!paused_) return;
     paused_ = false;
-    if (incoming_.active) audio_.resume(incoming_.sound);
-    if (outgoing_.active) audio_.resume(outgoing_.sound);
+    for (const Voice& voice : voices_) {
+        if (voice.active) audio_.resume(voice.sound);
+    }
 }
 
 Status MusicPlayer::restart()
 {
     if (track_.empty()) return {};
     Voice next;
-    if (auto started = start(next, track_, 1.0f); !started) return started;
-    release(outgoing_);
-    release(incoming_);
+    if (auto started = start(next, track_, 1.0f); !started) return started; // Nothing changes.
+    for (Voice& voice : voices_) release(voice);
     paused_ = false;
-    std::swap(incoming_, next);
+    std::swap(voices_[0], next);
     return {};
 }
 
 void MusicPlayer::update(double deltaSeconds)
 {
     if (paused_ || deltaSeconds <= 0.0) return;
-    const auto advance = [&](Voice& voice) {
-        if (!voice.active || voice.gain == voice.target) return;
+    for (Voice& voice : voices_) {
+        if (!voice.active || voice.gain == voice.target) continue;
         const auto step = static_cast<float>(voice.rate * deltaSeconds);
-        voice.gain = voice.gain < voice.target ? std::min(voice.target, voice.gain + step)
-                                               : std::max(voice.target, voice.gain - step);
+        if (std::abs(voice.target - voice.gain) <= step + 1e-5f) {
+            voice.gain = voice.target; // Arrived (without float residue that would never reach 0).
+        } else {
+            voice.gain += voice.gain < voice.target ? step : -step;
+        }
         apply(voice);
-    };
-    advance(incoming_);
-    advance(outgoing_);
-    if (outgoing_.active && outgoing_.gain <= 0.0f) release(outgoing_); // Faded out: stopped and released.
+        if (voice.target <= 0.0f && voice.gain <= 0.0f) release(voice); // Faded out: stopped and released.
+    }
 }
 
 int MusicPlayer::voiceCount() const noexcept
 {
-    return (incoming_.active ? 1 : 0) + (outgoing_.active ? 1 : 0);
+    return static_cast<int>(std::count_if(voices_.begin(), voices_.end(), [](const Voice& v) { return v.active; }));
+}
+
+std::optional<MusicPlayer::VoiceState> MusicPlayer::state(const Voice* voice)
+{
+    if (voice == nullptr || !voice->active) return std::nullopt;
+    return VoiceState{voice->track, voice->sound, voice->gain};
 }
 
 std::optional<MusicPlayer::VoiceState> MusicPlayer::incoming() const
 {
-    if (!incoming_.active) return std::nullopt;
-    return VoiceState{incoming_.track, incoming_.sound, incoming_.gain};
+    return state(current());
 }
 
 std::optional<MusicPlayer::VoiceState> MusicPlayer::outgoing() const
 {
-    if (!outgoing_.active) return std::nullopt;
-    return VoiceState{outgoing_.track, outgoing_.sound, outgoing_.gain};
+    const Voice* logical = current();
+    // The louder of the voices that are not the logical track.
+    const Voice* best = nullptr;
+    for (const Voice& voice : voices_) {
+        if (!voice.active || &voice == logical) continue;
+        if (best == nullptr || voice.gain > best->gain) best = &voice;
+    }
+    return state(best);
 }
 
 } // namespace schuimm::adventure

@@ -7,8 +7,11 @@
 //   * Recordings are loaded when first played, never at startup. A WAV file and a short Ogg
 //     Vorbis file are decoded whole (and cached); a long Ogg Vorbis file is streamed: only its
 //     compressed bytes and about a second of decoded audio are in memory while it plays.
-//   * With an AudioDevice playbacks are heard; without one (headless sessions, tests) they run
-//     silently on the game clock for the recording's duration, so scripts behave the same.
+//   * With an AudioDevice playbacks are heard; without one (headless sessions, tests) they are
+//     simulated: they run silently on the game clock for the recording's duration, so scripts
+//     behave the same. With a device whose voices are all busy, a playback is either refused
+//     (Settings::requireVoice, for music) or simulated with a warning (effects, voices); callers
+//     that need to know ask isAudible() (speech shows its text instead).
 //   * Each playback belongs to the execution owner of the coroutine that started it. When that
 //     owner ends (its room is destroyed, the session ends) the playback stops and waits on it
 //     are cancelled. Finishing the coroutine itself stops nothing.
@@ -17,6 +20,7 @@
 
 #include "Adventure/GameResource.h"
 #include "Audio/AudioDevice.h"
+#include "Core/Logging/Logger.h"
 #include "Core/Common/Error.h"
 #include "Resource/AssetLocator.h"
 #include "Script/Runtime/Completion.h"
@@ -42,7 +46,8 @@ public:
     // Ogg Vorbis files larger than this are streamed instead of decoded whole.
     static constexpr std::size_t streamThresholdBytes = 256 * 1024;
 
-    GameAudio(const AssetLocator& locator, std::vector<AudioDefinition> recordings, AudioDevice* device);
+    GameAudio(const AssetLocator& locator, std::vector<AudioDefinition> recordings, AudioDevice* device,
+              Logger* logger = nullptr);
     ~GameAudio();
     GameAudio(const GameAudio&) = delete;
     GameAudio& operator=(const GameAudio&) = delete;
@@ -55,11 +60,12 @@ public:
         AudioBus bus = AudioBus::Effects;
         float volume = 1.0f;
         float pan = 0.0f;
-        bool stream = false; // Always stream (music), whatever the file's size.
+        bool stream = false;       // Always stream (music), whatever the file's size.
+        bool requireVoice = false; // With a device: refuse (InvalidState) instead of simulating.
     };
     // Starts a playback of recording `id` for `owner`. NotFound for an unknown id; the loader's
-    // error for a file that cannot be read or decoded. When every voice is busy the playback is
-    // started silent (it still lasts its duration), and a warning is logged.
+    // error for a file that cannot be read or decoded. When a device has no free voice the
+    // playback is refused (requireVoice) or simulated for its duration with a warning.
     [[nodiscard]] Result<script::ObjectRef> play(std::string_view id, script::ExecutionOwner owner, const Settings& settings);
 
     // Controls: no effect on a playback that ended (or a handle the session never gave out).
@@ -72,6 +78,8 @@ public:
     [[nodiscard]] bool isPaused(script::ObjectRef sound) const;
     [[nodiscard]] bool isLooping(script::ObjectRef sound) const;
     [[nodiscard]] bool isActive(script::ObjectRef sound) const; // Playing or paused.
+    // Whether the playback is heard: false for a simulated one (no device, or no free voice).
+    [[nodiscard]] bool isAudible(script::ObjectRef sound) const;
     [[nodiscard]] float volume(script::ObjectRef sound) const;  // 0 once ended.
     [[nodiscard]] float pan(script::ObjectRef sound) const;
 
@@ -126,6 +134,7 @@ private:
     std::vector<AudioDefinition> definitions_;
     std::map<std::string, Recording, std::less<>> recordings_;
     AudioDevice* device_;
+    Logger* logger_;
     std::vector<Playback> playbacks_;
     std::array<float, 4> buses_{1.0f, 1.0f, 1.0f, 1.0f};
 };

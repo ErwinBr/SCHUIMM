@@ -39,10 +39,12 @@ AudioBus deviceBus(ScriptAudioBus bus) noexcept
 
 } // namespace
 
-GameAudio::GameAudio(const AssetLocator& locator, std::vector<AudioDefinition> recordings, AudioDevice* device)
+GameAudio::GameAudio(const AssetLocator& locator, std::vector<AudioDefinition> recordings, AudioDevice* device,
+                     Logger* logger)
     : locator_(locator)
     , definitions_(std::move(recordings))
     , device_(device)
+    , logger_(logger)
 {
     applyBusVolumes(); // A new session starts with every bus at full volume.
 }
@@ -139,6 +141,13 @@ Result<script::ObjectRef> GameAudio::play(std::string_view id, script::Execution
             playback.instance = device_->play(recording.sound, deviceSettings);
         }
     }
+    if (device_ != nullptr && !playback.instance.isValid()) {
+        // Every voice is busy. There is no voice stealing: the caller decides what that means.
+        if (settings.requireVoice) {
+            return makeError(ErrorCode::InvalidState, concat("no free audio voice for '", id, "'"));
+        }
+        if (logger_ != nullptr) logger_->warning("Audio", concat("No free audio voice for '", id, "': it plays silently"));
+    }
     if (!playback.instance.isValid()) {
         // No device, or every voice busy: the playback runs silently for its duration.
         auto seconds = duration(recording);
@@ -224,6 +233,12 @@ bool GameAudio::isLooping(script::ObjectRef sound) const
 bool GameAudio::isActive(script::ObjectRef sound) const
 {
     return find(sound) != nullptr;
+}
+
+bool GameAudio::isAudible(script::ObjectRef sound) const
+{
+    const Playback* playback = find(sound);
+    return playback != nullptr && playback->instance.isValid();
 }
 
 float GameAudio::volume(script::ObjectRef sound) const

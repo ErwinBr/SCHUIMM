@@ -119,9 +119,12 @@ music) decides its bus. `GameAudio` (`Source/Adventure/GameAudio.h`) plays them 
   that every file exists and decodes (its headers).
 * A script's `sound` value is a **playback handle**: a process-unique id, never reused, so a
   stale handle never controls a newer playback. Many playbacks of one recording can run at once.
-* Without an `AudioDevice` (headless sessions, `--no-audio`, tests) playbacks run silently on the
-  game clock for their recording's duration, so scripts behave the same. When all 32 voices are
-  busy a playback also runs silently.
+* Without an `AudioDevice` (headless sessions, `--no-audio`, tests) playbacks are **simulated**:
+  they run silently on the game clock for their recording's duration, so scripts behave the same.
+* When a device has **no free voice** (all 32 busy) there is no voice stealing. A sound effect is
+  simulated like above, so a script waiting for it goes on in time, and a warning naming the
+  recording is logged. A voiced line shows its text ([Speech.md](Speech.md#voice)). A music
+  request is refused (below).
 * **Waiting.** `wait(sound)` completes when the playback plays out or is stopped; at once for one
   that already ended; several coroutines may wait for one playback; pausing holds the wait. A
   looping playback is refused (it never ends by itself). Cancelling the waiting coroutine leaves
@@ -164,7 +167,7 @@ func silence():
 | `play_music(id)`, `play_music(id, fade: float)` | makes `id` the track; with a fade it fades in (and the old track out) |
 | `stop_music()`, `stop_music(fade: float)` | no track; the music stops, or fades out |
 | `pause_music()` / `resume_music()` | pauses and resumes the music, including any fade in progress |
-| `restart_music()` | plays the track again from the beginning, at full volume, unpaused; nothing without a track |
+| `restart_music()` | plays the track again from the beginning, at full volume, unpaused; nothing without a track; refused (an error, nothing changes) without a free voice |
 | `get_music() -> string` | the track, or `""` |
 | `is_music_paused() -> bool` | whether `pause_music()` holds the music |
 
@@ -181,15 +184,20 @@ func silence():
   fades are errors.
 * **A track that is still fading out** (after `stop_music()` or a crossfade) is not restarted
   when it is asked for again: it fades back in from where it is.
-* **Interruptions.** At most two playbacks exist: the track and the one fading out. A request
-  in the middle of a crossfade drops the older fading track at once and fades the current one out
-  from its present volume, so there is never a third voice and no jump in the track that was
-  loudest. A track that has faded out is stopped and released.
+* **Interruptions.** At most two playbacks exist. A new track that needs one while both are in
+  use takes the place of the **quieter** one, which stops at once (on a tie, the one that is not
+  the current track); the louder one fades out from where it is. So there is never a third voice
+  and the loudest music never jumps. A track that has faded out is stopped and released.
+* **Stopping during a crossfade** fades both playbacks out from where they are.
+* **No voice, no change.** If the device has no free voice for a new track (or a restart), the
+  request is refused with a runtime error and nothing changes: the current music, its fades and
+  `get_music()` stay as they were. Music never silently becomes music nobody hears. (A session
+  without a device simulates its music like any playback.)
 * **Pausing** holds both playbacks and their fades; asking for another track while paused
   resumes the music and starts the crossfade.
 
-**Fades.** A fade of `t` seconds moves a playback's volume linearly by `1/t` per second, so a
-track fading out from half volume is silent after `t/2`. The volume is set once per game update
+**Fades.** A fade of `t` seconds takes `t` seconds, linearly, from wherever a playback's volume
+is: an interrupted fade does not finish early. The volume is set once per game update
 and ramped by the mixer over each audio buffer, so fades do not step audibly. The music
 playbacks' volumes multiply with the `MUSIC` and `MASTER` bus volumes, so the player's volume
 settings and the fades never interfere. Fades run on the game clock of

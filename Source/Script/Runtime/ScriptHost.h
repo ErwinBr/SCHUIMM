@@ -97,6 +97,7 @@ public:
         std::uint64_t cancelled = 0;
     };
     [[nodiscard]] const Statistics& statistics() const noexcept { return statistics_; }
+    [[nodiscard]] Logger& logger() const noexcept { return logger_; }
 
 private:
     void onEvent(const CoroutineEvent& event);
