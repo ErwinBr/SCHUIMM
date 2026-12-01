@@ -6,6 +6,8 @@
 |---|---|---|
 | `SoundData`: decoded PCM (float, mono or stereo, any rate) | `schuimm_core` (`Core/Audio`) | CPU-side, like `Image` |
 | `decodeWav`, `loadSound`: WAV decoding, `ResourceCache<SoundData>` loader | `schuimm_resource` (`Resource/Audio`) | no audio API |
+| `decodeVorbis`, `VorbisStream`, `vorbisDuration`: Ogg Vorbis (stb_vorbis) | `schuimm_resource` (`Resource/Audio`) | no audio API |
+| `GameAudio`, `MusicPlayer`: a game session's sounds and music | `schuimm_adventure` (`Source/Adventure`) | uses an `AudioDevice` if there is one |
 | `AudioDevice`, `Sound`, `SoundInstance`, `Mixer`, `AudioBackend` | `schuimm_audio` (`Source/Audio`) | no audio API; testable headless |
 | `createMiniaudioAudioDevice`: output through miniaudio | `schuimm_audio_miniaudio` (`Source/Audio/Miniaudio`) | the only user of `miniaudio.h` |
 

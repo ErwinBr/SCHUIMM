@@ -1,6 +1,7 @@
 # Known limitations
 
-Scope limits and platform caveats as of Milestone 4.6 (in progress).
+Scope limits and platform caveats as of Milestone 4.6. Where a limit belongs to a low-level
+engine class rather than to what a game sees, the class is named.
 
 ## Scope
 
@@ -11,7 +12,9 @@ Scope limits and platform caveats as of Milestone 4.6 (in progress).
 * Fixed framebuffer format: RGBA8 with 24-bit depth and 8-bit stencil, no MSAA, no sRGB.
 * Single-threaded except for the audio mixer thread; the Logger is the only thread-safe
   component. `ResourceCache`, `TextureCache`, `Font` and `AudioDevice` must be used from the main
-  thread, and resource loading is synchronous (no asynchronous loading or streaming).
+  thread. Resource loading is synchronous (no asynchronous loading). The one exception is audio:
+  Ogg Vorbis music and long recordings stream, decoded a little at a time on the main thread
+  ([Audio.md](Audio.md#streaming)).
 
 ## Rendering
 
@@ -33,23 +36,27 @@ Scope limits and platform caveats as of Milestone 4.6 (in progress).
 
 ## Text
 
-* Bitmap fonts are not supported (TrueType and OpenType outline fonts are).
-* Wrapping breaks at spaces only (no Unicode line breaking, no hyphenation); a word wider than the
-  line is broken between code points.
-* Speech is not paginated, never shrinks its font, and simultaneous lines may overlap; a line
-  taller than the screen overflows at the bottom. One line per speaker and one without a speaker.
-* Each game font has one pixel size and up to 8 atlas pages of 512×512; a glyph that does not
-  fit any more draws as nothing. Room text is scaled with the camera zoom (resampled).
-
-* No shaping, ligatures, bidirectional text, vertical text or automatic word wrapping. One code
-  point is one glyph; combining characters are not composed.
-* Kerning: legacy `kern` tables and simple GPOS pair adjustment only (FreeType's basic support,
-  locally patched to tolerate contextual lookups, see `ThirdParty/README.md`). Class-based
-  context-dependent kerning is not applied.
-* No colour fonts, and variable font axes are not exposed.
-* A `Font` has one pixel size. Text scaled by camera zoom or by the window scale is resampled,
-  not re-rasterised. The atlas has a fixed number of pages (4 × 512² by default); glyphs that do
-  not fit are drawn as nothing. Glyphs are never evicted.
+See [Text.md](Text.md).
+* **Fonts:** TrueType and OpenType outline fonts (TrueType or CFF outlines). No bitmap or colour
+  fonts; variable font axes are not exposed.
+* **Layout:** text wraps at spaces when it has a maximum width (`max_width`, speech's
+  `max_width`), and `\n` breaks a line. There is no Unicode line breaking and no hyphenation; a
+  word wider than the line is broken between code points. There is no shaping, ligatures,
+  bidirectional or vertical text: one code point is one glyph, and combining characters are not
+  composed.
+* **Kerning:** legacy `kern` tables and simple GPOS pair adjustment only (FreeType's basic
+  support, locally patched to tolerate contextual lookups, see `ThirdParty/README.md`).
+  Class-based, context-dependent kerning is not applied.
+* **Sizes and scaling:** a font has one pixel size. Text scaled by the camera zoom (room text) or
+  by the window scale is resampled, not rasterised again.
+* **Glyph atlas:** each game font has up to 8 atlas pages of 512×512 (the low-level `Font`
+  class defaults to 4). Filled glyphs and their outline masks (one per outline width) share it.
+  A glyph that does not fit any more is drawn as nothing; the first time, a warning naming the
+  font is logged. Glyphs are never evicted and the atlas does not grow beyond its pages, which
+  matters once games are localised into large scripts.
+* **Speech** is not paginated, never shrinks its font, and simultaneous lines may overlap; a
+  line taller than the screen overflows at the bottom. One line per speaker and one without a
+  speaker.
 
 ## Audio
 
@@ -58,17 +65,18 @@ Scope limits and platform caveats as of Milestone 4.6 (in progress).
   file's compressed bytes are kept in memory while it plays.
 * Three fixed buses (effects, speech, music) under the master volume; no designer-defined buses,
   routing, effects or equalisers.
-* Conversations have no engine support beyond speech, text objects, events and coroutines
-  ([Conversations.md](Conversations.md)): paging, scrolling and keyboard selection of replies are
-  the game's to write. Interface objects cannot be created at run time, so a dialogue interface
-  has a fixed maximum number of replies.
 * One music channel: no playlists, layers, stingers, adaptive or beat-synchronised transitions.
   Fades are linear in volume (no equal-power curve). Music always loops, and a new track always
   starts from its beginning.
 * Resampling to the device rate is linear interpolation (adequate for effects, not mastering
   quality). There is no per-voice pitch, effects or 3D positioning; panning is a stereo balance.
-* 32 simultaneous voices; `play()` returns an invalid instance when all are busy (no voice
-  stealing or priorities).
+* 32 simultaneous voices, with no voice stealing or priorities. At the device level
+  (`AudioDevice::play`) a playback is refused when all are busy. For a game
+  ([Audio.md](Audio.md#adventure-audio)): an effect then runs silently on the game clock (with a
+  warning), a voiced line shows its text, and a music request fails without changing the music.
+* A whole-file Ogg Vorbis decode is limited to 128 MiB of samples (about 6 minutes of stereo at
+  44.1 kHz); longer recordings must stream. Damaged or truncated files are rejected, not
+  decoded in part.
 * The output device is chosen once (the system default). Device changes (headphones plugged in)
   are handled by the OS or miniaudio's default-device routing, not by the engine; a device that
   disappears is not re-opened.
@@ -145,7 +153,7 @@ See [Navigation.md](Navigation.md) and [Actors.md](Actors.md#movement).
 
 ## Scripting
 
-Language scope (version 4.3, see [Language.md](../Scripting/Language.md#12-limitations-version-43)):
+Language scope (version 4.4, see [Language.md](../Scripting/Language.md#12-limitations-version-44)):
 * no `break`/`continue`, `//=`, `%=`, nested arrays, dictionaries, general structures,
   constants or exception handling (the files of a game form one program, without imports);
 * no joining of coroutines (`wait(coroutine)`), spawned blocks, closures or coroutine groups;
@@ -159,7 +167,12 @@ Language scope (version 4.3, see [Language.md](../Scripting/Language.md#12-limit
   only until the next frame (zoom is kept);
 * a game is compiled in one run (no incremental build cache); natives are linked by exact
   signature, and engine enums by qualified name and members.
-* Format 4.2 reads 4.0 and 4.1 bytecode. Bytecode from earlier major versions requires recompilation.
+* Bytecode format 4.4 reads 4.0 to 4.3 bytecode ([Bytecode.md](../Scripting/Bytecode.md)).
+  Bytecode from earlier major versions requires recompilation.
+* Conversations have no engine support beyond speech, text objects, events and coroutines
+  ([Conversations.md](Conversations.md)): paging, scrolling and keyboard selection of replies are
+  the game's to write. Interface objects cannot be created at run time, so a dialogue interface
+  has a fixed maximum number of replies.
 
 Inventory supports one ordered collection per game session. Item quantities and currency
 are represented in script. Each item can be placed in one interface scene at a time.
@@ -170,8 +183,10 @@ and persistent snapshots across sessions are outside the current API.
 
 Runtime:
 * Coroutine state cannot be saved or restored (no save games of running scripts yet).
-* Suspending native operations can complete with a boolean result. Dialogue choices and
-  other result types for suspended operations are outside the current API.
+* A suspending **native** operation completes with no result or with a boolean (`walk_to`,
+  `interact`); natives cannot return other types from a suspension. Script functions are not
+  limited: a designer-written suspending function returns any type, such as the `choose()` of
+  [Conversations.md](Conversations.md), which waits with `wait(0)` and returns an `int`.
 * Script changes require a rebuild. With the Visual Studio generator, the regenerated bytecode
   is deployed when the demo executable relinks. Rebuild the affected demo after editing a script.
 * Waits use the engine's clamped frame delta, so after a stall longer than 0.25 s waits run

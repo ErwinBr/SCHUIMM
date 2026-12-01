@@ -87,7 +87,9 @@ drawText(renderer, **font, "Café crème", {16, 10}, {Color::white(), TextAlign:
   target pixels.
 * `measureText` returns the block size: the widest line, and the number of lines times the
   rounded line advance. `measureLine` measures one line. The demo sizes its help panel this way.
-* No automatic word wrapping, justification, shaping or bidirectional text.
+* `measureText`/`drawText` do not wrap: they break lines only at `\n` (the EngineDemo uses
+  them). Wrapping at a maximum width is done by text blocks (below), which text objects and
+  speech use. Neither justifies, shapes or handles bidirectional text.
 * Text is drawn in whatever view is current. In world space it moves and scales with the camera
   (the demo's shop signs); in screen space it stays fixed (the UI). Because glyphs are rasterised
   at one pixel size, text magnified by a camera zoom or by the window scale is resampled. For
@@ -156,7 +158,7 @@ border of `outline_width` pixels (1 to 32) in its own colour around every glyph.
 
 A room or interface object can show text instead of a sprite or animation. Its resource names
 one of the game's **fonts** (`"fonts"` in the game resource: an id, a file and a pixel size) and
-sets the text's appearance ([Rooms.md](Rooms.md#room-objects),
+sets the text's appearance ([Rooms.md](Rooms.md#properties),
 [ResourceFormats.md](ResourceFormats.md#the-game-resource)). The adventure session loads each
 font once (`Adventure/GameFonts`): its face and metrics for layout at session start, its drawing
 `Font` (atlas) when a renderer first draws with it. Up to 8 atlas pages of 512×512 per game font
