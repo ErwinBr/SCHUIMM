@@ -8,6 +8,7 @@
 #include "Room/HitAreaLoader.h"
 #include "Room/InterfaceResource.h"
 #include "Room/InteractionPointLoader.h"
+#include "Room/SpeechStyleLoader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -200,7 +201,8 @@ private:
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "name", "sprite", "position", "pivot", "animation_resources", "animations",
-                                                 "default_animation", "interactive", "hit_area", "interaction", "text"}));
+                                                 "default_animation", "interactive", "hit_area", "interaction", "text",
+                                                 "speech"}));
         RoomObjectDefinition object;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, object.id));
         if (const Json* name = optional(value, "name")) {
@@ -238,6 +240,9 @@ private:
         }
         if (const Json* area = optional(value, "hit_area")) {
             SCHUIMM_JSON_TRY(readHitArea(*this, *area, member(path, "hit_area"), object.hitArea));
+        }
+        if (const Json* speech = optional(value, "speech")) {
+            SCHUIMM_JSON_TRY(readSpeechStyle(*this, *speech, member(path, "speech"), false, object.speech));
         }
         if (const Json* interaction = optional(value, "interaction")) {
             if (interfaceScene) return fail(member(path, "interaction"), "interface objects have no interaction approach");

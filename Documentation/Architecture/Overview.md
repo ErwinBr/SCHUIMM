@@ -89,7 +89,7 @@ picks in reverse draw order and captures button targets when the native transiti
 | `Source/Animation` | `schuimm_animation` | `AnimationResource` (JSON), `AnimationPlayer`, `AnimationClock` ([Animation.md](Animation.md)) |
 | `Source/Navigation` | `schuimm_navigation` | polygon validation, walkable queries, A* paths ([Navigation.md](Navigation.md)) |
 | `Source/Room` | `schuimm_room` | `RoomResource`, room resource loader (JSON), `RoomLibrary`, `RoomInstance`; `ActorResource`, `ActorLibrary`, `ActorInstance` ([Rooms.md](Rooms.md), [Actors.md](Actors.md)) |
-| `Source/Adventure` | `schuimm_adventure_api`, `schuimm_adventure` | the adventure native interface (declarations only) and `AdventureContext` ([Adventure.md](Adventure.md)) |
+| `Source/Adventure` | `schuimm_adventure_api`, `schuimm_adventure` | the adventure native interface (declarations only), `AdventureContext`, the game fonts, text objects and speech ([Adventure.md](Adventure.md), [Speech.md](Speech.md)) |
 | `Source/RoomGraphics` | `schuimm_room_graphics` | `RoomTextures`, `drawRoom`: a room's actors → textures and sprites through `Renderer2D` |
 | `Source/Core/Application` | `schuimm_application` | `Application`, `ApplicationListener`, lifecycle |
 | `Source/Platform/<OS>` | `schuimm_platform` | exactly one native backend, chosen at configure time |

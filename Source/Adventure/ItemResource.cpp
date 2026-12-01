@@ -1,5 +1,7 @@
 #include "Adventure/ItemResource.h"
 
+#include "Room/SpeechStyleLoader.h"
+
 #include "Core/Common/StringBuilder.h"
 #include "Resource/Image/ImageLoader.h"
 #include "Resource/Json/JsonDecoder.h"
@@ -18,6 +20,7 @@ struct ItemDefinition {
     std::optional<AssetPath> sprite;
     std::optional<Vec2> hotspot;
     std::optional<AssetPath> script;
+    room::SpeechStyle speech;
 };
 
 class Decoder : public json::Decoder {
@@ -28,7 +31,7 @@ public:
     {
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "item resource", 1, 1, version));
-        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "sprite", "hotspot", "script"}));
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "sprite", "hotspot", "script", "speech"}));
         ItemDefinition item;
         const Json* field = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "id", field));
@@ -46,6 +49,9 @@ public:
         if (const Json* script = optional(root, "script")) {
             SCHUIMM_JSON_TRY(readAssetPath(*script, "script", item.script));
             if (item.script->extension() != ".sch") return fail("script", "must name a script source (.sch)");
+        }
+        if (const Json* speech = optional(root, "speech")) {
+            SCHUIMM_JSON_TRY(room::readSpeechStyle(*this, *speech, "speech", false, item.speech));
         }
         return item;
     }
@@ -75,7 +81,7 @@ Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPa
                                                         (*image)->size.width, "x", (*image)->size.height, " image"));
     }
     return ItemResource{std::move(definition->id), std::move(definition->name), std::move(*definition->sprite),
-                        hotspot, (*image)->size, std::move(definition->script)};
+                        hotspot, (*image)->size, std::move(definition->script), std::move(definition->speech)};
 }
 
 Result<std::vector<std::shared_ptr<const ItemResource>>> loadGameItems(const AssetLocator& locator,

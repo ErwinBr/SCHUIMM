@@ -269,11 +269,30 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
                 return makeError(ErrorCode::InvalidData, concat(where, ": objects[", i, "] ('", objects[i].id, "'): text.font: unknown font '",
                                                                 objects[i].text->font, "' (declare it in the game's \"fonts\")"));
             }
+            if (objects[i].speech.font && out.game.findFont(*objects[i].speech.font) == nullptr) {
+                return makeError(ErrorCode::InvalidData, concat(where, ": objects[", i, "] ('", objects[i].id, "'): speech.font: unknown font '",
+                                                                *objects[i].speech.font, "' (declare it in the game's \"fonts\")"));
+            }
+        }
+        return {};
+    };
+    const auto checkSpeechFont = [&](const room::SpeechStyle& speech, std::string_view where) -> Status {
+        if (speech.font && out.game.findFont(*speech.font) == nullptr) {
+            return makeError(ErrorCode::InvalidData, concat(where, ": speech.font: unknown font '", *speech.font,
+                                                            "' (declare it in the game's \"fonts\")"));
         }
         return {};
     };
     for (const GameRoom& room : out.rooms) {
         if (auto status = checkFonts(room.resource->objects, room.path.view()); !status) return std::unexpected(status.error());
+        for (std::size_t i = 0; i < room.actors.size(); ++i) {
+            if (auto status = checkSpeechFont(room.actors[i]->speech, room.resource->actors[i].actor.view()); !status) {
+                return std::unexpected(status.error());
+            }
+        }
+    }
+    for (std::size_t i = 0; i < out.items.size(); ++i) {
+        if (auto status = checkSpeechFont(out.items[i]->speech, out.game.items[i].view()); !status) return std::unexpected(status.error());
     }
     for (std::size_t i = 0; i < out.interfaces.size(); ++i) {
         if (auto status = checkFonts(out.interfaces[i].resource->objects, out.game.interfaces[i].view()); !status) {

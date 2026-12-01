@@ -85,6 +85,15 @@ AdventureContext::~AdventureContext()
 
 void AdventureContext::cancelAll(const std::string& reason, bool includeInterfaces)
 {
+    // Speech of the room's entities ends with them; lines without a speaker, and those of items
+    // and interface objects, end only with the session (or their caller). So do the runtime
+    // speech settings of the entities.
+    endSpeechWhere([&](const SpeechLine& line) {
+        return includeInterfaces || (!line.speaker.isNull() && !persistentEntity(line.speaker));
+    }, false, reason);
+    std::erase_if(speechOverrides_, [&](const auto& entry) {
+        return includeInterfaces || !persistentEntity(script::ObjectRef{entry.first});
+    });
     // Move the records out first: delivering notifies schedulers, whose abandon handlers may
     // reach the room and report events back here.
     std::vector<Walk> walks = std::move(walks_);
@@ -565,6 +574,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     const auto entityOrFail = [this](const Value& value) { return resolveRoomEntity(value); };
     addInventoryNatives(natives);
     addTextNatives(natives);
+    addSpeechNatives(natives);
     addInterfaceNatives(natives);
 
 

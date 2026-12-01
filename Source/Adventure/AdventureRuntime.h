@@ -135,6 +135,8 @@ public:
     void drawCursor(Renderer2D& renderer);
     // Draw between the room and cursor passes, in virtual-screen coordinates.
     [[nodiscard]] Status drawInterfaces(Renderer2D& renderer, TextureCache& textures);
+    // Draw after the interfaces and before the cursor: the speech lines, in virtual-screen space.
+    void drawSpeech(Renderer2D& renderer) { context().drawSpeech(renderer, *fonts_); }
     // The drawing fonts of the game for room::drawRoom (text objects of the room).
     [[nodiscard]] room::FontLookup fontLookup(Renderer2D& renderer) { return fonts_->lookup(renderer); }
     // The game's fonts (layout metrics; drawing fonts once a renderer asks).

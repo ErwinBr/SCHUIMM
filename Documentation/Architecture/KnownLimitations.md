@@ -37,6 +37,8 @@ Scope limits and platform caveats as of Milestone 4.6 (in progress).
   FreeType's CFF driver, which is not built. Bitmap fonts are not supported.
 * Wrapping breaks at spaces only (no Unicode line breaking, no hyphenation); a word wider than the
   line is broken between code points.
+* Speech is not paginated, never shrinks its font, and simultaneous lines may overlap; a line
+  taller than the screen overflows at the bottom. One line per speaker and one without a speaker.
 * Each game font has one pixel size and up to 8 atlas pages of 512×512; a glyph that does not
   fit any more draws as nothing. Room text is scaled with the camera zoom (resampled).
 

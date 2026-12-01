@@ -172,6 +172,18 @@ std::optional<RectF> InterfaceScene::textScreenBounds(const room::RoomObject& ob
     return RectF{topLeft.x, topLeft.y, local->width, local->height};
 }
 
+std::optional<RectF> InterfaceScene::artworkScreenBounds(const room::RoomObject& object) const
+{
+    if (object.hasText()) return textScreenBounds(object);
+    if (const auto frame = object.sprite(loaded_.artwork.imageSizes)) return screenSprite(*frame).destination;
+    return std::nullopt;
+}
+
+RectF InterfaceScene::itemScreenBounds(const ItemInstance& item) const
+{
+    return screenSprite(item.sprite()).destination;
+}
+
 std::vector<std::string> InterfaceScene::unknownFonts(const std::function<bool(std::string_view)>& known) const
 {
     std::vector<std::string> unknown;

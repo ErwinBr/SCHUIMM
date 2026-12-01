@@ -236,7 +236,7 @@ SCHUIMM_TEST(RoomGraphics_PreparesAndDrawsAnimatedObjects)
     RoomResource resource;
     resource.id = "objects";
     resource.size = {100, 100};
-    resource.objects.push_back(RoomObjectDefinition{"fan", std::nullopt, config, std::nullopt, {40, 60}, {}});
+    resource.objects.push_back(RoomObjectDefinition{"fan", std::nullopt, config, std::nullopt, {}, {40, 60}, {}});
     const LoadedRoom room{std::make_shared<const RoomResource>(std::move(resource)), nullptr, {}, nullptr, {}, {*set}};
 
     FakeRenderer renderer;

@@ -342,6 +342,7 @@ void ActorDemoListener::onRender(Application&, Renderer2D& renderer)
     if (!room_) {
         if (runtime_) {
             if (auto status = runtime_->drawInterfaces(renderer, *textures_); !status) exitCode_ = 1;
+            runtime_->drawSpeech(renderer);
             runtime_->drawCursor(renderer);
         }
         return;
@@ -369,6 +370,7 @@ void ActorDemoListener::onRender(Application&, Renderer2D& renderer)
     if (debug_) drawDebug(renderer);
     renderer.resetView();
     if (auto status = runtime_->drawInterfaces(renderer, *textures_); !status) exitCode_ = 1;
+    runtime_->drawSpeech(renderer);
     runtime_->drawCursor(renderer);
 }
 

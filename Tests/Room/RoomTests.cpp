@@ -1050,3 +1050,14 @@ SCHUIMM_TEST(RoomLoader_ValidatesTextAppearances)
     CHECK_ERROR(withText({{"font", "f"}, {"line_spacing", 1e9}}), "objects[1].text.line_spacing: must be between 0 and");
     CHECK_ERROR(withText({{"font", "f"}, {"size", 12}}), "objects[1].text.size: unknown property");
 }
+
+SCHUIMM_TEST(RoomLoader_ReadsObjectSpeechStyles)
+{
+    const auto decoded = decode(mutated([](Json& j) { j["objects"][0]["speech"] = {{"color", "#80FF80"}, {"offset", {0, -40}}}; }));
+    REQUIRE(decoded.has_value());
+    CHECK(decoded->objects[0].speech.color == std::optional<std::uint32_t>(0x80FF80FF));
+    CHECK(decoded->objects[0].speech.offset == std::optional<Vec2>(Vec2{0, -40}));
+    // Only actors have a talking animation.
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["speech"] = {{"animation", "talk"}}; }),
+                "objects[0].speech.animation: unknown property");
+}

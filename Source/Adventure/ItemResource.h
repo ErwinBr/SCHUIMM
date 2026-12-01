@@ -4,6 +4,7 @@
 #include "Core/Common/Geometry.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
+#include "Room/SpeechStyle.h"
 
 #include <memory>
 #include <optional>
@@ -25,6 +26,7 @@ struct ItemResource {
     Vec2 hotspot;
     Extent2D size;
     std::optional<AssetPath> script;
+    room::SpeechStyle speech{};
 };
 
 [[nodiscard]] Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPath& asset,

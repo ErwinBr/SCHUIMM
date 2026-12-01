@@ -1157,3 +1157,32 @@ SCHUIMM_TEST(ActorLoader_InteractionPointsAreIndependentForAllEightFacings)
     CHECK_ACTOR_ERROR(actorWith(R"("interaction": {"west": {"event": "use"}})"),
                       ErrorCode::InvalidData, "interaction.west.event: unknown property");
 }
+
+SCHUIMM_TEST(ActorLoader_ReadsSpeechStyles)
+{
+    const auto decoded = decodeActor(actorWith(R"("speech": {"color": "#FFFF80", "font": "speech", "outline_color": "#000000C0",
+        "outline_width": 3, "offset": [0, -180], "animation": "idle"})"));
+    REQUIRE(decoded.has_value());
+    CHECK(decoded->speech.color == std::optional<std::uint32_t>(0xFFFF80FF));
+    CHECK(decoded->speech.outlineColor == std::optional<std::uint32_t>(0x000000C0));
+    CHECK(decoded->speech.outlineWidth == std::optional<int>(3));
+    CHECK(decoded->speech.offset == std::optional<Vec2>(Vec2{0, -180}));
+    CHECK(decoded->speech.font == std::optional<std::string>("speech"));
+    CHECK(decoded->speech.animation == std::optional<std::string>("idle"));
+    // Without "speech": nothing set, everything from the game.
+    CHECK(decodeActor(heroActor)->speech == SpeechStyle{});
+    const auto fails = [](std::string_view fragment, std::string_view message) {
+        const auto result = decodeActor(actorWith(fragment));
+        if (result) return false;
+        if (!result.error().message.contains(message)) {
+            std::fprintf(stderr, "  got: %s\n", result.error().message.c_str());
+            return false;
+        }
+        return true;
+    };
+    CHECK(fails(R"("speech": {"animation": "talk"})", "speech.animation: no animation 'talk'"));
+    CHECK(fails(R"("speech": {"color": "yellow"})", "speech.color: 'yellow' is not a colour"));
+    CHECK(fails(R"("speech": {"outline_width": 99})", "speech.outline_width:"));
+    CHECK(fails(R"("speech": {"offset": [0]})", "speech.offset"));
+    CHECK(fails(R"("speech": {"size": 3})", "speech.size: unknown property"));
+}

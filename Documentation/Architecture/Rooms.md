@@ -126,6 +126,7 @@ Rules:
 - `id`: identifier, required. This is the name a room script declares as `object <id>:`.
 - `position`: point, required.
 - `interactive`: optional boolean, defaults to `true`.
+- `speech`: optional `font`, `color`, `outline_color`, `outline_width` and `offset` for the object's speech ([Speech.md](Speech.md)). Interface objects and items take the same.
 - `hit_area`: optional rectangle or polygon in object-local coordinates (see [Picking entities](#picking-entities)).
 - `interaction`: optional local offset and final direction (see [Object interaction positions](#object-interaction-positions)).
 - `sprite`, an animation configuration and `text` exclude each other. This constrains the resource,

@@ -533,6 +533,19 @@ Extent2D RoomInstance::imageSize(const AssetPath& path) const noexcept
     return size != room_.imageSizes.end() ? size->second : Extent2D{};
 }
 
+std::optional<RectF> RoomInstance::artworkBounds(const ActorInstance& actor) const
+{
+    if (!actor.player().hasClip()) return std::nullopt;
+    return frameSprite(actor.renderState()).destination;
+}
+
+std::optional<RectF> RoomInstance::artworkBounds(const RoomObject& object) const
+{
+    if (object.hasText()) return object.textBounds(textMetrics_, object.position());
+    if (const auto sprite = object.sprite(room_.imageSizes)) return sprite->destination;
+    return std::nullopt;
+}
+
 RoomDrawList RoomInstance::drawList() const
 {
     RoomDrawList list;

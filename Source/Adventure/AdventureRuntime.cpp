@@ -99,6 +99,8 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     }
     natives.context().setInterfaces(&runtime->interfaces_);
     natives.context().inventory_ = &runtime->inventory_;
+    natives.context().fonts_ = runtime->fonts_.get();
+    natives.context().resetSpeech(&runtime->game_);
     natives.context().refreshExternals();
     natives.state_->session = true;
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
@@ -120,6 +122,8 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().setInterfaces(nullptr);
     natives_.context().cancelAll("destroyed", true);
     natives_.context().inventory_ = nullptr;
+    natives_.context().resetSpeech(nullptr);
+    natives_.context().fonts_ = nullptr;
     natives_.context().refreshExternals();
     natives_.context().setCamera(nullptr);
     natives_.context().cursorTextureCache_ = nullptr;
@@ -324,6 +328,8 @@ void AdventureRuntime::update(double deltaSeconds)
     context().prepareApproaches();
     if (room_) room_->update(deltaSeconds);
     for (const auto& scene : interfaces_) scene->update(deltaSeconds);
+    // Speech timers run on the same clock as the room: their outcomes are delivered just below.
+    context().updateSpeech(deltaSeconds);
     context().publish();
     if (inventory_.takeChange()) queueInput(InputHandler::InventoryChanged, {});
     for (auto& event : context().input().takeEvents()) {

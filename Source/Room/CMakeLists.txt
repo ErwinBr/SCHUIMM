@@ -20,7 +20,8 @@ add_library(schuimm_room STATIC
     RoomInstance.cpp
     RoomLibrary.cpp
     RoomResourceLoader.cpp
-    RoomScript.cpp)
+    RoomScript.cpp
+    SpeechStyleLoader.cpp)
 add_library(Schuimm::Room ALIAS schuimm_room)
 target_link_libraries(schuimm_room
     PUBLIC Schuimm::Resource Schuimm::Animation Schuimm::Navigation Schuimm::ScriptRuntime

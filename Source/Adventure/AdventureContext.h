@@ -39,8 +39,11 @@
 
 #include "Adventure/AdventureInput.h"
 #include "Core/Common/Error.h"
+#include "Core/Text/TextBlock.h"
 #include "Graphics/Common/Camera2D.h"
+#include "Graphics/Interface/Renderer2D.h"
 #include "Room/RoomInstance.h"
+#include "Room/SpeechStyle.h"
 #include "Script/Runtime/Completion.h"
 #include "Script/Runtime/NativeRegistry.h"
 
@@ -58,6 +61,7 @@ namespace schuimm { class TextureCache; }
 namespace schuimm::adventure {
 
 struct GameResource;
+class GameFonts;
 class Inventory;
 class InterfaceScene;
 struct ItemInstance;
@@ -110,6 +114,21 @@ public:
     [[nodiscard]] std::size_t undelivered() const noexcept { return recorded_.size(); }
 
     // An entity reference resolved against the room or session. Exactly one pointer is set.
+    // --- Speech (Speech.cpp, Speech.md) ---------------------------------------------------------
+    enum class SpeechSpace : std::uint8_t { Room, Screen };
+    // A line on screen now, as it is drawn (tests, diagnostics).
+    struct SpeechView {
+        script::ObjectRef speaker; // Null for a line without a speaker.
+        std::string text;
+        RectF bounds;              // Virtual-screen rectangle, outline included.
+    };
+    [[nodiscard]] std::vector<SpeechView> speechViews();
+    // Draws every line in screen space (the renderer's view is left as it was).
+    void drawSpeech(Renderer2D& renderer, GameFonts& fonts);
+    // Advances the lines' timers (AdventureRuntime::update, before publish()).
+    void updateSpeech(double deltaSeconds);
+    [[nodiscard]] std::size_t speechLineCount() const noexcept { return speech_.size(); }
+
     struct Entity {
         room::ActorInstance* actor = nullptr;
         room::RoomObject* object = nullptr;
@@ -127,6 +146,48 @@ private:
     [[nodiscard]] Result<ItemInstance*> resolveItem(const script::Value& reference) const;
     void addInventoryNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addTextNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addSpeechNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+
+    struct SpeechAnchor {
+        Vec2 position;
+        SpeechSpace space = SpeechSpace::Screen;
+    };
+    // Runtime speech settings of one entity (set_speech_*), on top of its resource's style.
+    struct SpeechOverride {
+        std::optional<std::string> font;
+        std::optional<std::uint32_t> color;
+        std::optional<std::uint32_t> outlineColor;
+        std::optional<int> outlineWidth;
+        enum class Offset : std::uint8_t { FromResource, Explicit, Automatic } offsetMode = Offset::FromResource;
+        Vec2 offset;
+        std::optional<SpeechAnchor> anchor;
+    };
+    struct SpeechLine {
+        std::uint64_t id = 0;
+        script::ObjectRef speaker; // Null: a line without a speaker.
+        script::Value speakerValue; // The typed reference, to find the speaker again.
+        std::string text;
+        double remaining = 0.0;    // Seconds left; unused while !timed.
+        bool timed = true;         // False: stays until skipped (automatic advancement off).
+        script::CompletionRef token;
+        std::string font;          // The look, fixed when the line starts.
+        std::uint32_t color = 0xFFFFFFFFu;
+        std::uint32_t outlineColor = 0x000000FFu;
+        int outlineWidth = 0;
+        TextBlock block;           // Laid out for layoutWidth.
+        float layoutWidth = -1.0f;
+    };
+    [[nodiscard]] script::NativeResult say(const script::Value* speaker, std::string text, std::optional<double> duration);
+    [[nodiscard]] room::SpeechStyle resourceSpeechStyle(const Entity& entity) const;
+    // The effective look of an entity's speech: its override, its resource, the game.
+    [[nodiscard]] std::string speechFont(script::ObjectRef speaker, const room::SpeechStyle& resource) const;
+    [[nodiscard]] std::optional<Vec2> speechAnchor(const SpeechLine& line);
+    [[nodiscard]] std::optional<SpeechView> placeSpeech(SpeechLine& line);
+    // Ends lines: completed (skip, timer) or cancelled (replaced, speaker gone), recorded for publish().
+    void endSpeech(std::size_t index, bool completed, std::string_view reason = {});
+    void endSpeechWhere(const std::function<bool(const SpeechLine&)>& predicate, bool completed, std::string_view reason);
+    [[nodiscard]] bool persistentEntity(script::ObjectRef handle) const;
+    void resetSpeech(const GameResource* game);
     // A text object and the fonts it is laid out with (TextNatives.cpp); an error for another
     // entity or an object without a text appearance.
     struct TextTarget {
@@ -254,6 +315,14 @@ private:
         std::unordered_map<std::string, std::uint32_t> slots; // id -> slot.
     };
     std::array<ExternalTable, 4> externals_{}; // Actor, Object, Item, Interface.
+
+    GameFonts* fonts_ = nullptr; // The session's (set by AdventureRuntime).
+    std::vector<SpeechLine> speech_;
+    std::unordered_map<std::uint64_t, SpeechOverride> speechOverrides_; // By entity handle id.
+    std::optional<SpeechAnchor> narrationAnchor_;
+    double speechSpeed_ = 20.0;
+    bool speechAutoAdvance_ = true;
+    std::uint64_t nextSpeechLine_ = 1;
 };
 
 } // namespace schuimm::adventure

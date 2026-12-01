@@ -4,6 +4,7 @@
 #include "Resource/Json/JsonDecoder.h"
 #include "Room/HitAreaLoader.h"
 #include "Room/InteractionPointLoader.h"
+#include "Room/SpeechStyleLoader.h"
 
 #include <string>
 #include <utility>
@@ -32,7 +33,8 @@ public:
         SCHUIMM_JSON_TRY(readVersion(root, "actor resource", 1, actorResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "script", "animation_resources", "animations",
                                               "default_animation", "default_facing", "default_scale",
-                                              "perspective_scale", "movement", "interactive", "hit_area", "interaction"}));
+                                              "perspective_scale", "movement", "interactive", "hit_area", "interaction",
+                                              "speech"}));
         ActorResource actor;
         const Json* value = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "id", value));
@@ -85,6 +87,12 @@ public:
             ActorMovementConfig config;
             SCHUIMM_JSON_TRY(readMovement(*movement, "movement", actor, config));
             actor.movement = std::move(config);
+        }
+        if (const Json* speech = optional(root, "speech")) {
+            SCHUIMM_JSON_TRY(readSpeechStyle(*this, *speech, "speech", true, actor.speech));
+            if (actor.speech.animation && !actor.hasAnimation(*actor.speech.animation)) {
+                return fail("speech.animation", concat("no animation '", *actor.speech.animation, "'"));
+            }
         }
         if (auto resolved = actor.resolve(actor.defaultAnimation, actor.defaultFacing); !resolved) {
             return fail("default_facing", concat("the default animation does not resolve: ", resolved.error().message));

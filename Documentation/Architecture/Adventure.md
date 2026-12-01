@@ -510,6 +510,29 @@ Modality affects this search boundary only. Scripts can use the room coordinates
 or change room entities while a modal scene is visible. Movement, rendering, animation and
 scheduler updates continue normally.
 
+## Speech
+
+`say()` shows a line for an entity, or without a speaker, and waits for it to end
+([Speech.md](Speech.md)).
+
+| Function | Category | Notes |
+|---|---|---|
+| `say(speaker: entity, text: string)`, `say(speaker, text, seconds: float)` | suspending | one line per speaker; a new line replaces the old one (whose `say` is cancelled) |
+| `say(text: string)`, `say(text, seconds: float)` | suspending | a line without a speaker (one at a time) |
+| `skip_speech()`, `skip_speech(speaker: entity)` | immediate | ends the current lines successfully; never the lines that start because of it |
+| `is_speaking() -> bool`, `is_speaking(speaker: entity) -> bool` | immediate | |
+| `set_speech_speed(speed: float)` / `get_speech_speed() -> float` | immediate | characters per second (1 to 1000) for lines that start later |
+| `set_speech_auto_advance(on: bool)` / `get_speech_auto_advance() -> bool` | immediate | off: lines that start later wait for a skip |
+| `set_speech_color`, `set_speech_outline_color(speaker: entity, color: string)` and getters | immediate | per entity instance |
+| `set_speech_outline_width(speaker: entity, width: int)` / `get_speech_outline_width` | immediate | 0 to 32 pixels |
+| `set_speech_font(speaker: entity, font: string)` / `get_speech_font` | immediate | a game font id |
+| `set_speech_offset(speaker: entity, offset: vec2)`, `get_speech_offset`, `has_speech_offset`, `clear_speech_offset` | immediate | from the entity's origin (actors: scaled); clearing returns to "above the artwork" |
+| `set_speech_position(speaker: entity, position: vec2, space: SpeechSpace)`, `clear_speech_position(speaker)` | immediate | `SpeechSpace.ROOM` or `SCREEN` |
+| `set_narration_position(position: vec2, space: SpeechSpace)`, `clear_narration_position()` | immediate | for lines without a speaker |
+
+Games draw speech with `AdventureRuntime::drawSpeech(renderer)` between `drawInterfaces` and
+`drawCursor`.
+
 ## Text objects
 
 Room and interface objects authored with a `"text"` appearance show text in one of the game's

@@ -14,6 +14,7 @@
 #include "Room/Facing.h"
 #include "Room/HitArea.h"
 #include "Room/InteractionPoint.h"
+#include "Room/SpeechStyle.h"
 #include "Room/TextAppearance.h"
 
 #include <functional>
@@ -73,6 +74,7 @@ struct RoomObjectDefinition {
     std::optional<AssetPath> sprite;
     std::optional<ObjectAnimationConfig> animation;
     std::optional<TextAppearance> text;
+    SpeechStyle speech{};
     Vec2 position;
     Vec2 pivot;
 

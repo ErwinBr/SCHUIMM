@@ -1,0 +1,124 @@
+# Speech
+
+Characters, objects, items and the narrator speak with `say()`. A line is outlined text that
+stands above its speaker, stays for a while and goes away; the script that said it waits until
+then. Speech is an engine mechanism: the engine never decides when the player may skip, never
+locks input and never queues lines. Conversations are ordinary scripts
+([Adventure.md](Adventure.md#speech)).
+
+```python
+func conversation():
+	say(hero, "Have you seen my keys?")
+	say(cook, "They're on the kitchen table.")
+	say(hero, "Thanks!")
+```
+
+## Lines
+
+`say(speaker, text)` shows `text` for `speaker` (any entity: an actor, a room object, an
+interface object or an item) and **suspends the caller** until the line ends. `say(text)` is a
+line without a speaker. `say(speaker, text, seconds)` and `say(text, seconds)` give an explicit
+duration instead of the automatic one.
+
+* **Sequential speech** needs nothing: each `say` waits for its line.
+* **Concurrent speech** uses `spawn`: `spawn say(guard, "Stop!")` lets the caller continue.
+* **One line per speaker.** A second `say` for the same entity replaces its line; the replaced
+  `say()` is cancelled (its script does not continue). There is one line without a speaker at a
+  time, replaced the same way. Guard against replacement with `is_speaking(hero)`.
+* There is no queue: sequential calls already give sequential lines.
+
+## When a line ends
+
+| Ends by | The waiting `say()` |
+|---|---|
+| its timer (automatic advancement) | continues |
+| `skip_speech()` or `skip_speech(speaker)` | continues |
+| a new line of the same speaker | is cancelled |
+| its speaker going away (the room is left) | is cancelled |
+| its caller being cancelled (`cancel(task)`, the caller's owner ending) | (is the cancelled one) |
+| the end of the game session | is cancelled |
+
+**Skipping is not cancelling.** `skip_speech()` ends the lines speaking at that moment
+successfully, so their scripts go on with the next statement. A line that starts because a
+skipped line ended is not affected by the same call. `skip_speech()` without lines does nothing.
+The engine never skips by itself: the game decides, for example on a click:
+
+```python
+var advance_on_click: bool = False
+
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	if advance_on_click and is_speaking():
+		skip_speech()
+		return
+	# The game's normal click handling.
+```
+
+**Duration.** A line without an explicit duration stays for its characters (code points) at the
+speech speed, plus half a second for reading, and at least one second:
+`max(1.0, 0.5 + characters / speed)`. The speed is in **characters per second** (1 to 1000;
+`set_speech_speed`); higher is faster. An explicit duration (0 or more seconds) replaces the
+calculation. Timers run on the game clock of `AdventureRuntime::update`, so a paused game pauses
+speech.
+
+**Manual advancement.** With `set_speech_auto_advance(False)` (or `"auto_advance": false`), every
+line that starts stays until it is skipped or cancelled, explicit durations included. Both the
+speed and the advancement are captured when a line starts: changing them never ends or restarts a
+line already on screen. Re-enabling automatic advancement applies to the next line; the current
+one still waits for a skip.
+
+## Ownership
+
+A line belongs to its speaker and to the call that said it:
+* room actors' and room objects' lines end when the room is destroyed;
+* items' and interface objects' lines survive room changes, like the entities;
+* a line without a speaker ends with its caller (for example when its room-owned coroutine is
+  cancelled with the room) or with the session;
+* cancelling a caller removes its own line only; a stale cancellation can never touch a newer
+  line of the same speaker (each line has its own completion token).
+
+## Look
+
+The game's `"speech"` settings ([ResourceFormats.md](ResourceFormats.md#the-game-resource))
+give the defaults: font, colour, outline colour and width, maximum width, screen margin, speed and
+advancement. Without a speech font the first declared font is used; without fonts, lines are
+timed but not drawn. An entity's resource may override the font, colours, outline and offset
+(`"speech"` in actor, object and item resources), and scripts may override them per instance
+(`set_speech_color(cook, "#FF8080")`, `set_speech_font`, `set_speech_outline_color`,
+`set_speech_outline_width`, `set_speech_offset`). A room entity's overrides end with it; an item
+or interface object keeps them. Getters report the effective setting.
+
+## Position
+
+Every frame, a line's **anchor** is found in virtual-screen coordinates:
+
+1. an explicit position (`set_speech_position(target, p, SpeechSpace.ROOM | SpeechSpace.SCREEN)`;
+   `set_narration_position(p, space)` for lines without a speaker);
+2. otherwise the speaker's origin plus its speech offset (scripted, else from the resource). An
+   actor's offset is scaled by its effective scale (perspective and base scale), so it stays at
+   the same place on its artwork;
+3. otherwise above the speaker's current artwork (its frame, sprite or text), centred, 6 pixels
+   above the top;
+4. otherwise (no artwork) at the speaker's origin.
+
+Room positions go through the camera. Interface objects and items use their scene's screen
+position. An item that is in no visible scene, and a line without a speaker, stand at the default
+narration point: the screen centre, one third down.
+
+The line is laid out with the game's maximum width, narrowed to the screen width minus both
+margins, and stands **centred above its anchor** (its bottom edge on the anchor). It then moves
+inside the screen margins if it fits. A line taller than the screen keeps its top at the margin
+and overflows at the bottom. Speech is never paginated, never shrunk and never moved apart from
+other lines. Its glyphs keep their pixel size: actor scale, camera zoom and room size do not
+change it. With `pixel_perfect` the line's corner is rounded to whole pixels.
+
+## Drawing
+
+`AdventureRuntime::drawSpeech(renderer)` draws every line in screen space, after the interface
+scenes and before the software cursor: speech stands above the interface, the cursor above
+speech. Lines are never picked and never block clicks. Drawing reads only: it advances no timer.
+
+## Frame order
+
+`AdventureRuntime::update(dt)` advances movement and animation, then the speech timers, then
+publishes the recorded outcomes (completions, cancellations) to their waiters. The waiting
+scripts resume in the following scheduler update.

@@ -41,6 +41,11 @@ public:
     // A text object's rectangle on the virtual screen (alignment, outline and pixel snapping
     // applied), as it is drawn and picked; nullopt without text or fonts.
     [[nodiscard]] std::optional<RectF> textScreenBounds(const room::RoomObject& object) const;
+    // Virtual-screen geometry (pixel snapping applied): a local point, the rectangle an object's
+    // sprite, frame or text covers (nullopt without artwork), and a presented item's rectangle.
+    [[nodiscard]] Vec2 toScreen(Vec2 local) const noexcept { return screenPosition(local); }
+    [[nodiscard]] std::optional<RectF> artworkScreenBounds(const room::RoomObject& object) const;
+    [[nodiscard]] RectF itemScreenBounds(const ItemInstance& item) const;
     // The ids of the fonts its text objects use that `known` rejects (empty if all are known).
     [[nodiscard]] std::vector<std::string> unknownFonts(const std::function<bool(std::string_view)>& known) const;
     void update(double seconds);

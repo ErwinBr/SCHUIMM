@@ -363,6 +363,10 @@ public:
     // The fonts text objects are laid out with (drawing, picking, measuring); without them text
     // objects have no extent. Must outlive the room or be reset.
     void setTextMetrics(TextMetricsProvider* fonts) noexcept { textMetrics_ = fonts; }
+    // The room rectangle an actor's current frame, or an object's sprite, frame or text, covers;
+    // nullopt for an entity without artwork (speech places itself above it, Speech.md).
+    [[nodiscard]] std::optional<RectF> artworkBounds(const ActorInstance& actor) const;
+    [[nodiscard]] std::optional<RectF> artworkBounds(const RoomObject& object) const;
     [[nodiscard]] TextMetricsProvider* textMetrics() const noexcept { return textMetrics_; }
 
 private:

@@ -48,6 +48,7 @@ Script sources (`.sch`) are text; the compiled game program is a generated binar
 | `cursors` | array of objects | each static cursor has a unique `id`, an `image` asset path and a `hotspot` |
 | `default_cursor` | identifier | starts the session with this declared cursor; omission starts with the native cursor |
 | `fonts` | array of objects | named fonts: a unique `id`, a font `file` (TrueType outlines: `.ttf`, `.otf` with TrueType outlines, `.ttc`) and a pixel `size` from 1 to 256. Text objects name them by id |
+| `speech` | object | game-wide speech settings: `font` (a font id; default the first font), `color`, `outline_color` (colour codes; default white with a black outline), `outline_width` (0 to 32, default 2), `max_width` (virtual pixels, default 600), `margin` (kept free at every screen edge, default 20), `speed` (characters per second, 1 to 1000, default 20) and `auto_advance` (default `true`). See [Speech.md](Speech.md) |
 | `pixel_perfect` | boolean | aligns the room camera translation, software cursor anchor and interface artwork to whole virtual pixels. Interface picking follows the aligned placements. Defaults to `false` |
 
 The game loader opens every font file once to check that it is a supported font, and the build

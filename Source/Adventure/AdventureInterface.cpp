@@ -84,9 +84,11 @@ const script::NativeInterface& adventureInterface()
         result.enums.push_back(inputEnum<Key>("Key", keyCount));
         result.enums.push_back({"HorizontalAlignment", {"LEFT", "CENTER", "RIGHT"}});
         result.enums.push_back({"VerticalAlignment", {"TOP", "MIDDLE", "BOTTOM"}});
+        result.enums.push_back({"SpeechSpace", {"ROOM", "SCREEN"}});
         const NativeType direction(Enum, "Direction");
         const NativeType horizontal(Enum, "HorizontalAlignment");
         const NativeType vertical(Enum, "VerticalAlignment");
+        const NativeType speechSpace(Enum, "SpeechSpace");
         const auto add = [&](std::string name, std::vector<NativeType> parameters, NativeType returnType,
                              NativeCategory category, std::string documentation, bool variadic = false) {
             result.functions.push_back({std::move(name), std::move(parameters), std::move(returnType), category, false,
@@ -180,6 +182,36 @@ const script::NativeInterface& adventureInterface()
         add("get_height", {Entity}, Int, immediate, "Height of the current unscaled artwork.");
         add("get_size", {Entity}, Vec2, immediate, "Dimensions of the current unscaled artwork.");
         add("get_hotspot", {Entity}, Vec2, immediate, "The artwork-local anchor of the current artwork.");
+        // Speech.
+        const NativeCategory suspending = NativeCategory::Suspending;
+        add("say", {Entity, String}, None, suspending, "The entity says the line and waits until it ends.");
+        add("say", {Entity, String, Float}, None, suspending, "The entity says the line for this many seconds and waits.");
+        add("say", {String}, None, suspending, "Shows the line without a speaker and waits until it ends.");
+        add("say", {String, Float}, None, suspending, "Shows the line without a speaker for this many seconds and waits.");
+        add("skip_speech", {}, None, immediate, "Ends every line spoken now (their say() calls continue).");
+        add("skip_speech", {Entity}, None, immediate, "Ends the entity's line (its say() call continues).");
+        add("is_speaking", {}, Bool, immediate, "Whether any line is spoken now.");
+        add("is_speaking", {Entity}, Bool, immediate, "Whether the entity is speaking.");
+        add("set_speech_speed", {Float}, None, immediate, "Characters per second for lines that start from now on.");
+        add("get_speech_speed", {}, Float, immediate, "Characters per second of automatically timed lines.");
+        add("set_speech_auto_advance", {Bool}, None, immediate, "Whether lines that start from now on end by themselves.");
+        add("get_speech_auto_advance", {}, Bool, immediate, "Whether lines end by themselves.");
+        add("set_speech_color", {Entity, String}, None, immediate, "The entity's speech colour (\"#RRGGBB\" or \"#RRGGBBAA\").");
+        add("get_speech_color", {Entity}, String, immediate, "The entity's speech colour.");
+        add("set_speech_outline_color", {Entity, String}, None, immediate, "The entity's speech outline colour.");
+        add("get_speech_outline_color", {Entity}, String, immediate, "The entity's speech outline colour.");
+        add("set_speech_outline_width", {Entity, Int}, None, immediate, "The entity's speech outline width (0 to 32 pixels).");
+        add("get_speech_outline_width", {Entity}, Int, immediate, "The entity's speech outline width.");
+        add("set_speech_font", {Entity, String}, None, immediate, "The entity's speech font (a game font id).");
+        add("get_speech_font", {Entity}, String, immediate, "The entity's speech font.");
+        add("set_speech_offset", {Entity, Vec2}, None, immediate, "Speech stands at the entity's origin plus this offset.");
+        add("get_speech_offset", {Entity}, Vec2, immediate, "The explicit speech offset, or vec2(0, 0) without one.");
+        add("has_speech_offset", {Entity}, Bool, immediate, "Whether the entity's speech uses an explicit offset.");
+        add("clear_speech_offset", {Entity}, None, immediate, "Speech stands above the entity's artwork again.");
+        add("set_speech_position", {Entity, Vec2, speechSpace}, None, immediate, "The entity's speech stands at this room or screen point.");
+        add("clear_speech_position", {Entity}, None, immediate, "The entity's speech follows the entity again.");
+        add("set_narration_position", {Vec2, speechSpace}, None, immediate, "Lines without a speaker stand at this room or screen point.");
+        add("clear_narration_position", {}, None, immediate, "Lines without a speaker stand at the default screen point again.");
         // Text objects (objects authored with a text appearance).
         add("get_text", {Object}, String, immediate, "The text a text object shows.");
         add("set_text", {Object, String}, None, immediate, "Changes the text a text object shows; it is laid out again at once.");

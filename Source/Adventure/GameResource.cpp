@@ -2,6 +2,8 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Resource/Font/FontFace.h"
+#include "Room/SpeechStyleLoader.h"
+#include "Room/TextAppearance.h"
 #include "Resource/Image/ImageLoader.h"
 #include "Resource/Json/JsonDecoder.h"
 #include "Resource/ResourceCache.h"
@@ -28,7 +30,8 @@ public:
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "game resource", gameResourceVersion, gameResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors",
-                                               "default_cursor", "pixel_perfect", "items", "interfaces", "fonts"}));
+                                               "default_cursor", "pixel_perfect", "items", "interfaces", "fonts",
+                                               "speech"}));
         std::string id;
         std::optional<AssetPath> program;
         std::vector<AssetPath> globalScripts;
@@ -61,6 +64,9 @@ public:
         }
         if (const Json* fonts = optional(root, "fonts")) {
             SCHUIMM_JSON_TRY(readFonts(*fonts, game.fonts));
+        }
+        if (const Json* speech = optional(root, "speech")) {
+            SCHUIMM_JSON_TRY(readSpeech(*speech, game));
         }
         if (const Json* selection = optional(root, "default_cursor")) {
             std::string cursorId;
@@ -95,6 +101,42 @@ private:
             SCHUIMM_JSON_TRY(readInteger(*field, concat(at, ".size"), 1, maxFontSize, size));
             fonts.push_back({std::move(id), std::move(*file), size});
         }
+        return {};
+    }
+
+    Status readSpeech(const Json& value, GameResource& game) const
+    {
+        SpeechSettings& speech = game.speech;
+        SCHUIMM_JSON_TRY(readJsonObject(value, "speech"));
+        SCHUIMM_JSON_TRY(onlyKnown(value, "speech", {"font", "color", "outline_color", "outline_width", "max_width",
+                                                    "margin", "speed", "auto_advance"}));
+        if (const Json* font = optional(value, "font")) {
+            SCHUIMM_JSON_TRY(readIdentifier(*font, "speech.font", speech.font.emplace()));
+            if (game.findFont(*speech.font) == nullptr) {
+                return fail("speech.font", concat("unknown font '", *speech.font, "' (declare it in \"fonts\")"));
+            }
+        }
+        if (const Json* color = optional(value, "color")) SCHUIMM_JSON_TRY(room::readColorCode(*this, *color, "speech.color", speech.color));
+        if (const Json* color = optional(value, "outline_color")) {
+            SCHUIMM_JSON_TRY(room::readColorCode(*this, *color, "speech.outline_color", speech.outlineColor));
+        }
+        if (const Json* width = optional(value, "outline_width")) {
+            SCHUIMM_JSON_TRY(readInteger(*width, "speech.outline_width", 0, room::maxTextOutlineWidth, speech.outlineWidth));
+        }
+        if (const Json* width = optional(value, "max_width")) {
+            SCHUIMM_JSON_TRY(readFloatInRange(*width, "speech.max_width", 1.0, static_cast<double>(room::maxTextWidth), speech.maxWidth));
+        }
+        if (const Json* margin = optional(value, "margin")) {
+            double number = 0;
+            SCHUIMM_JSON_TRY(readNumber(*margin, "speech.margin", number));
+            if (number < 0.0 || number > 10000.0) return fail("speech.margin", "must be between 0 and 10000 pixels");
+            speech.margin = static_cast<float>(number);
+        }
+        if (const Json* speed = optional(value, "speed")) {
+            SCHUIMM_JSON_TRY(readFloatInRange(*speed, "speech.speed", static_cast<double>(minSpeechSpeed),
+                                              static_cast<double>(maxSpeechSpeed), speech.speed));
+        }
+        if (const Json* advance = optional(value, "auto_advance")) SCHUIMM_JSON_TRY(readBool(*advance, "speech.auto_advance", speech.autoAdvance));
         return {};
     }
 

@@ -27,6 +27,7 @@
 #include "Room/Facing.h"
 #include "Room/HitArea.h"
 #include "Room/InteractionPoint.h"
+#include "Room/SpeechStyle.h"
 
 #include <array>
 #include <functional>
@@ -98,6 +99,7 @@ struct ActorResource {
     bool interactive = true;
     std::optional<HitArea> hitArea = std::nullopt;
     std::array<InteractionPoint, facingCount> interaction{}; // Indexed by the target's facing.
+    SpeechStyle speech{};
 
     std::optional<std::string> displayName{};
 

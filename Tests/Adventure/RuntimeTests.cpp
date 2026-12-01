@@ -3557,6 +3557,23 @@ SCHUIMM_TEST(Runtime_TheBuildChecksFontsAndTextObjects)
               .error()
               .message.contains("duplicate"));
     CHECK(decode(R"("fonts": [{"id": "ui", "size": 9}])").error().message.contains("fonts[0].file"));
+    CHECK(decode(concat(fontsSetting, R"(, "speech": {"font": "none"})")).error().message.contains("speech.font: unknown font 'none'"));
+    CHECK(decode(concat(fontsSetting, R"(, "speech": {"speed": 0})")).error().message.contains("speech.speed"));
+    CHECK(decode(concat(fontsSetting, R"(, "speech": {"margin": -1})")).error().message.contains("speech.margin"));
+    CHECK(decode(concat(fontsSetting, R"(, "speech": {"auto_advance": "yes"})")).error().message.contains("speech.auto_advance"));
+    auto speech = decode(concat(fontsSetting, R"(, "speech": {"font": "big", "color": "#FFFFFF", "outline_color": "#000000",
+        "outline_width": 2, "max_width": 600, "margin": 20, "speed": 20, "auto_advance": false})"));
+    REQUIRE(speech.has_value());
+    CHECK(speech->speech.font == std::optional<std::string>("big"));
+    CHECK(!speech->speech.autoAdvance);
+    CHECK(speech->speech.maxWidth == 600.0f);
+    // An entity's speech font must be declared too.
+    addTextObjects(g);
+    g.write("Actors/Cook.actor.json", concat(cookActor.substr(0, cookActor.size() - 1), R"(, "speech": {"font": "gone"}})"));
+    auto badSpeechFont = compileGame(*g.locator, asset("Game.game.json"));
+    REQUIRE(!badSpeechFont.has_value());
+    CHECK(badSpeechFont.error().message.contains("Actors/Cook.actor.json: speech.font: unknown font 'gone'"));
+    g.write("Actors/Cook.actor.json", cookActor);
     auto good = decode(fontsSetting);
     REQUIRE(good.has_value());
     REQUIRE(good->fonts.size() == 2);
@@ -3777,4 +3794,381 @@ func shorten():
     REQUIRE(runtime.start("shorten").has_value());
     g.frames(2);
     CHECK_EQ(g.joined(), std::string("over nothing\n"));
+}
+
+// --- Speech (Speech.md) -----------------------------------------------------------------------
+
+namespace {
+
+// A game with the fonts, speech settings, a talking cook (yellow) and an item that can speak;
+// the screen is 640 x 360 and the camera shows room coordinates 1:1.
+struct SpeechGame {
+    Camera2D camera{{640, 360}};
+    std::optional<Game> game;
+
+    explicit SpeechGame(std::string_view script, std::string_view speech = R"("max_width": 300, "margin": 20, "speed": 10)")
+    {
+        camera.setPosition({320, 180});
+        game.emplace(std::string_view{}, &camera);
+        Game& g = *game;
+        g.write("Scripts/Interface.sch", concat(interfaceScript, "\n", script));
+        addTextObjects(g);
+        g.write("Actors/Cook.actor.json", concat(cookActor.substr(0, cookActor.size() - 1),
+                                                  R"(, "speech": {"color": "#FFFF80", "outline_width": 1}})"));
+        g.write("Items/Cup.item.json", R"({"version":1,"id":"cup","sprite":"Art/sheet.png","speech":{"color":"#80FFFF"}})");
+        g.write("UI/Panel.interface.json",
+                R"({"version":1,"id":"panel","visible":true,"position":[400,300],
+                    "objects":[{"id":"panel_button","position":[10,10],"sprite":"Art/sheet.png"}]})");
+        g.write("Game.game.json", gameWithSettings(concat(fontsSetting, R"(, "items": ["Items/Cup.item.json"],
+            "interfaces": ["UI/Panel.interface.json"], "speech": {"font": "ui", )", speech, "}")));
+        g.build();
+        g.newSession(&camera);
+        g.runtime->configureInput({640, 360}, {640, 360}, {.virtualResolution = {640, 360}}, true, false);
+        g.enter("Rooms/Kitchen.room.json");
+    }
+
+    Game& operator*() { return *game; }
+    Game* operator->() { return &*game; }
+    std::vector<AdventureContext::SpeechView> views() { return game->runtime->context().speechViews(); }
+    void start(std::string_view function)
+    {
+        REQUIRE(game->runtime->start(function).has_value());
+        game->frames(2, 0.0); // Spawned lines start on the following update.
+    }
+};
+
+} // namespace
+
+SCHUIMM_TEST(Speech_SayWaitsForItsLineAndLinesFollowEachOther)
+{
+    SpeechGame g(R"(
+func conversation():
+	say(cook, "Hello.")
+	print("first done")
+	say(cook_2, "Hi there, cook.")
+	print("second done")
+	say("Several hours later...", 0.25)
+	print("all done")
+)");
+    g.start("conversation");
+    auto views = g.views();
+    REQUIRE(views.size() == 1);
+    CHECK(views[0].speaker == g->runtime->activeRoom()->actor("cook")->handle());
+    CHECK_EQ(views[0].text, std::string("Hello."));
+    // 6 characters at 10 per second plus 0.5 s: 1.1 s.
+    g->frames(10, 0.1);
+    CHECK_EQ(g->joined(), std::string());
+    g->frames(2, 0.1);
+    CHECK_EQ(g->joined(), std::string("first done\n"));
+    const auto second = g.views();
+    REQUIRE(second.size() == 1);
+    CHECK_EQ(second[0].text, std::string("Hi there, cook."));
+    g->frames(21, 0.1); // 15 characters: 2.0 s.
+    CHECK_EQ(g->joined(), std::string("second done\n"));
+    REQUIRE(g.views().size() == 1);
+    CHECK(g.views().at(0).speaker.isNull());
+    g->frames(4, 0.1);
+    CHECK_EQ(g->joined(), std::string("all done\n"));
+    CHECK(g.views().empty());
+}
+
+SCHUIMM_TEST(Speech_EverythingCanSpeakAtOnceAndASecondLineReplacesTheFirst)
+{
+    SpeechGame g(R"(
+func chorus():
+	spawn say(cook, "One")
+	spawn say(mug, "Two")
+	spawn say(cup, "Three")
+	spawn say(panel_button, "Four")
+	spawn say("Five")
+
+func interrupted():
+	say(cook, "I was saying...")
+	print("not printed")
+
+func interrupt():
+	say(cook, "Never mind.", 0.5)
+	print("interrupt done")
+
+func speaking():
+	print(str(is_speaking()) + " " + str(is_speaking(cook)) + " " + str(is_speaking(oven)))
+)");
+    g.start("chorus");
+    CHECK_EQ(g.views().size(), std::size_t{5});
+    g.start("speaking");
+    CHECK_EQ(g->joined(), std::string("True True False\n"));
+    // A line replaces the same speaker's line; the replaced say() is cancelled.
+    g.start("interrupted");
+    g.start("interrupt");
+    CHECK_EQ(g.views().size(), std::size_t{5});
+    g->frames(6, 0.1);
+    CHECK_EQ(g->joined(), std::string("interrupt done\n"));
+    g->frames(30, 0.1);
+    CHECK(g.views().empty());
+    CHECK_EQ(g->joined(), std::string());
+}
+
+SCHUIMM_TEST(Speech_LinesStandAboveTheirSpeakersInsideTheScreen)
+{
+    SpeechGame g(R"(
+func lines():
+	spawn say(cook, "Hello.")
+	spawn say(panel_button, "Click")
+	spawn say(cup, "I am in no scene")
+
+func offsets():
+	set_speech_offset(cook, vec2(0, -100))
+	print(get_speech_offset(cook))
+	print(has_speech_offset(cook))
+
+func automatic():
+	clear_speech_offset(cook)
+	print(has_speech_offset(cook))
+
+func scaled():
+	set_speech_offset(cook, vec2(0, -20))
+	set_scale(cook, 2.0)
+
+func unscaled():
+	set_scale(cook, 1.0)
+	clear_speech_offset(cook)
+
+func anchored():
+	set_speech_position(cook, vec2(300, 200), SpeechSpace.SCREEN)
+	set_narration_position(vec2(100, 300), SpeechSpace.ROOM)
+	spawn say("Narrator")
+
+func long_line():
+	say(cook_2, "This line is far too long to fit on one line of three hundred pixels, so it wraps onto several.")
+)");
+    g.start("lines");
+    const auto find = [&](std::string_view text) {
+        for (const auto& view : g.views()) {
+            if (view.text == text) return view.bounds;
+        }
+        CHECK(!"no such line");
+        return RectF{};
+    };
+    // The cook's frame is 16 x 32 with its feet at (100, 100): the line stands centred above it.
+    RectF cook = find("Hello.");
+    CHECK(std::fabs(cook.x + cook.width * 0.5f - 100.0f) < 1.0f);
+    CHECK(std::fabs(cook.y + cook.height - 62.0f) < 1.0f);
+    // The panel's button (8 x 8 sprite image area of the sheet's 64 x 64) is at (410, 310):
+    // above it, but moved inside the bottom margin? It fits above.
+    const RectF button = find("Click");
+    CHECK(button.y + button.height <= 340.0f);
+    // An item in no visible scene speaks where lines without a speaker do (upper third).
+    const RectF cup = find("I am in no scene");
+    CHECK(std::fabs(cup.x + cup.width * 0.5f - 320.0f) < 1.0f);
+    CHECK(std::fabs(cup.y + cup.height - 120.0f) < 1.0f);
+    // The camera moves and zooms: the line follows the cook on screen; its size stays.
+    g.camera.setPosition({300, 180});
+    RectF moved = find("Hello.");
+    CHECK(std::fabs(moved.x - (cook.x + 20.0f)) < 1.0f);
+    CHECK(moved.width == cook.width);
+    g.camera.setZoom(2.0f);
+    moved = find("Hello.");
+    CHECK(moved.width == cook.width); // Speech is not scaled by the zoom.
+    g.camera.setZoom(1.0f);
+    g.camera.setPosition({320, 180});
+    // An explicit offset from the cook's feet.
+    g.start("offsets");
+    CHECK_EQ(g->joined(), std::string("vec2(0.0, -100.0)\nTrue\n"));
+    cook = find("Hello.");
+    CHECK(cook.y == 20.0f); // The anchor 100 - 100 = 0 would put it off screen: pushed below the top margin.
+    g.start("automatic");
+    CHECK_EQ(g->joined(), std::string("False\n"));
+    CHECK(std::fabs(find("Hello.").y + find("Hello.").height - 62.0f) < 1.0f);
+    // An actor's offset grows with its effective scale; the text keeps its size.
+    const float width = find("Hello.").width;
+    g.start("scaled");
+    CHECK(std::fabs(find("Hello.").y + find("Hello.").height - 60.0f) < 1.0f); // 100 - 20 x 2.
+    CHECK(find("Hello.").width == width);
+    g.start("unscaled");
+    // Explicit positions.
+    g.start("anchored");
+    cook = find("Hello.");
+    CHECK(std::fabs(cook.x + cook.width * 0.5f - 300.0f) < 1.0f);
+    CHECK(std::fabs(cook.y + cook.height - 200.0f) < 1.0f);
+    const RectF narrator = find("Narrator");
+    CHECK(std::fabs(narrator.x + narrator.width * 0.5f - 100.0f) < 1.0f);
+    // A long line wraps at the game's maximum width and stays inside the margins.
+    g.start("long_line");
+    const RectF wrapped = find("This line is far too long to fit on one line of three hundred pixels, so it wraps onto several.");
+    CHECK(wrapped.width <= 300.0f);
+    CHECK(wrapped.height > 40.0f);
+    CHECK(wrapped.x >= 20.0f);
+    CHECK(wrapped.y >= 20.0f);
+}
+
+SCHUIMM_TEST(Speech_TheScreenNarrowsTheMaximumWidthAndPushesLinesInside)
+{
+    SpeechGame g(R"(
+func edge():
+	set_position(cook, vec2(5, 340))
+	spawn say(cook, "Right at the edge of the screen, and long enough to wrap twice or more.")
+)", R"("max_width": 1000, "margin": 30)");
+    g.start("edge");
+    const auto views = g.views();
+    REQUIRE(views.size() == 1);
+    CHECK(views[0].bounds.width <= 640.0f - 60.0f);
+    CHECK(views[0].bounds.x == 30.0f); // Pushed right of the margin.
+    CHECK(views[0].bounds.y + views[0].bounds.height <= 330.0f);
+}
+
+SCHUIMM_TEST(Speech_TimingSpeedAndManualAdvancement)
+{
+    SpeechGame g(R"(
+func timed():
+	say(cook, "Twenty characters !!", 0.3)
+	print("explicit")
+	set_speech_speed(40)
+	say(cook, "Twenty characters !!")
+	print("faster")
+
+func manual():
+	set_speech_auto_advance(False)
+	print(get_speech_auto_advance())
+	say(cook, "Wait for me.")
+	print("skipped")
+	set_speech_auto_advance(True)
+	say(cook, "Two", 0.2)
+	print("timed again")
+
+func skip_all():
+	skip_speech()
+
+func skip_cook():
+	skip_speech(cook)
+
+func skip_nobody():
+	skip_speech()
+	skip_speech(oven)
+
+func bad_speed():
+	set_speech_speed(0)
+
+func bad_duration():
+	say(cook, "x", -1.0)
+)");
+    g.start("skip_nobody"); // Harmless without speech.
+    g.start("timed");
+    g->frames(3, 0.1);
+    CHECK_EQ(g->joined(), std::string("explicit\n"));
+    g->frames(10, 0.1); // 20 / 40 + 0.5 = 1.0 s.
+    CHECK_EQ(g->joined(), std::string());
+    g->frames(2, 0.1);
+    CHECK_EQ(g->joined(), std::string("faster\n"));
+    // Manual advancement: a line stays until skipped, then the next one is timed again.
+    g.start("manual");
+    g->frames(100, 0.1);
+    CHECK_EQ(g->joined(), std::string("False\n"));
+    g.start("skip_cook");
+    g->frames(1, 0.0);
+    CHECK_EQ(g->joined(), std::string("skipped\n"));
+    g->frames(3, 0.1);
+    CHECK_EQ(g->joined(), std::string("timed again\n"));
+    g.start("bad_speed");
+    g.start("bad_duration");
+    REQUIRE(g->errors.size() == 2);
+    CHECK(g->errors[0].message.contains("the speed must be between 1 and 1000"));
+    CHECK(g->errors[1].message.contains("the duration must be a finite number of seconds"));
+    g->errors.clear();
+}
+
+SCHUIMM_TEST(Speech_OneSkipEndsOnlyTheLinesSpeakingNow)
+{
+    SpeechGame g(R"(
+func conversation():
+	say(cook, "First")
+	say(cook, "Second")
+	print("both done")
+
+func skip_all():
+	skip_speech()
+)");
+    g.start("conversation");
+    g.start("skip_all");
+    g->frames(1, 0.0);
+    const auto next = g.views();
+    REQUIRE(next.size() == 1);
+    CHECK_EQ(next[0].text, std::string("Second"));
+    g.start("skip_all");
+    g->frames(1, 0.0);
+    CHECK_EQ(g->joined(), std::string("both done\n"));
+}
+
+SCHUIMM_TEST(Speech_CancellingOrLosingTheSpeakerEndsOnlyItsLine)
+{
+    SpeechGame g(R"(
+var talk: coroutine
+
+func start_talk():
+	talk = spawn say(cook, "Mine")
+	spawn say(cook_2, "Yours")
+	spawn say(cup, "The cup goes everywhere")
+
+func stop_talk():
+	cancel(talk)
+)");
+    const auto tokens = script::CompletionToken::liveCount();
+    g.start("start_talk");
+    CHECK_EQ(g.views().size(), std::size_t{3});
+    g.start("stop_talk");
+    g->frames(1, 0.0);
+    auto views = g.views();
+    REQUIRE(views.size() == 2);
+    CHECK_EQ(views[0].text, std::string("Yours"));
+    // Leaving the room ends its entities' lines; the item's line goes on.
+    g->enter("Rooms/Garden.room.json");
+    views = g.views();
+    REQUIRE(views.size() == 1);
+    CHECK_EQ(views[0].text, std::string("The cup goes everywhere"));
+    g->frames(40, 0.1);
+    CHECK(g.views().empty());
+    CHECK_EQ(script::CompletionToken::liveCount(), tokens);
+}
+
+SCHUIMM_TEST(Speech_LooksComeFromTheGameTheResourceAndTheScript)
+{
+    test::FakeRenderer renderer;
+    SpeechGame g(R"(
+func looks():
+	print(get_speech_color(cook) + " " + get_speech_color(oven) + " " + get_speech_color(cup))
+	print(str(get_speech_outline_width(cook)) + " " + str(get_speech_outline_width(oven)) + " " + get_speech_font(oven))
+	set_speech_color(oven, "#FF8080")
+	set_speech_font(oven, "big")
+	set_speech_outline_color(cup, "#0000FF")
+	set_speech_outline_width(oven, 0)
+	print(get_speech_color(oven) + " " + get_speech_font(oven) + " " + get_speech_outline_color(cup))
+
+func speak():
+	spawn say(cook, "Yellow")
+	spawn say(oven, "Red")
+
+func bad_font():
+	set_speech_font(cook, "nope")
+)");
+    g.start("looks");
+    CHECK_EQ(g->joined(), std::string("#FFFF80 #FFFFFF #80FFFF\n1 2 ui\n#FF8080 big #0000FF\n"));
+    g.start("speak");
+    g->runtime->drawSpeech(renderer);
+    bool yellow = false;
+    bool red = false;
+    for (const Sprite& sprite : renderer.sprites) {
+        yellow = yellow || sprite.tint == (Color{1.0f, 1.0f, 128.0f / 255.0f, 1.0f});
+        red = red || sprite.tint == (Color{1.0f, 128.0f / 255.0f, 128.0f / 255.0f, 1.0f});
+    }
+    CHECK(yellow);
+    CHECK(red);
+    g.start("bad_font");
+    REQUIRE(g->errors.size() == 1);
+    CHECK(g->errors[0].message.contains("unknown font 'nope'"));
+    g->errors.clear();
+    // A room entity's settings go with it; an item keeps its own.
+    g->enter("Rooms/Garden.room.json");
+    g->enter("Rooms/Kitchen.room.json");
+    g.start("looks");
+    CHECK_EQ(g->joined(), std::string("#FFFF80 #FFFFFF #80FFFF\n1 2 ui\n#FF8080 big #0000FF\n"));
+    g->runtime->fonts().releaseDrawingFonts();
 }

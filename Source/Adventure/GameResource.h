@@ -29,6 +29,7 @@
 #include "Resource/AssetPath.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -59,6 +60,22 @@ struct FontDefinition {
 
 inline constexpr int maxFontSize = 256;
 
+// The game-wide speech settings (`"speech"`): how lines look, where they may go, how long they
+// stay. Entities override the look (room::SpeechStyle); scripts change the speed and advancement.
+struct SpeechSettings {
+    std::optional<std::string> font;   // A font id; default: the first declared font.
+    std::uint32_t color = 0xFFFFFFFFu;
+    std::uint32_t outlineColor = 0x000000FFu;
+    int outlineWidth = 2;
+    float maxWidth = 600.0f;           // Virtual-screen pixels.
+    float margin = 20.0f;              // Kept free at every screen edge.
+    float speed = 20.0f;               // Characters (code points) per second.
+    bool autoAdvance = true;
+};
+
+inline constexpr float minSpeechSpeed = 1.0f;
+inline constexpr float maxSpeechSpeed = 1000.0f;
+
 struct GameResource {
     std::string id;
     AssetPath program;
@@ -70,6 +87,7 @@ struct GameResource {
     std::vector<AssetPath> items{};
     std::vector<AssetPath> interfaces{};
     std::vector<FontDefinition> fonts{};
+    SpeechSettings speech{};
 
     [[nodiscard]] bool hasRoom(const AssetPath& room) const noexcept;
     [[nodiscard]] const FontDefinition* findFont(std::string_view fontId) const noexcept;
