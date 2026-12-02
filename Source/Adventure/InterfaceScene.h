@@ -29,6 +29,16 @@ public:
     [[nodiscard]] Status setPosition(Vec2 position);
     [[nodiscard]] bool visible() const noexcept { return visible_; }
     void setVisible(bool visible) noexcept { visible_ = visible; }
+
+    // Interface fades (Adventure.md, "Interface fades"): the opacity of the whole scene, 0 to 1.
+    // fade(true) shows a hidden scene from 0 and goes to 1; fade(false) goes to 0 and then hides
+    // it. A new fade replaces the one in progress from where it is (its waiter is cancelled into
+    // `recorded`). The completion token, or null when there is nothing to wait for.
+    [[nodiscard]] float opacity() const noexcept { return opacity_; }
+    [[nodiscard]] script::CompletionRef fade(bool in, double seconds, std::vector<script::CompletionRef>& recorded);
+    // Ends a fade in progress (its waiter cancelled with `reason`) and restores full opacity.
+    void stopFade(std::string_view reason, std::vector<script::CompletionRef>& recorded);
+    void updateFade(double deltaSeconds, std::vector<script::CompletionRef>& recorded);
     [[nodiscard]] bool modal() const noexcept { return modal_; }
     void setModal(bool modal) noexcept { modal_ = modal; }
     [[nodiscard]] std::int64_t layer() const noexcept { return layer_; }
@@ -85,6 +95,10 @@ private:
     bool modal_;
     const bool pixelPerfect_;
     std::int64_t layer_;
+    float opacity_ = 1.0f;
+    float fadeTarget_ = 1.0f;
+    double fadeRate_ = 0.0;
+    script::CompletionRef fadeToken_;
     room::RoomEventSink events_;
     animation::AnimationClock clock_;
     std::vector<room::RoomObject> objects_;

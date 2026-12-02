@@ -118,6 +118,9 @@ See [Rooms.md](Rooms.md).
   [Room transitions](Adventure.md#room-transitions).
 * Transitions are immediate or fade through a colour (linear); there are no wipes, dissolves,
   scrolling or image transitions. A fade covers the room only, never interfaces or speech.
+* Interface fades change opacity only, linearly; there is no sliding or scaling. A fading
+  interface is composited at the virtual resolution through one shared render target, so a
+  fading scene costs a target switch per frame.
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
 * Room object and actor references resolve against the active room and expire when it is destroyed.

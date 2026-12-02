@@ -4,6 +4,7 @@
 
 #include "Adventure/AdventureContext.h"
 #include "Adventure/GameResource.h"
+#include "Adventure/InterfaceScene.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Text/ColorCode.h"
 
@@ -177,7 +178,19 @@ void AdventureContext::addFadeNatives(std::unordered_map<std::string, script::Na
 {
     // fade_out([duration[, color]]) / fade_in([duration[, color]]): the room presentation only.
     const auto fade = [this](float target) {
-        return [this, target](NativeContext&, Arguments a) {
+        return [this, target](NativeContext& context, Arguments a) {
+            // fade_in(scene, duration) / fade_out(scene, duration): one interface's opacity.
+            if (!context.argumentTypes.empty() && context.argumentTypes[0].kind == script::ScriptType::Interface) {
+                auto scene = resolveInterface(a[0]);
+                if (!scene) return NativeResult::error(scene.error().message);
+                const double seconds = a[1].asFloat();
+                if (!std::isfinite(seconds) || seconds < 0.0) {
+                    return NativeResult::error(concat("the duration must be a finite number of seconds >= 0, not ", seconds));
+                }
+                auto token = (*scene)->fade(target <= 0.0f, seconds, recorded_);
+                if (!token) return NativeResult::returnValue();
+                return NativeResult::await(std::move(token), false);
+            }
             const TransitionSettings defaults = cursorGame_ != nullptr ? cursorGame_->transition : TransitionSettings{};
             double seconds = static_cast<double>(defaults.duration);
             std::uint32_t color = defaults.color;

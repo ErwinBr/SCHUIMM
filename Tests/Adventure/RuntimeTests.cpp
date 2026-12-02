@@ -4315,6 +4315,164 @@ SCHUIMM_TEST(Interfaces_LifecycleRulesAndOwnership)
     }
 }
 
+// --- Interface fades (Adventure.md, "Interface fades") -----------------------------------------
+
+namespace {
+
+// A hidden persistent "panel" with a sprite button, an opaque "top" above it, a temporary "note".
+void addInterfaceFades(Game& g)
+{
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","layer":1,
+        "objects":[{"id":"knob","position":[10,10],"sprite":"Art/sheet.png",
+          "hit_area":{"type":"rectangle","position":[0,0],"size":[20,20]}}]})");
+    g.write("UI/Top.interface.json", R"({"version":1,"persistent":true,"id":"top","visible":true,"layer":2,
+        "props":[{"id":"badge","position":[300,300],"sprite":"Art/sheet.png"}]})");
+    g.write("UI/Note.interface.json", R"({"version":1,"id":"note","visible":true})");
+    g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Top.interface.json",
+        "UI/Note.interface.json"])"));
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+func show(seconds: float):
+	fade_in(get_interface("panel"), seconds)
+	print("shown " + str(is_visible(get_interface("panel"))))
+
+func hide(seconds: float):
+	fade_out(get_interface("panel"), seconds)
+	print("hidden " + str(is_visible(get_interface("panel"))))
+
+func pop():
+	set_visible(get_interface("panel"), True)
+
+func picked():
+	print("picked " + str(get_entity_at_screen(vec2(15, 15)) != None))
+
+func fade_note():
+	load_interface("note")
+	fade_out(note, 1.0)
+	print("never: the note was unloaded")
+
+func drop_note():
+	unload_interface(note)
+	print("note gone")
+
+func errors():
+	fade_in(get_interface("panel"), -1.0)
+)"));
+    g.build();
+    g.newSession();
+}
+
+} // namespace
+
+SCHUIMM_TEST(Fades_InterfacesFadeInAndOut)
+{
+    Game g;
+    addInterfaceFades(g);
+    REQUIRE(g.runtime->startGame().has_value());
+    InterfaceScene* panel = g.runtime->interfaceScene("panel");
+    REQUIRE(panel != nullptr);
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+    const auto start = [&](std::string_view f, double seconds) {
+        REQUIRE(g.runtime->start(f, {script::Value::fromFloat(seconds)}).has_value());
+        g.frames(1, 0.0);
+    };
+    // Fading in shows the hidden interface at once, from transparent; the caller waits.
+    CHECK(!panel->visible());
+    start("show", 1.0);
+    CHECK(panel->visible());
+    CHECK(near(panel->opacity(), 0.0f));
+    g.frames(5, 0.1);
+    CHECK(near(panel->opacity(), 0.5f));
+    CHECK(g.joined().empty());
+    // Picking ignores opacity: the half-transparent knob is under the pointer.
+    REQUIRE(g.runtime->start("picked").has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("picked True\n"));
+    // A fade out replaces the fade in from where it is (the replaced caller does not continue);
+    // the given duration covers the rest of the way, and the interface hides at the end.
+    start("hide", 1.0);
+    g.frames(5, 0.1);
+    CHECK(near(panel->opacity(), 0.25f));
+    CHECK(panel->visible());
+    g.frames(6, 0.1);
+    g.frames(1, 0.0);
+    CHECK(!panel->visible());
+    CHECK_EQ(g.joined(), std::string("hidden False\n"));
+    // Fading out a hidden interface, and fading in one that is shown, finish at once.
+    start("hide", 1.0);
+    CHECK_EQ(g.joined(), std::string("hidden False\n"));
+    start("show", 0.0);
+    CHECK(near(panel->opacity(), 1.0f));
+    start("show", 1.0);
+    CHECK_EQ(g.joined(), std::string("shown True\nshown True\n"));
+    // set_visible() ends a fade at full opacity; the fading caller does not continue.
+    start("hide", 1.0);
+    g.frames(3, 0.1);
+    REQUIRE(g.runtime->start("pop").has_value());
+    g.frames(3, 0.1);
+    CHECK(panel->visible());
+    CHECK(near(panel->opacity(), 1.0f));
+    CHECK(g.joined().empty());
+    // Unloading an interface ends its fade; the caller (owned by the session) does not continue.
+    REQUIRE(g.runtime->start("fade_note").has_value());
+    g.frames(3, 0.1);
+    REQUIRE(g.runtime->start("drop_note").has_value());
+    g.frames(12, 0.1);
+    CHECK_EQ(g.joined(), std::string("note gone\n"));
+    // A negative duration is an error.
+    REQUIRE(g.runtime->start("errors").has_value());
+    g.frames(1, 0.0);
+    CHECK(g.joined().contains("fade_in"));
+}
+
+SCHUIMM_TEST(Fades_FadingInterfacesAreDrawnAsOneLayer)
+{
+    test::FakeRenderer renderer; // Outlives the session's textures and render target.
+    Game g;
+    addInterfaceFades(g);
+    REQUIRE(g.runtime->startGame().has_value());
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    REQUIRE(g.runtime->start("show", {script::Value::fromFloat(1.0)}).has_value());
+    g.frames(1, 0.0);
+    g.frames(4, 0.1);
+    // The fading panel goes into a screen-sized target, put on the screen at 40%; the opaque top
+    // interface above it is drawn directly, after it.
+    const Transform2D world = Transform2D::translation({10, 20});
+    renderer.setView(world);
+    REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+    REQUIRE(renderer.sprites.size() == 3);
+    REQUIRE(renderer.spriteTargets[0] != nullptr);
+    CHECK(renderer.spriteTargets[0]->size() == (Extent2D{640, 360}));
+    CHECK(renderer.sprites[0].destination == (RectF{10, 10, 64, 64}));
+    CHECK(renderer.sprites[0].tint == Color::white());
+    CHECK(renderer.spriteTargets[1] == nullptr);
+    CHECK(renderer.sprites[1].texture == &renderer.spriteTargets[0]->texture());
+    CHECK(renderer.sprites[1].destination == (RectF{0, 0, 640, 360}));
+    CHECK(std::fabs(renderer.sprites[1].tint.a - 0.4f) < 1e-3f);
+    CHECK(renderer.sprites[1].tint.r == 1.0f);
+    CHECK(renderer.spriteTargets[2] == nullptr);
+    CHECK(renderer.sprites[2].destination == (RectF{300, 300, 64, 64}));
+    CHECK(renderer.targetStack.empty());
+    CHECK(renderer.view() == world);
+    CHECK_EQ(renderer.clears, 1); // The target, cleared to transparent.
+    // The target is made once and reused; once opaque, the panel is drawn directly again.
+    renderer.sprites.clear();
+    renderer.spriteTargets.clear();
+    REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+    CHECK_EQ(renderer.renderTargetsCreated, 1);
+    g.frames(7, 0.1);
+    renderer.sprites.clear();
+    renderer.spriteTargets.clear();
+    REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+    REQUIRE(renderer.sprites.size() == 2);
+    CHECK(renderer.spriteTargets[0] == nullptr);
+    CHECK(renderer.sprites[0].destination == (RectF{10, 10, 64, 64}));
+    // Released on request (before the graphics device goes); made again when needed.
+    CHECK_EQ(renderer.internalTextures, 1);
+    g.runtime->releaseRenderTargets();
+    CHECK_EQ(renderer.internalTextures, 0);
+}
+
 SCHUIMM_TEST(Runtime_TwoEntitiesCannotShareAnId)
 {
     Game g;

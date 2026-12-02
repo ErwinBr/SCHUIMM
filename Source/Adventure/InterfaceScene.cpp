@@ -105,6 +105,60 @@ std::shared_ptr<script::BehaviourInstance> InterfaceScene::behaviour(const room:
     return found == objects_.end() ? nullptr : objectScripts_[static_cast<std::size_t>(found - objects_.begin())];
 }
 
+script::CompletionRef InterfaceScene::fade(bool in, double seconds, std::vector<script::CompletionRef>& recorded)
+{
+    const bool fading = fadeToken_ && fadeToken_->isPending();
+    if (in && visible_ && opacity_ >= 1.0f && !fading) return {}; // Shown already.
+    if (!in && !visible_) return {};                               // Hidden already.
+    if (fading) {
+        fadeToken_->recordCancelled("replaced");
+        recorded.push_back(std::move(fadeToken_));
+    }
+    fadeToken_ = {};
+    if (in && !visible_) {
+        visible_ = true; // Shown from transparent.
+        opacity_ = 0.0f;
+    }
+    fadeTarget_ = in ? 1.0f : 0.0f;
+    if (seconds <= 0.0) {
+        opacity_ = fadeTarget_;
+        if (!in) visible_ = false;
+        return {};
+    }
+    fadeRate_ = std::abs(static_cast<double>(fadeTarget_ - opacity_)) / seconds;
+    fadeToken_ = script::CompletionToken::create();
+    return fadeToken_;
+}
+
+void InterfaceScene::stopFade(std::string_view reason, std::vector<script::CompletionRef>& recorded)
+{
+    if (fadeToken_ && fadeToken_->isPending()) {
+        fadeToken_->recordCancelled(std::string(reason));
+        recorded.push_back(std::move(fadeToken_));
+    }
+    fadeToken_ = {};
+    opacity_ = 1.0f;
+    fadeTarget_ = 1.0f;
+}
+
+void InterfaceScene::updateFade(double deltaSeconds, std::vector<script::CompletionRef>& recorded)
+{
+    if (!fadeToken_) return;
+    if (opacity_ != fadeTarget_ && deltaSeconds > 0.0) {
+        const auto step = static_cast<float>(fadeRate_ * deltaSeconds);
+        if (std::abs(fadeTarget_ - opacity_) <= step + 1e-5f) {
+            opacity_ = fadeTarget_;
+        } else {
+            opacity_ += opacity_ < fadeTarget_ ? step : -step;
+        }
+    }
+    if (opacity_ != fadeTarget_) return;
+    if (fadeTarget_ <= 0.0f) visible_ = false; // Faded out: hidden (and no longer picked).
+    fadeToken_->recordCompleted();
+    recorded.push_back(std::move(fadeToken_));
+    fadeToken_ = {};
+}
+
 std::vector<script::ObjectRef> InterfaceScene::handles() const
 {
     std::vector<script::ObjectRef> out{handle_};
@@ -336,8 +390,9 @@ bool AdventureContext::isPersistentOwner(script::ExecutionOwner owner) const noe
     return false;
 }
 
-void AdventureContext::forgetScene(const InterfaceScene& scene, std::string_view reason)
+void AdventureContext::forgetScene(InterfaceScene& scene, std::string_view reason)
 {
+    scene.stopFade(reason, recorded_);
     const std::vector<script::ObjectRef> handles = scene.handles();
     const auto ofScene = [&handles](script::ObjectRef handle) { return std::ranges::find(handles, handle) != handles.end(); };
     endSpeechWhere([&](const SpeechLine& line) { return ofScene(line.speaker); }, false, reason);

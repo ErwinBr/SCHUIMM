@@ -162,6 +162,9 @@ public:
     // whole virtual screen. Draw it after the room and before the interfaces, speech and cursor,
     // which it never covers. Nothing is drawn while the room is fully shown.
     void drawRoomFade(Renderer2D& renderer);
+    // Releases the render target used for fading interfaces (before the graphics device goes;
+    // the next draw creates it again).
+    void releaseRenderTargets() noexcept;
     // The drawing fonts of the game for room::drawRoom (text objects of the room).
     [[nodiscard]] room::FontLookup fontLookup(Renderer2D& renderer) { return fonts_->lookup(renderer); }
     // The game's fonts (layout metrics; drawing fonts once a renderer asks).
@@ -216,6 +219,9 @@ private:
     // A lifecycle failure: the session stops (failure()).
     void fail(std::string message);
 
+    [[nodiscard]] Status drawFadingScene(Renderer2D& renderer, InterfaceScene& scene, std::span<ItemInstance* const> items,
+                                         const room::FontLookup& fonts);
+
     // --- Interface lifecycle (InterfaceLifecycle.cpp) ---
     [[nodiscard]] Result<std::unique_ptr<InterfaceScene>> createScene(const room::LoadedInterface& definition);
     // Runs a new scene's init() synchronously; a failure is a lifecycle failure.
@@ -262,6 +268,8 @@ private:
     InputFunctions inputFunctions_;
     std::unique_ptr<room::RoomInstance> room_;
     Window* cursorWindow_ = nullptr;
+    std::unique_ptr<RenderTarget> fadeTarget_; // For fading interfaces (drawFadingScene).
+    Renderer2D* fadeTargetRenderer_ = nullptr;
     std::vector<TextureCache::Handle> cursorTextures_;
     // Process-unique identity of the last unified hover notification.
     script::ObjectRef lastMouseOver_;

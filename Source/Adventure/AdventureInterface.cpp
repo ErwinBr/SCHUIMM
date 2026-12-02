@@ -136,6 +136,8 @@ const script::NativeInterface& adventureInterface()
             add("fade_in", {}, None, suspending, "Reveals the room over the game's fade duration.");
             add("fade_in", {Float}, None, suspending, "Reveals the room over this many seconds.");
             add("fade_in", {Float, String}, None, suspending, "Reveals the room from this colour over this many seconds.");
+            add("fade_in", {Interface, Float}, None, suspending, "Shows the interface, fading it in over this many seconds.");
+            add("fade_out", {Interface, Float}, None, suspending, "Fades the interface out over this many seconds, then hides it.");
         }
         add("get_entry_point", {}, Object, immediate, "The entry object the current room was entered by, or a null reference.");
         add("is_valid", {Room}, Bool, immediate, "Whether the reference names one of this session's rooms.");

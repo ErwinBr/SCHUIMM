@@ -412,13 +412,56 @@ Status AdventureRuntime::drawInterfaces(Renderer2D& renderer, TextureCache& text
     renderer.resetView();
     const auto fonts = fonts_->lookup(renderer);
     for (std::size_t i = 0; i < visible.size(); ++i) {
-        if (auto status = visible[i]->draw(renderer, items[i], fonts); !status) {
+        InterfaceScene& scene = *visible[i];
+        Status status;
+        if (scene.opacity() >= 1.0f) {
+            status = scene.draw(renderer, items[i], fonts); // Opaque: drawn directly.
+        } else if (scene.opacity() > 0.0f) {
+            status = drawFadingScene(renderer, scene, items[i], fonts);
+        }
+        if (!status) {
             renderer.setView(saved);
             return status;
         }
     }
     renderer.setView(saved);
     return {};
+}
+
+Status AdventureRuntime::drawFadingScene(Renderer2D& renderer, InterfaceScene& scene, std::span<ItemInstance* const> items,
+                                         const room::FontLookup& fonts)
+{
+    // The whole scene is drawn into a transparent target, then put on the screen at the scene's
+    // opacity: overlapping artwork of the scene blends with itself as when it is opaque, and
+    // only the result fades (multiplying every sprite's alpha would show the overlaps). One
+    // target, the size of the virtual screen, serves every fading scene in turn.
+    const Extent2D screen = renderer.virtualResolution();
+    if (!fadeTarget_ || fadeTargetRenderer_ != &renderer || fadeTarget_->size() != screen) {
+        fadeTarget_.reset();
+        auto created = renderer.createRenderTarget({screen, {TextureFilter::Nearest}});
+        if (!created) return std::unexpected(created.error());
+        fadeTarget_ = std::move(*created);
+        fadeTargetRenderer_ = &renderer;
+    }
+    renderer.beginRenderTarget(*fadeTarget_);
+    renderer.clear(Color{0.0f, 0.0f, 0.0f, 0.0f});
+    const Status status = scene.draw(renderer, items, fonts);
+    renderer.endRenderTarget();
+    if (!status) return status;
+    // The target holds premultiplied colour and tints are straight alpha, so a tint of
+    // (1, 1, 1, a) scales every channel of the composite by a. Flushed at once: the composite's
+    // sprite layer must not sort it against the scenes drawn after it.
+    const float a = scene.opacity();
+    renderer.drawTexture(fadeTarget_->texture(), RectF{0, 0, static_cast<float>(screen.width), static_cast<float>(screen.height)},
+                         RectF{0.0f, 0.0f, 1.0f, 1.0f}, Color{1.0f, 1.0f, 1.0f, a});
+    renderer.flush();
+    return {};
+}
+
+void AdventureRuntime::releaseRenderTargets() noexcept
+{
+    fadeTarget_.reset();
+    fadeTargetRenderer_ = nullptr;
 }
 
 void AdventureRuntime::drawCursor(Renderer2D& renderer)
@@ -491,6 +534,7 @@ void AdventureRuntime::update(double deltaSeconds)
     if (music_) music_->update(deltaSeconds);
     if (audio_) audio_->update(deltaSeconds, context().recorded_);
     context().updateRoomFade(deltaSeconds);
+    for (const auto& scene : interfaces_) scene->updateFade(deltaSeconds, context().recorded_);
     context().updateSpeech(deltaSeconds);
     context().publish();
     if (inventory_.takeChange()) queueInput(InputHandler::InventoryChanged, {});

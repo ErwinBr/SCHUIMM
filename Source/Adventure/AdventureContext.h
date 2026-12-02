@@ -267,7 +267,7 @@ private:
     void setInterfaces(const std::vector<std::unique_ptr<InterfaceScene>>* scenes);
     // An interface scene is being destroyed: its speech, speech settings, sounds and animation
     // waits end with it, and the items placed in it are detached.
-    void forgetScene(const InterfaceScene& scene, std::string_view reason);
+    void forgetScene(InterfaceScene& scene, std::string_view reason);
     // The session's and the loaded interfaces' owners: what they started survives room changes.
     [[nodiscard]] bool isPersistentOwner(script::ExecutionOwner owner) const noexcept;
 

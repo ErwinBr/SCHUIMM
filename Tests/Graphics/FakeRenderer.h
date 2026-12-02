@@ -74,6 +74,8 @@ public:
     int flushes = 0;
     int maxTextureSize = 4096;
     std::vector<Sprite> sprites;
+    std::vector<const RenderTarget*> spriteTargets; // per sprite: the target it went to (null: the screen)
+    int renderTargetsCreated = 0;
     Transform2D lastSpriteView;
     Transform2D currentView;
     std::vector<const RenderTarget*> targetStack;
@@ -85,6 +87,7 @@ public:
     void drawSprite(const Sprite& sprite) override
     {
         sprites.push_back(sprite);
+        spriteTargets.push_back(targetStack.empty() ? nullptr : targetStack.back());
         lastSpriteView = currentView;
     }
     void drawTriangle(const std::array<ColoredVertex, 3>&, int) override {}
@@ -139,6 +142,7 @@ public:
         if (description.size.isEmpty()) {
             return makeError(ErrorCode::InvalidArgument, "invalid render target size");
         }
+        ++renderTargetsCreated;
         return std::unique_ptr<RenderTarget>(std::make_unique<FakeRenderTarget>(description.size, internalTextures));
     }
     void beginRenderTarget(RenderTarget& target) override { targetStack.push_back(&target); }

@@ -593,6 +593,39 @@ front. Props and objects use the room's Y-depth convention. Texture preparation 
 a visible scene first draws. Unified picking uses this same order from front to back.
 [Unified picking](#unified-picking)
 
+### Interface fades
+
+`fade_in(interface, duration)` shows a scene, fading it in from transparent; `fade_out(interface,
+duration)` fades it out and then hides it. Both wait until the fade is done:
+
+```python
+func open_pause_menu():
+	load_interface("pause_menu")
+	fade_in(pause_menu, 0.3)
+```
+
+| Function | Category | Notes |
+|---|---|---|
+| `fade_in(target: interface, duration: float)` | suspending | shows a hidden scene at once, at opacity 0, and fades it in; a shown scene completes at once |
+| `fade_out(target: interface, duration: float)` | suspending | fades the scene out, then hides it; a hidden scene completes at once |
+
+* **One fade per scene.** A new fade replaces the one in progress from the current opacity; its
+  duration covers the rest of the way (linear), and the replaced caller is cancelled. A duration
+  of 0 is immediate; a negative one is an error.
+* **`set_visible`** ends a fade (its caller is cancelled) and restores full opacity. Unloading
+  or destroying the scene ends its fade the same way.
+* **Picking ignores opacity:** a fading scene is picked, and modal, like a shown one, until a
+  fade-out hides it. Its scripts and animations keep running.
+* **Drawing as one layer.** A scene below full opacity is drawn into a transparent render target
+  the size of the virtual screen, which is then put on the screen at the scene's opacity. Its
+  overlapping artwork, text and items blend with each other as when it is opaque, and only the
+  result fades. One target, created when first needed and reused by every fading scene in turn,
+  serves the whole session; opaque scenes are drawn directly. Hosts call
+  `AdventureRuntime::releaseRenderTargets()` before the graphics device goes (destroying the
+  runtime does the same).
+* Room fades (`fade_out()` without an interface) never cover interfaces, and interface fades
+  never touch the room.
+
 ## Functions
 
 | Function | Category | Notes |
