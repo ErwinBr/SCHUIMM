@@ -6,7 +6,7 @@
     57
   ],
   "visible": false,
-  "persistent": true,
+  "persistent": false,
   "modal": true,
   "layer": 20,
   "props": [

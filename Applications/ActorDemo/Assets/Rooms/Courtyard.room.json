@@ -31,7 +31,12 @@
       "interaction": { "offset": [-36, 24], "direction": "east" },
       "animation_resources": { "main": "Rooms/Courtyard/fan.anim.json" },
       "animations": { "idle": { "resource": "main", "clip": "idle" }, "spinning": { "resource": "main", "clip": "spinning" } },
-      "default_animation": "idle" }
+      "default_animation": "idle" },
+    { "id": "courtyard_kitchen_door", "name": "kitchen door", "position": [120, 232],
+      "interaction": { "offset": [0, 40], "direction": "north" },
+      "animation_resources": { "door": "Rooms/Shared/door.anim.json" },
+      "animations": { "closed": { "resource": "door", "clip": "closed" }, "open": { "resource": "door", "clip": "open" } },
+      "default_animation": "closed" }
   ],
   "scale_map": {
     "type": "linear",

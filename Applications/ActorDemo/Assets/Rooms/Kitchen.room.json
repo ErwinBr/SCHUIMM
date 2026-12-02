@@ -12,7 +12,17 @@
       "interaction": { "offset": [40, 120], "direction": "north_west" } },
     { "id": "menu_board", "position": [420, 60], "interactive": false,
       "text": { "value": "TODAY\nMushroom soup", "font": "ui", "color": "#FFFFFF", "outline_color": "#203040",
-                "outline_width": 2, "horizontal_alignment": "center", "line_spacing": 2 } }
+                "outline_width": 2, "horizontal_alignment": "center", "line_spacing": 2 } },
+    { "id": "kitchen_courtyard_door", "name": "courtyard door", "position": [110, 196],
+      "interaction": { "offset": [0, 40], "direction": "north" },
+      "animation_resources": { "door": "Rooms/Shared/door.anim.json" },
+      "animations": { "closed": { "resource": "door", "clip": "closed" }, "open": { "resource": "door", "clip": "open" } },
+      "default_animation": "closed" },
+    { "id": "kitchen_garden_door", "name": "garden door", "position": [400, 196],
+      "interaction": { "offset": [0, 40], "direction": "north" },
+      "animation_resources": { "door": "Rooms/Shared/door.anim.json" },
+      "animations": { "closed": { "resource": "door", "clip": "closed" }, "open": { "resource": "door", "clip": "open" } },
+      "default_animation": "closed" }
   ],
   "scale_map": {
     "type": "linear",

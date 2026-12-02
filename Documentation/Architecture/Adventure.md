@@ -1163,8 +1163,17 @@ only reports the outcomes.
 
 ## Authoring the ActorDemo interface
 
-ActorDemo forwards window events to the runtime, dispatches room lifecycle handlers
-and renders the scene. The game's [global interface script](../../Applications/ActorDemo/Assets/Scripts/Interface.sch)
+ActorDemo is a `GameSession` host plus engine debugging tools (the G overlay and actor
+inspection). Everything about the game's lifecycle is scripted: the
+[game script](../../Applications/ActorDemo/Assets/Scripts/Game.sch)'s `start_game()` starts the
+music and fades in a non-persistent main menu. New game shows the persistent verb bar and calls
+`change_room(courtyard, Transition.FADE)`. The doors are ordinary objects used as entry points:
+a door's `use` handler plays its opening animation, spawns a line of speech and calls
+`change_room(target, entry)`, so the animation and the line carry on into the fade-out. Each
+room's `init()` calls `place_at_entry(hero)`, which stands the hero at the entry door's
+interaction position. Esc loads and fades in the pause menu (Resume, Restart, Quit); Tab and R
+are script shortcuts that call `change_room`. `--auto` starts the global `auto_tour()`, which
+the smoke test uses to visit every room. The game's [global interface script](../../Applications/ActorDemo/Assets/Scripts/Interface.sch)
 chooses its verb and uses the captured target and position to call `interact` or `walk_to`. It updates the cursor on hover or on a verb change and uses `is_interacting`
 to decide when to accept another click. With Walk selected, a click calls `walk_to`.
 During an approach, a new interaction for the same hero replaces the pending one.
@@ -1219,8 +1228,9 @@ func restore_inventory():
 ```
 
 The [game resource](../../Applications/ActorDemo/Assets/ActorDemo.game.json) declares the named
-cursors, the item registry and the three persistent interfaces. The [play checklist](ManualTesting.md#actordemo)
-shows how to exercise the interfaces, room changes and item workflow.
+cursors, the item registry, the room transition (a 0.4 s black fade), the persistent verb bar and
+coin, and the non-persistent bag, main menu and pause menu. The [play checklist](ManualTesting.md#actordemo)
+shows how to exercise the menus, doors, interfaces, room changes and item workflow.
 
 ## Tests
 
@@ -1256,7 +1266,11 @@ interface) covers:
 - destroying the active room, or the context, without detaching first;
 - 20 000 spawned coroutines reclaimed, with bounded scheduler storage;
 - the ActorDemo game, compiled by the game build and run by an `AdventureRuntime`: the courtyard
-  walkthrough, real game input scripts, repeated room replacement and the garden walkers.
+  walkthrough, real game input scripts, repeated room replacement and the garden walkers;
+- the ActorDemo's scripted lifecycle through a `GameSession`: the main menu, doors as entry
+  points (the door animation and a speech line carrying into the fade-out), music across rooms,
+  the Tab and R shortcuts, the faded bag, the pause menu, restart (preferences kept, state reset)
+  and quit.
 
 `Tests/Adventure/RuntimeTests.cpp` (headless, a game of global, room and actor scripts compiled
 by the game build) covers the game session:

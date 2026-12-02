@@ -25,7 +25,7 @@ namespace {
 constexpr const char* usage =
     "Usage: ActorDemo [options]\n"
     "  --frames N      quit after N frames\n"
-    "  --auto          run scripted smoke callbacks and cycle rooms\n"
+    "  --auto          start the game's auto_tour() (a scripted tour of the game)\n"
     "  --assets PATH   asset root (default: next to the executable)\n"
     "  --screenshot F  with --frames: save the last frame as a PPM image\n"
     "  --no-audio      run without opening an audio device\n"

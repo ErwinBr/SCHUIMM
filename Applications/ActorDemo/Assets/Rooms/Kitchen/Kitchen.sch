@@ -24,6 +24,10 @@ func radio_report():
 
 
 room:
+	# Two doors: the cook's guest stands at whichever one it came in by.
+	func init():
+		place_at_entry(hero)
+
 	func ready():
 		kitchen_visits += 1
 		rooms_entered += 1
@@ -36,13 +40,15 @@ room:
 		set_pan(radio_sound, -0.8)
 		if kitchen_visits == 1:
 			spawn say("The kitchen smells of mushrooms and warm radio valves.")
+		if touring:
+			smoke()
 
 	func exit():
 		# A conversation that was going on is abandoned: resetting it is the game's job.
 		end_conversation()
 		print("kitchen: goodbye")
 
-	# The graphical smoke run: a broadcast with concurrent speech.
+	# The graphical smoke run (auto_tour): a broadcast with concurrent speech.
 	func smoke():
 		spawn radio_report()
 
@@ -71,3 +77,19 @@ object radio:
 
 	func talk_to():
 		radio_report()
+
+
+object kitchen_courtyard_door:
+	func look_at():
+		say(hero, "Back to the courtyard.")
+
+	func use():
+		go_through(self, courtyard, "courtyard_kitchen_door", "Back outside.")
+
+
+object kitchen_garden_door:
+	func look_at():
+		say(hero, "The garden door.")
+
+	func use():
+		go_through(self, garden, "garden_kitchen_door", "Some fresh air.")

@@ -98,7 +98,7 @@ func choose_interface_verb(target: entity) -> bool:
 
 
 func toggle_verb_coin():
-	if is_visible(inventory):
+	if inventory_open():
 		return
 	if is_visible(verb_coin):
 		set_visible(verb_coin, False)
@@ -118,6 +118,12 @@ func toggle_verb_coin():
 
 
 func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	# An open menu (main or pause) takes every click: its buttons get them, the rest waits.
+	if is_valid(main_menu) or is_valid(pause_menu):
+		if button == MouseButton.LEFT and is_valid(target):
+			trigger_event(target, "click")
+		return
+
 	# During a conversation this game lets clicks skip speech and choose replies, and nothing
 	# else: the room and the verbs wait. Outside conversations speech is never skipped by a click.
 	if in_conversation:
@@ -127,7 +133,7 @@ func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 			trigger_event(target, "click")
 		return
 
-	if is_visible(inventory):
+	if inventory_open():
 		if button == MouseButton.RIGHT:
 			deselect_item()
 		elif button == MouseButton.LEFT:
@@ -219,6 +225,21 @@ func cycle_presentation():
 
 
 func key_pressed(key: Key):
+	if key == Key.ESCAPE:
+		if not is_valid(main_menu):
+			toggle_pause_menu()
+		return
+	if is_valid(main_menu) or is_valid(pause_menu):
+		return
+	# Tab and R: the rooms in turn, and the current room afresh.
+	if key == Key.TAB:
+		if not is_transitioning():
+			change_room(next_room(), Transition.FADE)
+		return
+	if key == Key.R:
+		if is_valid(get_current_room()) and not is_transitioning():
+			change_room(get_current_room(), Transition.IMMEDIATE)
+		return
 	if key == Key.B:
 		toggle_inventory()
 		return

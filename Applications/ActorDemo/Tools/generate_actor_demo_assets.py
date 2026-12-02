@@ -40,6 +40,14 @@ Cursors (Interface/*.png): an arrow for walking and a cyan diamond for interacti
 
 Verb and inventory panels (Interface/*.png), item sprites (Items/*.png), and a stone
 plaque for the courtyard. Item sprites also supply the pickup art and item cursors.
+
+Door (Rooms/Shared/door.png, 160 x 64): a wooden door in 40 x 64 cells, closed in column 0 and
+swinging open over columns 1..3 (the doorway behind it is dark).
+
+Menus (Interface/menu-panel.png, 240 x 150): the panel of the main and pause menus.
+
+Garden and hall (Rooms/Garden/background.png, Rooms/Hall/background.png, 640 x 360): a sky over a
+lawn with a hedge, and a panelled wall over a tiled floor.
 """
 
 import math
@@ -599,6 +607,61 @@ def plaque():
     return canvas
 
 
+DOOR_WOOD = (122, 78, 46, 255)
+DOORWAY = (24, 20, 26, 255)
+
+
+def door():
+    canvas = Canvas(160, 64)
+    for column, opening in enumerate([0, 10, 20, 30]):
+        ox = column * 40
+        canvas.outlined(ox + 2, 0, 36, 64, shade(DOOR_WOOD, -40))  # Frame.
+        canvas.rect(ox + 5, 3, 30, 61, DOORWAY)
+        width = 30 - opening  # The leaf swings inwards: narrower as it opens.
+        if width > 0:
+            canvas.outlined(ox + 5, 3, width, 61, DOOR_WOOD)
+            for y in (14, 36):
+                if width > 6:
+                    canvas.rect(ox + 8, y, width - 6, 1, shade(DOOR_WOOD, -30))
+            if width > 6:
+                canvas.rect(ox + 5 + width - 6, 34, 3, 3, GOLD)
+    return canvas
+
+
+def garden_background():
+    random = Random(99)
+    canvas = Canvas(640, 360)
+    sky = (140, 199, 242, 255)
+    canvas.rect(0, 0, 640, 170, sky)
+    for y in range(0, 170, 10):
+        canvas.rect(0, y, 640, 10, shade(sky, -y // 10))
+    hedge = (60, 120, 70, 255)
+    canvas.rect(0, 130, 640, 40, hedge)
+    for x in range(0, 640, 16):
+        canvas.rect(x, 124 + random.range(0, 6), 16, 10, shade(hedge, random.range(-12, 12)))
+    lawn = (89, 158, 77, 255)
+    canvas.rect(0, 170, 640, 190, lawn)
+    for _ in range(400):
+        canvas.rect(random.range(0, 637), random.range(172, 357), 2, 3, shade(lawn, random.range(-25, 20)))
+    return canvas
+
+
+def hall_background():
+    canvas = Canvas(640, 360)
+    wall = (115, 89, 77, 255)
+    canvas.rect(0, 0, 640, 180, wall)
+    for x in range(0, 640, 80):  # Panels.
+        canvas.rect(x + 6, 40, 68, 110, shade(wall, 12))
+        canvas.rect(x + 10, 44, 60, 102, wall)
+    canvas.rect(0, 172, 640, 8, shade(wall, -40))
+    floor = (153, 128, 97, 255)
+    canvas.rect(0, 180, 640, 180, floor)
+    for y in range(180, 360, 30):
+        for x in range(((y - 180) // 30) % 2 * 30, 640, 60):
+            canvas.rect(x, y, 30, 30, shade(floor, -18))
+    return canvas
+
+
 def write(relative, canvas):
     path = os.path.join(ROOT, relative)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -639,3 +702,7 @@ if __name__ == "__main__":
     write("../Rooms/Kitchen/stove.png", stove())
     write("../Rooms/Kitchen/radio.png", radio())
     write("../Interface/dialogue-panel.png", dialogue_panel())
+    write("../Rooms/Shared/door.png", door())
+    write("../Interface/menu-panel.png", panel(240, 150))
+    write("../Rooms/Garden/background.png", garden_background())
+    write("../Rooms/Hall/background.png", hall_background())

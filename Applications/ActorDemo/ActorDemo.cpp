@@ -23,18 +23,6 @@ namespace {
 
 constexpr const char* category = "ActorDemo";
 
-struct RoomStyle {
-    Color wall;
-    Color floor;
-    float horizon;
-};
-
-RoomStyle styleOf(std::string_view roomId)
-{
-    if (roomId == "garden") return {{0.55f, 0.78f, 0.95f, 1.0f}, {0.35f, 0.62f, 0.3f, 1.0f}, 170.0f};
-    return {{0.45f, 0.35f, 0.3f, 1.0f}, {0.6f, 0.5f, 0.38f, 1.0f}, 180.0f};
-}
-
 void drawRectangle(Renderer2D& renderer, RectF rectangle, Color colour, int layer)
 {
     Sprite sprite;
@@ -88,99 +76,47 @@ Status ActorDemoListener::onInitialize(Application& app)
     natives_ = std::move(*natives);
     images_ = std::make_unique<ResourceCache<Image>>(assets_, loadImage);
     textures_ = std::make_unique<TextureCache>(app.graphics().renderer(), *images_);
-    auto runtime = adventure::AdventureRuntime::create(*app.scripts(), *natives_, assets_,
-                                                       AssetPath::parse("ActorDemo.game.json").value(), &camera_, images_.get(),
-                                                       app.audio());
-    if (!runtime) return std::unexpected(runtime.error());
-    runtime_ = std::move(*runtime);
-    rooms_ = runtime_->game().rooms;
-    // A coroutine of the game session: it lives as long as the game, whatever room is active.
-    if (auto clock = runtime_->start("session_clock"); !clock) app.logger().error(category, describe(clock.error()));
-    camera_.setViewport(app.graphics().presentation().virtualResolution);
-    if (auto status = runtime_->attachCursorDisplay(app.window(), *textures_, app.graphics().presentation()); !status) {
-        return status;
+    auto session = adventure::GameSession::create({.host = app.scripts(),
+                                                   .natives = &*natives_,
+                                                   .assets = &assets_,
+                                                   .game = AssetPath::parse("ActorDemo.game.json").value(),
+                                                   .images = images_.get(),
+                                                   .textures = textures_.get(),
+                                                   .audio = app.audio(),
+                                                   .window = &app.window(),
+                                                   .presentation = app.graphics().presentation()});
+    if (!session) return std::unexpected(session.error());
+    session_ = std::move(*session);
+    // The graphical smoke run: the game's own tour, a coroutine of the game session.
+    if (options_.automatic) {
+        if (auto tour = session_->runtime().start("auto_tour"); !tour) return std::unexpected(tour.error());
     }
-    enterRoom(app, 0);
-    if (!room_) return makeError(ErrorCode::InvalidData, "the first room could not be entered (see the log)");
-    app.logger().info(category, "Left-click: act   Right-click/C: cycle walk, look, use, talk   Wheel/Z: zoom   "
-                                "S: cancel and stop   F: use fan directly   M: move plate hotspot   P: scripted walkthrough   "
-                                "Tab/R: change/re-enter room   G: debug overlay   Esc: quit");
+    app.logger().info(category, "Menus: Esc   Left-click: act   Right-click/C: cycle walk, look, use, talk   Wheel/Z: zoom   "
+                                "B: inventory   Q: verb coin   S: cancel and stop   F: use fan directly   "
+                                "M: move plate hotspot   P: scripted walkthrough   Tab/R: next room / re-enter room");
     app.logger().info(category, "Kitchen and speech: A: automatic/manual speech   K: skip speech   T: text/voice   "
                                 "N/E: music/effects volume   X: pause music");
+    app.logger().info(category, "Debugging: G: overlay   1-9: select actor   arrows: facing   Space: pause animation   "
+                                "V: visibility   =/-: scale");
+    updateTitle(app);
     return {};
 }
 
-void ActorDemoListener::changeRoom(Application& app, std::size_t index)
+room::RoomInstance* ActorDemoListener::room() const
 {
-    if (pendingRoom_) return; // Already leaving.
-    // The room's exit handler runs in this frame's script update; the room is left at the next
-    // frame, before anything else happens in it.
-    auto exited = runtime_->dispatchRoom("exit");
-    if (exited && exited->handled) {
-        pendingRoom_ = index;
-        return;
-    }
-    if (!exited) app.logger().error(category, describe(exited.error()));
-    enterRoom(app, index);
-}
-
-void ActorDemoListener::enterRoom(Application& app, std::size_t index)
-{
-    // Leave the current room first: its actors (and their handles) are gone before the next room
-    // exists. Room destruction happens here, in onUpdate, never while scripts run.
-    if (room_) app.logger().info(category, concat("Leaving room '", room_->resource().id, "'"));
-    // The adventure API lets go of the room first (its pending walks and animations are
-    // cancelled), then the room cancels its own and its actors' coroutines.
-    runtime_->leaveRoom();
-    room_ = nullptr;
-    roomTextures_ = {};
-
-    roomIndex_ = index % rooms_.size();
-    const AssetPath& path = rooms_[roomIndex_];
-    auto loaded = runtime_->library().load(path);
-    if (!loaded) {
-        app.logger().error(category, describe(loaded.error()));
-        exitCode_ = 1;
-        return;
-    }
-    auto textures = room::RoomTextures::prepare(*textures_, *loaded, TextureSettings{TextureFilter::Nearest});
-    if (!textures) {
-        app.logger().error(category, describe(textures.error()));
-        exitCode_ = 1;
-        return;
-    }
-    images_->unloadAll(); // The textures exist; the decoded images are not needed any more.
-    if (auto status = runtime_->enterRoom(path); !status) {
-        app.logger().error(category, describe(status.error()));
-        exitCode_ = 1;
-        return;
-    }
-    roomTextures_ = std::move(*textures);
-    room_ = runtime_->activeRoom();
-    selected_ = 0;
-    // The room's lifecycle handlers, dispatched explicitly (the automatic lifecycle comes later):
-    // init prepares the scene (every actor and object exists), ready starts its behaviour (the
-    // courtyard sends the gardener on its rounds). They run in the next script update; rooms
-    // without them ignore them.
-    for (const char* event : {"init", "ready"}) {
-        if (auto started = runtime_->dispatchRoom(event); !started) app.logger().error(category, describe(started.error()));
-    }
-    const Extent2D size = room_->resource().size;
-    camera_.setBounds(RectF{0, 0, static_cast<float>(size.width), static_cast<float>(size.height)});
-    const ActorInstance* hero = room_->actor("hero");
-    camera_.setPosition(hero != nullptr ? hero->position()
-                                        : Vec2{static_cast<float>(size.width) / 2, static_cast<float>(size.height) / 2});
-    app.logger().info(category, concat("Entered room '", room_->resource().id, "' with ", room_->actors().size(),
-                                       " fresh actors (", roomTextures_.size(), " textures, ",
-                                       runtime_->library().actors().actorCount(), " actor resources cached)"));
-    for (const ActorInstance& actor : room_->actors()) app.logger().info(category, concat("  ", describeActor(actor)));
-    updateTitle(app);
+    return session_ ? session_->runtime().activeRoom() : nullptr;
 }
 
 ActorInstance* ActorDemoListener::selected()
 {
-    if (!room_ || room_->actors().empty()) return nullptr;
-    return &room_->actors()[selected_ % room_->actors().size()];
+    room::RoomInstance* active = room();
+    if (active == nullptr || active->actors().empty()) return nullptr;
+    // A new room (or the same one entered again) starts with its first actor selected.
+    if (selectedRoom_ != session_->runtime().roomGeneration()) {
+        selectedRoom_ = session_->runtime().roomGeneration();
+        selected_ = 0;
+    }
+    return &active->actors()[selected_ % active->actors().size()];
 }
 
 void ActorDemoListener::perform(Application& app, Action action)
@@ -193,15 +129,8 @@ void ActorDemoListener::perform(Application& app, Action action)
             app.logger().info(category, concat(describeActor(*actor), ": ", what));
         }
     };
-    switch (action) {
-    case Action::NextRoom: changeRoom(app, roomIndex_ + 1); return;
-    case Action::ReenterRoom: changeRoom(app, roomIndex_); return;
-    default: break;
-    }
     if (actor == nullptr) return;
     switch (action) {
-    case Action::Wave: report(actor->playAnimation("wave"), "wave"); break;
-    case Action::Idle: report(actor->playAnimation("idle"), "idle"); break;
     case Action::TogglePause:
         if (actor->playbackStatus() == animation::PlaybackStatus::Paused) {
             actor->resumeAnimation();
@@ -217,7 +146,6 @@ void ActorDemoListener::perform(Application& app, Action action)
         break;
     case Action::ScaleUp: report(actor->setBaseScale(std::min(actor->baseScale() * 1.25f, 8.0f)), "scale up"); break;
     case Action::ScaleDown: report(actor->setBaseScale(std::max(actor->baseScale() / 1.25f, 0.25f)), "scale down"); break;
-    default: break;
     }
     updateTitle(app);
 }
@@ -240,24 +168,21 @@ void ActorDemoListener::setFacing(Application& app, Facing facing)
 
 void ActorDemoListener::handleKeys(Application& app)
 {
+    // Engine debugging only: the game's own keys are handled by its scripts (key_pressed).
     const InputState& input = app.input();
-    if (input.wasPressed(Key::Escape)) app.requestQuit();
     if (input.wasPressed(Key::G)) {
         debug_ = !debug_;
         app.logger().info(category, debug_ ? "Debug overlay on" : "Debug overlay off");
     }
-    if (input.wasPressed(Key::Tab)) perform(app, Action::NextRoom);
-    if (input.wasPressed(Key::R)) perform(app, Action::ReenterRoom);
-    if (input.wasPressed(Key::W)) perform(app, Action::Wave);
-    if (input.wasPressed(Key::I)) perform(app, Action::Idle);
     if (input.wasPressed(Key::Space)) perform(app, Action::TogglePause);
     if (input.wasPressed(Key::V)) perform(app, Action::ToggleVisible);
     if (input.wasPressed(Key::Equals)) perform(app, Action::ScaleUp);
     if (input.wasPressed(Key::Minus)) perform(app, Action::ScaleDown);
     static constexpr std::array<Key, 9> digits = {Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4, Key::Digit5,
                                                   Key::Digit6, Key::Digit7, Key::Digit8, Key::Digit9};
+    const room::RoomInstance* current = room();
     for (std::size_t i = 0; i < digits.size(); ++i) {
-        if (input.wasPressed(digits[i]) && room_ && i < room_->actors().size()) {
+        if (input.wasPressed(digits[i]) && current != nullptr && i < current->actors().size()) {
             selected_ = i;
             updateTitle(app);
         }
@@ -277,44 +202,26 @@ void ActorDemoListener::handleKeys(Application& app)
     setFacing(app, table[y + 1][x + 1]);
 }
 
-void ActorDemoListener::runAutomaticStep(Application& app)
-{
-    // The graphical smoke test runs the room's authored callback even on a display without
-    // mouse focus. Real input is covered by the headless game test and forwarded unchanged here.
-    constexpr std::uint64_t visitFrames = 240;
-    const std::uint64_t frame = app.frameIndex();
-    if (frame > 0 && frame % visitFrames == 0) {
-        changeRoom(app, roomIndex_ + 1);
-    }
-    if (frame % visitFrames == 1) {
-        if (auto run = runtime_->dispatchRoom("smoke"); !run) {
-            app.logger().error(category, describe(run.error()));
-            exitCode_ = 1;
-        }
-    }
-}
-
 void ActorDemoListener::onWindowEvent(Application&, const WindowEvent& event)
 {
-    if (runtime_) runtime_->collectInput(event);
+    if (session_) session_->collectInput(event);
 }
 
 void ActorDemoListener::onUpdate(Application& app, double deltaSeconds)
 {
-    if (pendingRoom_) {
-        const std::size_t index = *pendingRoom_;
-        pendingRoom_.reset();
-        enterRoom(app, index);
-    }
     handleKeys(app);
-    if (options_.automatic) runAutomaticStep(app);
-    // Movement and animation advance here; then the adventure API publishes finished and
-    // cancelled walks and animations, which the ScriptHost update (after onUpdate) resumes.
-    // Drawing only reads.
-    if (room_) {
-        if (const ActorInstance* hero = room_->actor("hero")) camera_.follow(hero->position(), deltaSeconds, 4.0f);
+    // The safe boundary: a restart or quit the scripts asked for, then movement and animation
+    // advance and the adventure API publishes outcomes, which the ScriptHost update (after
+    // onUpdate) resumes. Drawing only reads.
+    if (session_) {
+        session_->update(deltaSeconds);
+        if (session_->quitRequested()) app.requestQuit();
+        if (session_->failure() && exitCode_ == 0) {
+            exitCode_ = 1; // Logged by the session; the game has stopped.
+            if (options_.automatic) app.requestQuit();
+        }
+        updateTitle(app);
     }
-    if (runtime_) runtime_->update(deltaSeconds);
     if (captureRequested_) {
         if (std::optional<Image> frame = app.graphics().takeCapturedFrame()) {
             captureRequested_ = false;
@@ -342,45 +249,28 @@ void ActorDemoListener::onUpdate(Application& app, double deltaSeconds)
 void ActorDemoListener::onRender(Application&, Renderer2D& renderer)
 {
     renderer.clear(Color::black());
-    if (!room_) {
-        if (runtime_) {
-            if (auto status = runtime_->drawInterfaces(renderer, *textures_); !status) exitCode_ = 1;
-            runtime_->drawSpeech(renderer);
-            runtime_->drawCursor(renderer);
+    if (!session_) return;
+    // The room through the camera, the debugging aids in room space, then the room fade,
+    // interfaces, speech and cursor in screen space.
+    if (auto status = session_->drawRoom(renderer); !status) exitCode_ = 1;
+    if (room() != nullptr) {
+        // A marker on the selected actor's ground point.
+        if (ActorInstance* actor = selected()) {
+            const Vec2 p = actor->position();
+            drawRectangle(renderer, {p.x - 10, p.y - 1, 20, 3}, {1.0f, 0.9f, 0.2f, actor->visible() ? 0.9f : 0.4f}, 1);
         }
-        return;
+        if (debug_) drawDebug(renderer);
     }
-    renderer.setView(camera_.viewTransform());
-    if (!room_->resource().background) {
-        // Rooms without a background image get a plain wall and floor.
-        const Extent2D size = room_->resource().size;
-        const RoomStyle style = styleOf(room_->resource().id);
-        const auto width = static_cast<float>(size.width);
-        const auto height = static_cast<float>(size.height);
-        drawRectangle(renderer, {0, 0, width, style.horizon}, style.wall, -2);
-        drawRectangle(renderer, {0, style.horizon, width, height - style.horizon}, style.floor, -2);
-    }
-
-    // A marker on the selected actor's ground point.
-    if (ActorInstance* actor = selected()) {
-        const Vec2 p = actor->position();
-        // Above the room (layer 1): the background is part of the room's drawing.
-        drawRectangle(renderer, {p.x - 10, p.y - 1, 20, 3}, {1.0f, 0.9f, 0.2f, actor->visible() ? 0.9f : 0.4f}, 1);
-    }
-    if (auto status = room::drawRoom(renderer, room_->drawList(), roomTextures_, 0, runtime_->fontLookup(renderer)); !status) {
-        exitCode_ = 1;
-    }
-    if (debug_) drawDebug(renderer);
-    renderer.resetView();
-    if (auto status = runtime_->drawInterfaces(renderer, *textures_); !status) exitCode_ = 1;
-    runtime_->drawSpeech(renderer);
-    runtime_->drawCursor(renderer);
+    if (auto status = session_->drawOverlay(renderer); !status) exitCode_ = 1;
 }
 
 void ActorDemoListener::drawDebug(Renderer2D& renderer)
 {
     constexpr int layer = 10;
-    if (const navigation::NavigationMap* map = room_->navigation()) {
+    room::RoomInstance* current = room();
+    if (current == nullptr) return; // Also tells GCC's -Wnull-dereference (Release) it is checked.
+    room::RoomInstance& active = *current;
+    if (const navigation::NavigationMap* map = active.navigation()) {
         // Visibility edges (faint), then the walkable polygons, then the graph's corner nodes.
         for (const auto& edge : map->edges()) {
             drawLine(renderer, map->nodes()[edge.from].point, map->nodes()[edge.to].point, 1, {0.3f, 0.6f, 1.0f, 0.25f},
@@ -395,7 +285,7 @@ void ActorDemoListener::drawDebug(Renderer2D& renderer)
             drawRectangle(renderer, {node.point.x - 2, node.point.y - 2, 4, 4}, {1.0f, 1.0f, 0.2f, 0.9f}, layer);
         }
     }
-    for (const ActorInstance& actor : room_->actors()) {
+    for (const ActorInstance& actor : active.actors()) {
         const Vec2 p = actor.position();
         drawRectangle(renderer, {p.x - 2, p.y - 2, 5, 5}, {1, 1, 1, 1}, layer + 1); // Ground point.
         const room::MovementState& movement = actor.movement();
@@ -416,30 +306,29 @@ void ActorDemoListener::drawDebug(Renderer2D& renderer)
 void ActorDemoListener::updateTitle(Application& app)
 {
     std::string title = "SCHUIMM ActorDemo";
-    if (room_) {
-        title += concat(" - room '", room_->resource().id, "'");
+    if (room::RoomInstance* active = room()) {
+        title += concat(" - room '", active->resource().id, "'");
         if (const ActorInstance* actor = selected()) {
             title += concat(" - ", actor->id(), ": ", actor->animation(), ", ", room::facingName(actor->facing()),
                             ", x", actor->baseScale(), actor->visible() ? "" : ", invisible");
         }
-        if (room_->navigation() != nullptr) {
+        if (active->navigation() != nullptr) {
             title += concat(" - click to walk, G: debug");
         }
     }
-    app.window().setTitle(title);
+    if (title != title_) {
+        title_ = title;
+        app.window().setTitle(title);
+    }
 }
 
 void ActorDemoListener::onShutdown(Application& app)
 {
-    // Scripts stop before the adventure context their natives use goes away; textures before the
-    // graphics device; the room before the ScriptHost.
-    if (app.scripts() != nullptr) {
-        if (options_.automatic && app.scripts()->statistics().failed != 0) exitCode_ = 1;
-        app.scripts()->stopAll();
-    }
-    room_ = nullptr;
-    runtime_.reset(); // Ends the game session: the room, the globals, the natives' session.
-    roomTextures_ = {};
+    // The game ends (its scripts stop, then its session) before the textures and the graphics
+    // device go.
+    if (app.scripts() != nullptr && options_.automatic && app.scripts()->statistics().failed != 0) exitCode_ = 1;
+    if (session_) session_->releaseGraphics();
+    session_.reset();
     textures_.reset();
     images_.reset();
 }

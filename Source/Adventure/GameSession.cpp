@@ -46,6 +46,9 @@ Status GameSession::startRuntime()
     if (e.window != nullptr && e.textures != nullptr) {
         if (auto status = runtime_->attachCursorDisplay(*e.window, *e.textures, e.presentation); !status) return status;
     }
+    if (input_) {
+        runtime_->configureInput(input_->window, input_->framebuffer, input_->presentation, input_->focused, input_->minimized);
+    }
     return {};
 }
 
@@ -79,6 +82,13 @@ Status GameSession::restart()
 void GameSession::collectInput(const WindowEvent& event)
 {
     if (runtime_) runtime_->collectInput(event);
+}
+
+void GameSession::configureInput(Extent2D window, Extent2D framebuffer, PresentationSettings presentation, bool focused,
+                                 bool minimized)
+{
+    input_ = InputConfiguration{window, framebuffer, presentation, focused, minimized};
+    if (runtime_) runtime_->configureInput(window, framebuffer, presentation, focused, minimized);
 }
 
 void GameSession::checkFailure()

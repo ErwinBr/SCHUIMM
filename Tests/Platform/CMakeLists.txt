@@ -18,7 +18,8 @@ target_compile_definitions(FileSystemTests PRIVATE SCHUIMM_TEST_OUTPUT_DIR="${CM
 if(SCHUIMM_BUILD_DEMO)
     add_test(NAME EngineDemoSmoke COMMAND EngineDemo --frames 30)
     set_tests_properties(EngineDemoSmoke PROPERTIES LABELS integration TIMEOUT 60)
-    # Runs the courtyard's scripted smoke callback, then visits the other rooms and returns.
-    add_test(NAME ActorDemoSmoke COMMAND ActorDemo --auto --frames 760)
-    set_tests_properties(ActorDemoSmoke PROPERTIES LABELS integration TIMEOUT 60)
+    # Runs the game's auto_tour() (menus, doors, every room), which quits the game when it ends;
+    # the scripts' clock is real time, so no frame count. A script error fails the run.
+    add_test(NAME ActorDemoSmoke COMMAND ActorDemo --auto)
+    set_tests_properties(ActorDemoSmoke PROPERTIES LABELS integration TIMEOUT 90)
 endif()

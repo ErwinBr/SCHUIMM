@@ -1134,7 +1134,7 @@ SCHUIMM_TEST(RoomActors_DemoRoomsAreValid)
     REQUIRE(host.natives().bind(adventure::adventureInterface(), std::move(standIns)).has_value());
     // The authored identifiers resolve to null references: no entity exists for these stand-ins.
     for (const script::ScriptType type : {script::ScriptType::Actor, script::ScriptType::Object, script::ScriptType::Item,
-                                          script::ScriptType::Interface}) {
+                                          script::ScriptType::Interface, script::ScriptType::Room}) {
         script::ExternalResolver resolver;
         resolver.slot = [](std::string_view) -> Result<std::uint32_t> { return 0u; };
         resolver.load = [type](std::uint32_t) { return script::Program::nullValue(type); };
@@ -1159,8 +1159,10 @@ SCHUIMM_TEST(RoomActors_DemoRoomsAreValid)
     CHECK(garden->actor("visitor")->resource().id == "walker");
     CHECK(!garden->actor("lamp")->visible());
     CHECK_EQ(library.actors().actorCount(), std::size_t{2});
-    CHECK_EQ(library.actors().animationCount(), std::size_t{2});
-    CHECK_EQ(library.actors().imageCount(), std::size_t{3});
+    // The walker's and the lamp's animations and the garden door's; their images (walker, two
+    // lamps, door) and the two rooms' backgrounds.
+    CHECK_EQ(library.actors().animationCount(), std::size_t{3});
+    CHECK_EQ(library.actors().imageCount(), std::size_t{6});
     // Every directional combination the demo uses resolves.
     ActorInstance& hero = *garden->actor("visitor");
     for (const Facing facing : allFacings) CHECK(hero.setFacing(facing).has_value());

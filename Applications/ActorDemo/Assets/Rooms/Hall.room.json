@@ -2,6 +2,7 @@
   "version": 1,
   "id": "hall",
   "size": { "width": 640, "height": 360 },
+  "background": { "image": "Rooms/Hall/background.png" },
   "actors": [
     { "id": "visitor", "actor": "Actors/Walker/walker.actor.json", "position": [320, 300], "facing": "south" },
     { "id": "guard_01", "actor": "Actors/Walker/walker.actor.json", "position": [180, 230], "facing": "east",

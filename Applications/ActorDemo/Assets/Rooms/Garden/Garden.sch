@@ -7,6 +7,7 @@ room:
 	# Prepares the scene before anything happens in it: every actor already exists.
 	func init():
 		set_visible(lamp, fan_repaired)
+		place_at_entry(visitor)
 
 	func ready():
 		visits_here += 1
@@ -17,3 +18,13 @@ room:
 
 	func exit():
 		print("garden: goodbye")
+
+
+# The garden's door to the kitchen has no interaction position: the visitor opens it from where
+# it stands.
+object garden_kitchen_door:
+	func look_at():
+		print("The kitchen door, propped open by a flowerpot.")
+
+	func use():
+		go_through(self, kitchen, "kitchen_garden_door", "Back to the kitchen.")

@@ -58,6 +58,10 @@ public:
 
     // Forward drained window events in queue order.
     void collectInput(const WindowEvent& event);
+    // For hosts without a window (headless): the viewport input is mapped through
+    // (AdventureRuntime::configureInput). Kept and applied again to a restarted game.
+    void configureInput(Extent2D window, Extent2D framebuffer, PresentationSettings presentation, bool focused,
+                        bool minimized);
     // Call in the application's onUpdate (before the ScriptHost update): carries out a pending
     // quit or restart, then advances the game. Does nothing once quitting or failed.
     void update(double deltaSeconds);
@@ -92,7 +96,15 @@ private:
     [[nodiscard]] Status prepareRoomTextures();
     void checkFailure();
 
+    struct InputConfiguration {
+        Extent2D window;
+        Extent2D framebuffer;
+        PresentationSettings presentation;
+        bool focused = true;
+        bool minimized = false;
+    };
     GameSessionEnvironment environment_;
+    std::optional<InputConfiguration> input_;
     Camera2D camera_;
     std::unique_ptr<AdventureRuntime> runtime_;
     std::unique_ptr<room::RoomTextures> roomTextures_;

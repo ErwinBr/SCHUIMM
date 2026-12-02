@@ -12,6 +12,7 @@
 #include "Adventure/AdventureInterface.h"
 #include "Adventure/AdventureRuntime.h"
 #include "Adventure/GameBuild.h"
+#include "Adventure/GameSession.h"
 #include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
@@ -806,6 +807,160 @@ SCHUIMM_TEST(Adventure_TheDemoGameRunsThroughItsRooms)
         CHECK_EQ((*runtime)->sessionCoroutineCount(), std::size_t{1}); // The session clock.
         host.stopAll();
     }
+}
+
+// --- The ActorDemo lifecycle: menus, doors, transitions, restart (Milestone 4.7) -----------------
+
+SCHUIMM_TEST(Adventure_TheDemoLifecycleIsScripted)
+{
+    const std::string root = test::makeScratchDirectory("demo_lifecycle");
+    copyTree(SCHUIMM_ACTOR_DEMO_ASSET_DIR, root);
+    const AssetLocator locator = AssetLocator::create(root).value();
+    const AssetPath gamePath = AssetPath::parse("ActorDemo.game.json").value();
+    compileDemoGame(locator, gamePath);
+
+    Logger logger{LogLevel::Off};
+    script::ScriptHost host{logger};
+    std::vector<std::string> output;
+    std::vector<script::ScriptError> errors;
+    host.setOutputCallback([&](std::string_view, std::string_view text) { output.emplace_back(text); });
+    host.setEventCallback([&](const script::CoroutineEvent& event) {
+        if (event.kind == script::CoroutineEvent::Kind::Failed && event.error != nullptr) errors.push_back(*event.error);
+    });
+    auto natives = AdventureNatives::bind(host.natives());
+    REQUIRE(natives.has_value());
+    auto created = GameSession::create({.host = &host, .natives = &*natives, .assets = &locator, .game = gamePath,
+                                        .presentation = {.virtualResolution = {640, 360}}});
+    if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
+    REQUIRE(created.has_value());
+    GameSession& session = **created;
+    const double dt = 1.0 / 60.0;
+    const auto frame = [&] {
+        session.update(dt);
+        host.update(dt);
+    };
+    const auto until = [&](const std::function<bool()>& done, double seconds) {
+        for (double t = 0; t < seconds; t += dt) {
+            if (done()) return true;
+            frame();
+        }
+        return done();
+    };
+    const auto runtime = [&]() -> AdventureRuntime& { return session.runtime(); };
+    const auto roomId = [&]() -> std::string {
+        return runtime().activeRoom() != nullptr ? runtime().activeRoom()->resource().id : std::string();
+    };
+    const auto key = [&](Key pressed) {
+        runtime().collectInput(KeyEvent{pressed, true});
+        runtime().collectInput(KeyEvent{pressed, false});
+        frame();
+    };
+    const auto click = [&](Vec2 at) {
+        runtime().collectInput(MouseMovedEvent{at});
+        runtime().collectInput(MouseButtonEvent{MouseButton::Left, true, at});
+        runtime().collectInput(MouseButtonEvent{MouseButton::Left, false, at});
+        frame();
+    };
+    session.configureInput({640, 360}, {640, 360}, {.virtualResolution = {640, 360}}, true, false);
+    const auto scene = [&](std::string_view id) { return runtime().interfaceScene(id); };
+    // -1 while the interface is not loaded (also keeps GCC's -Wnull-dereference quiet).
+    const auto opacityOf = [&](std::string_view id) {
+        const auto* loaded = scene(id);
+        return loaded != nullptr ? loaded->opacity() : -1.0f;
+    };
+    const auto visibleOf = [&](std::string_view id) {
+        const auto* loaded = scene(id);
+        return loaded != nullptr && loaded->visible();
+    };
+
+    // start_game(): no room, the main menu fading in, the verb bar hidden, the menu music.
+    frame();
+    CHECK(runtime().activeRoom() == nullptr);
+    REQUIRE(scene("main_menu") != nullptr);
+    CHECK(opacityOf("main_menu") >= 0.0f && opacityOf("main_menu") < 1.0f);
+    CHECK(scene("verb_bar") != nullptr);
+    CHECK(!visibleOf("verb_bar"));
+    CHECK_EQ(runtime().music().track(), std::string("courtyard_theme"));
+    CHECK(until([&] { return opacityOf("main_menu") >= 1.0f; }, 2.0));
+    // Clicks outside the menu's buttons do nothing; "New game" fades it out and enters the
+    // courtyard with a fade. The menu is temporary: gone with the transition.
+    click({20, 20});
+    CHECK(runtime().activeRoom() == nullptr);
+    click({320, 167}); // New game.
+    CHECK(until([&] { return roomId() == "courtyard" && !runtime().isTransitioning(); }, 5.0));
+    CHECK(scene("main_menu") == nullptr);
+    CHECK(visibleOf("verb_bar"));
+
+    // The courtyard's door: it opens, the hero speaks during the fade-out, and the kitchen
+    // places the hero at the door it came in by.
+    room::RoomObject* door = runtime().activeRoom()->object("courtyard_kitchen_door");
+    REQUIRE(door != nullptr);
+    CHECK_EQ(door->animation(), std::string("closed"));
+    REQUIRE(runtime().dispatchObject("courtyard_kitchen_door", "use")->handled);
+    frame();
+    frame();
+    CHECK_EQ(door->animation(), std::string("open"));
+    CHECK(runtime().isTransitioning());
+    CHECK(until([&] { return runtime().context().roomFade().amount > 0.5f; }, 2.0));
+    CHECK_EQ(door->animation(), std::string("open")); // Still swinging while the room fades.
+    CHECK(door->player().frameIndex() > 0);
+    CHECK_EQ(runtime().context().speechLineCount(), std::size_t{1}); // Not covered by the fade.
+    CHECK(until([&] { return roomId() == "kitchen" && !runtime().isTransitioning(); }, 5.0));
+    CHECK(runtime().activeRoom()->actor("hero")->position() == (Vec2{110, 236}));
+    CHECK(runtime().activeRoom()->actor("hero")->facing() == Facing::South);
+    // Through the kitchen's other door into the garden, and back by the same door.
+    REQUIRE(runtime().dispatchObject("kitchen_garden_door", "use")->handled);
+    CHECK(until([&] { return roomId() == "garden" && !runtime().isTransitioning(); }, 5.0));
+    CHECK_EQ(runtime().music().track(), std::string("courtyard_theme")); // Back from the kitchen's.
+    REQUIRE(runtime().dispatchObject("garden_kitchen_door", "use")->handled);
+    CHECK(until([&] { return roomId() == "kitchen" && !runtime().isTransitioning(); }, 5.0));
+    CHECK(runtime().activeRoom()->actor("hero")->position() == (Vec2{400, 236}));
+
+    // Tab and R: the rooms in turn, and the current room afresh.
+    key(Key::Tab);
+    CHECK(until([&] { return roomId() == "courtyard" && !runtime().isTransitioning(); }, 5.0));
+    const std::uint64_t generation = runtime().roomGeneration();
+    key(Key::R);
+    CHECK(until([&] { return runtime().roomGeneration() != generation && !runtime().isTransitioning(); }, 2.0));
+    CHECK_EQ(roomId(), std::string("courtyard"));
+
+    // B: the inventory is loaded with a fade-in, and unloaded again.
+    CHECK(scene("inventory") == nullptr);
+    key(Key::B);
+    REQUIRE(scene("inventory") != nullptr);
+    CHECK(visibleOf("inventory"));
+    CHECK(opacityOf("inventory") >= 0.0f && opacityOf("inventory") < 1.0f);
+    CHECK(until([&] { return opacityOf("inventory") >= 1.0f; }, 1.0));
+    key(Key::B);
+    frame();
+    CHECK(scene("inventory") == nullptr);
+
+    // Esc: the pause menu, faded in and out; Restart starts the game again from its menu and
+    // keeps the player's settings.
+    key(Key::Escape);
+    REQUIRE(scene("pause_menu") != nullptr);
+    CHECK(until([&] { return opacityOf("pause_menu") >= 1.0f; }, 1.0));
+    key(Key::Escape);
+    CHECK(until([&] { return scene("pause_menu") == nullptr; }, 1.0));
+    key(Key::N); // Music volume: 0.5.
+    const float music = runtime().audio().busVolume(ScriptAudioBus::Music);
+    CHECK(music < 1.0f);
+    key(Key::Escape);
+    CHECK(until([&] { return opacityOf("pause_menu") >= 1.0f; }, 1.0));
+    click({320, 197}); // Restart.
+    CHECK(until([&] { return session.restarts() == 1u; }, 1.0));
+    CHECK(runtime().activeRoom() == nullptr);
+    CHECK(scene("main_menu") != nullptr);
+    CHECK(runtime().audio().busVolume(ScriptAudioBus::Music) == music);
+    CHECK_EQ(runtime().globals()->find("rooms_entered")->asInt(), 0);
+    // Quit from the main menu.
+    CHECK(until([&] { return opacityOf("main_menu") >= 1.0f; }, 2.0));
+    click({320, 197}); // Quit.
+    CHECK(until([&] { return session.quitRequested(); }, 1.0));
+
+    for (const script::ScriptError& error : errors) std::fprintf(stderr, "%s\n", script::describe(error).c_str());
+    CHECK(errors.empty());
+    CHECK(session.failure() == std::nullopt);
 }
 
 // --- The ActorDemo kitchen: conversations written as scripts ------------------------------------

@@ -13,7 +13,7 @@ func award_points(amount: int, reason: string):
 	print("score: " + str(score) + " (" + reason + ")")
 
 
-# Started once by ActorDemo as a coroutine of the game session: it survives every room change.
+# Spawned by start_game() as a coroutine of the game session: it survives every room change.
 func session_clock():
 	var seconds = 0
 	while True:

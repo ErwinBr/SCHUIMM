@@ -187,12 +187,15 @@ It shows:
 - that leaving a room destroys its actors and entering it again starts from the authored
   placements.
 
-The persistent verb bar offers Walk, Look, Use, Talk and Bag. In the courtyard, use the key
+The game starts at a main menu (New game, Quit). Doors join the courtyard, the kitchen and the
+garden: using one opens it and fades to the next room, where the hero stands at the matching
+door. Esc opens the pause menu (Resume, Restart, Quit); Tab cycles the rooms and R re-enters the
+current one. The persistent verb bar offers Walk, Look, Use, Talk and Bag. In the courtyard, use the key
 and cord on the path to pick them up. Press **B** for the bag and **Q** for the contextual verb
 coin. Combine the two items in the bag, then use the tethered key on the chest. The
 [play checklist](Documentation/Architecture/ManualTesting.md#actordemo) covers selection,
-coins, snapshots and room changes. `--auto` runs a timed
-sequence of the same actions, and `--frames N` quits after N frames. Regenerate the art with
+coins, snapshots and room changes. `--auto` runs the game's scripted `auto_tour()` through the
+menus, doors and every room, and `--frames N` quits after N frames. Regenerate the art with
 `python3 Applications/ActorDemo/Tools/generate_actor_demo_assets.py` and the sounds and music with
 `python3 Applications/ActorDemo/Tools/generate_actor_demo_audio.py` (its Ogg files need ffmpeg).
 The font is Noto Sans (SIL OFL). Formats and architecture:

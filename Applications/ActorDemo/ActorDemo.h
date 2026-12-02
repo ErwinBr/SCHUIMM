@@ -1,41 +1,33 @@
 #pragma once
 
-// ActorDemo runs a point-and-click game whose controls, verbs and encounters are authored
-// in scripts. The host supplies rendering, room exchange and optional debugging controls.
+// ActorDemo runs a point-and-click game whose lifecycle, controls, verbs, menus and encounters are
+// authored in scripts. The host is a GameSession (Adventure/GameSession.h) plus engine debugging
+// tools: the debug overlay (G) and actor inspection (1-9, arrows, Space, V, =/-).
 //
 // The game is Assets/ActorDemo.game.json: its scripts are compiled into one program at build time
-// (schuimmc --game) and run by an AdventureRuntime, the game session.
-//
-// Frame order (Adventure.md): input -> AdventureRuntime::update (room update, publish) ->
-// (Application) scripts -> render.
-//
-// Rooms are entered the way a game will: the current room instance is destroyed, and the next one
-// is created from its (cached, immutable) resources, so its actors start from their authored
-// placements every time; the global variables of the game session stay. See Documentation/Architecture/ManualTesting.md for the keys.
+// (schuimmc --game). start_game() opens the main menu; rooms, transitions, the inventory and the
+// pause menu are the scripts' business. See Documentation/Architecture/ManualTesting.md for the keys.
 
 #include "Adventure/AdventureRuntime.h"
+#include "Adventure/GameSession.h"
 #include "Core/Application/ApplicationListener.h"
 #include "Core/Image/Image.h"
-#include "Graphics/Common/Camera2D.h"
 #include "GraphicsResources/TextureCache.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/ResourceCache.h"
 #include "Room/RoomInstance.h"
-#include "Room/RoomLibrary.h"
-#include "RoomGraphics/RoomTextures.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace schuimm::actordemo {
 
 struct Options {
     std::uint64_t frames = 0; // Quit after this many frames (0: run until closed).
-    bool automatic = false;   // Run authored smoke callbacks and cycle through the rooms.
+    bool automatic = false;   // Start the game's auto_tour() (the graphical smoke run).
     bool audio = true;        // --no-audio: no output device (sounds run silently).
     std::string assetRoot;
     std::string screenshotPath; // With frames: the last frame as a PPM image.
@@ -57,45 +49,33 @@ public:
 
 private:
     enum class Action {
-        NextRoom,
-        ReenterRoom,
-        Wave,
-        Idle,
         TogglePause,
         ToggleVisible,
         ScaleUp,
         ScaleDown,
     };
 
-    void enterRoom(Application& app, std::size_t index);
-    // Leaving a room: its "exit" handler first (one script update), then enterRoom.
-    void changeRoom(Application& app, std::size_t index);
     void perform(Application& app, Action action);
     void setFacing(Application& app, room::Facing facing);
     void handleKeys(Application& app);
-    void runAutomaticStep(Application& app);
     void updateTitle(Application& app);
     void drawDebug(Renderer2D& renderer);
+    [[nodiscard]] room::RoomInstance* room() const;
     [[nodiscard]] room::ActorInstance* selected();
 
     Options options_;
     const AssetLocator& assets_;
-    std::vector<AssetPath> rooms_;
-    std::size_t roomIndex_ = 0;
     std::size_t selected_ = 0;
+    std::uint64_t selectedRoom_ = 0; // The room generation the selection belongs to.
 
     std::unique_ptr<ResourceCache<Image>> images_;
     std::unique_ptr<TextureCache> textures_;
-    room::RoomTextures roomTextures_;
-
-    Camera2D camera_;
-    // The adventure API, bound to the ScriptHost's natives once (onInitialize), and the game
-    // session that uses it: the program, the global variables and the active room.
+    // The adventure API, bound to the ScriptHost's natives once (onInitialize), and the host of
+    // the game that uses it.
     std::optional<adventure::AdventureNatives> natives_;
-    std::unique_ptr<adventure::AdventureRuntime> runtime_;
-    room::RoomInstance* room_ = nullptr; // The runtime's active room.
-    std::optional<std::size_t> pendingRoom_; // Entered at the next frame, after the exit handler ran.
+    std::unique_ptr<adventure::GameSession> session_;
     bool debug_ = false;
+    std::string title_;
 
     bool captureRequested_ = false;
     bool captured_ = false;

@@ -3,6 +3,13 @@
   "id": "garden",
   "size": { "width": 640, "height": 360 },
   "script": "Rooms/Garden/Garden.sch",
+  "background": { "image": "Rooms/Garden/background.png" },
+  "objects": [
+    { "id": "garden_kitchen_door", "name": "kitchen door", "position": [560, 172],
+      "animation_resources": { "door": "Rooms/Shared/door.anim.json" },
+      "animations": { "closed": { "resource": "door", "clip": "closed" }, "open": { "resource": "door", "clip": "open" } },
+      "default_animation": "closed" }
+  ],
   "actors": [
     { "id": "visitor", "actor": "Actors/Walker/walker.actor.json", "position": [140, 320], "facing": "east",
       "scale": 2.5 },

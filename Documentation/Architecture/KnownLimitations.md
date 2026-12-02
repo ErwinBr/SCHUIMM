@@ -118,6 +118,10 @@ See [Rooms.md](Rooms.md).
   [Room transitions](Adventure.md#room-transitions).
 * Transitions are immediate or fade through a colour (linear); there are no wipes, dissolves,
   scrolling or image transitions. A fade covers the room only, never interfaces or speech.
+* There is no game pause: a pause menu is an ordinary modal interface, and rooms, actors and
+  coroutines keep running behind it.
+* `quit_game()` and `restart_game()` suspend, so a synchronous `init()` or `exit()` cannot call
+  them. A restart keeps the audio bus volumes and speech settings only; there is no save game.
 * Interface fades change opacity only, linearly; there is no sliding or scaling. A fading
   interface is composited at the virtual resolution through one shared render target, so a
   fading scene costs a target switch per frame.

@@ -39,12 +39,14 @@ func left_of(target: entity, gap: float) -> vec2:
 	return point
 
 
-# The host dispatches ready() on entry and exit() before leaving. The interface script invokes
-# the walkthrough on demo_control, which owns it alongside the other courtyard behaviour.
+# The engine runs init() while the room is still covered, ready() once it is shown, and exit()
+# before leaving. The interface script invokes the walkthrough on demo_control, which owns it
+# alongside the other courtyard behaviour.
 room:
 	func init():
 		set_visible(key_pickup, not key_taken)
 		set_visible(cord_pickup, not cord_taken)
+		place_at_entry(hero)
 
 	func ready():
 		courtyard_visits += 1
@@ -54,6 +56,8 @@ room:
 		play_music("courtyard_theme", 1.5)
 		print("courtyard: the gardener starts its rounds")
 		spawn patrol(gardener)
+		if touring:
+			smoke()
 
 	func exit():
 		print("courtyard: leaving after " + str(courtyard_demonstrations) + " demonstration(s), visit " + str(courtyard_visits))
@@ -61,7 +65,7 @@ room:
 	func demonstrate():
 		trigger_event(demo_control, "demonstrate")
 
-	# The graphical smoke run invokes this authored callback independently of desktop input.
+	# The graphical smoke run (auto_tour) runs this independently of desktop input.
 	func smoke():
 		spawn demonstrate()
 		trigger_event(fan, "use")
@@ -194,3 +198,11 @@ object signal:
 		else:
 			set_position(self, vec2(260, 473))
 			print("The left plate is now active.")
+
+
+object courtyard_kitchen_door:
+	func look_at():
+		print("The kitchen door. Something smells good.")
+
+	func use():
+		go_through(self, kitchen, "kitchen_courtyard_door", "Let's see what's cooking.")

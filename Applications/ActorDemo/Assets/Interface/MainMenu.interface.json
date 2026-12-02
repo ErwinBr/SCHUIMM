@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "main_menu",
+  "position": [200, 105],
+  "visible": false,
+  "modal": true,
+  "layer": 40,
+  "script": "Scripts/MainMenu.sch",
+  "props": [
+    { "id": "main_menu_panel", "sprite": "Interface/menu-panel.png", "position": [0, 0], "pivot": [0, 0] }
+  ],
+  "objects": [
+    { "id": "main_menu_title", "position": [120, 16], "interactive": false,
+      "text": { "value": "SCHUIMM ActorDemo", "font": "speech", "color": "#F6CA74", "outline_color": "#1C1F28", "outline_width": 2,
+                "horizontal_alignment": "center" } },
+    { "id": "menu_new_game", "position": [120, 56],
+      "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
+      "text": { "value": "New game", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
+                "horizontal_alignment": "center" } },
+    { "id": "menu_quit", "position": [120, 86],
+      "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
+      "text": { "value": "Quit", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
+                "horizontal_alignment": "center" } }
+  ]
+}

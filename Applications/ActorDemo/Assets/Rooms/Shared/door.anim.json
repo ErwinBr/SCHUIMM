@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "clips": {
+    "closed": {
+      "loop": true,
+      "frames": [
+        {
+          "image": "Rooms/Shared/door.png",
+          "source": [
+            0,
+            0,
+            40,
+            64
+          ],
+          "pivot": [
+            20,
+            64
+          ],
+          "duration": 60
+        }
+      ]
+    },
+    "open": {
+      "loop": false,
+      "frames": [
+        {
+          "image": "Rooms/Shared/door.png",
+          "source": [
+            0,
+            0,
+            40,
+            64
+          ],
+          "pivot": [
+            20,
+            64
+          ],
+          "duration": 4
+        },
+        {
+          "image": "Rooms/Shared/door.png",
+          "source": [
+            40,
+            0,
+            40,
+            64
+          ],
+          "pivot": [
+            20,
+            64
+          ],
+          "duration": 5
+        },
+        {
+          "image": "Rooms/Shared/door.png",
+          "source": [
+            80,
+            0,
+            40,
+            64
+          ],
+          "pivot": [
+            20,
+            64
+          ],
+          "duration": 5
+        },
+        {
+          "image": "Rooms/Shared/door.png",
+          "source": [
+            120,
+            0,
+            40,
+            64
+          ],
+          "pivot": [
+            20,
+            64
+          ],
+          "duration": 30
+        }
+      ]
+    }
+  }
+}

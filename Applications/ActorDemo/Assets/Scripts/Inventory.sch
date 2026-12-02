@@ -15,16 +15,31 @@ func inventory_changed():
 	layout_inventory()
 
 
+# The inventory is a temporary interface: loaded when it opens, destroyed when it closes. Its
+# init() places the items again (they are placed nowhere while it is closed); the selected item
+# stays hidden while it is on the cursor.
 func layout_inventory():
+	if not is_valid(inventory):
+		return
 	var items = get_inventory()
 	for slot in range(len(items)):
 		set_interface(items[slot], inventory)
 		set_position(items[slot], vec2(36 + 54 * slot, 65))
+		set_visible(items[slot], items[slot] != selected_item)
 
 
+func inventory_open() -> bool:
+	return is_valid(inventory) and is_visible(inventory)
+
+
+# B: fades the inventory in, or closes it.
 func toggle_inventory():
 	set_visible(verb_coin, False)
-	set_visible(inventory, not is_visible(inventory))
+	if is_valid(inventory):
+		unload_interface(inventory)
+	else:
+		load_interface("inventory")
+		fade_in(inventory, 0.2)
 
 
 func select_item(choice: item):

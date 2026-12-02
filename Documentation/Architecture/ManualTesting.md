@@ -57,8 +57,34 @@ Start `EngineDemo` normally and check:
 ## ActorDemo
 
 Run `ActorDemo` from the build's executable directory and watch the console for responses.
-The first room is the courtyard. Use **Z** to fit it in the viewport so both the balcony and
-the chest are visible from the starting position. The **mouse wheel** adjusts the zoom gradually.
+The game starts with its main menu (`start_game()`): it fades in over a black screen with the
+courtyard's music, and the verb bar is hidden. **New game** fades the menu out, shows the verb bar
+and fades into the courtyard; **Quit** ends the application. Use **Z** to fit the courtyard in the
+viewport so both the balcony and the chest are visible from the starting position. The **mouse
+wheel** adjusts the zoom gradually.
+
+### Rooms, doors and menus (Milestone 4.7)
+
+Everything below is scripted (`Scripts/Game.sch`, the room scripts, `Scripts/MainMenu.sch`,
+`Scripts/PauseMenu.sch`); the C++ host is a `GameSession` plus the engine's debugging keys.
+
+1. **Doors.** The courtyard's door (top left, in the corridor) leads to the kitchen; the kitchen
+   has a door back (left) and one to the garden (middle); the garden's door (right) leads back.
+   **Use** a door: the hero walks to it, the door swings open while the room fades to black, and
+   the hero's line stays on screen during the fade (the room fade never covers speech or the
+   interfaces). In the kitchen the hero stands in front of the door it came in by, facing south.
+2. **Music** plays on across rooms: the courtyard's theme continues from the menu into the
+   courtyard and garden, and crossfades into the kitchen's.
+3. **Tab** fades to the next room (courtyard, hall, garden, kitchen); **R** enters the current
+   room again at once.
+4. **B** loads the inventory (a temporary interface) and fades it in; **B** or **Close** unloads
+   it. Its `init()` places the items again, the selected item stays on the cursor.
+5. **Esc** fades in the pause menu (Resume, Restart, Quit). The game goes on behind it (there is
+   no pause); clicks only reach the menu. **Restart** starts the game again from the main menu:
+   the score, the inventory and the rooms start afresh, the music and effects volumes (**N**,
+   **E**) and the speech settings (**A**, **T**) are kept. **Quit** ends the application.
+6. Look closely at a fading menu or the inventory: the panel, its text and the items fade as one
+   layer (text outlines do not show the panel through them).
 
 | Input | What to check |
 |---|---|
@@ -76,7 +102,7 @@ the chest are visible from the starting position. The **mouse wheel** adjusts th
 | **S** | Explicitly cancels the current interaction and stops a walk. |
 | **P** | Starts the courtyard walkthrough. Watch the hero walk to the reachable point below the balcony, press the button and set the fan spinning. The camera zooms in and back while the gardener changes patrol. Press P again to restart or left-click to interrupt. |
 | **G** | Shows walkable polygons, visibility edges, current paths, and requested and resolved approach points. |
-| **Tab** / **R** | Leaves or re-enters a room. The log shows fresh entity handles. The hotspot and fan reset for each visit, and the score and visit totals carry over. |
+| **Tab** / **R** | Leaves or re-enters a room (scripted, through `change_room`). The hotspot and fan reset for each visit, and the score and visit totals carry over. |
 
 In the hall and garden, the player controls the `visitor` (a walker, which cannot walk), so
 Look and Talk act on the walkers without an approach. The walkers (the visitor, the guards and
@@ -101,8 +127,9 @@ bar, `coin_walk` … `coin_talk` on the verb coin, and the bar's status light is
    key. Select it and click the chest on the right side of the courtyard. Use **Z** to
    fit the room if the chest is offscreen. The hero approaches the latch before the
    console reports the chest opening and the purse gaining three coins.
-5. Open the bag and click **Save**. Press **Tab** to go to the hall with the bag open.
-   The verb bar, its pulsing status light, and the bag stay in place. Click **Spend**
+5. Open the bag and click **Save**. Press **Tab** to go to the hall, then open the bag again
+   (a room change closes it: it is a temporary interface). The verb bar and its pulsing status
+   light stay in place. Click **Spend**
    three times and check the console for the new display names. The coin disappears at
    zero. Click **Load** to restore the inventory contents, their order and the purse
    amount. This snapshot covers those values for the current session.
@@ -119,7 +146,8 @@ bar, `coin_walk` … `coin_talk` on the verb coin, and the bar's status light is
 
 ### The kitchen: speech, conversations and audio
 
-Press **Tab** three times from the courtyard to reach the kitchen. Run with sound.
+Go through the courtyard's door, or press **Tab** three times, to reach the kitchen. Run with
+sound.
 
 1. On entry the courtyard's music crossfades into the kitchen's over two seconds, the radio hums
    quietly from the left, and a narration line appears near the top. Walking from the courtyard
@@ -149,7 +177,11 @@ Press **Tab** three times from the courtyard to reach the kitchen. Run with soun
 
 `Adventure_TheDemoKitchenConversations` drives the same scripts headlessly.
 
-`ActorDemoSmoke` invokes the courtyard's authored smoke callback and cycles through rooms.
+`ActorDemoSmoke` runs `ActorDemo --auto`, which starts the game's `auto_tour()`: the menu, the
+courtyard's and kitchen's smoke callbacks, both doors, the inventory, the hall and the pause menu;
+it ends with `quit_game()`, so the run lasts as long as the tour (about 16 seconds).
+`Adventure_TheDemoLifecycleIsScripted` drives the menus, doors, entry points, Tab/R, the
+inventory, the pause menu, restart and quit headlessly through a `GameSession`.
 `Adventure_TheDemoGameRunsThroughItsRooms` covers the complete walkthrough headlessly.
 `Adventure_DemoPointAndClickInputsAndRoomReplacement` drives the shipped scripts with
 mouse and keyboard events, then repeats room changes with interactions pending.
@@ -176,15 +208,14 @@ that the cursor and camera align to whole virtual pixels.
 
 | Key | Action | What to check |
 |---|---|---|
-| **Tab** | next room | The log says "Leaving room" before "Entered room". The new room's actors have new handles. |
-| **R** | re-enter the current room | Every change made during the visit (facing, scale, visibility, animation) is gone, and the actors stand at their authored placements. |
+| **Tab** | next room (scripted) | The room fades out and the next one fades in. The new room's actors have new handles (G overlay, title). |
+| **R** | re-enter the current room (scripted) | Every change made during the visit (facing, scale, visibility, animation) is gone, and the actors stand at their authored placements. |
 | **1**–**9** | select an actor | The yellow marker moves to its ground point. |
 | **arrows** (two at once for diagonals) | facing | `west`/`north`/`south` switch clips. `east` mirrors the west clip and continues playback ("same clip"). Facings without artwork use the fallback (south). The feet stay on the marker. |
-| **W** / **I** | wave / idle | Wave plays once and holds its last frame. Its taller frames do not move the feet. Facing changes during the wave keep it running. |
 | **Space** | pause / resume | The actor freezes and continues where it was. |
 | **V** | visibility | The actor disappears, but keeps animating: make it visible again and it is mid-cycle. |
 | **−** / **=** | scale | The figure scales around its feet. |
-| **Esc** | quit | |
+| **Esc** | pause menu (scripted) | Quit is in the menu; closing the window quits too. |
 
 The lamps flicker (a whole-image clip with no source rectangles) and share one texture per image
 with each other and across rooms.
