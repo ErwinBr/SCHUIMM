@@ -177,6 +177,59 @@ func start_game():
 `start_game()` and the room and interface lifecycle handlers (`init`, `ready`, `exit`) take no
 arguments and return nothing; the game build reports any other signature.
 
+### Quitting and restarting
+
+| Function | Category | Notes |
+|---|---|---|
+| `quit_game()` | suspending | asks the host to end the game; the caller does not continue |
+| `restart_game()` | suspending | asks the host to start the game again from the beginning; the caller does not continue |
+
+```python
+object quit_button:
+	func click():
+		quit_game()
+```
+
+Both record a request (`AdventureRuntime::sessionRequest()`), which the host carries out between
+script updates; quitting wins over restarting when both are asked for. The caller ends at the
+next publish, so nothing after the call runs; other coroutines run until the host acts. Both
+suspend, so a synchronous `init()` or `exit()` cannot call them.
+
+A **restart** is a new game: the old runtime is destroyed (every coroutine, the room, the
+interfaces, speech, sounds, music and fades end) and a new one is created and started (the
+persistent interfaces' `init()`, then `start_game()`). Global variables, items, the inventory and
+every reference start again; references from the old game do not resolve in the new one. Only
+the player's preferences are kept: the audio bus volumes (`set_volume`) and the speech settings
+(speed, automatic advance, text and voice), `AdventureRuntime::preferences()`.
+
+### Game sessions and the host
+
+`GameSession` (`Adventure/GameSession.h`) is a reusable host for one game. Applications create
+it with their script host, the bound natives, the asset locator, the game resource and,
+optionally, the texture and image caches, the audio device and the window; it creates the
+runtime and starts the game, and owns the camera and the active room's textures.
+
+```cpp
+auto session = adventure::GameSession::create({.host = app.scripts(), .natives = &natives, .assets = &assets,
+    .game = AssetPath::parse("MyGame.game.json").value(), .images = &images, .textures = &textures,
+    .audio = app.audio(), .window = &app.window(), .presentation = app.graphics().presentation()}).value();
+// onWindowEvent:  session->collectInput(event);
+// onUpdate:       session->update(dt); if (session->quitRequested()) app.requestQuit();
+// onRender:       session->draw(renderer);  (or drawRoom, then the host's own room-space
+//                 drawing, then drawOverlay)
+// onShutdown:     the session goes before the textures and the graphics device.
+```
+
+* `update()` runs at the safe boundary (before the ScriptHost update): a restart or quit request
+  first, then `AdventureRuntime::update`.
+* **Draw order:** the room through the camera, the room fade, the interfaces, speech, the cursor.
+  Room textures are prepared when the room changes; `releaseGraphics()` lets go of everything
+  that belongs to the graphics device.
+* **Restart** keeps the window, renderer, audio device and resource caches; `restart()` lets a
+  host restart the game itself (after a failure, for instance).
+* **A lifecycle failure** (`AdventureRuntime::failure`) is logged once; the game stops advancing
+  and `failure()` reports it.
+
 ### Room transitions
 
 Scripts change rooms with `change_room`; the engine carries the transition out. A host only

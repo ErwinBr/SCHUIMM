@@ -119,6 +119,9 @@ const script::NativeInterface& adventureInterface()
         add("get_current_room", {}, Room, immediate, "The entered room, or a null reference without one.");
         add("get_previous_room", {}, Room, immediate, "The room the current one was entered from, or a null reference.");
         add("is_transitioning", {}, Bool, immediate, "Whether a room transition is in progress.");
+        add("quit_game", {}, None, NativeCategory::Suspending, "Asks the host to end the game; the caller does not continue.");
+        add("restart_game", {}, None, NativeCategory::Suspending,
+            "Asks the host to start the game again from the beginning; the caller does not continue.");
         add("change_room", {Room}, None, NativeCategory::Suspending, "Leaves the current room and enters this one; waits until it is entered.");
         add("change_room", {Room, String}, None, NativeCategory::Suspending, "The same, with the id of an object of the room as its entry point.");
         {

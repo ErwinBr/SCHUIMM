@@ -47,7 +47,8 @@ let scripts replace an actor's pending approach and dispatch the selected event 
 * project-wide compilation of a game's scripts into one linked, validated program, found
   through a minimal game resource (`schuimmc --game`);
 * `AdventureRuntime`, the game session: the program, the global variables, the active room and
-  who owns which coroutines.
+  who owns which coroutines;
+* `GameSession`, a reusable host that starts, draws, restarts and quits a game.
 
 Later milestones (adventure systems, editor) build on the interfaces described here, never on
 native APIs.
@@ -135,7 +136,8 @@ on the platform, graphics and audio *interfaces*, which in turn depend on `schui
 * The script libraries depend on `schuimm_core` only. The compiler is used by the `schuimmc`
   tool, the game build (`schuimm_game_build`, on top of the compiler and the resource loaders)
   and the tests; the game links the runtime and loads its precompiled program.
-* `schuimm_adventure` holds the adventure API and game session (`AdventureRuntime`).
+* `schuimm_adventure` holds the adventure API, the game session (`AdventureRuntime`) and its
+  host (`GameSession`).
   It uses the renderer and window interfaces for software cursors, with the same texture cache
   and viewport as the game.
 * `schuimm_navigation` depends on `schuimm_core` only. `schuimm_animation` depends on

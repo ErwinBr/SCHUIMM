@@ -118,6 +118,30 @@ public:
     [[nodiscard]] std::size_t pendingPlaybacks() const noexcept { return playbacks_.size(); }
     [[nodiscard]] std::size_t undelivered() const noexcept { return recorded_.size(); }
 
+    // quit_game() and restart_game() (Adventure.md, "Quitting and restarting"): a request the
+    // host carries out between script updates. Quitting wins over restarting.
+    enum class SessionRequest : std::uint8_t { None, Restart, Quit };
+    [[nodiscard]] SessionRequest sessionRequest() const noexcept { return sessionRequest_; }
+
+    // The player's speech preferences, kept by a restart (AdventureRuntime::Preferences).
+    struct SpeechPreferences {
+        double speed = 20.0;
+        bool autoAdvance = true;
+        bool text = true;
+        bool voice = true;
+    };
+    [[nodiscard]] SpeechPreferences speechPreferences() const noexcept
+    {
+        return {speechSpeed_, speechAutoAdvance_, speechTextEnabled_, speechVoiceEnabled_};
+    }
+    void setSpeechPreferences(const SpeechPreferences& preferences) noexcept
+    {
+        speechSpeed_ = preferences.speed;
+        speechAutoAdvance_ = preferences.autoAdvance;
+        speechTextEnabled_ = preferences.text;
+        speechVoiceEnabled_ = preferences.voice;
+    }
+
     // An entity reference resolved against the room or session. Exactly one pointer is set.
     // --- Speech (Speech.cpp, Speech.md) ---------------------------------------------------------
     enum class SpeechSpace : std::uint8_t { Room, Screen };
@@ -387,6 +411,7 @@ private:
     std::vector<SessionRoom> rooms_;  // The session's rooms (empty outside a session).
     script::ObjectRef currentRoom_;   // The entered room's identity, or none.
     script::ObjectRef previousRoom_;  // The room it was entered from, or none.
+    SessionRequest sessionRequest_ = SessionRequest::None;
     bool transitioning_ = false;      // A room transition is in progress (the coordinator's).
     script::ObjectRef entryObject_;   // The entered room's entry object (change_room), or none.
     // The coordinator (AdventureRuntime) accepts a transition: the requester's completion token,

@@ -1,0 +1,105 @@
+#pragma once
+
+// GameSession: a reusable host for one adventure game (Adventure.md, "Game sessions and the
+// host"). It owns the running AdventureRuntime, the camera and the active room's textures, and
+// carries out what scripts ask of the host:
+//
+//   * start: creates the runtime, attaches the cursor display, starts the game (the persistent
+//     interfaces' init() handlers, then start_game());
+//   * update: at the safe boundary (the application's onUpdate, before the ScriptHost update)
+//     it carries out a restart_game() or quit_game() request, then advances the game;
+//   * draw: the room (camera view), the room fade, the interfaces, speech and the cursor;
+//   * restart: keeps the player's preferences (AdventureRuntime::Preferences), stops every
+//     coroutine, destroys the runtime and creates a fresh one with the same window, renderer,
+//     audio device and resource caches, then starts the game again;
+//   * a lifecycle failure (AdventureRuntime::failure) is logged once and the game stops.
+//
+// The window, graphics, audio and caches are the host's; everything is optional for headless use
+// (no textures: nothing is drawn; no window: no cursor display).
+
+#include "Adventure/AdventureRuntime.h"
+#include "Core/Common/Error.h"
+#include "Graphics/Common/Camera2D.h"
+#include "Graphics/Interface/Presentation.h"
+#include "Resource/AssetPath.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace schuimm::room {
+class RoomTextures;
+}
+
+namespace schuimm::adventure {
+
+struct GameSessionEnvironment {
+    script::ScriptHost* host = nullptr;      // Required.
+    AdventureNatives* natives = nullptr;     // Required: bound to the host's registry.
+    const AssetLocator* assets = nullptr;    // Required.
+    std::optional<AssetPath> game;           // Required: the *.game.json resource.
+    ResourceCache<Image>* images = nullptr;  // Optional (cursor and room images).
+    TextureCache* textures = nullptr;        // Optional: without it nothing is drawn.
+    AudioDevice* audio = nullptr;            // Optional: without it sounds run silently.
+    Window* window = nullptr;                // Optional: the cursor display (with textures).
+    PresentationSettings presentation{};     // The virtual resolution, for the camera and input.
+};
+
+class GameSession {
+public:
+    // Creates the first game and starts it. Errors: the runtime's, attachCursorDisplay's and
+    // startGame()'s (a failing start is an error here; later failures are failure()). The
+    // environment's objects must outlive the session.
+    [[nodiscard]] static Result<std::unique_ptr<GameSession>> create(GameSessionEnvironment environment);
+    ~GameSession();
+    GameSession(const GameSession&) = delete;
+    GameSession& operator=(const GameSession&) = delete;
+
+    // Forward drained window events in queue order.
+    void collectInput(const WindowEvent& event);
+    // Call in the application's onUpdate (before the ScriptHost update): carries out a pending
+    // quit or restart, then advances the game. Does nothing once quitting or failed.
+    void update(double deltaSeconds);
+
+    // The room, through the camera (its textures are prepared when the room changes). The
+    // renderer keeps the camera view, so a host may draw debugging aids in room space next.
+    [[nodiscard]] Status drawRoom(Renderer2D& renderer);
+    // In screen space: the room fade, the interfaces, speech, then the cursor.
+    [[nodiscard]] Status drawOverlay(Renderer2D& renderer);
+    // Both, in that order.
+    [[nodiscard]] Status draw(Renderer2D& renderer);
+    // Releases what belongs to the graphics device (room textures, the interfaces' fade target,
+    // the drawing fonts); call before the device goes. The next draw prepares them again.
+    void releaseGraphics() noexcept;
+
+    // Starts the game again from the beginning now (what restart_game() asks for). Not while
+    // the ScriptHost updates. On failure the session has failed (failure()).
+    [[nodiscard]] Status restart();
+
+    [[nodiscard]] AdventureRuntime& runtime() noexcept { return *runtime_; }
+    [[nodiscard]] Camera2D& camera() noexcept { return camera_; }
+    // quit_game() was called: the host ends the application (the game no longer advances).
+    [[nodiscard]] bool quitRequested() const noexcept { return quit_; }
+    // The lifecycle failure that stopped the game, if any.
+    [[nodiscard]] const std::optional<std::string>& failure() const noexcept { return failure_; }
+    // How many times the game has been restarted.
+    [[nodiscard]] std::uint32_t restarts() const noexcept { return restarts_; }
+
+private:
+    explicit GameSession(GameSessionEnvironment environment);
+    [[nodiscard]] Status startRuntime();
+    [[nodiscard]] Status prepareRoomTextures();
+    void checkFailure();
+
+    GameSessionEnvironment environment_;
+    Camera2D camera_;
+    std::unique_ptr<AdventureRuntime> runtime_;
+    std::unique_ptr<room::RoomTextures> roomTextures_;
+    std::uint64_t texturedRoom_ = 0; // The runtime's room generation the textures belong to.
+    bool quit_ = false;
+    std::optional<std::string> failure_;
+    std::uint32_t restarts_ = 0;
+};
+
+} // namespace schuimm::adventure

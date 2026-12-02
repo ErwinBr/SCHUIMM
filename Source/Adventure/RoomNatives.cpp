@@ -38,6 +38,20 @@ void AdventureContext::addRoomNatives(std::unordered_map<std::string, script::Na
     natives["is_transitioning"] = [this](NativeContext&, Arguments) {
         return NativeResult::returnValue(Value::fromBool(transitioning_));
     };
+    // quit_game() and restart_game(): the request is recorded for the host, and the caller ends
+    // (it waits on a cancelled completion, delivered at the next publish): nothing after the call
+    // runs, whatever the host does next.
+    const auto endSession = [this](SessionRequest request, const char* reason) {
+        return [this, request, reason](NativeContext&, Arguments) {
+            if (request == SessionRequest::Quit || sessionRequest_ == SessionRequest::None) sessionRequest_ = request;
+            script::CompletionRef ended = script::CompletionToken::create();
+            ended->recordCancelled(reason);
+            recorded_.push_back(ended);
+            return NativeResult::await(std::move(ended), false);
+        };
+    };
+    natives["quit_game"] = endSession(SessionRequest::Quit, "the game is quitting");
+    natives["restart_game"] = endSession(SessionRequest::Restart, "the game is restarting");
     natives["get_entry_point"] = [this](NativeContext&, Arguments) {
         return NativeResult::returnValue(Value::fromObject(entryObject_));
     };

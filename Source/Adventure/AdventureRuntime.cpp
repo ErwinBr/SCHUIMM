@@ -136,6 +136,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     natives.context().logger_ = &host.logger();
     natives.context().roomFade_ = {};
     natives.context().cameraTarget_ = {};
+    natives.context().sessionRequest_ = AdventureContext::SessionRequest::None;
     natives.state_->session = true;
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
     natives.context().setCamera(camera);
@@ -172,6 +173,7 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().roomFade_ = {};
     natives_.context().cameraTarget_ = {};
     natives_.context().transitioning_ = false;
+    natives_.context().sessionRequest_ = AdventureContext::SessionRequest::None;
     natives_.context().inRoomInit_ = false;
     natives_.context().exitCoroutine_ = {};
     natives_.context().refreshExternals();
@@ -236,7 +238,27 @@ Status AdventureRuntime::enterPrepared(const AssetPath& room, const room::Loaded
         camera->setPosition(resource.camera.position);
     }
     context.setActiveRoom(room_.get());
+    roomPath_ = room;
+    ++roomGeneration_;
     return {};
+}
+
+AdventureRuntime::Preferences AdventureRuntime::preferences() const
+{
+    Preferences preferences;
+    for (std::size_t i = 0; i < preferences.busVolumes.size(); ++i) {
+        preferences.busVolumes[i] = audio_->busVolume(static_cast<ScriptAudioBus>(i));
+    }
+    preferences.speech = natives_.context().speechPreferences();
+    return preferences;
+}
+
+void AdventureRuntime::restorePreferences(const Preferences& preferences)
+{
+    for (std::size_t i = 0; i < preferences.busVolumes.size(); ++i) {
+        audio_->setBusVolume(static_cast<ScriptAudioBus>(i), preferences.busVolumes[i]);
+    }
+    natives_.context().setSpeechPreferences(preferences.speech);
 }
 
 void AdventureRuntime::leaveRoom()
@@ -246,6 +268,7 @@ void AdventureRuntime::leaveRoom()
     natives_.context().setActiveRoom(nullptr);
     natives_.context().currentRoom_ = {};
     room_.reset();
+    roomPath_.reset();
 }
 
 Result<script::DispatchResult> AdventureRuntime::dispatchRoom(std::string_view event, std::vector<script::Value> arguments)

@@ -138,6 +138,21 @@ public:
     // Room transitions (Adventure.md, "Room transitions"): scripts request them with
     // change_room(); the coordinator advances them in update(), between script updates.
     [[nodiscard]] bool isTransitioning() const noexcept { return transition_.has_value(); }
+    // quit_game() or restart_game() was called (the stronger request): hosts carry it out
+    // between script updates (GameSession does).
+    [[nodiscard]] AdventureContext::SessionRequest sessionRequest() const noexcept { return context().sessionRequest(); }
+    // The player's preferences, which a restart keeps: the audio bus volumes and the speech
+    // settings (speed, automatic advance, text, voice). Everything else starts again.
+    struct Preferences {
+        std::array<float, 4> busVolumes = {1.0f, 1.0f, 1.0f, 1.0f}; // By ScriptAudioBus.
+        AdventureContext::SpeechPreferences speech;
+    };
+    [[nodiscard]] Preferences preferences() const;
+    void restorePreferences(const Preferences& preferences);
+    // The active room's resource, and a number that changes whenever a room instance is entered
+    // (hosts prepare the room's textures when it changes).
+    [[nodiscard]] const std::optional<AssetPath>& activeRoomPath() const noexcept { return roomPath_; }
+    [[nodiscard]] std::uint64_t roomGeneration() const noexcept { return roomGeneration_; }
     // A lifecycle handler failed (start_game, a room's init, ready or exit): the session stopped.
     // Hosts report it and end or restart the game.
     [[nodiscard]] const std::optional<std::string>& failure() const noexcept { return failure_; }
@@ -267,6 +282,8 @@ private:
     std::optional<std::string> pendingFailure_;            // A failure inside a script update.
     InputFunctions inputFunctions_;
     std::unique_ptr<room::RoomInstance> room_;
+    std::optional<AssetPath> roomPath_; // The active room's (set while one is active).
+    std::uint64_t roomGeneration_ = 0;
     Window* cursorWindow_ = nullptr;
     std::unique_ptr<RenderTarget> fadeTarget_; // For fading interfaces (drawFadingScene).
     Renderer2D* fadeTargetRenderer_ = nullptr;

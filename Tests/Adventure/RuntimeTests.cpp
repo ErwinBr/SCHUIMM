@@ -11,6 +11,7 @@
 #include "Adventure/AdventureInterface.h"
 #include "Adventure/AdventureRuntime.h"
 #include "Adventure/GameBuild.h"
+#include "Adventure/GameSession.h"
 #include "Adventure/InterfaceScene.h"
 #include "Audio/AudioDevice.h"
 #include "GraphicsResources/GlyphMetricsCache.h"
@@ -4471,6 +4472,267 @@ SCHUIMM_TEST(Fades_FadingInterfacesAreDrawnAsOneLayer)
     CHECK_EQ(renderer.internalTextures, 1);
     g.runtime->releaseRenderTargets();
     CHECK_EQ(renderer.internalTextures, 0);
+}
+
+// --- Quitting, restarting and the GameSession host (Adventure.md, "Quitting and restarting") ------
+
+namespace {
+
+// start_game() counts the starts in a global and enters the kitchen; a persistent "hud" can
+// restart; the kitchen's exit waits (addTransitions), its mug restarts.
+void addSessionGame(Game& g)
+{
+    addTransitions(g, "\n\tfunc talk():\n\t\trestart_game()\n\t\tprint(\"never: the room restarted\")\n");
+    g.write("Audio/door.wav", halfSecondWav());
+    g.write("UI/Hud.interface.json", R"({"version":1,"persistent":true,"id":"hud","visible":true,"script":"UI/Hud.sch",
+        "objects":[{"id":"restart_button","position":[1,1],"hit_area":{"type":"rectangle","position":[0,0],"size":[4,4]}}]})");
+    g.write("UI/Hud.sch", "interface:\n\tfunc init():\n\t\tprint(\"hud init\")\n\n"
+                          "object restart_button:\n\tfunc click():\n\t\trestart_game()\n\t\tprint(\"never: the hud restarted\")\n");
+    g.write("Scripts/Session.sch", R"(var starts: int = 0
+
+func start_game():
+	starts += 1
+	print("start " + str(starts) + " score " + str(score))
+	change_room(kitchen, Transition.IMMEDIATE)
+	print("started")
+
+func again():
+	restart_game()
+	print("never: restarted")
+
+func leave():
+	quit_game()
+	print("never: quit")
+
+func busy():
+	award_points(5)
+	play_sound("door", True)
+	spawn say("Talking.")
+	fade_out(5.0)
+
+func preferences():
+	set_volume(AudioBus.MUSIC, 0.25)
+	set_volume(AudioBus.SPEECH, 0.5)
+	set_speech_speed(7.0)
+	set_speech_auto_advance(False)
+	set_speech_text_enabled(False)
+
+func walk_away():
+	change_room(garden)
+	print("never: walked away")
+)");
+    g.write("Game.game.json", R"({ "version": 1, "id": "kitchen_game", "program": "Scripts/Game.schb",
+  "global_scripts": ["Scripts/Global.sch", "Scripts/Interface.sch", "Scripts/Session.sch"],
+  "rooms": ["Rooms/Kitchen.room.json", "Rooms/Garden.room.json"],
+  "interfaces": ["UI/Hud.interface.json"], "audio": [{"id": "door", "file": "Audio/door.wav"}] })");
+    g.build();
+    g.runtime.reset(); // The GameSession makes its own.
+}
+
+struct Session {
+    Game& g;
+    std::unique_ptr<GameSession> session;
+
+    explicit Session(Game& owner, TextureCache* textures = nullptr, ResourceCache<Image>* images = nullptr)
+        : g(owner)
+    {
+        auto created = GameSession::create({.host = &g.host, .natives = &*g.natives, .assets = g.locator.get(),
+                                            .game = asset("Game.game.json"), .images = images, .textures = textures,
+                                            .presentation = {.virtualResolution = {640, 360}}});
+        if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
+        REQUIRE(created.has_value());
+        session = std::move(*created);
+    }
+    ~Session()
+    {
+        session.reset();
+        g.host.stopAll();
+    }
+    AdventureRuntime& runtime() { return session->runtime(); }
+    [[nodiscard]] std::int64_t global(std::string_view name) { return runtime().globals()->find(name)->asInt(); }
+    void frames(int count = 1, double dt = 0.1)
+    {
+        for (int i = 0; i < count; ++i) {
+            session->update(dt);
+            g.host.update(dt);
+        }
+    }
+    void start(std::string_view function)
+    {
+        REQUIRE(runtime().start(function).has_value());
+    }
+};
+
+} // namespace
+
+SCHUIMM_TEST(Sessions_RestartStartsAFreshGame)
+{
+    Game g;
+    addSessionGame(g);
+    Session s(g);
+    // create() starts the game: the hud's init, then start_game().
+    s.frames(2, 0.0);
+    CHECK_EQ(g.joined(), std::string("hud init\nstart 1 score 0\nkitchen init 1 entry False\nstarted\nkitchen ready\n"));
+    // From a global function, with a game running: speech, a looping sound, a room fade, points.
+    s.start("busy");
+    s.frames(3, 0.1);
+    CHECK_EQ(s.runtime().context().speechLineCount(), 1u);
+    CHECK_EQ(s.runtime().audio().playbackCount(), 1u);
+    CHECK(s.runtime().context().roomFade().amount > 0.0f);
+    CHECK_EQ(s.global("score"), 5);
+    const script::ObjectRef oldKitchen = s.runtime().context().findRoom("kitchen")->handle;
+    const script::ObjectRef oldHud = s.runtime().interfaceScene("hud")->handle();
+    s.start("again");
+    s.frames(1, 0.0);
+    CHECK_EQ(s.runtime().sessionRequest(), AdventureContext::SessionRequest::Restart);
+    s.frames(2, 0.0);
+    // A fresh game: globals, rooms, interfaces and their init(), nothing left of the old one.
+    CHECK_EQ(s.session->restarts(), 1u);
+    CHECK_EQ(g.joined(), std::string("hud init\nstart 1 score 0\nkitchen init 1 entry False\nstarted\nkitchen ready\n"));
+    CHECK_EQ(s.global("score"), 0);
+    CHECK_EQ(s.runtime().sessionRequest(), AdventureContext::SessionRequest::None);
+    CHECK_EQ(s.runtime().context().speechLineCount(), 0u);
+    CHECK_EQ(s.runtime().audio().playbackCount(), 0u);
+    CHECK(s.runtime().context().roomFade().amount == 0.0f);
+    // Old references do not resolve in the new game.
+    CHECK(s.runtime().context().findRoom("kitchen")->handle != oldKitchen);
+    CHECK(s.runtime().interfaceScene("hud")->handle() != oldHud);
+    CHECK(!s.runtime().context().resolve(script::Value::fromInterface(oldHud)).has_value());
+    // From a room's handler and from an interface's: the caller does not continue.
+    g.handled(s.runtime().dispatchObject("mug", "talk"));
+    s.frames(3, 0.0);
+    CHECK_EQ(s.session->restarts(), 2u);
+    InterfaceScene* hud = s.runtime().interfaceScene("hud");
+    g.handled(hud->dispatch(hud->object("restart_button"), "click"));
+    s.frames(3, 0.0);
+    CHECK_EQ(s.session->restarts(), 3u);
+    const std::string text = g.joined();
+    CHECK(!text.contains("never"));
+    CHECK(text.contains("start 1 score 0"));
+    // In the middle of a transition (the kitchen's exit() waits).
+    s.start("walk_away");
+    s.frames(2, 0.1);
+    CHECK(s.runtime().isTransitioning());
+    s.start("again");
+    s.frames(3, 0.1);
+    CHECK_EQ(s.session->restarts(), 4u);
+    CHECK(!s.runtime().isTransitioning());
+    CHECK_EQ(s.runtime().activeRoom()->resource().id, std::string("kitchen"));
+    s.frames(5, 0.1);
+    CHECK(!g.joined().contains("never"));
+    CHECK(s.session->failure() == std::nullopt);
+}
+
+SCHUIMM_TEST(Sessions_RestartKeepsThePlayersPreferences)
+{
+    Game g;
+    addSessionGame(g);
+    Session s(g);
+    s.frames(2, 0.0);
+    s.start("preferences");
+    s.frames(1, 0.0);
+    s.start("again");
+    s.frames(3, 0.0);
+    REQUIRE(s.session->restarts() == 1u);
+    const AdventureRuntime::Preferences kept = s.runtime().preferences();
+    CHECK(kept.busVolumes[static_cast<std::size_t>(ScriptAudioBus::Music)] == 0.25f);
+    CHECK(kept.busVolumes[static_cast<std::size_t>(ScriptAudioBus::Speech)] == 0.5f);
+    CHECK(kept.busVolumes[static_cast<std::size_t>(ScriptAudioBus::Master)] == 1.0f);
+    CHECK(kept.speech.speed == 7.0);
+    CHECK(!kept.speech.autoAdvance);
+    CHECK(!kept.speech.text);
+    CHECK(kept.speech.voice);
+}
+
+SCHUIMM_TEST(Sessions_QuitStopsTheGame)
+{
+    Game g;
+    addSessionGame(g);
+    Session s(g);
+    s.frames(2, 0.0);
+    (void)g.joined();
+    // Quitting wins over a restart asked for in the same update; neither caller continues.
+    s.start("again");
+    s.start("leave");
+    s.start("again");
+    s.frames(1, 0.0);
+    CHECK_EQ(s.runtime().sessionRequest(), AdventureContext::SessionRequest::Quit);
+    s.frames(3, 0.1);
+    CHECK(s.session->quitRequested());
+    CHECK_EQ(s.session->restarts(), 0u);
+    CHECK(g.joined().empty());
+    // The game no longer advances.
+    s.start("busy");
+    s.frames(3, 0.1);
+    CHECK(s.runtime().context().roomFade().amount == 0.0f);
+}
+
+SCHUIMM_TEST(Sessions_RepeatedRestartsLeaveNothingBehind)
+{
+    Game g;
+    addSessionGame(g);
+    Session s(g);
+    s.frames(2, 0.0);
+    const std::size_t coroutines = g.host.activeCount();
+    for (int i = 0; i < 20; ++i) {
+        s.start("busy");
+        s.frames(2, 0.1);
+        s.start("again");
+        s.frames(3, 0.0);
+    }
+    CHECK_EQ(s.session->restarts(), 20u);
+    CHECK_EQ(g.host.activeCount(), coroutines);
+    CHECK_EQ(s.runtime().context().speechLineCount(), 0u);
+    CHECK_EQ(s.runtime().context().pendingWalks(), 0u);
+    CHECK_EQ(s.runtime().context().pendingPlaybacks(), 0u);
+    CHECK_EQ(s.runtime().audio().playbackCount(), 0u);
+    CHECK(s.session->failure() == std::nullopt);
+}
+
+SCHUIMM_TEST(Sessions_AFailingLifecycleHandlerStopsTheGame)
+{
+    Game g;
+    addSessionGame(g);
+    g.write("Rooms/Garden.sch", "room:\n\tfunc init():\n\t\twait(0.1)\n");
+    g.build();
+    Session s(g);
+    s.frames(2, 0.0);
+    s.start("walk_away");
+    s.frames(10, 0.1);
+    REQUIRE(s.session->failure().has_value());
+    CHECK(s.session->failure()->contains("init()"));
+    // A restart (the host's choice) starts the game again.
+    REQUIRE(s.session->restart().has_value());
+    CHECK(s.session->failure() == std::nullopt);
+    s.frames(2, 0.0);
+    CHECK_EQ(s.runtime().activeRoom()->resource().id, std::string("kitchen"));
+}
+
+SCHUIMM_TEST(Sessions_DrawTheRoomThenTheOverlay)
+{
+    test::FakeRenderer renderer;
+    Game g;
+    addSessionGame(g);
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    Session s(g, &textures, &images);
+    s.frames(2, 0.0);
+    s.session->camera().setPosition({100, 50});
+    REQUIRE(s.session->draw(renderer).has_value());
+    // The room's sprites in the camera's view, then the overlay in screen space.
+    REQUIRE(!renderer.sprites.empty());
+    CHECK(!(renderer.lastSpriteView == Transform2D::identity()));
+    CHECK(renderer.view() == Transform2D::identity());
+    const int created = renderer.texturesCreated;
+    REQUIRE(s.session->draw(renderer).has_value());
+    CHECK_EQ(renderer.texturesCreated, created); // Prepared once per room.
+    // Released with the graphics; a restart prepares them again.
+    s.session->releaseGraphics();
+    s.start("again");
+    s.frames(3, 0.0);
+    renderer.sprites.clear();
+    REQUIRE(s.session->draw(renderer).has_value());
+    CHECK(!renderer.sprites.empty());
 }
 
 SCHUIMM_TEST(Runtime_TwoEntitiesCannotShareAnId)
