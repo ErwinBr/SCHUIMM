@@ -100,10 +100,14 @@ Result<CoroutineHandle> ScriptScheduler::start(std::shared_ptr<const Program> pr
 }
 
 Result<CoroutineHandle> ScriptScheduler::start(std::shared_ptr<GlobalState> globals, std::string_view function,
-                                               std::vector<Value> arguments, ExecutionOwner owner, Suspension suspension)
+                                               std::vector<Value> arguments, ExecutionOwner owner, Suspension suspension,
+                                               CompletionRef completion)
 {
     if (!globals || !globals->program()) {
         return makeError(ErrorCode::InvalidArgument, "No global state");
+    }
+    if (completion && !completion->isPending()) {
+        return makeError(ErrorCode::InvalidArgument, "The start completion token is already resolved");
     }
     auto coroutine = Coroutine::create(globals->program(), function, std::move(arguments), settings_.limits);
     if (!coroutine) {
@@ -111,7 +115,12 @@ Result<CoroutineHandle> ScriptScheduler::start(std::shared_ptr<GlobalState> glob
     }
     (*coroutine)->suspension_ = suspension;
     (*coroutine)->bindState(std::move(globals));
-    return add(std::move(*coroutine), owner);
+    const CoroutineHandle handle = add(std::move(*coroutine), owner);
+    if (completion) {
+        completion->setAbandonHandler([this, handle] { cancel(handle); });
+        slots_[handle.index].completion = std::move(completion);
+    }
+    return handle;
 }
 
 Result<CoroutineHandle> ScriptScheduler::spawn(CoroutineHandle parent, std::shared_ptr<const Program> program,
@@ -217,7 +226,11 @@ Result<InvokeResult> ScriptScheduler::invokeNow(std::shared_ptr<BehaviourInstanc
     const CoroutineHandle handle = add(std::move(*coroutine), owner);
     Slot& slot = slots_[handle.index]; // A deque: stable while nested invocations add slots.
     slot.startedInUpdate = updates_;   // Never picked up by an update loop that is running now.
-    if (invokeDepth_ == 0) invokeBudget_ = settings_.instructionBudget;
+    // The outermost invocation brings the budget; nested ones consume the same one as they run,
+    // after what the invocations around them have already executed.
+    InstructionBudget own{settings_.instructionBudget, 0};
+    InstructionBudget* const enclosing = invokeBudget_;
+    if (invokeBudget_ == nullptr) invokeBudget_ = &own;
 
     const std::uint32_t outer = running_;
     ++invokeDepth_;
@@ -226,15 +239,16 @@ Result<InvokeResult> ScriptScheduler::invokeNow(std::shared_ptr<BehaviourInstanc
     NativeContext context{handle, slot.program, now_, nullptr, this};
     RunResult run;
     try {
-        run = runCoroutine(*slot.coroutine, invokeBudget_, context, trace_ ? &trace_ : nullptr);
+        run = runCoroutine(*slot.coroutine, *invokeBudget_, context, trace_ ? &trace_ : nullptr);
     } catch (...) {
         running_ = outer;
         --invokeDepth_;
+        invokeBudget_ = enclosing;
         throw;
     }
     running_ = outer;
     --invokeDepth_;
-    invokeBudget_ -= std::min(invokeBudget_, run.instructions);
+    invokeBudget_ = enclosing;
 
     switch (run.outcome) {
     case RunOutcome::Finished: finish(slot, handle, CoroutineState::Finished); break;

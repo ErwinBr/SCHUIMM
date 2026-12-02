@@ -53,4 +53,15 @@ using TraceCallback = std::function<void(const TraceEvent&)>;
 [[nodiscard]] RunResult runCoroutine(Coroutine& coroutine, std::uint64_t budget, NativeContext& context,
                                      const TraceCallback* trace = nullptr);
 
+// An instruction budget consumed as instructions execute. Several runs may share one (nested
+// synchronous invocations, ScriptScheduler::invokeNow): a run started from a native sees what
+// the runs around it have already used.
+struct InstructionBudget {
+    std::uint64_t limit = 0;
+    std::uint64_t used = 0;
+};
+// The same, against a shared budget: the run stops once `budget.used` reaches `budget.limit`.
+[[nodiscard]] RunResult runCoroutine(Coroutine& coroutine, InstructionBudget& budget, NativeContext& context,
+                                     const TraceCallback* trace = nullptr);
+
 } // namespace schuimm::script

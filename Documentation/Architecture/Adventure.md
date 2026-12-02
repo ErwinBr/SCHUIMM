@@ -332,7 +332,9 @@ named directly (`change_room(kitchen, "back_door")`).
 **Fatal lifecycle errors.** A failing `start_game()`, room `init()`, `ready()` or `exit()` stops
 the game session: the transition is abandoned, every coroutine of the session ends, the room is
 destroyed, and `AdventureRuntime::failure()` describes what failed (the handler, the room and the
-script error). `update()` then does nothing; the host reports the failure.
+script error). `update()` then does nothing; the host reports the failure. Each handler's
+outcome is watched through a completion token, so a `start_game()` or `ready()` that fails after
+it suspended is caught as surely as one that fails at once.
 
 **Lower level.** `enterRoom()` and `dispatchRoom()` remain for hosts and tests that drive rooms
 themselves; they dispatch no handler automatically.

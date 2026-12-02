@@ -341,10 +341,13 @@ Result<bool> AdventureRuntime::startGame()
     if (!hasLifecycleSignature(program_->module().functions[*index])) {
         return makeError(ErrorCode::InvalidData, "Invalid start_game signature. Expected func start_game() with no parameters and no return value.");
     }
-    auto started = host_.start(globals_, startGameFunction, {}, owner_, script::Suspension::Allowed);
+    // Its outcome is watched through a token: the coroutine's own record is released after the
+    // update it ends in, possibly before the runtime looks.
+    auto outcome = script::CompletionToken::create();
+    auto started = host_.start(globals_, startGameFunction, {}, owner_, script::Suspension::Allowed, outcome);
     if (!started) return std::unexpected(started.error());
     started_ = true;
-    startCoroutine_ = *started;
+    startOutcome_ = std::move(outcome);
     return true;
 }
 

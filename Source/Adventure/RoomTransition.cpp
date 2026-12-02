@@ -146,13 +146,9 @@ void AdventureRuntime::watchLifecycle()
         pendingFailure_.reset();
         return fail(std::move(message));
     }
-    if (startCoroutine_) {
-        const auto state = host_.scheduler().state(*startCoroutine_);
-        if (state == script::CoroutineState::Failed) {
-            const auto* error = host_.scheduler().error(*startCoroutine_);
-            return fail(concat("start_game() failed: ", error != nullptr ? script::describe(*error) : std::string("?")));
-        }
-        if (!state || script::isTerminal(*state)) startCoroutine_.reset();
+    if (startOutcome_ && !startOutcome_->isPending()) {
+        const script::CompletionRef ended = std::move(startOutcome_); // Keeps the failure alive below.
+        if (const auto* failed = ended->failure()) return fail(concat("start_game() failed: ", script::describe(*failed)));
     }
     if (ready_ && !ready_->isPending()) {
         const script::CompletionRef ended = std::move(ready_); // Keeps the failure alive below.

@@ -36,7 +36,7 @@ std::string formatTrace(const TraceEvent& event)
 }
 
 struct Interpreter {
-    static RunResult run(Coroutine& co, std::uint64_t budget, NativeContext& context, const TraceCallback* trace)
+    static RunResult run(Coroutine& co, InstructionBudget& budget, NativeContext& context, const TraceCallback* trace)
     {
         RunResult result;
         const Program& program = co.program();
@@ -57,10 +57,10 @@ struct Interpreter {
         while (true) {
             CallFrame& frame = co.frames_.back();
             const Function& function = module.functions[frame.function];
-            if (result.instructions >= budget) {
+            if (budget.used >= budget.limit) {
                 result.outcome = co.suspension_ == Suspension::Allowed ? RunOutcome::BudgetExhausted : RunOutcome::Failed;
                 result.error = co.makeError(ScriptErrorKind::ExecutionLimit,
-                                            concat("Instruction budget of ", budget, " exceeded in one update"), frame.ip);
+                                            concat("Instruction budget of ", budget.limit, " exceeded in one update"), frame.ip);
                 return result;
             }
             pc = frame.ip;
@@ -71,6 +71,7 @@ struct Interpreter {
                                     std::span<const Value>(r, function.registerCount()), co.frames_.size()});
             }
             ++result.instructions;
+            ++budget.used;
             frame.ip = pc + 1;
 
 #define SCHUIMM_REQUIRE(reg, T)                                                                     \
@@ -608,7 +609,7 @@ struct Interpreter {
     }
 };
 
-RunResult runCoroutine(Coroutine& coroutine, std::uint64_t budget, NativeContext& context, const TraceCallback* trace)
+RunResult runCoroutine(Coroutine& coroutine, InstructionBudget& budget, NativeContext& context, const TraceCallback* trace)
 {
     if (!coroutine.hasFrames()) {
         RunResult result;
@@ -616,6 +617,12 @@ RunResult runCoroutine(Coroutine& coroutine, std::uint64_t budget, NativeContext
         return result;
     }
     return Interpreter::run(coroutine, budget, context, trace);
+}
+
+RunResult runCoroutine(Coroutine& coroutine, std::uint64_t budget, NativeContext& context, const TraceCallback* trace)
+{
+    InstructionBudget own{budget, 0};
+    return runCoroutine(coroutine, own, context, trace);
 }
 
 } // namespace schuimm::script

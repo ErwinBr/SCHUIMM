@@ -3514,6 +3514,39 @@ func start_game():
     CHECK(g.runtime->activeRoom() == nullptr);
 }
 
+// start_game()'s failure stops the session also when it fails after suspending: its coroutine
+// record is released at the end of the update it fails in, before the runtime looks.
+SCHUIMM_TEST(Rooms_AFailingStartGameStopsTheSession)
+{
+    for (const bool suspendFirst : {true, false}) {
+        Game g;
+        g.write("Scripts/Interface.sch", concat(interfaceScript, suspendFirst ? R"(
+var zero: int = 0
+
+func start_game():
+	print("starting")
+	wait(0.2)
+	print(str(1 / zero))
+	print("never")
+)"
+                                                                              : R"(
+var zero: int = 0
+
+func start_game():
+	print(str(1 / zero))
+)"));
+        g.build();
+        g.newSession();
+        auto started = g.runtime->startGame();
+        REQUIRE(started.has_value());
+        g.frames(10, 0.1);
+        REQUIRE(g.runtime->failure().has_value());
+        CHECK(g.runtime->failure()->contains("start_game() failed"));
+        CHECK(g.runtime->failure()->contains("zero"));
+        CHECK(!g.joined().contains("never"));
+    }
+}
+
 SCHUIMM_TEST(Rooms_InteractionPositionsAndDirectionsCanBeQueried)
 {
     Game g;

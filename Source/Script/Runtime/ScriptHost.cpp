@@ -62,10 +62,11 @@ Result<CoroutineHandle> ScriptHost::start(std::shared_ptr<const Program> program
 }
 
 Result<CoroutineHandle> ScriptHost::start(std::shared_ptr<GlobalState> globals, std::string_view function,
-                                          std::vector<Value> arguments, ExecutionOwner owner, Suspension suspension)
+                                          std::vector<Value> arguments, ExecutionOwner owner, Suspension suspension,
+                                          CompletionRef completion)
 {
     const std::string name = globals && globals->program() ? globals->program()->name() : std::string("<none>");
-    auto handle = scheduler_.start(std::move(globals), function, std::move(arguments), owner, suspension);
+    auto handle = scheduler_.start(std::move(globals), function, std::move(arguments), owner, suspension, std::move(completion));
     if (!handle) {
         logger_.error(category, concat("Cannot start '", function, "' of script '", name, "': ", handle.error().message));
         return handle;

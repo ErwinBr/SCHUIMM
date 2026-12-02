@@ -105,10 +105,13 @@ public:
                                                 ExecutionOwner owner = noExecutionOwner);
     // The same, for a game session: the coroutine reads and writes the global variables of
     // `globals` (and runs its program).
+    // `completion`, when given, is resolved with the coroutine's outcome (as for dispatch): it
+    // outlives the coroutine's record, which releaseFinished() reclaims after each update.
     [[nodiscard]] Result<CoroutineHandle> start(std::shared_ptr<GlobalState> globals, std::string_view function,
                                                 std::vector<Value> arguments = {},
                                                 ExecutionOwner owner = noExecutionOwner,
-                                                Suspension suspension = Suspension::Allowed);
+                                                Suspension suspension = Suspension::Allowed,
+                                                CompletionRef completion = {});
 
     // Invokes the handler `event` of the object declaration `object` ("object blender:" ...
     // "func look_at():") as a new coroutine, with `self` as the handler's object context and
@@ -247,7 +250,7 @@ private:
     bool updating_ = false;
     std::uint32_t running_ = 0xFFFFFFFFu;
     int invokeDepth_ = 0;
-    std::uint64_t invokeBudget_ = 0; // What nested synchronous invocations may still execute.
+    InstructionBudget* invokeBudget_ = nullptr; // The outermost synchronous invocation's, shared by nested ones.
     std::deque<CoroutineHandle> pendingCancellations_;
     bool cancelling_ = false;
     std::vector<std::function<void()>> afterUpdate_;

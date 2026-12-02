@@ -264,7 +264,7 @@ private:
     std::unique_ptr<MusicPlayer> music_; // After audio_: destroyed first, stopping its playbacks.
     bool started_ = false;               // startGame() has run.
     bool interfacesInitialized_ = false; // The persistent interfaces' init() handlers have run.
-    std::optional<script::CoroutineHandle> startCoroutine_; // start_game(), while it runs.
+    script::CompletionRef startOutcome_; // start_game()'s outcome, until it has been looked at.
     std::optional<Transition> transition_;
     script::CompletionRef ready_;          // The entered room's ready(), while it runs.
     std::optional<std::string> failure_;

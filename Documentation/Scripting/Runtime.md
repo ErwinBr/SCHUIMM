@@ -54,6 +54,11 @@ state is set when a coroutine is created:
 | `dispatch(program, object, event, self)` | fresh ones for this call | a fresh one |
 | `Spawn` | the spawner's | the spawner's, for a function of the same behaviour |
 
+`start(globals, …)` and `dispatch(instance, …)` take an optional completion token that records
+how the coroutine ended. Use it to learn the outcome later: `ScriptHost::update` releases ended
+coroutines' records (`releaseFinished()`) right after the scheduler update, so `state(handle)`
+may already be gone. The adventure runtime watches `start_game()` this way.
+
 An ended coroutine releases both with its frames. Reading a variable without the matching state
 (only possible with hand-made coroutines) is an `InvalidBytecode` runtime error.
 
@@ -600,8 +605,8 @@ pointer from the game session.
 
 `ScriptScheduler::invokeNow(instance, event, owner)` (and `ScriptHost::invokeNow`) runs a
 behaviour handler **to completion now**, inside the caller, for handlers that must have run
-before the caller goes on: the adventure runtime uses it for a room's `init()` (Milestone 4.7;
-interface `init()` and `exit()` follow).
+before the caller goes on: the adventure runtime uses it for a room's `init()` and an
+interface's `init()` and `exit()` (Milestone 4.7).
 
 * The handler runs as a coroutine of its own, with the given execution owner, the instance's
   globals and behaviour instance, in non-suspending mode (above): a suspending native is refused
@@ -612,8 +617,12 @@ interface `init()` and `exit()` follow).
   called from inside a native of a running coroutine (the scheduler restores its running
   coroutine afterwards) or between updates.
 * Invocations may nest (a handler whose native invokes another handler), at most
-  `maxInvokeDepth` (8) deep, and nested invocations share one instruction budget; running out is
-  an `ExecutionLimit` error, never a pause.
+  `maxInvokeDepth` (8) deep. The outermost invocation brings one instruction budget
+  (`settings().instructionBudget`), and nested invocations consume it as they run: a nested
+  handler gets only what the invocations around it have not used yet (`InstructionBudget` in
+  `Interpreter.h`). Running out is an `ExecutionLimit` error, never a pause, and fails the outer
+  invocations as well. An outermost invocation made from a running coroutine's native has a
+  budget of its own, apart from that coroutine's per-update budget.
 * The result says whether a handler ran and how it ended (Finished, Failed with its error, or
   Cancelled when its owner was cancelled meanwhile). A failure is also reported through the
   event callback, like any coroutine's.

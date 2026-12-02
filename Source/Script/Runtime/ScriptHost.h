@@ -50,11 +50,13 @@ public:
     [[nodiscard]] Result<CoroutineHandle> start(std::shared_ptr<const Program> program, std::string_view function = "main",
                                                 std::vector<Value> arguments = {},
                                                 ExecutionOwner owner = noExecutionOwner);
-    // Starts a global function of a game session's program with its global state.
+    // Starts a global function of a game session's program with its global state. `completion`
+    // (optional) records how it ends, also after its coroutine record is released.
     [[nodiscard]] Result<CoroutineHandle> start(std::shared_ptr<GlobalState> globals, std::string_view function,
                                                 std::vector<Value> arguments = {},
                                                 ExecutionOwner owner = noExecutionOwner,
-                                                Suspension suspension = Suspension::Allowed);
+                                                Suspension suspension = Suspension::Allowed,
+                                                CompletionRef completion = {});
     // Invokes a handler of a behaviour instance (ScriptScheduler::dispatch): the way a game
     // dispatches, with variables that persist between events.
     [[nodiscard]] Result<DispatchResult> dispatch(std::shared_ptr<BehaviourInstance> instance, std::string_view event,

@@ -361,7 +361,9 @@ const std::vector<FileSpec> invokeGame = {
      "\tfunc waits():\n\t\thelper_waits()\n\t\tprint(\"never\")\n\n"
      "\tfunc touches():\n\t\thelper_touches()\n\t\tprint(\"never\")\n\n"
      "\tfunc recurse():\n\t\tdepth += 1\n\t\tprint(invoke(\"recurse\"))\n\n"
-     "\tfunc spin():\n\t\tvar n = 0\n\t\twhile True:\n\t\t\tn += 1\n",
+     "\tfunc spin():\n\t\tvar n = 0\n\t\twhile True:\n\t\t\tn += 1\n\n"
+     "\tfunc burn():\n\t\tvar n = 0\n\t\twhile n < 12000:\n\t\t\tn += 1\n\n"
+     "\tfunc burn_then_nest():\n\t\tvar n = 0\n\t\twhile n < 12000:\n\t\t\tn += 1\n\t\tinvoke(\"burn\")\n",
      ScriptRole::Room},
 };
 
@@ -372,10 +374,12 @@ SCHUIMM_TEST(Invoke_RunsAHandlerToCompletionNow)
     int touched = 0;
     std::shared_ptr<BehaviourInstance> hall;
     ScriptScheduler* scheduler = nullptr;
+    std::vector<InvokeResult> nestedResults;
     const auto natives = [&](NativeRegistry& registry) {
         REQUIRE(registry.add({"invoke", {ScriptType::String}, ScriptType::String, [&](NativeContext&, std::span<const Value> a) {
                                  auto result = scheduler->invokeNow(hall, a[0].asString(), 7);
                                  if (!result) return NativeResult::returnValue(Value::fromString("error: " + result.error().message));
+                                 nestedResults.push_back(*result);
                                  return NativeResult::returnValue(Value::fromString(result->state == CoroutineState::Finished ? "finished" : "failed"));
                              }}).has_value());
         NativeFunction touch{"touch", {}, ScriptType::None, [&](NativeContext&, std::span<const Value>) {
@@ -431,4 +435,23 @@ SCHUIMM_TEST(Invoke_RunsAHandlerToCompletionNow)
     REQUIRE(spin->error.has_value());
     CHECK(spin->error->kind == ScriptErrorKind::ExecutionLimit);
     CHECK_EQ(game.scheduler.invokeDepth(), 0);
+    // The budget is shared as it is consumed: each loop fits on its own, but a nested
+    // invocation gets only what the outer one has left.
+    auto burn = game.scheduler.invokeNow(hall, "burn", 7);
+    REQUIRE(burn.has_value());
+    CHECK(burn->state == CoroutineState::Finished);
+    nestedResults.clear();
+    auto nest = game.scheduler.invokeNow(hall, "burn_then_nest", 7);
+    REQUIRE(nest.has_value());
+    REQUIRE(nestedResults.size() == 1);
+    CHECK(nestedResults[0].state == CoroutineState::Failed);
+    REQUIRE(nestedResults[0].error.has_value());
+    CHECK(nestedResults[0].error->kind == ScriptErrorKind::ExecutionLimit);
+    CHECK(nest->state == CoroutineState::Failed); // Nothing is left for the outer one either.
+    REQUIRE(nest->error.has_value());
+    CHECK(nest->error->kind == ScriptErrorKind::ExecutionLimit);
+    // The next outermost invocation starts with a full budget again.
+    auto again = game.scheduler.invokeNow(hall, "burn", 7);
+    REQUIRE(again.has_value());
+    CHECK(again->state == CoroutineState::Finished);
 }
