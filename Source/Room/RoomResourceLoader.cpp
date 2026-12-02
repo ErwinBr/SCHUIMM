@@ -40,7 +40,7 @@ public:
     {
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "room resource", roomResourceVersion, roomResourceVersion, version));
-        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "size", "script", "background", "props", "objects",
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "size", "camera", "script", "background", "props", "objects",
                                               "scale_map", "navigation", "regions", "actors"}));
 
         RoomResource room;
@@ -51,6 +51,17 @@ public:
         SCHUIMM_JSON_TRY(required(root, "", "size", value));
         SCHUIMM_JSON_TRY(readSize(*value, "size", room.size));
 
+        if (const Json* camera = optional(root, "camera")) {
+            SCHUIMM_JSON_TRY(readJsonObject(*camera, "camera"));
+            SCHUIMM_JSON_TRY(onlyKnown(*camera, "camera", {"position", "zoom"}));
+            if (const Json* position = optional(*camera, "position")) {
+                SCHUIMM_JSON_TRY(readPoint(*position, "camera.position", room.camera.position));
+            }
+            if (const Json* zoom = optional(*camera, "zoom")) {
+                SCHUIMM_JSON_TRY(readFloatInRange(*zoom, "camera.zoom", static_cast<double>(minRoomCameraZoom),
+                                                  static_cast<double>(maxRoomCameraZoom), room.camera.zoom));
+            }
+        }
         if (const Json* script = optional(root, "script")) {
             SCHUIMM_JSON_TRY(readAssetPath(*script, "script", room.script));
             if (room.script->extension() != ".sch") {

@@ -11,6 +11,7 @@
 // The first accepted request wins: later ones are ignored (with a warning) until it completes.
 
 #include "Adventure/AdventureRuntime.h"
+#include "Adventure/GameResource.h"
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
 
@@ -20,7 +21,8 @@ namespace {
 constexpr const char* category = "Adventure";
 }
 
-Result<script::CompletionRef> AdventureRuntime::requestTransition(const AdventureContext::SessionRoom& room, std::string entry)
+Result<script::CompletionRef> AdventureRuntime::requestTransition(const AdventureContext::SessionRoom& room, std::string entry,
+                                                                  const AdventureContext::TransitionOptions& options)
 {
     if (failure_) return makeError(ErrorCode::InvalidState, "the game session has stopped");
     if (transition_) {
@@ -36,8 +38,12 @@ Result<script::CompletionRef> AdventureRuntime::requestTransition(const Adventur
             return makeError(ErrorCode::NotFound, concat("the room '", room.id, "' has no object '", entry, "' to enter by"));
         }
     }
+    TransitionSettings effect = game_.transition;
+    if (options.effect) effect.effect = *options.effect;
+    if (options.duration) effect.duration = static_cast<float>(*options.duration);
+    if (options.color) effect.color = *options.color;
     auto done = script::CompletionToken::create();
-    transition_.emplace(Transition{Transition::Phase::Exit, room.path, std::move(*prepared), std::move(entry), {}, done});
+    transition_.emplace(Transition{Transition::Phase::Exit, room.path, std::move(*prepared), std::move(entry), {}, done, effect});
     natives_.context().transitioning_ = true;
     return done;
 }
@@ -67,6 +73,16 @@ void AdventureRuntime::advanceTransition()
                                script::describe(*t.exited->failure())));
         }
         context.exitCoroutine_ = {};
+        if (t.effect.effect == TransitionEffect::Fade) {
+            // From wherever the room fade is (a fade_out() may have covered it already).
+            context.takeRoomFade(1.0f, static_cast<double>(t.effect.duration), t.effect.color);
+            t.phase = Transition::Phase::FadingOut;
+        } else {
+            t.phase = Transition::Phase::Swap;
+        }
+    }
+    if (t.phase == Transition::Phase::FadingOut) {
+        if (context.roomFade().amount < 1.0f) return; // The room goes on behind the fade.
         t.phase = Transition::Phase::Swap;
     }
     if (t.phase == Transition::Phase::Swap) {
@@ -87,7 +103,28 @@ void AdventureRuntime::advanceTransition()
             return fail(concat("room '", id, "': init() ", init->error ? concat("failed: ", script::describe(*init->error))
                                                                         : std::string("was cancelled")));
         }
+        if (t.effect.effect == TransitionEffect::Fade) {
+            context.takeRoomFade(0.0f, static_cast<double>(t.effect.duration), t.effect.color);
+            t.phase = Transition::Phase::FadingIn;
+            return;
+        }
+        completeTransition();
+        return;
+    }
+    if (t.phase == Transition::Phase::FadingIn) {
+        if (context.roomFade().amount > 0.0f) return;
+        completeTransition();
+    }
+}
+
+void AdventureRuntime::completeTransition()
+{
+    AdventureContext& context = natives_.context();
+    Transition& t = *transition_;
+    const std::string id = t.destination.resource->id;
+    {
         // Complete: the transition is over before ready() runs, so ready() may change rooms.
+        context.releaseRoomFade();
         script::CompletionRef done = std::move(t.done);
         transition_.reset();
         context.transitioning_ = false;
@@ -129,6 +166,7 @@ void AdventureRuntime::fail(std::string message)
         context.recorded_.push_back(transition_->done);
     }
     transition_.reset();
+    context.releaseRoomFade();
     context.transitioning_ = false;
     context.inRoomInit_ = false;
     context.exitCoroutine_ = {};

@@ -77,6 +77,7 @@ property may be left out or set to `null` (the two mean the same).
 | `version` | integer, **required** | must be `1`; checked before anything else |
 | `id` | identifier, **required** | the room's name in the game |
 | `size` | `{ "width", "height" }`, **required** | integers from 1 to 65536: the room's size in pixels |
+| `camera` | `{ "position": [x, y], "zoom": z }` | where the camera starts when the room is entered: the view centre in room coordinates (default (0, 0)) and the zoom (0.05 to 64, default 1). The camera is kept inside the room ([Adventure.md](Adventure.md#functions)) |
 | `script` | asset path | the room's script source (`.sch`): its identity in the game program. The build compiles it; the runtime does not read it |
 | `background` | `{ "image": asset path }` | the background image, drawn at the room origin |
 | `props` | array of props | non-interactive images (see below) |

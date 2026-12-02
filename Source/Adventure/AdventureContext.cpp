@@ -584,6 +584,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     addSpeechNatives(natives);
     addAudioNatives(natives);
     addRoomNatives(natives);
+    addFadeNatives(natives);
     addInterfaceNatives(natives);
 
 
@@ -941,6 +942,19 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     natives["get_camera_zoom"] = [this](NativeContext&, Arguments) {
         if (camera_ == nullptr) return NativeResult::error("there is no camera");
         return NativeResult::returnValue(Value::fromFloat(static_cast<double>(camera_->zoom())));
+    };
+    // The camera follows an actor of the room, smoothly, from where the actor is now.
+    natives["set_camera_target"] = [this, entityOrFail](NativeContext&, Arguments a) {
+        if (camera_ == nullptr) return NativeResult::error("there is no camera");
+        auto e = entityOrFail(a[0]);
+        if (!e) return failure(e.error());
+        cameraTarget_ = a[0].asReference();
+        camera_->setPosition(e->actor->position());
+        return NativeResult::returnValue();
+    };
+    natives["clear_camera_target"] = [this](NativeContext&, Arguments) {
+        cameraTarget_ = {};
+        return NativeResult::returnValue();
     };
     natives["set_camera_zoom"] = [this](NativeContext&, Arguments a) {
         if (camera_ == nullptr) return NativeResult::error("there is no camera");

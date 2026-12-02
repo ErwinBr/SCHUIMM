@@ -4,6 +4,7 @@
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
 #include "Room/RoomResourceLoader.h"
+#include "RoomGraphics/RoomRenderer.h"
 #include "Script/Runtime/EntityHandles.h"
 
 #include <cmath>
@@ -118,9 +119,13 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
         natives.context().rooms_.push_back({roomResource->id, path, script::allocateEntityHandle()});
     }
     natives.context().refreshExternals();
-    natives.context().requestTransition_ = [runtime = runtime.get()](const AdventureContext::SessionRoom& room, std::string entry) {
-        return runtime->requestTransition(room, std::move(entry));
+    natives.context().requestTransition_ = [runtime = runtime.get()](const AdventureContext::SessionRoom& room, std::string entry,
+                                                                     AdventureContext::TransitionOptions options) {
+        return runtime->requestTransition(room, std::move(entry), options);
     };
+    natives.context().logger_ = &host.logger();
+    natives.context().roomFade_ = {};
+    natives.context().cameraTarget_ = {};
     natives.state_->session = true;
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
     natives.context().setCamera(camera);
@@ -151,6 +156,8 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().previousRoom_ = {};
     natives_.context().entryObject_ = {};
     natives_.context().requestTransition_ = nullptr;
+    natives_.context().roomFade_ = {};
+    natives_.context().cameraTarget_ = {};
     natives_.context().transitioning_ = false;
     natives_.context().inRoomInit_ = false;
     natives_.context().exitCoroutine_ = {};
@@ -206,6 +213,15 @@ Status AdventureRuntime::enterPrepared(const AssetPath& room, const room::Loaded
     context.previousRoom_ = from;
     context.currentRoom_ = entered != nullptr ? entered->handle : script::ObjectRef{};
     context.entryObject_ = {};
+    // Every room starts with its own camera: the authored one, or (0, 0) at zoom 1, within the
+    // room, following nobody. Nothing carries over from the previous room.
+    context.cameraTarget_ = {};
+    if (Camera2D* camera = context.camera()) {
+        const room::RoomResource& resource = room_->resource();
+        camera->setBounds(RectF{0, 0, static_cast<float>(resource.size.width), static_cast<float>(resource.size.height)});
+        camera->setZoom(resource.camera.zoom);
+        camera->setPosition(resource.camera.position);
+    }
     context.setActiveRoom(room_.get());
     return {};
 }
@@ -329,6 +345,19 @@ void AdventureRuntime::updateNativeCursor()
     }
 }
 
+void AdventureRuntime::drawRoomFade(Renderer2D& renderer)
+{
+    const AdventureContext::RoomFade& fade = context().roomFade();
+    if (fade.amount <= 0.0f) return;
+    Color color = room::colorFromCode(fade.color);
+    color.a *= fade.amount;
+    const Transform2D view = renderer.view();
+    renderer.resetView(); // Screen space: the camera does not move or scale it.
+    const Extent2D screen = renderer.virtualResolution();
+    renderer.fillRect(RectF{0, 0, static_cast<float>(screen.width), static_cast<float>(screen.height)}, color);
+    renderer.setView(view);
+}
+
 Status AdventureRuntime::drawInterfaces(Renderer2D& renderer, TextureCache& textures)
 {
     const auto visible = context().visibleInterfaces();
@@ -405,12 +434,21 @@ void AdventureRuntime::update(double deltaSeconds)
     if (failure_) return;
     context().prepareApproaches();
     if (room_) room_->update(deltaSeconds);
+    // The camera follows its target (set_camera_target) once the actors have moved.
+    if (Camera2D* camera = context().camera(); camera != nullptr && room_ && !context().cameraTarget_.isNull()) {
+        if (const room::ActorInstance* target = room_->actor(context().cameraTarget_)) {
+            camera->follow(target->position(), deltaSeconds, cameraFollowSmoothing);
+        } else {
+            context().cameraTarget_ = {};
+        }
+    }
     for (const auto& scene : interfaces_) scene->update(deltaSeconds);
     // Speech timers run on the same clock as the room: their outcomes are delivered just below.
     // Audio first: a voiced line ends in the same update as its recording. Music fades first
     // of all, so a faded-out voice is released in the same update.
     if (music_) music_->update(deltaSeconds);
     if (audio_) audio_->update(deltaSeconds, context().recorded_);
+    context().updateRoomFade(deltaSeconds);
     context().updateSpeech(deltaSeconds);
     context().publish();
     if (inventory_.takeChange()) queueInput(InputHandler::InventoryChanged, {});

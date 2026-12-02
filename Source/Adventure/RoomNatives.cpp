@@ -3,7 +3,11 @@
 // and -direction queries that entry points build on.
 
 #include "Adventure/AdventureContext.h"
+#include "Adventure/GameResource.h"
 #include "Core/Common/StringBuilder.h"
+#include "Core/Text/ColorCode.h"
+
+#include <cmath>
 
 namespace schuimm::adventure {
 
@@ -39,6 +43,7 @@ void AdventureContext::addRoomNatives(std::unordered_map<std::string, script::Na
     // change_room(room[, entry]): the transition belongs to the session. The caller waits for it
     // (and resumes after the new room's ready() has been scheduled), but cancelling the caller
     // does not stop it.
+    // change_room(room[, entry: string][, effect: Transition[, duration: float[, color: string]]])
     natives["change_room"] = [this](NativeContext& context, Arguments a) {
         if (inRoomInit_ || (exitCoroutine_.isValid() && context.coroutine == exitCoroutine_)) {
             return NativeResult::error("a room's init() and exit() cannot change rooms: they are part of the transition in progress");
@@ -47,7 +52,24 @@ void AdventureContext::addRoomNatives(std::unordered_map<std::string, script::Na
         const SessionRoom* target = findRoom(a[0].asReference());
         if (target == nullptr) return NativeResult::error("the room reference is not a room of this game session");
         if (!requestTransition_) return NativeResult::error("no game session is running");
-        auto token = requestTransition_(*target, a.size() > 1 ? std::string(a[1].asString()) : std::string());
+        std::size_t next = 1;
+        std::string entry;
+        if (next < a.size() && a[next].is(script::ScriptType::String)) entry = std::string(a[next++].asString());
+        TransitionOptions options;
+        if (next < a.size()) options.effect = static_cast<TransitionEffect>(a[next++].enumOrdinal());
+        if (next < a.size()) {
+            const double seconds = a[next++].asFloat();
+            if (!std::isfinite(seconds) || seconds < 0.0) {
+                return NativeResult::error(concat("the duration must be a finite number of seconds >= 0, not ", seconds));
+            }
+            options.duration = seconds;
+        }
+        if (next < a.size()) {
+            const auto color = parseColorCode(a[next].asString());
+            if (!color) return NativeResult::error(concat("'", a[next].asString(), "' is not a colour (\"#RRGGBB\" or \"#RRGGBBAA\")"));
+            options.color = *color;
+        }
+        auto token = requestTransition_(*target, std::move(entry), options);
         if (!token) return NativeResult::error(token.error().message);
         if (!*token) return NativeResult::returnValue(); // Ignored: a transition is in progress.
         return NativeResult::await(std::move(*token), false);
@@ -86,6 +108,99 @@ void AdventureContext::addRoomNatives(std::unordered_map<std::string, script::Na
         }
         return NativeResult::returnValue(Value::fromEnum(0, directionFromFacing(*found->direction)));
     };
+}
+
+// --- Room fades ----------------------------------------------------------------------------------
+
+Result<script::CompletionRef> AdventureContext::fadeRoom(float target, double seconds, std::uint32_t color)
+{
+    if (roomFade_.transitionOwned) {
+        // The transition in progress fades the room; it does not wait for anyone else.
+        if (logger_ != nullptr) logger_->warning("Adventure", "fade_in()/fade_out() ignored: a room transition controls the fade");
+        return script::CompletionRef{};
+    }
+    // The last request wins: a fade in progress is cancelled where it is.
+    if (roomFade_.token && roomFade_.token->isPending()) {
+        roomFade_.token->recordCancelled("replaced");
+        recorded_.push_back(std::move(roomFade_.token));
+    }
+    roomFade_.token = {};
+    roomFade_.color = color;
+    roomFade_.target = target;
+    if (seconds <= 0.0 || roomFade_.amount == target) {
+        roomFade_.amount = target;
+        roomFade_.rate = 0.0;
+        return script::CompletionRef{};
+    }
+    roomFade_.rate = std::abs(static_cast<double>(target - roomFade_.amount)) / seconds;
+    roomFade_.token = script::CompletionToken::create();
+    return roomFade_.token;
+}
+
+void AdventureContext::takeRoomFade(float target, double seconds, std::uint32_t color)
+{
+    if (roomFade_.token && roomFade_.token->isPending()) {
+        roomFade_.token->recordCancelled("a room transition took over the fade");
+        recorded_.push_back(std::move(roomFade_.token));
+    }
+    roomFade_.token = {};
+    roomFade_.transitionOwned = true;
+    roomFade_.color = color;
+    roomFade_.target = target;
+    if (seconds <= 0.0) {
+        roomFade_.amount = target;
+        roomFade_.rate = 0.0;
+    } else {
+        roomFade_.rate = std::abs(static_cast<double>(target - roomFade_.amount)) / seconds;
+    }
+}
+
+void AdventureContext::updateRoomFade(double deltaSeconds)
+{
+    RoomFade& fade = roomFade_;
+    if (fade.amount != fade.target && deltaSeconds > 0.0) {
+        const auto step = static_cast<float>(fade.rate * deltaSeconds);
+        if (std::abs(fade.target - fade.amount) <= step + 1e-5f) {
+            fade.amount = fade.target;
+        } else {
+            fade.amount += fade.amount < fade.target ? step : -step;
+        }
+    }
+    if (fade.amount == fade.target && fade.token) {
+        fade.token->recordCompleted();
+        recorded_.push_back(std::move(fade.token));
+        fade.token = {};
+    }
+}
+
+void AdventureContext::addFadeNatives(std::unordered_map<std::string, script::NativeImplementation>& natives)
+{
+    // fade_out([duration[, color]]) / fade_in([duration[, color]]): the room presentation only.
+    const auto fade = [this](float target) {
+        return [this, target](NativeContext&, Arguments a) {
+            const TransitionSettings defaults = cursorGame_ != nullptr ? cursorGame_->transition : TransitionSettings{};
+            double seconds = static_cast<double>(defaults.duration);
+            std::uint32_t color = defaults.color;
+            if (!a.empty()) {
+                seconds = a[0].asFloat();
+                if (!std::isfinite(seconds) || seconds < 0.0) {
+                    return NativeResult::error(concat("the duration must be a finite number of seconds >= 0, not ", seconds));
+                }
+            }
+            if (a.size() > 1) {
+                const auto parsed = parseColorCode(a[1].asString());
+                if (!parsed) return NativeResult::error(concat("'", a[1].asString(), "' is not a colour (\"#RRGGBB\" or \"#RRGGBBAA\")"));
+                color = *parsed;
+            }
+            auto token = fadeRoom(target, seconds, color);
+            if (!token) return NativeResult::error(token.error().message);
+            if (!*token) return NativeResult::returnValue();
+            // Cancelling the waiter leaves the fade where it is going (no abandon handler).
+            return NativeResult::await(std::move(*token), false);
+        };
+    };
+    natives["fade_out"] = fade(1.0f);
+    natives["fade_in"] = fade(0.0f);
 }
 
 } // namespace schuimm::adventure

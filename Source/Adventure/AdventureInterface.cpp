@@ -98,6 +98,7 @@ const script::NativeInterface& adventureInterface()
         result.enums.push_back({"VerticalAlignment", {"TOP", "MIDDLE", "BOTTOM"}});
         result.enums.push_back({"SpeechSpace", {"ROOM", "SCREEN"}});
         result.enums.push_back({"AudioBus", {"MASTER", "MUSIC", "EFFECTS", "SPEECH"}});
+        result.enums.push_back({"Transition", {"IMMEDIATE", "FADE"}});
         const NativeType direction(Enum, "Direction");
         const NativeType horizontal(Enum, "HorizontalAlignment");
         const NativeType vertical(Enum, "VerticalAlignment");
@@ -120,6 +121,22 @@ const script::NativeInterface& adventureInterface()
         add("is_transitioning", {}, Bool, immediate, "Whether a room transition is in progress.");
         add("change_room", {Room}, None, NativeCategory::Suspending, "Leaves the current room and enters this one; waits until it is entered.");
         add("change_room", {Room, String}, None, NativeCategory::Suspending, "The same, with the id of an object of the room as its entry point.");
+        {
+            const NativeType transition(Enum, "Transition");
+            const auto suspending = NativeCategory::Suspending;
+            add("change_room", {Room, transition}, None, suspending, "Changes rooms with this effect (and the game's duration and colour).");
+            add("change_room", {Room, transition, Float}, None, suspending, "Changes rooms with this effect; each fade lasts this many seconds.");
+            add("change_room", {Room, transition, Float, String}, None, suspending, "Changes rooms with this effect, duration and colour (\"#RRGGBB\").");
+            add("change_room", {Room, String, transition}, None, suspending, "Enters by an object, with this effect.");
+            add("change_room", {Room, String, transition, Float}, None, suspending, "Enters by an object, with this effect and duration.");
+            add("change_room", {Room, String, transition, Float, String}, None, suspending, "Enters by an object, with this effect, duration and colour.");
+            add("fade_out", {}, None, suspending, "Covers the room with the game's fade colour over its fade duration.");
+            add("fade_out", {Float}, None, suspending, "Covers the room over this many seconds.");
+            add("fade_out", {Float, String}, None, suspending, "Covers the room with this colour (\"#RRGGBB\") over this many seconds.");
+            add("fade_in", {}, None, suspending, "Reveals the room over the game's fade duration.");
+            add("fade_in", {Float}, None, suspending, "Reveals the room over this many seconds.");
+            add("fade_in", {Float, String}, None, suspending, "Reveals the room from this colour over this many seconds.");
+        }
         add("get_entry_point", {}, Object, immediate, "The entry object the current room was entered by, or a null reference.");
         add("is_valid", {Room}, Bool, immediate, "Whether the reference names one of this session's rooms.");
         // Interaction positions and directions (the approach of interact()).
@@ -203,6 +220,8 @@ const script::NativeInterface& adventureInterface()
         add("set_camera_position", {Vec2}, None, immediate, "Moves the camera at once (kept inside its bounds).");
         add("get_camera_zoom", {}, Float, immediate, "The camera zoom.");
         add("set_camera_zoom", {Float}, None, immediate, "Sets the zoom at once (clamped to the camera's limits).");
+        add("set_camera_target", {Actor}, None, immediate, "The camera follows this actor (centred on it now, smoothly from then on).");
+        add("clear_camera_target", {}, None, immediate, "The camera stops following; it stays where it is.");
         add("get_screen_width", {}, Int, immediate, "Width of the configured virtual screen.");
         add("get_screen_height", {}, Int, immediate, "Height of the configured virtual screen.");
         add("get_screen_size", {}, Vec2, immediate, "Dimensions of the configured virtual screen.");

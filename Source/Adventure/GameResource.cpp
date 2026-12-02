@@ -31,7 +31,7 @@ public:
         SCHUIMM_JSON_TRY(readVersion(root, "game resource", gameResourceVersion, gameResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors",
                                                "default_cursor", "pixel_perfect", "items", "interfaces", "fonts",
-                                               "speech", "audio"}));
+                                               "speech", "audio", "transition"}));
         std::string id;
         std::optional<AssetPath> program;
         std::vector<AssetPath> globalScripts;
@@ -67,6 +67,9 @@ public:
         }
         if (const Json* speech = optional(root, "speech")) {
             SCHUIMM_JSON_TRY(readSpeech(*speech, game));
+        }
+        if (const Json* transition = optional(root, "transition")) {
+            SCHUIMM_JSON_TRY(readTransition(*transition, game));
         }
         if (const Json* audio = optional(root, "audio")) {
             SCHUIMM_JSON_TRY(readAudio(*audio, game.audio));
@@ -162,6 +165,31 @@ private:
                                               static_cast<double>(maxSpeechSpeed), speech.speed));
         }
         if (const Json* advance = optional(value, "auto_advance")) SCHUIMM_JSON_TRY(readBool(*advance, "speech.auto_advance", speech.autoAdvance));
+        return {};
+    }
+
+    Status readTransition(const Json& value, GameResource& game) const
+    {
+        TransitionSettings& transition = game.transition;
+        SCHUIMM_JSON_TRY(readJsonObject(value, "transition"));
+        SCHUIMM_JSON_TRY(onlyKnown(value, "transition", {"effect", "duration", "color"}));
+        if (const Json* effect = optional(value, "effect")) {
+            std::string name;
+            SCHUIMM_JSON_TRY(readString(*effect, "transition.effect", name));
+            if (name == "immediate") {
+                transition.effect = TransitionEffect::Immediate;
+            } else if (name == "fade") {
+                transition.effect = TransitionEffect::Fade;
+            } else {
+                return fail("transition.effect", concat("unknown effect '", name, "' (\"immediate\" or \"fade\")"));
+            }
+        }
+        if (const Json* duration = optional(value, "duration")) {
+            SCHUIMM_JSON_TRY(readFloatInRange(*duration, "transition.duration", 0.0, 3600.0, transition.duration));
+        }
+        if (const Json* color = optional(value, "color")) {
+            SCHUIMM_JSON_TRY(room::readColorCode(*this, *color, "transition.color", transition.color));
+        }
         return {};
     }
 

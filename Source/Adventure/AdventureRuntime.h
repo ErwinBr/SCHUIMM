@@ -124,6 +124,10 @@ public:
     // ends with the session.
     [[nodiscard]] Result<script::CoroutineHandle> start(std::string_view function, std::vector<script::Value> arguments = {});
 
+    // How quickly the camera catches up with its target (set_camera_target): exponential
+    // smoothing, Camera2D::follow.
+    static constexpr float cameraFollowSmoothing = 4.0f;
+
     // Starts the game: the global function start_game(), once per session, as a session coroutine
     // that may suspend (Adventure.md, "Game startup"). Hosts call it after create() (and after
     // configuring the viewport); tests may leave it out. True if the game has a start_game();
@@ -153,6 +157,10 @@ public:
     [[nodiscard]] Status drawInterfaces(Renderer2D& renderer, TextureCache& textures);
     // Draw after the interfaces and before the cursor: the speech lines, in virtual-screen space.
     void drawSpeech(Renderer2D& renderer) { context().drawSpeech(renderer, *fonts_); }
+    // The room fade (fade_in/fade_out and fading transitions): a screen-space colour over the
+    // whole virtual screen. Draw it after the room and before the interfaces, speech and cursor,
+    // which it never covers. Nothing is drawn while the room is fully shown.
+    void drawRoomFade(Renderer2D& renderer);
     // The drawing fonts of the game for room::drawRoom (text objects of the room).
     [[nodiscard]] room::FontLookup fontLookup(Renderer2D& renderer) { return fonts_->lookup(renderer); }
     // The game's fonts (layout metrics; drawing fonts once a renderer asks).
@@ -185,19 +193,23 @@ private:
 
     // --- Room transitions (RoomTransition.cpp) ---
     struct Transition {
-        enum class Phase : std::uint8_t { Exit, Exiting, Swap };
+        enum class Phase : std::uint8_t { Exit, Exiting, FadingOut, Swap, FadingIn };
         Phase phase = Phase::Exit;
         AssetPath path;
         room::LoadedRoom destination; // Prepared and validated before anything changes.
         std::string entry;            // The entry object's id, or empty.
         script::CompletionRef exited; // The departing room's exit() handler.
         script::CompletionRef done;   // The requester's: resolved when the transition completes.
+        TransitionSettings effect;    // Resolved against the game's defaults.
     };
     // Loads and checks a room without changing anything (enterRoom, change_room).
     [[nodiscard]] Result<room::LoadedRoom> prepareRoom(const AssetPath& room);
     // Makes the prepared room the active one (the previous one is destroyed).
     [[nodiscard]] Status enterPrepared(const AssetPath& path, const room::LoadedRoom& loaded, bool leaveFirst);
-    [[nodiscard]] Result<script::CompletionRef> requestTransition(const AdventureContext::SessionRoom& room, std::string entry);
+    [[nodiscard]] Result<script::CompletionRef> requestTransition(const AdventureContext::SessionRoom& room, std::string entry,
+                                                                  const AdventureContext::TransitionOptions& options);
+    // The last steps of a transition, after the new room's init(): ready() and the requester.
+    void completeTransition();
     void advanceTransition();
     void watchLifecycle();
     // A lifecycle failure: the session stops (failure()).

@@ -766,6 +766,8 @@ func unknown_cursor():
                     {"id":"look","image":"Art/sheet.png","hotspot":[5,7]}], "default_cursor":"default")"));
     auto& runtime = *g.runtime;
     g.enter("Rooms/Kitchen.room.json");
+    camera.setZoom(2.0f); // Entering a room resets the camera; this test looks from here.
+    camera.setPosition({210, 150});
     ResourceCache<Image> images(*g.locator, loadImage);
     TextureCache textures(renderer, images);
     window.windowSize = {640, 640};
@@ -975,6 +977,8 @@ func pointer_probe():
     auto& runtime = *g.runtime;
     runtime.configureInput({300, 300}, {600, 600}, {.virtualResolution = {200, 100}}, true, false);
     g.enter("Rooms/Kitchen.room.json");
+    camera.setZoom(2.0f); // Entering a room resets the camera; this test looks from here.
+    camera.setPosition({100, 90});
     runtime.collectInput(MouseMovedEvent{{0, 10}}); // Letterbox.
     runtime.collectInput(MouseButtonEvent{MouseButton::Left, true, {0, 10}});
     runtime.collectInput(MouseWheelEvent{{0, 10}, Vec2{150, 10}}); // Letterbox.
@@ -3026,6 +3030,8 @@ func mouse_released(button: MouseButton, position: vec2, target: entity):
     g.build();
     g.newSession(&camera);
     g.enter("Rooms/Kitchen.room.json");
+    camera.setZoom(2.0f); // Entering a room resets the camera; this test looks from here.
+    camera.setPosition({100, 90});
     auto& runtime = *g.runtime;
     runtime.configureInput({300, 300}, {600, 600}, {.virtualResolution = {200, 100}}, true, false);
     REQUIRE(runtime.start("remember").has_value());
@@ -3781,6 +3787,255 @@ SCHUIMM_TEST(Transitions_LifecycleRulesAreEnforced)
     CHECK_EQ(room6, std::string("garden"));
 }
 
+// --- Room fades and the camera (Adventure.md, "Room fades", "The camera") -------------------------
+
+namespace {
+
+// Rooms without lifecycle delays, a fading game transition (1 s, #102030) and global helpers.
+void addFades(Game& g, std::string_view kitchenRoomJson = kitchenRoom)
+{
+    addTransitions(g);
+    g.write("Rooms/Kitchen.room.json", kitchenRoomJson);
+    g.write("Rooms/Kitchen.sch", "room:\n\tfunc init():\n\t\tprint(\"kitchen init\")\n\n\tfunc ready():\n\t\tprint(\"kitchen ready\")\n");
+    g.write("Rooms/Garden.sch", "room:\n\tfunc init():\n\t\tprint(\"garden init\")\n");
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+var task: coroutine
+
+func go(target: room):
+	change_room(target)
+	print("arrived")
+
+func go_now(target: room):
+	change_room(target, Transition.IMMEDIATE)
+	print("arrived now")
+
+func go_quick(target: room):
+	change_room(target, Transition.FADE, 0.5, "#FFFFFF")
+	print("arrived quick")
+
+func cover(seconds: float):
+	fade_out(seconds)
+	print("covered")
+
+func cover_white(seconds: float):
+	fade_out(seconds, "#FFFFFF")
+	print("covered white")
+
+func reveal(seconds: float):
+	fade_in(seconds)
+	print("revealed")
+
+func start_cover(seconds: float):
+	task = spawn cover(seconds)
+
+func errors():
+	fade_out(-1.0)
+
+func errors_2():
+	fade_in(1.0, "nope")
+
+func errors_3():
+	change_room(kitchen, Transition.FADE, -1.0)
+)"));
+    g.write("Game.game.json", gameWithSettings(R"("transition": {"effect": "fade", "duration": 1.0, "color": "#102030"})"));
+    g.build();
+    g.newSession();
+}
+
+} // namespace
+
+SCHUIMM_TEST(Fades_TransitionsFadeTheRoomOutAndIn)
+{
+    Game g;
+    addFades(g);
+    const auto& fade = g.runtime->context().roomFade();
+    const script::Value kitchen = script::Value::fromRoom(g.runtime->context().findRoom("kitchen")->handle);
+    const script::Value garden = script::Value::fromRoom(g.runtime->context().findRoom("garden")->handle);
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+    // The game's default: fade out over 1 s, swap (init while covered), fade in over 1 s.
+    REQUIRE(g.runtime->start("go", {kitchen}).has_value());
+    g.frames(1, 0.0);
+    g.frames(6, 0.1); // The first update starts the fade (and advances it).
+    CHECK(near(fade.amount, 0.6f));
+    CHECK_EQ(fade.color, 0x102030FFu);
+    CHECK(g.runtime->activeRoom() == nullptr);
+    CHECK(g.joined().empty());
+    g.frames(6, 0.1);
+    CHECK_EQ(g.joined(), std::string("kitchen init\n"));
+    CHECK(fade.amount > 0.7f); // Fading in from covered.
+    CHECK(g.runtime->isTransitioning());
+    g.frames(11, 0.1);
+    CHECK(near(fade.amount, 0.0f));
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("arrived\nkitchen ready\n"));
+    CHECK(!g.runtime->isTransitioning());
+    // Per-call options: immediate leaves the fade alone; a fade with its own duration and colour.
+    REQUIRE(g.runtime->start("go_now", {garden}).has_value());
+    g.frames(3, 0.0);
+    CHECK_EQ(g.joined(), std::string("garden init\narrived now\n"));
+    CHECK(near(fade.amount, 0.0f));
+    REQUIRE(g.runtime->start("go_quick", {kitchen}).has_value());
+    g.frames(1, 0.0);
+    g.frames(4, 0.1);
+    CHECK_EQ(fade.color, 0xFFFFFFFFu);
+    CHECK(near(fade.amount, 0.6f) || near(fade.amount, 0.8f));
+    g.frames(14, 0.1);
+    CHECK(g.joined().contains("arrived quick"));
+    // The overlay: the colour at the fade's strength, over the whole screen, in screen space.
+    test::FakeRenderer renderer;
+    const Transform2D world = Transform2D::translation({10, 20});
+    renderer.setView(world);
+    g.runtime->drawRoomFade(renderer);
+    CHECK(renderer.sprites.empty()); // Fully shown: nothing drawn.
+    REQUIRE(g.runtime->start("cover_white", {script::Value::fromFloat(1.0)}).has_value());
+    g.frames(1, 0.0);
+    g.frames(5, 0.1);
+    g.runtime->drawRoomFade(renderer);
+    REQUIRE(renderer.sprites.size() == 1);
+    CHECK(renderer.sprites[0].texture == nullptr);
+    CHECK(renderer.sprites[0].destination == (RectF{0, 0, 640, 360}));
+    CHECK(std::fabs(renderer.sprites[0].tint.a - 0.5f) < 0.02f);
+    CHECK(renderer.lastSpriteView == Transform2D::identity());
+    CHECK(renderer.view() == world);
+}
+
+SCHUIMM_TEST(Fades_IndependentFadesShareTheStateWithTransitions)
+{
+    Game g;
+    addFades(g);
+    const auto& fade = g.runtime->context().roomFade();
+    const script::Value kitchen = script::Value::fromRoom(g.runtime->context().findRoom("kitchen")->handle);
+    const script::Value garden = script::Value::fromRoom(g.runtime->context().findRoom("garden")->handle);
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+    const auto run = [&](std::string_view f, std::vector<script::Value> args = {}) {
+        REQUIRE(g.runtime->start(f, std::move(args)).has_value());
+        g.frames(1, 0.0);
+    };
+    const auto seconds = [](double s) { return script::Value::fromFloat(s); };
+    // Without a room, fading works; a fade already at its end completes at once.
+    run("reveal", {seconds(1.0)});
+    CHECK_EQ(g.joined(), std::string("revealed\n"));
+    run("cover", {seconds(0.0)});
+    CHECK_EQ(g.joined(), std::string("covered\n"));
+    CHECK(near(fade.amount, 1.0f));
+    // A fading transition from a covered room does not uncover it first: the swap follows at once.
+    run("go", {kitchen});
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("kitchen init\n"));
+    g.frames(11, 0.1);
+    g.frames(1, 0.0);
+    CHECK(g.joined().contains("arrived"));
+    // An immediate transition keeps a fade the game made itself.
+    run("cover", {seconds(0.0)});
+    (void)g.joined();
+    run("go_now", {garden});
+    g.frames(2, 0.0);
+    CHECK(near(fade.amount, 1.0f));
+    (void)g.joined();
+    run("reveal", {seconds(1.0)});
+    g.frames(5, 0.1);
+    CHECK(near(fade.amount, 0.5f));
+    // The last request wins, from where the fade is: the cancelled fade's caller stops; the new
+    // one takes its whole duration for the remaining distance.
+    run("cover", {seconds(1.0)});
+    CHECK(near(fade.amount, 0.5f));
+    g.frames(5, 0.1);
+    CHECK(near(fade.amount, 0.75f)); // The remaining half takes the whole second.
+    g.frames(5, 0.1);
+    CHECK(near(fade.amount, 1.0f));
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("covered\n")); // Not "revealed": that fade was replaced.
+    // A transition takes over a fade in progress: its waiter is cancelled, the fade continues.
+    run("reveal", {seconds(0.0)});
+    (void)g.joined();
+    run("start_cover", {seconds(2.0)});
+    g.frames(5, 0.1);
+    const float partly = fade.amount;
+    CHECK(partly > 0.1f);
+    CHECK(partly < 0.3f);
+    run("go", {kitchen});
+    g.frames(1, 0.0);
+    CHECK(near(fade.amount, partly)); // Not reset.
+    // While the transition owns the fade, fade_in()/fade_out() are ignored (and return at once).
+    run("reveal", {seconds(5.0)});
+    g.frames(20, 0.1);
+    g.frames(1, 0.0);
+    const std::string text = g.joined();
+    CHECK(text.contains("revealed"));
+    CHECK(!text.contains("covered"));
+    CHECK(text.contains("arrived"));
+    CHECK(near(fade.amount, 0.0f));
+    // Invalid durations and colours are errors.
+    run("errors");
+    run("errors_2");
+    run("errors_3");
+    const std::string errors = g.joined();
+    CHECK(errors.contains("fade_out(): the duration must be a finite number of seconds >= 0, not -1"));
+    CHECK(errors.contains("fade_in(): 'nope' is not a colour"));
+    CHECK(errors.contains("change_room(): the duration must be a finite number of seconds >= 0"));
+}
+
+SCHUIMM_TEST(Fades_TheGameTransitionSettingsAreValidated)
+{
+    Game g;
+    addFades(g);
+    const auto fails = [&](std::string_view setting, std::string_view message) {
+        g.write("Game.game.json", gameWithSettings(setting));
+        auto built = compileGame(*g.locator, asset("Game.game.json"));
+        const std::string got = built ? std::string("success") : built.error().message;
+        if (!got.contains(message)) std::fprintf(stderr, "  got: %s\n", got.c_str());
+        return got.contains(message);
+    };
+    CHECK(fails(R"("transition": {"effect": "wipe"})", "transition.effect"));
+    CHECK(fails(R"("transition": {"duration": -1})", "transition.duration"));
+    CHECK(fails(R"("transition": {"color": "black"})", "transition.color"));
+    CHECK(fails(R"("transition": {"speed": 1})", "speed"));
+}
+
+SCHUIMM_TEST(Camera_EveryRoomStartsWithItsOwnCamera)
+{
+    Camera2D camera({200, 100});
+    Game g(std::string_view{}, &camera);
+    std::string kitchen(kitchenRoom);
+    kitchen.replace(kitchen.find(R"("size")"), 0, R"("camera": { "position": [300, 200], "zoom": 2.0 }, )");
+    addFades(g, kitchen);
+    g.write("Rooms/Garden.sch", "room:\n\tfunc init():\n\t\tset_camera_target(cook)\n");
+    g.write("Game.game.json", game);
+    g.build();
+    g.newSession(&camera);
+    const script::Value kitchenRoomValue = script::Value::fromRoom(g.runtime->context().findRoom("kitchen")->handle);
+    const script::Value gardenRoomValue = script::Value::fromRoom(g.runtime->context().findRoom("garden")->handle);
+    camera.setPosition({999, 999});
+    camera.setZoom(3.0f);
+    // The authored camera, whatever the camera was before.
+    REQUIRE(g.runtime->start("go", {kitchenRoomValue}).has_value());
+    g.frames(3, 0.0);
+    CHECK(camera.position() == (Vec2{300, 200}));
+    CHECK_EQ(camera.zoom(), 2.0f);
+    REQUIRE(camera.bounds().has_value());
+    CHECK(*camera.bounds() == (RectF{0, 0, 400, 300}));
+    // The default: (0, 0) at zoom 1, kept inside the room; init() may change it (here: follow).
+    REQUIRE(g.runtime->start("go", {gardenRoomValue}).has_value());
+    g.frames(3, 0.0);
+    CHECK_EQ(camera.zoom(), 1.0f);
+    CHECK(camera.position() == (Vec2{100, 50})); // The cook at (50, 50), clamped to the room.
+    // Following: the camera moves towards its target as it walks.
+    room::ActorInstance* cook = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(cook != nullptr);
+    REQUIRE(cook->setPosition({300, 200}).has_value());
+    g.frames(10, 0.1);
+    CHECK(camera.position().x > 150.0f);
+    CHECK(camera.position().y > 100.0f);
+    // Screen and room coordinates follow the reset camera.
+    CHECK(g.runtime->context().screenToRoom(Vec2{100, 50}) == camera.screenToWorld(Vec2{100, 50}));
+    // An invalid authored camera is a resource error.
+    std::string bad(kitchenRoom);
+    bad.replace(bad.find(R"("size")"), 0, R"("camera": { "zoom": 0 }, )");
+    g.write("Rooms/Kitchen.room.json", bad);
+    auto built = compileGame(*g.locator, asset("Game.game.json"));
+    CHECK(!built || !(*built)->result.success);
+}
+
 SCHUIMM_TEST(Runtime_TwoEntitiesCannotShareAnId)
 {
     Game g;
@@ -4226,6 +4481,9 @@ struct SpeechGame {
         g.newSession(&camera);
         g.runtime->configureInput({640, 360}, {640, 360}, {.virtualResolution = {640, 360}}, true, false);
         g.enter("Rooms/Kitchen.room.json");
+        // Entering a room resets the camera (bounds included); these tests look at the room 1:1.
+        camera.setBounds(std::nullopt);
+        camera.setPosition({320, 180});
     }
 
     Game& operator*() { return *game; }
@@ -5272,6 +5530,8 @@ void addVoices(SpeechGame& speech)
     g.newSession(&speech.camera);
     g.runtime->configureInput({640, 360}, {640, 360}, {.virtualResolution = {640, 360}}, true, false);
     g.enter("Rooms/Kitchen.room.json");
+    speech.camera.setBounds(std::nullopt);
+    speech.camera.setPosition({320, 180});
 }
 
 int frameX(Game& g, std::string_view actor)

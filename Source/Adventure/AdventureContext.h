@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Core/Logging/Logger.h"
+
 // The adventure runtime context: what the adventure natives (adventureInterface()) act on. It
 // connects them to the active room instance, the camera and the script host, and owns the
 // completion tokens of the gameplay operations scripts wait for. It is headless (no graphics
@@ -61,6 +63,7 @@ namespace schuimm { class TextureCache; }
 namespace schuimm::adventure {
 
 struct GameResource;
+enum class TransitionEffect : std::uint8_t; // GameResource.h
 class GameFonts;
 class GameAudio;
 class MusicPlayer;
@@ -156,6 +159,31 @@ public:
     [[nodiscard]] script::ObjectRef previousRoom() const noexcept { return previousRoom_; }
     [[nodiscard]] script::ObjectRef entryObject() const noexcept { return entryObject_; }
 
+    // The room fade (Adventure.md, "Room fades"): one state, shared by fade_in()/fade_out() and
+    // automatic transitions. amount 0 shows the room, 1 covers it with the colour.
+    struct RoomFade {
+        float amount = 0.0f;
+        float target = 0.0f;
+        double rate = 0.0;                 // Amount per second towards the target.
+        std::uint32_t color = 0x000000FFu; // RGBA.
+        script::CompletionRef token;       // The waiting fade_in()/fade_out(), if any.
+        bool transitionOwned = false;      // The transition coordinator controls it.
+    };
+    [[nodiscard]] const RoomFade& roomFade() const noexcept { return roomFade_; }
+    // The coordinator takes the fade over (cancelling an independent fade, keeping its progress)
+    // and moves it to `target` over `seconds`; releaseRoomFade gives it back.
+    void takeRoomFade(float target, double seconds, std::uint32_t color);
+    void releaseRoomFade() noexcept { roomFade_.transitionOwned = false; }
+    // Advances the fade (AdventureRuntime::update, before publish()).
+    void updateRoomFade(double deltaSeconds);
+
+    // What change_room() asks for besides the room (unset: the game's "transition" settings).
+    struct TransitionOptions {
+        std::optional<TransitionEffect> effect;
+        std::optional<double> duration;
+        std::optional<std::uint32_t> color;
+    };
+
 private:
     friend class AdventureRuntime;
 
@@ -166,6 +194,9 @@ private:
     void addSpeechNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addAudioNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addRoomNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addFadeNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    // fade_in()/fade_out() of the room: a completion token, or null when it is already done.
+    [[nodiscard]] Result<script::CompletionRef> fadeRoom(float target, double seconds, std::uint32_t color);
     // The execution owner of the calling coroutine (the session's when unknown).
     [[nodiscard]] script::ExecutionOwner callerOwner(const script::NativeContext& context) const;
 
@@ -353,7 +384,11 @@ private:
     script::ObjectRef entryObject_;   // The entered room's entry object (change_room), or none.
     // The coordinator (AdventureRuntime) accepts a transition: the requester's completion token,
     // or a null token when the request is ignored (a transition is already in progress).
-    std::function<Result<script::CompletionRef>(const SessionRoom& room, std::string entry)> requestTransition_;
+    std::function<Result<script::CompletionRef>(const SessionRoom& room, std::string entry, TransitionOptions options)>
+        requestTransition_;
+    RoomFade roomFade_;
+    Logger* logger_ = nullptr;        // The session's (set by AdventureRuntime).
+    script::ObjectRef cameraTarget_;  // The actor the camera follows (set_camera_target), or none.
     // Running a room lifecycle handler of the current transition: requests are refused there.
     bool inRoomInit_ = false;
     script::CoroutineHandle exitCoroutine_;

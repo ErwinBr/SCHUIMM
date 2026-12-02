@@ -150,6 +150,18 @@ struct ActorPlacement {
     friend bool operator==(const ActorPlacement&, const ActorPlacement&) = default;
 };
 
+// Where the camera starts when the room is entered (`"camera"`): the centre of the view in room
+// coordinates and the zoom. Without it the camera starts at (0, 0) with zoom 1 (kept inside the
+// room's bounds).
+struct RoomCamera {
+    Vec2 position{0.0f, 0.0f};
+    float zoom = 1.0f;
+
+    friend bool operator==(const RoomCamera&, const RoomCamera&) = default;
+};
+inline constexpr float minRoomCameraZoom = 0.05f; // The engine camera's zoom limits.
+inline constexpr float maxRoomCameraZoom = 64.0f;
+
 struct RoomResource {
     std::string id;
     Extent2D size;
@@ -161,6 +173,7 @@ struct RoomResource {
     std::vector<WalkableArea> walkableAreas;
     std::vector<RoomRegion> regions;
     std::vector<ActorPlacement> actors;
+    RoomCamera camera = {};
 
     [[nodiscard]] const RoomObjectDefinition* findObject(std::string_view objectId) const noexcept
     {

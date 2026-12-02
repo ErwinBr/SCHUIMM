@@ -185,6 +185,7 @@ calls `update()` (and `startGame()` once); it never enters rooms itself.
 |---|---|---|
 | `change_room(target: room)` | suspending | leaves the current room and enters `target`; returns when the transition has completed |
 | `change_room(target: room, entry: string)` | suspending | the same, with the id of an object of `target` as its entry point |
+| `change_room(target, effect: Transition)`, `change_room(target, effect, duration: float)`, `change_room(target, effect, duration, color: string)` | suspending | with this effect (`Transition.IMMEDIATE` or `Transition.FADE`), fade duration (seconds per fade, ≥ 0) and colour (`"#RRGGBB"`); also after an entry: `change_room(target, entry, effect[, duration[, color]])` |
 | `get_entry_point() -> object` | immediate | the object the current room was entered by, or `None` |
 
 ```python
@@ -222,6 +223,14 @@ Missing handlers are skipped. Changing to the current room is a real transition:
 destroyed and created again, with fresh room variables. A transition from no room (the first one)
 has no exit.
 
+**Effects.** A transition is immediate or fades: `Transition.FADE` covers the room with a colour
+before the swap (after `exit()`) and reveals the new room after `init()`, each fade lasting the
+duration. Omitted options come from the game's `"transition"` settings
+([ResourceFormats.md](ResourceFormats.md#the-game-resource)); without them transitions are
+immediate, fades last 0.5 s and are black. The effect covers the room only: interfaces, speech,
+narration and the cursor stay visible, and nothing of the audio changes. While the room fades
+out it keeps living: walks, animations, speech and coroutines started by `exit()` go on.
+
 **One at a time.** While a transition is in progress (`is_transitioning()`), further
 `change_room` calls are ignored with a warning and return at once: the first accepted request
 wins. There is no queue and no replacement.
@@ -231,6 +240,17 @@ does not stop it. A caller owned by the departing room (a room or object handler
 handler, or anything they spawned) is cancelled when its room is destroyed and does not
 continue after `change_room`. A session coroutine (a global function started by the host,
 `start_game()`, items and interfaces) continues in the new room.
+
+**Input** goes on during transitions: input handlers are called, nothing is locked and the
+cursor stays. Room picking finds the departing room's entities while it fades out and the new
+room's once it is created (after its `init()`); in between there is no room to pick. A game that
+wants to ignore clicks meanwhile checks `is_transitioning()` itself:
+
+```python
+func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	if is_transitioning():
+		return
+```
 
 **Rules.** `init()` and `exit()` cannot change rooms (also not through a function they call):
 that is a runtime error, which fails the handler. `ready()` can.
@@ -262,6 +282,44 @@ script error). `update()` then does nothing; the host reports the failure.
 
 **Lower level.** `enterRoom()` and `dispatchRoom()` remain for hosts and tests that drive rooms
 themselves; they dispatch no handler automatically.
+
+### Room fades
+
+`fade_out()` covers the room with a colour; `fade_in()` reveals it again. Both wait until the fade
+is done, so they read like a script:
+
+```python
+func flashback():
+	fade_out(1.0)
+	wait(0.5)
+	fade_in(1.0, "#FFFFFF")
+```
+
+| Function | Category | Notes |
+|---|---|---|
+| `fade_out()`, `fade_out(duration: float)`, `fade_out(duration, color: string)` | suspending | covers the room; omitted values: the game's `"transition"` duration and colour |
+| `fade_in()`, `fade_in(duration: float)`, `fade_in(duration, color: string)` | suspending | reveals the room (from the given colour) |
+
+* **What fades:** the room presentation only (background, props, objects, actors), as a colour
+  over the virtual screen. Interfaces, inventory items in them, speech, narration and the cursor
+  are never covered. The camera does not move it. Fading changes no visibility, interactivity,
+  animation, walking or audio: a covered room goes on living. It also works without a room.
+* **One fade state.** `fade_in`/`fade_out` and fading transitions share one fade: a transition
+  starts from wherever the fade is (`fade_out(1.0)` then `change_room(kitchen)` swaps without
+  uncovering the old room first), and an immediate transition keeps a fade the game made itself
+  (`fade_out(1.0)`, `change_room(kitchen, Transition.IMMEDIATE)`, `fade_in(1.0)`).
+* **The last request wins.** A new fade replaces the one in progress from where it is; its
+  duration is the time for the rest of the way (linear). The replaced fade's caller is cancelled.
+  A fade already at its end completes at once, and a duration of 0 is immediate.
+* **During a transition** the coordinator owns the fade: a fade in progress when a fading
+  transition starts is taken over (its caller cancelled, its progress kept), and
+  `fade_in`/`fade_out` calls are ignored with a warning (they return at once). A fade can never
+  keep a transition from completing.
+* Durations must be finite and ≥ 0 and colours `"#RRGGBB"` or `"#RRGGBBAA"`; anything else is an
+  error.
+
+Hosts draw it with `AdventureRuntime::drawRoomFade(renderer)`, after the room and before the
+interfaces, speech and cursor.
 
 ### The game build
 
@@ -513,6 +571,14 @@ a visible scene first draws. Unified picking uses this same order from front to 
 | `get_walk_speed` / `set_walk_speed(target: actor, s: float)` | immediate | the reference speed at perspective scale 1; changing it keeps the walk in progress |
 | `get_camera_position() -> vec2` / `set_camera_position(p)` | immediate | the view centre, clamped to the camera's bounds |
 | `get_camera_zoom() -> float` / `set_camera_zoom(z)` | immediate | positive; clamped to the camera's limits |
+| `set_camera_target(target: actor)` / `clear_camera_target()` | immediate | the camera centres on the actor now and follows it smoothly from then on; clearing leaves the camera where it is |
+
+**The camera** starts again for every room: when a room is created (by a transition or
+`enterRoom`) its camera is the room's authored `"camera"` (a centre and a zoom), or (0, 0) at
+zoom 1, kept inside the room's bounds, and it follows nobody. This happens before the room's
+`init()`, which may change it (`set_camera_position`, `set_camera_zoom`, `set_camera_target`).
+Nothing carries over from the previous room. Screen and room coordinates always use the current
+camera, and `pixel_perfect` snapping applies as before.
 
 Invalid requests are script errors naming the function, with the script location and call
 stack. Examples are a scale of 0, a non-finite position, an unknown animation, or a walk for an

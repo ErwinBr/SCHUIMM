@@ -67,6 +67,15 @@ struct AudioDefinition {
     AssetPath file;
 };
 
+// How room transitions look by default (`"transition"`): change_room() and fade_in()/fade_out()
+// use these unless a call says otherwise (Adventure.md, "Room fades").
+enum class TransitionEffect : std::uint8_t { Immediate, Fade }; // The script enum Transition, in order.
+struct TransitionSettings {
+    TransitionEffect effect = TransitionEffect::Immediate;
+    float duration = 0.5f;              // Seconds per fade phase (out, then in).
+    std::uint32_t color = 0x000000FFu;  // RGBA.
+};
+
 // The game-wide speech settings (`"speech"`): how lines look, where they may go, how long they
 // stay. Entities override the look (room::SpeechStyle); scripts change the speed and advancement.
 struct SpeechSettings {
@@ -95,6 +104,7 @@ struct GameResource {
     std::vector<AssetPath> interfaces{};
     std::vector<FontDefinition> fonts{};
     SpeechSettings speech{};
+    TransitionSettings transition{};
     std::vector<AudioDefinition> audio{};
 
     [[nodiscard]] bool hasRoom(const AssetPath& room) const noexcept;
