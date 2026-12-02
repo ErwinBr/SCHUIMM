@@ -118,6 +118,12 @@ See [Rooms.md](Rooms.md).
   [Room transitions](Adventure.md#room-transitions).
 * Transitions are immediate or fade through a colour (linear); there are no wipes, dissolves,
   scrolling or image transitions. A fade covers the room only, never interfaces or speech.
+  Transition colours are opaque, and fades last at most 3600 seconds.
+* `AdventureRuntime::enterRoom()` (hosts and tests) builds the new room before destroying the
+  old one, unlike `change_room`; save/load (not yet supported) must define its own restoration
+  rather than reuse it.
+* A fatal lifecycle error stops the game for good: the host restarts it (`GameSession::restart`)
+  or reports it; the failed session cannot be resumed.
 * There is no game pause: a pause menu is an ordinary modal interface, and rooms, actors and
   coroutines keep running behind it.
 * `quit_game()` and `restart_game()` suspend, so a synchronous `init()` or `exit()` cannot call

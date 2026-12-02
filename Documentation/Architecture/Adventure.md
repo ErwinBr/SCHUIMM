@@ -329,15 +329,23 @@ func place_at_entry(character: actor):
 A literal entry id that the destination room does not have is a build error when the room is
 named directly (`change_room(kitchen, "back_door")`).
 
-**Fatal lifecycle errors.** A failing `start_game()`, room `init()`, `ready()` or `exit()` stops
-the game session: the transition is abandoned, every coroutine of the session ends, the room is
-destroyed, and `AdventureRuntime::failure()` describes what failed (the handler, the room and the
-script error). `update()` then does nothing; the host reports the failure. Each handler's
+**Fatal lifecycle errors.** A failing `start_game()`, room `init()`, `ready()` or `exit()`, or
+interface `init()` or `exit()`, stops the game session, and nothing of the game runs or plays any
+more. The transition is abandoned, the coroutines of every owner end (the session's, which include
+the items' handlers; every interface's; the room's), pending unloads and fades are cancelled, the
+room is destroyed, and speech, sounds and music stop at once. `AdventureRuntime::failure()`
+describes what failed (the handler, the room and the script error). The failed runtime stays for
+inspection, with its interfaces and inventory, but `update()` does nothing and `start()`,
+`startGame()`, `dispatchItem()` and `load_interface` refuse. The host reports the failure, and
+`GameSession::restart()` starts a fresh game. Each handler's
 outcome is watched through a completion token, so a `start_game()` or `ready()` that fails after
 it suspended is caught as surely as one that fails at once.
 
 **Lower level.** `enterRoom()` and `dispatchRoom()` remain for hosts and tests that drive rooms
-themselves; they dispatch no handler automatically.
+themselves; they dispatch no handler automatically. `enterRoom()` is transactional: it builds the
+new room before it destroys the old one, so a failing room leaves the previous one in place, and
+for a moment two room instances exist. `change_room` instead guarantees at most one live room.
+A future save/load should decide its own restoration semantics rather than reuse `enterRoom()`.
 
 ### Room fades
 
@@ -371,8 +379,12 @@ func flashback():
   transition starts is taken over (its caller cancelled, its progress kept), and
   `fade_in`/`fade_out` calls are ignored with a warning (they return at once). A fade can never
   keep a transition from completing.
-* Durations must be finite and ≥ 0 and colours `"#RRGGBB"` or `"#RRGGBBAA"`; anything else is an
-  error.
+* Durations (of `change_room`, `fade_in` and `fade_out`, rooms and interfaces alike) must be
+  between 0 and 3600 seconds, the same limit as the game resource's `transition.duration`.
+  Colours are `"#RRGGBB"` or `"#RRGGBBAA"`. A **transition colour must be opaque** (`"#RRGGBB"`
+  or alpha `FF`), in `change_room` and in the game resource, so a fully faded transition always
+  hides the room swap. An independent `fade_out("#00000080")` may be translucent: it dims the room
+  and never fully covers it. Anything else is an error.
 
 Hosts draw it with `AdventureRuntime::drawRoomFade(renderer)`, after the room and before the
 interfaces, speech and cursor.
@@ -582,7 +594,7 @@ scenes do not exist until they are loaded.
 
 | Function | Category | Notes |
 |---|---|---|
-| `load_interface(id: string) -> interface` | immediate | creates the scene, resolves its identifiers and runs its `init()` before it returns; a loaded scene is returned as it is (no second `init()`). An unknown id is an error (a literal one at build time) |
+| `load_interface(id: string) -> interface` | immediate | creates the scene, resolves its identifiers and runs its `init()` before it returns; an initialised scene is returned as it is (no second `init()`), and one whose `init()` runs or that is being unloaded is refused (see the lifecycle states below). An unknown id is an error (a literal one at build time) |
 | `unload_interface(target: interface)` | suspending | destroys the scene between script updates: its `exit()` runs, everything it owns ends, then the caller goes on. An interface that is not loaded is ignored |
 
 ```python
@@ -602,6 +614,20 @@ synchronously and cannot suspend ([Runtime.md](../Scripting/Runtime.md#synchrono
 a failure stops the session. Showing and hiding a scene runs neither. A scene cannot be unloaded
 from its own `init()` or `exit()`, and while a room change destroys the temporary scenes no other
 temporary scene can be loaded.
+
+**`load_interface` returns only an initialised interface.** Each live scene is in one lifecycle
+state (`InterfaceScene::Lifecycle`):
+
+| State | `load_interface(id)` |
+|---|---|
+| not loaded | creates the scene and runs its `init()` |
+| waiting for its `init()` (a persistent scene, before the startup order reaches it) | runs its `init()` now, then returns it; the startup order skips it later |
+| running its `init()` | refused: a recursive load (A's `init()` loads B, whose `init()` loads A) |
+| initialised | returns it as it is |
+| being unloaded (pending, or running its `exit()`) | refused |
+
+Referring to an interface by its identifier is not loading it: `hud` resolves during any
+`init()`, also of a scene that is not initialised yet.
 
 **What a scene owns.** Each loaded scene has an execution owner of its own: its handlers, and
 what they spawn, belong to it. Destroying the scene cancels them (a handler that unloads its own

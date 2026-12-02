@@ -22,6 +22,12 @@ public:
     // The execution owner of the scene's coroutines (its handlers and what they spawn): cancelled
     // when the scene is unloaded.
     [[nodiscard]] script::ExecutionOwner owner() const noexcept { return owner_; }
+    // Where the scene is in its lifecycle (Adventure.md, "Interface lifecycle"), kept by the
+    // adventure runtime: created and waiting for its init(), running init(), initialised, or
+    // running exit() before it is destroyed. load_interface() returns only Ready scenes.
+    enum class Lifecycle : std::uint8_t { AwaitingInit, Initializing, Ready, Exiting };
+    [[nodiscard]] Lifecycle lifecycle() const noexcept { return lifecycle_; }
+    void setLifecycle(Lifecycle lifecycle) noexcept { lifecycle_ = lifecycle; }
     // The scene's own handle and those of its objects.
     [[nodiscard]] std::vector<script::ObjectRef> handles() const;
     [[nodiscard]] script::ObjectRef handle() const noexcept { return handle_; }
@@ -89,6 +95,7 @@ private:
     room::LoadedInterface loaded_;
     script::ScriptHost& host_;
     script::ExecutionOwner owner_;
+    Lifecycle lifecycle_ = Lifecycle::AwaitingInit;
     script::ObjectRef handle_;
     Vec2 position_;
     bool visible_;

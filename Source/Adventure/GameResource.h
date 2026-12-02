@@ -70,6 +70,13 @@ struct AudioDefinition {
 // How room transitions look by default (`"transition"`): change_room() and fade_in()/fade_out()
 // use these unless a call says otherwise (Adventure.md, "Room fades").
 enum class TransitionEffect : std::uint8_t { Immediate, Fade }; // The script enum Transition, in order.
+// The longest room transition phase or fade (room or interface), in seconds: the game resource's
+// "transition.duration" and the natives' durations stay within it.
+inline constexpr double maxFadeSeconds = 3600.0;
+
+// A transition colour is opaque: a fully faded transition hides the room swap.
+[[nodiscard]] constexpr bool isOpaqueColor(std::uint32_t rgba) noexcept { return (rgba & 0xFFu) == 0xFFu; }
+
 struct TransitionSettings {
     TransitionEffect effect = TransitionEffect::Immediate;
     float duration = 0.5f;              // Seconds per fade phase (out, then in).

@@ -93,6 +93,9 @@ public:
     // Finds playbacks that ended (the device's state, or the game clock when silent) and
     // records their outcome in `recorded` (AdventureRuntime::update, before publish()).
     void update(double deltaSeconds, std::vector<script::CompletionRef>& recorded);
+    // Stops and forgets every playback, music included (a session that stopped, which runs no
+    // update() to collect them); their waits are cancelled with `reason`.
+    void stopAll(std::string_view reason, std::vector<script::CompletionRef>& recorded);
     // Stops the playbacks of the owners `ended` selects; their waits are cancelled with
     // `reason` (recorded in `recorded`). Playbacks of noExecutionOwner (music) are left alone:
     // only their player stops them, and the destructor.

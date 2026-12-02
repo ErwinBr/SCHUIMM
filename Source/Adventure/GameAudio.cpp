@@ -308,6 +308,18 @@ void GameAudio::update(double deltaSeconds, std::vector<script::CompletionRef>& 
     });
 }
 
+void GameAudio::stopAll(std::string_view reason, std::vector<script::CompletionRef>& recorded)
+{
+    for (Playback& playback : playbacks_) {
+        if (playback.instance.isValid() && !playback.ended) device_->stop(playback.instance);
+        if (playback.token && playback.token->isPending()) {
+            playback.token->recordCancelled(std::string(reason));
+            recorded.push_back(playback.token);
+        }
+    }
+    playbacks_.clear();
+}
+
 void GameAudio::stopOwned(const std::function<bool(script::ExecutionOwner)>& ended, std::string_view reason,
                           std::vector<script::CompletionRef>& recorded)
 {

@@ -185,10 +185,13 @@ private:
             }
         }
         if (const Json* duration = optional(value, "duration")) {
-            SCHUIMM_JSON_TRY(readFloatInRange(*duration, "transition.duration", 0.0, 3600.0, transition.duration));
+            SCHUIMM_JSON_TRY(readFloatInRange(*duration, "transition.duration", 0.0, maxFadeSeconds, transition.duration));
         }
         if (const Json* color = optional(value, "color")) {
             SCHUIMM_JSON_TRY(room::readColorCode(*this, *color, "transition.color", transition.color));
+            if (!isOpaqueColor(transition.color)) {
+                return fail("transition.color", "a transition colour must be opaque (\"#RRGGBB\" or \"#RRGGBBFF\")");
+            }
         }
         return {};
     }

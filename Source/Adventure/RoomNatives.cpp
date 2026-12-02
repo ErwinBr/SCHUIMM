@@ -14,6 +14,18 @@ namespace schuimm::adventure {
 
 namespace {
 
+// Durations of transitions and fades (room and interface): finite, 0 to maxFadeSeconds.
+bool validFadeSeconds(double seconds) noexcept { return std::isfinite(seconds) && seconds >= 0.0 && seconds <= maxFadeSeconds; }
+
+std::string fadeSecondsError(double seconds)
+{
+    return concat("the duration must be between 0 and ", maxFadeSeconds, " seconds, not ", seconds);
+}
+
+} // namespace
+
+namespace {
+
 using script::NativeContext;
 using script::NativeResult;
 using script::Value;
@@ -74,14 +86,18 @@ void AdventureContext::addRoomNatives(std::unordered_map<std::string, script::Na
         if (next < a.size()) options.effect = static_cast<TransitionEffect>(a[next++].enumOrdinal());
         if (next < a.size()) {
             const double seconds = a[next++].asFloat();
-            if (!std::isfinite(seconds) || seconds < 0.0) {
-                return NativeResult::error(concat("the duration must be a finite number of seconds >= 0, not ", seconds));
+            if (!validFadeSeconds(seconds)) {
+                return NativeResult::error(fadeSecondsError(seconds));
             }
             options.duration = seconds;
         }
         if (next < a.size()) {
             const auto color = parseColorCode(a[next].asString());
             if (!color) return NativeResult::error(concat("'", a[next].asString(), "' is not a colour (\"#RRGGBB\" or \"#RRGGBBAA\")"));
+            if (!isOpaqueColor(*color)) {
+                return NativeResult::error(concat("a transition colour must be opaque (\"#RRGGBB\" or \"#RRGGBBFF\"), not '",
+                                                  a[next].asString(), "'"));
+            }
             options.color = *color;
         }
         auto token = requestTransition_(*target, std::move(entry), options);
@@ -198,8 +214,8 @@ void AdventureContext::addFadeNatives(std::unordered_map<std::string, script::Na
                 auto scene = resolveInterface(a[0]);
                 if (!scene) return NativeResult::error(scene.error().message);
                 const double seconds = a[1].asFloat();
-                if (!std::isfinite(seconds) || seconds < 0.0) {
-                    return NativeResult::error(concat("the duration must be a finite number of seconds >= 0, not ", seconds));
+                if (!validFadeSeconds(seconds)) {
+                    return NativeResult::error(fadeSecondsError(seconds));
                 }
                 auto token = (*scene)->fade(target <= 0.0f, seconds, recorded_);
                 if (!token) return NativeResult::returnValue();
@@ -210,8 +226,8 @@ void AdventureContext::addFadeNatives(std::unordered_map<std::string, script::Na
             std::uint32_t color = defaults.color;
             if (!a.empty()) {
                 seconds = a[0].asFloat();
-                if (!std::isfinite(seconds) || seconds < 0.0) {
-                    return NativeResult::error(concat("the duration must be a finite number of seconds >= 0, not ", seconds));
+                if (!validFadeSeconds(seconds)) {
+                    return NativeResult::error(fadeSecondsError(seconds));
                 }
             }
             if (a.size() > 1) {

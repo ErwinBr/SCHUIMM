@@ -3870,6 +3870,20 @@ func errors_2():
 
 func errors_3():
 	change_room(kitchen, Transition.FADE, -1.0)
+
+func errors_4():
+	var huge = 10000000000.0 * 10000000000.0 * 10000000000.0 * 10000000000.0
+	change_room(kitchen, Transition.FADE, huge)
+
+func errors_5():
+	fade_out(3600.5)
+
+func errors_6():
+	change_room(kitchen, Transition.FADE, 1.0, "#00000080")
+
+func errors_7():
+	fade_in(0.0, "#00000080")
+	print("a translucent independent fade is fine")
 )"));
     g.write("Game.game.json", gameWithSettings(R"("transition": {"effect": "fade", "duration": 1.0, "color": "#102030"})"));
     g.build();
@@ -4003,10 +4017,23 @@ SCHUIMM_TEST(Fades_IndependentFadesShareTheStateWithTransitions)
     run("errors");
     run("errors_2");
     run("errors_3");
+    // Too long (a float would overflow to infinity) or translucent for a transition: refused
+    // before anything changes.
+    run("errors_4");
+    run("errors_5");
+    run("errors_6");
+    run("errors_7");
+    g.frames(2, 0.1);
     const std::string errors = g.joined();
-    CHECK(errors.contains("fade_out(): the duration must be a finite number of seconds >= 0, not -1"));
+    CHECK(errors.contains("fade_out(): the duration must be between 0 and 3600 seconds, not -1"));
     CHECK(errors.contains("fade_in(): 'nope' is not a colour"));
-    CHECK(errors.contains("change_room(): the duration must be a finite number of seconds >= 0"));
+    CHECK(errors.contains("change_room(): the duration must be between 0 and 3600 seconds"));
+    CHECK(errors.contains("fade_out(): the duration must be between 0 and 3600 seconds, not 3600.5"));
+    CHECK(errors.contains("change_room(): a transition colour must be opaque"));
+    CHECK(errors.contains("a translucent independent fade is fine"));
+    CHECK(!errors.contains("arrived"));
+    CHECK(!g.runtime->isTransitioning());
+    CHECK(near(fade.amount, 0.0f));
 }
 
 SCHUIMM_TEST(Fades_TheGameTransitionSettingsAreValidated)
@@ -4023,6 +4050,8 @@ SCHUIMM_TEST(Fades_TheGameTransitionSettingsAreValidated)
     CHECK(fails(R"("transition": {"effect": "wipe"})", "transition.effect"));
     CHECK(fails(R"("transition": {"duration": -1})", "transition.duration"));
     CHECK(fails(R"("transition": {"color": "black"})", "transition.color"));
+    CHECK(fails(R"("transition": {"color": "#00000080"})", "transition.color: a transition colour must be opaque"));
+    CHECK(fails(R"("transition": {"duration": 3601})", "transition.duration"));
     CHECK(fails(R"("transition": {"speed": 1})", "speed"));
 }
 
@@ -4245,6 +4274,129 @@ SCHUIMM_TEST(Interfaces_TemporaryOnesEndWithTheirRoom)
     REQUIRE(h.runtime->failure().has_value());
     CHECK(h.runtime->failure()->contains("interface 'popup': exit() failed"));
     CHECK(h.runtime->failure()->contains("cannot be loaded while a room transition destroys the temporary interfaces"));
+}
+
+// load_interface() returns only an initialised interface: a persistent one not initialised yet is
+// initialised first; one whose init() runs (a recursive load) or exit() runs is refused.
+SCHUIMM_TEST(Interfaces_LoadReturnsOnlyInitialisedOnes)
+{
+    {
+        // At startup the hud's init() loads the bar, declared after it: the bar's init() runs
+        // then, once, and the startup order skips it later.
+        Game g;
+        addInterfaceLifecycle(g);
+        g.write("UI/Hud.sch", "interface:\n\tfunc init():\n\t\tload_interface(\"bar\")\n\t\tprint(\"hud init\")\n");
+        g.build();
+        g.newSession();
+        REQUIRE(g.runtime->startGame().has_value());
+        CHECK_EQ(g.joined(), std::string("bar init\nhud init\n"));
+        CHECK(!g.runtime->failure());
+    }
+    {
+        // popup's init() loads bag, whose init() loads popup again: refused, and the failing
+        // init()s stop the session.
+        Game g;
+        addInterfaceLifecycle(g);
+        g.write("UI/Popup.sch", "interface:\n\tfunc init():\n\t\tload_interface(\"bag\")\n\t\tprint(\"never: popup\")\n");
+        g.write("UI/Bag.sch", "interface:\n\tfunc init():\n\t\tload_interface(\"popup\")\n\t\tprint(\"never: bag\")\n");
+        g.build();
+        g.newSession();
+        REQUIRE(g.runtime->startGame().has_value());
+        REQUIRE(g.runtime->start("open_popup").has_value());
+        g.frames(3, 0.0);
+        REQUIRE(g.runtime->failure().has_value());
+        CHECK(g.runtime->failure()->contains("cannot be loaded while its init() runs (a recursive load)"));
+        CHECK(!g.joined().contains("never"));
+    }
+    {
+        // A temporary interface's exit() at a room swap cannot load the same interface again.
+        Game g;
+        addInterfaceLifecycle(g, "\t\tload_interface(\"popup\")\n");
+        REQUIRE(g.runtime->startGame().has_value());
+        REQUIRE(g.runtime->start("open_popup").has_value());
+        g.frames(1, 0.0);
+        const script::Value garden = script::Value::fromRoom(g.runtime->context().findRoom("garden")->handle);
+        REQUIRE(g.runtime->start("go", {garden}).has_value());
+        g.frames(3, 0.0);
+        REQUIRE(g.runtime->failure().has_value());
+        CHECK(g.runtime->failure()->contains("interface 'popup': exit() failed"));
+        CHECK(g.runtime->failure()->contains("the interface 'popup' is being unloaded"));
+    }
+}
+
+// A fatal lifecycle error ends everything of the game, whoever owns it: a persistent
+// interface's and an item's coroutines, music, sounds, speech and fades.
+SCHUIMM_TEST(Interfaces_AFatalErrorStopsEveryOwner)
+{
+    Game g;
+    addInterfaceLifecycle(g);
+    g.write("UI/Hud.sch", R"(interface:
+	func init():
+		spawn tick()
+
+	func tick():
+		while True:
+			wait(0.1)
+			print("hud tick")
+
+object hud_label:
+	func busy():
+		play_music("door")
+		play_sound("door", True)
+		spawn talk()
+		spawn dim()
+		spawn fade()
+
+	func talk():
+		say(self, "Still here.")
+
+	func dim():
+		fade_out(5.0)
+		print("never: dimmed")
+
+	func fade():
+		fade_out(hud, 5.0)
+		print("never: faded")
+)");
+    g.write("Items/Cup.sch", "item:\n\tfunc use():\n\t\twhile True:\n\t\t\twait(0.1)\n\t\t\tprint(\"cup tick\")\n");
+    g.write("Rooms/Kitchen.sch", "var zero: int = 0\n\nroom:\n\tfunc init():\n\t\tprint(str(1 / zero))\n");
+    g.build();
+    g.newSession();
+    REQUIRE(g.runtime->startGame().has_value());
+    InterfaceScene* hud = g.runtime->interfaceScene("hud");
+    REQUIRE(hud != nullptr);
+    hud->setVisible(true);
+    g.handled(hud->dispatch(hud->object("hud_label"), "busy"));
+    g.handled(g.runtime->dispatchItem("cup", "use"));
+    g.frames(3, 0.1);
+    std::string text = g.joined();
+    CHECK(text.contains("hud tick"));
+    CHECK(text.contains("cup tick"));
+    CHECK_EQ(g.runtime->music().voiceCount(), 1);
+    CHECK_EQ(g.runtime->context().speechLineCount(), std::size_t{1});
+    CHECK(g.runtime->context().roomFade().amount > 0.0f);
+    CHECK(hud->opacity() < 1.0f);
+    // The kitchen's init() fails: the session stops.
+    const script::Value kitchen = script::Value::fromRoom(g.runtime->context().findRoom("kitchen")->handle);
+    REQUIRE(g.runtime->start("go", {kitchen}).has_value());
+    g.frames(2, 0.1);
+    REQUIRE(g.runtime->failure().has_value());
+    CHECK(g.runtime->failure()->contains("room 'kitchen': init() failed"));
+    (void)g.joined();
+    g.frames(10, 0.1);
+    text = g.joined();
+    CHECK(!text.contains("tick"));
+    CHECK(!text.contains("never"));
+    CHECK_EQ(g.host.scheduler().activeCount(), std::size_t{0});
+    CHECK_EQ(g.runtime->music().voiceCount(), 0);
+    CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{0});
+    CHECK_EQ(g.runtime->context().speechLineCount(), std::size_t{0});
+    CHECK(g.runtime->context().roomFade().amount == 0.0f);
+    CHECK_EQ(hud->opacity(), 1.0f); // Its fade ended (restored, like set_visible).
+    // The failed runtime stays for inspection, but runs nothing new.
+    CHECK(g.runtime->interfaceScene("hud") != nullptr);
+    CHECK(!g.runtime->start("go", {kitchen}).has_value());
+    CHECK(!g.runtime->dispatchItem("cup", "use").has_value());
 }
 
 SCHUIMM_TEST(Interfaces_ItemsOutliveTheirInterface)

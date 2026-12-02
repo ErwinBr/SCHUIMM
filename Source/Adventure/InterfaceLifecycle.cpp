@@ -26,17 +26,19 @@ Result<std::unique_ptr<InterfaceScene>> AdventureRuntime::createScene(const room
 
 Status AdventureRuntime::initializeScene(InterfaceScene& scene)
 {
-    const script::ObjectRef handle = scene.handle();
+    // Once: a persistent scene loaded by another one's init() at startup is initialised then,
+    // and skipped when the startup order reaches it.
+    if (scene.lifecycle() != InterfaceScene::Lifecycle::AwaitingInit) return {};
     const std::string id = scene.id();
-    sceneLifecycle_.push_back(handle);
+    scene.setLifecycle(InterfaceScene::Lifecycle::Initializing);
     auto init = scene.invoke("init");
-    std::erase(sceneLifecycle_, handle);
     if (!init) return makeError(init.error().code, concat("interface '", id, "': init(): ", init.error().message));
     if (init->handled && init->state != script::CoroutineState::Finished) {
         return makeError(ErrorCode::InvalidState,
                          concat("interface '", id, "': init() ",
                                 init->error ? concat("failed: ", script::describe(*init->error)) : std::string("was cancelled")));
     }
+    scene.setLifecycle(InterfaceScene::Lifecycle::Ready);
     return {};
 }
 
@@ -44,8 +46,24 @@ Result<script::ObjectRef> AdventureRuntime::loadInterface(std::string_view id)
 {
     if (failure_ || pendingFailure_) return makeError(ErrorCode::InvalidState, "the game session has stopped");
     AdventureContext& context = natives_.context();
-    if (const InterfaceScene* loaded = context.findInterface(id)) {
+    if (InterfaceScene* loaded = context.findInterface(id)) {
+        // load_interface() returns an initialised interface, or refuses.
         const bool unloading = std::ranges::any_of(pendingUnloads_, [&](const PendingUnload& p) { return p.scene == loaded->handle(); });
+        switch (loaded->lifecycle()) {
+        case InterfaceScene::Lifecycle::AwaitingInit:
+            // A persistent interface whose init() has not run yet (startup order): now.
+            if (auto initialized = initializeScene(*loaded); !initialized) {
+                if (!pendingFailure_) pendingFailure_ = initialized.error().message;
+                return std::unexpected(initialized.error());
+            }
+            return loaded->handle();
+        case InterfaceScene::Lifecycle::Initializing:
+            return makeError(ErrorCode::InvalidState,
+                             concat("the interface '", id, "' cannot be loaded while its init() runs (a recursive load)"));
+        case InterfaceScene::Lifecycle::Exiting:
+            return makeError(ErrorCode::InvalidState, concat("the interface '", id, "' is being unloaded"));
+        case InterfaceScene::Lifecycle::Ready: break;
+        }
         if (unloading) return makeError(ErrorCode::InvalidState, concat("the interface '", id, "' is being unloaded"));
         return loaded->handle(); // Loaded: returned as it is, without a second init().
     }
@@ -79,7 +97,7 @@ Result<script::CompletionRef> AdventureRuntime::requestUnload(script::ObjectRef 
         if (loaded->handle() == handle) scene = loaded.get();
     }
     if (scene == nullptr) return script::CompletionRef{}; // Not loaded (any more): nothing to do.
-    if (std::ranges::find(sceneLifecycle_, handle) != sceneLifecycle_.end()) {
+    if (scene->lifecycle() == InterfaceScene::Lifecycle::Initializing || scene->lifecycle() == InterfaceScene::Lifecycle::Exiting) {
         return makeError(ErrorCode::InvalidState, concat("the interface '", scene->id(), "' cannot be unloaded while its init() or exit() runs"));
     }
     for (const PendingUnload& pending : pendingUnloads_) {
@@ -111,9 +129,8 @@ bool AdventureRuntime::destroyScene(script::ObjectRef handle)
     InterfaceScene& scene = **found;
     const std::string id = scene.id();
     // exit() first, while the scene is whole; then everything it owns ends.
-    sceneLifecycle_.push_back(handle);
+    scene.setLifecycle(InterfaceScene::Lifecycle::Exiting);
     auto exit = scene.invoke("exit");
-    std::erase(sceneLifecycle_, handle);
     if (!exit || (exit->handled && exit->state != script::CoroutineState::Finished)) {
         fail(concat("interface '", id, "': exit() ",
                     !exit ? exit.error().message

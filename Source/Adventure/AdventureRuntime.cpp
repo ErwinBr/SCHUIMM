@@ -154,6 +154,7 @@ AdventureRuntime::~AdventureRuntime()
     if (!natives_.inSession()) return; // Creation failed before publishing the session.
     if (cursorWindow_ != nullptr) cursorWindow_->setNativeCursorHidden(false);
     host_.cancelOwner(owner_);
+    for (const auto& scene : interfaces_) host_.cancelOwner(scene->owner()); // Theirs end too.
     leaveRoom();
     natives_.context().setInterfaces(nullptr);
     natives_.context().loadInterface_ = nullptr;
@@ -294,6 +295,7 @@ Result<script::DispatchResult> AdventureRuntime::dispatchActor(std::string_view 
 Result<script::DispatchResult> AdventureRuntime::dispatchItem(std::string_view id, std::string_view event,
                                                                std::vector<script::Value> arguments)
 {
+    if (failure_) return makeError(ErrorCode::InvalidState, "the game session has stopped");
     const auto* item = inventory_.find(id);
     if (item == nullptr) {
         return makeError(ErrorCode::NotFound, concat("no inventory item with id '", id, "'"));
@@ -303,6 +305,7 @@ Result<script::DispatchResult> AdventureRuntime::dispatchItem(std::string_view i
 
 Result<script::CoroutineHandle> AdventureRuntime::start(std::string_view function, std::vector<script::Value> arguments)
 {
+    if (failure_) return makeError(ErrorCode::InvalidState, "the game session has stopped");
     return host_.start(globals_, function, std::move(arguments), owner_);
 }
 
@@ -328,6 +331,7 @@ Status AdventureRuntime::initializeInterfaces()
 
 Result<bool> AdventureRuntime::startGame()
 {
+    if (failure_) return makeError(ErrorCode::InvalidState, "the game session has stopped");
     if (auto initialized = initializeInterfaces(); !initialized) {
         fail(initialized.error().message);
         return std::unexpected(initialized.error());

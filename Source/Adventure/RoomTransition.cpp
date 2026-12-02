@@ -163,19 +163,47 @@ void AdventureRuntime::fail(std::string message)
     if (failure_) return;
     host_.logger().error(category, concat("The game session stopped: ", message));
     failure_ = std::move(message);
+    stopGameplay("the game session stopped");
+}
+
+void AdventureRuntime::stopGameplay(std::string_view reason)
+{
+    // Like a restart's teardown (GameSession::restart), but the runtime stays for inspection:
+    // its interfaces, inventory and failure() remain; nothing of the game runs or plays any more.
     AdventureContext& context = natives_.context();
-    if (transition_ && transition_->done) {
-        transition_->done->recordCancelled("the game session stopped");
+    if (transition_ && transition_->done && transition_->done->isPending()) {
+        transition_->done->recordCancelled(std::string(reason));
         context.recorded_.push_back(transition_->done);
     }
     transition_.reset();
-    context.releaseRoomFade();
     context.transitioning_ = false;
     context.inRoomInit_ = false;
     context.exitCoroutine_ = {};
-    // Nothing of the game runs any more: its coroutines end and its room is destroyed.
+    ready_ = {};
+    startOutcome_ = {};
+    // Every coroutine of the game ends, whoever owns it: the session's (globals, items, the
+    // lifecycle handlers), each interface's, then the room's with the room.
     host_.cancelOwner(owner_);
+    for (const auto& scene : interfaces_) {
+        host_.cancelOwner(scene->owner());
+        scene->stopFade(reason, context.recorded_);
+    }
+    for (PendingUnload& pending : pendingUnloads_) {
+        if (!pending.done || !pending.done->isPending()) continue;
+        pending.done->recordCancelled(std::string(reason));
+        context.recorded_.push_back(std::move(pending.done));
+    }
+    pendingUnloads_.clear();
+    if (context.roomFade_.token && context.roomFade_.token->isPending()) {
+        context.roomFade_.token->recordCancelled(std::string(reason));
+        context.recorded_.push_back(std::move(context.roomFade_.token));
+    }
+    context.roomFade_ = {};
     leaveRoom();
+    // Speech, sounds, walks and animation waits of every owner; then the music, at once.
+    context.cancelAll(std::string(reason), true);
+    if (music_) music_->stop(0.0);
+    if (audio_) audio_->stopAll(reason, context.recorded_);
     context.publish();
 }
 

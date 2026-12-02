@@ -233,6 +233,9 @@ private:
     void watchLifecycle();
     // A lifecycle failure: the session stops (failure()).
     void fail(std::string message);
+    // Ends everything of the game that runs or plays (fail()): coroutines of every owner, the
+    // transition, fades, pending unloads, the room, speech, sounds and music.
+    void stopGameplay(std::string_view reason);
 
     [[nodiscard]] Status drawFadingScene(Renderer2D& renderer, InterfaceScene& scene, std::span<ItemInstance* const> items,
                                          const room::FontLookup& fonts);
@@ -277,7 +280,6 @@ private:
         script::CompletionRef done;
     };
     std::vector<PendingUnload> pendingUnloads_;
-    std::vector<script::ObjectRef> sceneLifecycle_;        // Scenes whose init() or exit() runs now.
     bool destroyingTemporaryScenes_ = false;
     std::optional<std::string> pendingFailure_;            // A failure inside a script update.
     InputFunctions inputFunctions_;
