@@ -130,6 +130,13 @@ public:
     // a game without one is valid. A second call does nothing.
     [[nodiscard]] Result<bool> startGame();
 
+    // Room transitions (Adventure.md, "Room transitions"): scripts request them with
+    // change_room(); the coordinator advances them in update(), between script updates.
+    [[nodiscard]] bool isTransitioning() const noexcept { return transition_.has_value(); }
+    // A lifecycle handler failed (start_game, a room's init, ready or exit): the session stopped.
+    // Hosts report it and end or restart the game.
+    [[nodiscard]] const std::optional<std::string>& failure() const noexcept { return failure_; }
+
     // Set the initial viewport here or through attachCursorDisplay before the first ScriptHost
     // update so queued interface init handlers can query its virtual resolution.
     // Then forward drained events in window queue order.
@@ -175,6 +182,26 @@ private:
                      std::shared_ptr<const script::Program> program, InputFunctions inputFunctions);
 
     void queueInput(InputHandler handler, std::vector<script::Value> arguments);
+
+    // --- Room transitions (RoomTransition.cpp) ---
+    struct Transition {
+        enum class Phase : std::uint8_t { Exit, Exiting, Swap };
+        Phase phase = Phase::Exit;
+        AssetPath path;
+        room::LoadedRoom destination; // Prepared and validated before anything changes.
+        std::string entry;            // The entry object's id, or empty.
+        script::CompletionRef exited; // The departing room's exit() handler.
+        script::CompletionRef done;   // The requester's: resolved when the transition completes.
+    };
+    // Loads and checks a room without changing anything (enterRoom, change_room).
+    [[nodiscard]] Result<room::LoadedRoom> prepareRoom(const AssetPath& room);
+    // Makes the prepared room the active one (the previous one is destroyed).
+    [[nodiscard]] Status enterPrepared(const AssetPath& path, const room::LoadedRoom& loaded, bool leaveFirst);
+    [[nodiscard]] Result<script::CompletionRef> requestTransition(const AdventureContext::SessionRoom& room, std::string entry);
+    void advanceTransition();
+    void watchLifecycle();
+    // A lifecycle failure: the session stops (failure()).
+    void fail(std::string message);
     void updateNativeCursor();
 
     script::ScriptHost& host_;
@@ -187,6 +214,10 @@ private:
     std::unique_ptr<GameAudio> audio_; // The session's recordings and playbacks (optional device).
     std::unique_ptr<MusicPlayer> music_; // After audio_: destroyed first, stopping its playbacks.
     bool started_ = false;               // startGame() has run.
+    std::optional<script::CoroutineHandle> startCoroutine_; // start_game(), while it runs.
+    std::optional<Transition> transition_;
+    script::CompletionRef ready_;          // The entered room's ready(), while it runs.
+    std::optional<std::string> failure_;
     script::ExecutionOwner owner_;
     Inventory inventory_;
     std::vector<std::unique_ptr<InterfaceScene>> interfaces_;

@@ -118,6 +118,9 @@ const script::NativeInterface& adventureInterface()
         add("get_current_room", {}, Room, immediate, "The entered room, or a null reference without one.");
         add("get_previous_room", {}, Room, immediate, "The room the current one was entered from, or a null reference.");
         add("is_transitioning", {}, Bool, immediate, "Whether a room transition is in progress.");
+        add("change_room", {Room}, None, NativeCategory::Suspending, "Leaves the current room and enters this one; waits until it is entered.");
+        add("change_room", {Room, String}, None, NativeCategory::Suspending, "The same, with the id of an object of the room as its entry point.");
+        add("get_entry_point", {}, Object, immediate, "The entry object the current room was entered by, or a null reference.");
         add("is_valid", {Room}, Bool, immediate, "Whether the reference names one of this session's rooms.");
         // Interaction positions and directions (the approach of interact()).
         add("has_interaction_position", {Entity}, Bool, immediate, "Whether the entity has an interaction position.");

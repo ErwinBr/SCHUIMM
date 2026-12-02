@@ -118,6 +118,9 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
         natives.context().rooms_.push_back({roomResource->id, path, script::allocateEntityHandle()});
     }
     natives.context().refreshExternals();
+    natives.context().requestTransition_ = [runtime = runtime.get()](const AdventureContext::SessionRoom& room, std::string entry) {
+        return runtime->requestTransition(room, std::move(entry));
+    };
     natives.state_->session = true;
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
     natives.context().setCamera(camera);
@@ -146,6 +149,11 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().rooms_.clear();
     natives_.context().currentRoom_ = {};
     natives_.context().previousRoom_ = {};
+    natives_.context().entryObject_ = {};
+    natives_.context().requestTransition_ = nullptr;
+    natives_.context().transitioning_ = false;
+    natives_.context().inRoomInit_ = false;
+    natives_.context().exitCoroutine_ = {};
     natives_.context().refreshExternals();
     natives_.context().setCamera(nullptr);
     natives_.context().cursorTextureCache_ = nullptr;
@@ -157,6 +165,13 @@ AdventureRuntime::~AdventureRuntime()
 Status AdventureRuntime::enterRoom(const AssetPath& room)
 {
     SCHUIMM_VERIFY(!host_.isUpdating(), "rooms must not be entered while the ScriptHost updates");
+    auto loaded = prepareRoom(room);
+    if (!loaded) return std::unexpected(loaded.error());
+    return enterPrepared(room, *loaded, false);
+}
+
+Result<room::LoadedRoom> AdventureRuntime::prepareRoom(const AssetPath& room)
+{
     if (!game_.hasRoom(room)) {
         return makeError(ErrorCode::InvalidArgument, concat("'", room.view(), "' is not a room of the game '", game_.id, "'"));
     }
@@ -169,10 +184,19 @@ Status AdventureRuntime::enterRoom(const AssetPath& room)
                                                             "', which the game does not declare"));
         }
     }
-    // A room without scripts has no program in LoadedRoom; it still shares the session's.
-    auto instance = room::RoomInstance::create(*loaded, host_, loaded->script ? globals_ : nullptr);
-    if (!instance) return std::unexpected(instance.error());
+    return std::move(*loaded);
+}
+
+Status AdventureRuntime::enterPrepared(const AssetPath& room, const room::LoadedRoom& loaded, bool leaveFirst)
+{
+    SCHUIMM_VERIFY(!host_.isUpdating(), "rooms must not be entered while the ScriptHost updates");
     const script::ObjectRef from = natives_.context().currentRoom_;
+    // A transition destroys the departing room before it creates the next one (one live room
+    // at a time); enterRoom() keeps the current room if the new one cannot be created.
+    if (leaveFirst) leaveRoom();
+    // A room without scripts has no program in LoadedRoom; it still shares the session's.
+    auto instance = room::RoomInstance::create(loaded, host_, loaded.script ? globals_ : nullptr);
+    if (!instance) return std::unexpected(instance.error());
     leaveRoom();
     room_ = std::move(*instance);
     room_->setTextMetrics(fonts_.get());
@@ -181,6 +205,7 @@ Status AdventureRuntime::enterRoom(const AssetPath& room)
     const auto* entered = context.findRoomByPath(room);
     context.previousRoom_ = from;
     context.currentRoom_ = entered != nullptr ? entered->handle : script::ObjectRef{};
+    context.entryObject_ = {};
     context.setActiveRoom(room_.get());
     return {};
 }
@@ -243,6 +268,7 @@ Result<bool> AdventureRuntime::startGame()
     auto started = host_.start(globals_, startGameFunction, {}, owner_, script::Suspension::Allowed);
     if (!started) return std::unexpected(started.error());
     started_ = true;
+    startCoroutine_ = *started;
     return true;
 }
 
@@ -371,6 +397,12 @@ void AdventureRuntime::queueInput(InputHandler handler, std::vector<script::Valu
 
 void AdventureRuntime::update(double deltaSeconds)
 {
+    // Lifecycle work happens here, between script updates: failures stop the session, and room
+    // transitions destroy and create rooms.
+    watchLifecycle();
+    if (failure_) return;
+    advanceTransition();
+    if (failure_) return;
     context().prepareApproaches();
     if (room_) room_->update(deltaSeconds);
     for (const auto& scene : interfaces_) scene->update(deltaSeconds);

@@ -1,0 +1,141 @@
+// Room transitions (Adventure.md, "Room transitions"): change_room() asks, the coordinator in
+// AdventureRuntime::update() carries them out, always between script updates.
+//
+//   request (in the caller's native call): prepare and check the destination, nothing changes
+//   Exit     the departing room's exit() is dispatched (room-owned, it may suspend)
+//   Exiting  waiting for exit() to end
+//   Swap     the departing room (and its coroutines) is destroyed, the destination created and
+//            published, its entry object set, its init() run synchronously; then the transition
+//            completes: ready() is scheduled and the requester's token resolved
+//
+// The first accepted request wins: later ones are ignored (with a warning) until it completes.
+
+#include "Adventure/AdventureRuntime.h"
+#include "Core/Common/Assert.h"
+#include "Core/Common/StringBuilder.h"
+
+namespace schuimm::adventure {
+
+namespace {
+constexpr const char* category = "Adventure";
+}
+
+Result<script::CompletionRef> AdventureRuntime::requestTransition(const AdventureContext::SessionRoom& room, std::string entry)
+{
+    if (failure_) return makeError(ErrorCode::InvalidState, "the game session has stopped");
+    if (transition_) {
+        host_.logger().warning(category, concat("change_room(", room.id, ") ignored: a transition is already in progress"));
+        return script::CompletionRef{};
+    }
+    // Everything that can fail is checked now, while the current room is untouched.
+    auto prepared = prepareRoom(room.path);
+    if (!prepared) return std::unexpected(prepared.error());
+    if (!entry.empty()) {
+        const auto& objects = prepared->resource->objects;
+        if (std::ranges::find(objects, entry, &room::RoomObjectDefinition::id) == objects.end()) {
+            return makeError(ErrorCode::NotFound, concat("the room '", room.id, "' has no object '", entry, "' to enter by"));
+        }
+    }
+    auto done = script::CompletionToken::create();
+    transition_.emplace(Transition{Transition::Phase::Exit, room.path, std::move(*prepared), std::move(entry), {}, done});
+    natives_.context().transitioning_ = true;
+    return done;
+}
+
+void AdventureRuntime::advanceTransition()
+{
+    if (!transition_) return;
+    Transition& t = *transition_;
+    AdventureContext& context = natives_.context();
+    if (t.phase == Transition::Phase::Exit) {
+        t.phase = Transition::Phase::Exiting;
+        if (room_) {
+            t.exited = script::CompletionToken::create();
+            auto exit = room_->dispatchRoom("exit", {}, t.exited);
+            if (!exit) return fail(concat("room '", room_->resource().id, "': exit(): ", exit.error().message));
+            if (exit->handled) {
+                context.exitCoroutine_ = exit->handle;
+            } else {
+                t.exited = {};
+            }
+        }
+    }
+    if (t.phase == Transition::Phase::Exiting) {
+        if (t.exited && t.exited->isPending()) return; // exit() goes on: the room is fully alive.
+        if (t.exited && t.exited->failure() != nullptr) {
+            return fail(concat("room '", room_ ? room_->resource().id : std::string("?"), "': exit() failed: ",
+                               script::describe(*t.exited->failure())));
+        }
+        context.exitCoroutine_ = {};
+        t.phase = Transition::Phase::Swap;
+    }
+    if (t.phase == Transition::Phase::Swap) {
+        // Destroy the departing room (cancelling what it owns), then create and publish the next.
+        const std::string id = t.destination.resource->id;
+        if (auto entered = enterPrepared(t.path, t.destination, true); !entered) {
+            return fail(concat("room '", id, "' could not be entered: ", entered.error().message));
+        }
+        if (!t.entry.empty()) {
+            if (const auto* object = room_->object(t.entry)) context.entryObject_ = object->handle();
+        }
+        // init() prepares the room before anyone sees it: synchronously, without suspending.
+        context.inRoomInit_ = true;
+        auto init = room_->invokeRoom("init");
+        context.inRoomInit_ = false;
+        if (!init) return fail(concat("room '", id, "': init(): ", init.error().message));
+        if (init->handled && init->state != script::CoroutineState::Finished) {
+            return fail(concat("room '", id, "': init() ", init->error ? concat("failed: ", script::describe(*init->error))
+                                                                        : std::string("was cancelled")));
+        }
+        // Complete: the transition is over before ready() runs, so ready() may change rooms.
+        script::CompletionRef done = std::move(t.done);
+        transition_.reset();
+        context.transitioning_ = false;
+        ready_ = script::CompletionToken::create();
+        auto ready = room_->dispatchRoom("ready", {}, ready_);
+        if (!ready) return fail(concat("room '", id, "': ready(): ", ready.error().message));
+        if (!ready->handled) ready_ = {};
+        done->recordCompleted();
+        context.recorded_.push_back(std::move(done)); // Delivered by this update's publish().
+    }
+}
+
+void AdventureRuntime::watchLifecycle()
+{
+    if (startCoroutine_) {
+        const auto state = host_.scheduler().state(*startCoroutine_);
+        if (state == script::CoroutineState::Failed) {
+            const auto* error = host_.scheduler().error(*startCoroutine_);
+            return fail(concat("start_game() failed: ", error != nullptr ? script::describe(*error) : std::string("?")));
+        }
+        if (!state || script::isTerminal(*state)) startCoroutine_.reset();
+    }
+    if (ready_ && !ready_->isPending()) {
+        const script::CompletionRef ended = std::move(ready_); // Keeps the failure alive below.
+        const std::string id = room_ ? room_->resource().id : std::string("?");
+        if (const auto* failed = ended->failure()) return fail(concat("room '", id, "': ready() failed: ", script::describe(*failed)));
+    }
+}
+
+void AdventureRuntime::fail(std::string message)
+{
+    SCHUIMM_VERIFY(!host_.isUpdating(), "a session fails between script updates");
+    if (failure_) return;
+    host_.logger().error(category, concat("The game session stopped: ", message));
+    failure_ = std::move(message);
+    AdventureContext& context = natives_.context();
+    if (transition_ && transition_->done) {
+        transition_->done->recordCancelled("the game session stopped");
+        context.recorded_.push_back(transition_->done);
+    }
+    transition_.reset();
+    context.transitioning_ = false;
+    context.inRoomInit_ = false;
+    context.exitCoroutine_ = {};
+    // Nothing of the game runs any more: its coroutines end and its room is destroyed.
+    host_.cancelOwner(owner_);
+    leaveRoom();
+    context.publish();
+}
+
+} // namespace schuimm::adventure

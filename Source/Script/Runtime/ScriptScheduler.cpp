@@ -192,6 +192,76 @@ Result<DispatchResult> ScriptScheduler::dispatch(std::shared_ptr<BehaviourInstan
     return DispatchResult{true, handle};
 }
 
+Result<InvokeResult> ScriptScheduler::invokeNow(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
+                                                ExecutionOwner owner)
+{
+    if (!instance) {
+        return makeError(ErrorCode::InvalidArgument, "No behaviour instance");
+    }
+    if (instance->isExpired()) {
+        return makeError(ErrorCode::InvalidState, concat("Cannot invoke '", event, "': the behaviour instance has expired"));
+    }
+    const auto function = instance->globals()->program()->findHandler(instance->behaviour(), event);
+    if (!function) {
+        return InvokeResult{};
+    }
+    if (invokeDepth_ >= maxInvokeDepth) {
+        return makeError(ErrorCode::InvalidState,
+                         concat("Cannot invoke '", event, "': synchronous invocations are nested more than ", maxInvokeDepth, " deep"));
+    }
+    auto coroutine = Coroutine::createHandler(std::move(instance), *function, {}, settings_.limits);
+    if (!coroutine) {
+        return std::unexpected(coroutine.error());
+    }
+    (*coroutine)->suspension_ = Suspension::Forbidden;
+    const CoroutineHandle handle = add(std::move(*coroutine), owner);
+    Slot& slot = slots_[handle.index]; // A deque: stable while nested invocations add slots.
+    slot.startedInUpdate = updates_;   // Never picked up by an update loop that is running now.
+    if (invokeDepth_ == 0) invokeBudget_ = settings_.instructionBudget;
+
+    const std::uint32_t outer = running_;
+    ++invokeDepth_;
+    slot.state = CoroutineState::Running;
+    running_ = handle.index;
+    NativeContext context{handle, slot.program, now_, nullptr, this};
+    RunResult run;
+    try {
+        run = runCoroutine(*slot.coroutine, invokeBudget_, context, trace_ ? &trace_ : nullptr);
+    } catch (...) {
+        running_ = outer;
+        --invokeDepth_;
+        throw;
+    }
+    running_ = outer;
+    --invokeDepth_;
+    invokeBudget_ -= std::min(invokeBudget_, run.instructions);
+
+    switch (run.outcome) {
+    case RunOutcome::Finished: finish(slot, handle, CoroutineState::Finished); break;
+    case RunOutcome::Cancelled: finish(slot, handle, CoroutineState::Cancelled); break;
+    case RunOutcome::Failed:
+    case RunOutcome::BudgetExhausted:
+        slot.error = std::move(run.error);
+        finish(slot, handle, CoroutineState::Failed);
+        break;
+    default:
+        // The interpreter refuses every suspension of a Forbidden coroutine; be defensive.
+        ScriptError error;
+        error.kind = ScriptErrorKind::Native;
+        error.message = "a synchronous handler cannot suspend";
+        error.script = slot.program;
+        error.function = slot.function;
+        slot.error = std::move(error);
+        finish(slot, handle, CoroutineState::Failed);
+        break;
+    }
+    InvokeResult result;
+    result.handled = true;
+    result.state = slot.state;
+    if (slot.error) result.error = *slot.error;
+    return result;
+}
+
 CoroutineHandle ScriptScheduler::add(std::unique_ptr<Coroutine> coroutine, ExecutionOwner owner)
 {
     std::uint32_t index = 0;

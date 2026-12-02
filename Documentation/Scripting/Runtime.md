@@ -596,6 +596,28 @@ Either handler can select or show a software cursor through immediate natives. T
 step after the scheduler reads the final cursor selection and the current virtual-screen
 pointer from the game session.
 
+## Synchronous invocations
+
+`ScriptScheduler::invokeNow(instance, event, owner)` (and `ScriptHost::invokeNow`) runs a
+behaviour handler **to completion now**, inside the caller, for handlers that must have run
+before the caller goes on: the adventure runtime uses it for a room's `init()` (Milestone 4.7;
+interface `init()` and `exit()` follow).
+
+* The handler runs as a coroutine of its own, with the given execution owner, the instance's
+  globals and behaviour instance, in non-suspending mode (above): a suspending native is refused
+  before it runs, also in functions the handler calls, and `wait`, `yield` and awaiting fail.
+* It may `spawn`: the spawned coroutines get the invocation's owner and run in the normal
+  scheduler updates.
+* It never runs `update()` or any other coroutine, so there is no recursive scheduling. It may be
+  called from inside a native of a running coroutine (the scheduler restores its running
+  coroutine afterwards) or between updates.
+* Invocations may nest (a handler whose native invokes another handler), at most
+  `maxInvokeDepth` (8) deep, and nested invocations share one instruction budget; running out is
+  an `ExecutionLimit` error, never a pause.
+* The result says whether a handler ran and how it ended (Finished, Failed with its error, or
+  Cancelled when its owner was cancelled meanwhile). A failure is also reported through the
+  event callback, like any coroutine's.
+
 ## Running scripts headlessly: `schuimm-run`
 
 ```bash

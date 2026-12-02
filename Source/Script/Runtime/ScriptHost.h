@@ -60,6 +60,9 @@ public:
     [[nodiscard]] Result<DispatchResult> dispatch(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
                                                   std::vector<Value> arguments = {},
                                                   ExecutionOwner owner = noExecutionOwner, CompletionRef completion = {});
+    // Runs a non-suspending handler to completion now (see ScriptScheduler::invokeNow).
+    [[nodiscard]] Result<InvokeResult> invokeNow(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
+                                                 ExecutionOwner owner = noExecutionOwner);
     // Invokes an object handler (see ScriptScheduler::dispatch). This is the integration point
     // for the adventure runtime: `object` is the object's identifier in the room resource,
     // `event` an arbitrary event name, `self` the engine's handle of that object. A missing

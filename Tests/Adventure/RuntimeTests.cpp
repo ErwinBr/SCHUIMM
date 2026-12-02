@@ -3457,12 +3457,20 @@ SCHUIMM_TEST(Rooms_TheBuildChecksRoomIdsAndLifecycleSignatures)
 func start_game(level: int):
 	var r = get_room("nowhere")
 	var k = get_room("kitchen")
+
+func entries():
+	change_room(kitchen, "mug")
+	change_room(kitchen, "sink")
+	change_room(get_room("kitchen"), "drawer")
 )"));
     g.write("Rooms/Garden.sch", "room:\n\tfunc init(x: int):\n\t\tpass\n\n\tfunc exit() -> int:\n\t\treturn 1\n");
     const std::string text = diagnostics();
     CHECK(text.contains("Unknown room 'nowhere' in game 'kitchen_game'."));
     CHECK(!text.contains("Unknown room 'kitchen'"));
     CHECK(text.contains("Invalid start_game signature."));
+    CHECK(text.contains("The room 'kitchen' has no object 'sink' to enter by."));
+    CHECK(text.contains("The room 'kitchen' has no object 'drawer' to enter by."));
+    CHECK(!text.contains("'mug' to enter by"));
     CHECK(text.contains("The room handler 'init' must take no arguments and return nothing."));
     CHECK(text.contains("The room handler 'exit' must take no arguments and return nothing."));
 }
@@ -3553,6 +3561,224 @@ func absent():
     REQUIRE(g.runtime->start("absent").has_value());
     g.frames(1, 0.0);
     CHECK(g.joined().contains("the entity has no interaction direction"));
+}
+
+// --- Room transitions (Adventure.md, "Room transitions") -----------------------------------------
+
+namespace {
+
+// The kitchen game with lifecycle handlers that report what runs, a garden with entry objects,
+// and global functions that change rooms.
+void addTransitions(Game& g, std::string_view kitchenExtra = {}, std::string_view gardenExtra = {})
+{
+    g.write("Rooms/Kitchen.sch", concat(R"(room:
+	var visits: int = 0
+
+	func init():
+		visits += 1
+		print("kitchen init " + str(visits) + " entry " + str(get_entry_point() != None))
+
+	func ready():
+		print("kitchen ready")
+
+	func exit():
+		print("kitchen exit")
+		wait(0.3)
+		print("kitchen exit done")
+
+object mug:
+	func use():
+		change_room(garden)
+		print("never: the mug's room is gone")
+)", kitchenExtra));
+    g.write("Rooms/Garden.room.json", R"({ "version": 1, "id": "garden", "size": { "width": 400, "height": 300 },
+  "script": "Rooms/Garden.sch",
+  "objects": [ { "id": "gate", "position": [380, 150], "interaction": { "offset": [-30, 10], "direction": "west" } },
+               { "id": "path", "position": [200, 290] } ],
+  "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [50, 50] } ] })");
+    g.write("Rooms/Garden.sch", concat(R"(room:
+	func init():
+		var entry = "none"
+		if get_entry_point() == gate:
+			entry = "gate at " + str(get_interaction_position(gate).x)
+		elif get_entry_point() == path:
+			entry = "path " + str(has_interaction_position(path))
+		print("garden init from kitchen " + str(get_previous_room() == kitchen) + ", entry " + entry)
+
+	func ready():
+		print("garden ready")
+
+	func exit():
+		print("garden exit")
+)", gardenExtra));
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+var task: coroutine
+
+func go(target: room):
+	change_room(target)
+	print("arrived " + str(get_current_room() == target) + " " + str(is_transitioning()))
+
+func go_by(target: room, entry: string):
+	change_room(target, entry)
+	print("arrived by " + entry)
+
+func start_go(target: room):
+	task = spawn go(target)
+
+func stop_it():
+	cancel(task)
+
+func state():
+	print(str(is_transitioning()) + " " + str(get_current_room() == kitchen) + " " + str(get_current_room() == garden))
+)"));
+    g.build();
+    g.newSession();
+}
+
+} // namespace
+
+SCHUIMM_TEST(Transitions_RunTheRoomLifecycleInOrder)
+{
+    Game g;
+    addTransitions(g);
+    const auto call = [&](std::string_view f, std::vector<script::Value> args = {}) {
+        REQUIRE(g.runtime->start(f, std::move(args)).has_value());
+    };
+    const script::Value kitchen = script::Value::fromRoom(g.runtime->context().findRoom("kitchen")->handle);
+    const script::Value garden = script::Value::fromRoom(g.runtime->context().findRoom("garden")->handle);
+    // From no room: there is no exit; init runs before the room is used, ready after the
+    // transition, and the session's caller resumes (in the same update, ahead of ready).
+    call("go", {kitchen});
+    g.frames(1, 0.0); // The request.
+    call("state");
+    g.frames(1, 0.0);
+    // (Coroutines run in start order: state() was started before ready() was scheduled.)
+    CHECK_EQ(g.joined(), std::string("kitchen init 1 entry False\narrived True False\nFalse True False\nkitchen ready\n"));
+    // To the garden: exit() suspends and the kitchen lives on meanwhile; the transition waits.
+    call("go", {garden});
+    g.frames(2, 0.1);
+    call("state");
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("kitchen exit\nTrue True False\n"));
+    CHECK_EQ(g.runtime->activeRoom()->resource().id, std::string("kitchen"));
+    g.frames(4, 0.1); // exit() ends; the swap follows in the next update.
+    CHECK_EQ(g.joined(), std::string("kitchen exit done\ngarden init from kitchen True, entry none\narrived True False\ngarden ready\n"));
+    // The same room again: a fresh instance, entered by an object (no actor is moved).
+    call("go_by", {garden, script::Value::fromString("gate")});
+    g.frames(3, 0.0);
+    CHECK_EQ(g.joined(), std::string("garden exit\ngarden init from kitchen False, entry gate at 350.0\narrived by gate\ngarden ready\n"));
+    CHECK(g.runtime->context().previousRoom() == garden.asReference());
+    CHECK_EQ(g.runtime->activeRoom()->actor("cook")->position().x, 50.0f);
+    // An entry object without an interaction position.
+    call("go_by", {garden, script::Value::fromString("path")});
+    g.frames(3, 0.0);
+    CHECK(g.joined().contains("entry path False"));
+    const script::ObjectRef path = g.runtime->context().entryObject();
+    CHECK(!path.isNull());
+    // Back to the kitchen: the kitchen's room variables start again; the old entry object is gone.
+    call("go", {kitchen});
+    g.frames(3, 0.0);
+    CHECK(g.joined().contains("kitchen init 1 entry False"));
+    CHECK(g.runtime->context().entryObject().isNull());
+}
+
+SCHUIMM_TEST(Transitions_BelongToTheSessionAndTheFirstRequestWins)
+{
+    Game g;
+    addTransitions(g);
+    const script::Value kitchen = script::Value::fromRoom(g.runtime->context().findRoom("kitchen")->handle);
+    const script::Value garden = script::Value::fromRoom(g.runtime->context().findRoom("garden")->handle);
+    REQUIRE(g.runtime->start("go", {kitchen}).has_value());
+    g.frames(3, 0.0);
+    (void)g.joined();
+    // A room-owned requester is cancelled with its room: its next statement never runs.
+    g.handled(g.runtime->dispatchObject("mug", "use"));
+    g.frames(8, 0.1);
+    std::string text = g.joined();
+    CHECK(text.contains("garden ready"));
+    CHECK(!text.contains("never"));
+    // Two requests in one update: the first is accepted, the second ignored (it returns at once).
+    REQUIRE(g.runtime->start("go", {kitchen}).has_value());
+    REQUIRE(g.runtime->start("go", {garden}).has_value());
+    g.frames(1, 0.0);
+    CHECK(g.joined().contains("arrived True True")); // The ignored one: still in the garden, transitioning.
+    g.frames(3, 0.0);
+    text = g.joined();
+    CHECK(text.contains("kitchen init 1"));
+    CHECK(text.contains("arrived True False"));
+    CHECK(!text.contains("garden init"));
+    // Cancelling the requester does not stop its transition.
+    REQUIRE(g.runtime->start("start_go", {garden}).has_value());
+    g.frames(2, 0.0);
+    REQUIRE(g.runtime->start("stop_it").has_value());
+    g.frames(8, 0.1);
+    text = g.joined();
+    CHECK(text.contains("garden ready"));
+    CHECK(!text.contains("arrived"));
+    // An unknown entry object fails the request before anything changes.
+    REQUIRE(g.runtime->start("go_by", {kitchen, script::Value::fromString("ne" + std::string("ver"))}).has_value());
+    g.frames(2, 0.0);
+    CHECK(g.joined().contains("the room 'kitchen' has no object 'never' to enter by"));
+    CHECK_EQ(g.runtime->activeRoom()->resource().id, std::string("garden"));
+    CHECK(!g.runtime->isTransitioning());
+    // Many transitions leave nothing behind.
+    const std::size_t slots = g.host.scheduler().slotCapacity();
+    for (int i = 0; i < 20; ++i) {
+        REQUIRE(g.runtime->start("go", {i % 2 == 0 ? kitchen : garden}).has_value());
+        g.frames(6, 0.1);
+    }
+    (void)g.joined();
+    CHECK(g.host.scheduler().slotCapacity() <= slots + 4);
+    CHECK_EQ(g.runtime->sessionCoroutineCount(), std::size_t{0});
+    CHECK(!g.runtime->failure());
+}
+
+SCHUIMM_TEST(Transitions_LifecycleRulesAreEnforced)
+{
+    // Enters the kitchen, then the garden, with these room scripts; returns the session's failure
+    // (or "no failure") and the room it ends in.
+    const auto run = [](std::string_view kitchen, std::string_view garden) -> std::pair<std::string, std::string> {
+        Game g;
+        addTransitions(g);
+        g.write("Rooms/Kitchen.sch", kitchen);
+        g.write("Rooms/Garden.sch", garden);
+        g.build();
+        g.newSession();
+        for (const char* id : {"kitchen", "garden"}) {
+            const script::Value room = script::Value::fromRoom(g.runtime->context().findRoom(id)->handle);
+            REQUIRE(g.runtime->start("go", {room}).has_value());
+            g.frames(4, 0.1);
+            if (g.runtime->failure()) break;
+        }
+        g.frames(4, 0.1);
+        (void)g.joined();
+        CHECK(!g.runtime->isTransitioning());
+        return {g.runtime->failure().value_or("no failure"), g.runtime->activeRoom() ? g.runtime->activeRoom()->resource().id : "none"};
+    };
+    const std::string plain = "room:\n\tfunc ready():\n\t\tpass\n";
+    // init() cannot suspend, not even in a function it calls: a fatal lifecycle error.
+    auto [suspends, room1] = run(plain, "func pause_a_bit():\n\twait(0.1)\n\nroom:\n\tfunc init():\n\t\tpause_a_bit()\n");
+    CHECK(suspends.contains("room 'garden': init() failed"));
+    CHECK(suspends.contains("cannot suspend"));
+    CHECK_EQ(room1, std::string("none")); // The session stopped: its room is gone.
+    // init() and exit() cannot change rooms, also through a helper.
+    auto [fromInit, room2] = run(plain, "func escape():\n\tchange_room(kitchen)\n\nroom:\n\tfunc init():\n\t\tescape()\n");
+    CHECK(fromInit.contains("room 'garden': init() failed"));
+    CHECK(fromInit.contains("change_room(): this handler cannot suspend")); // Refused before it runs.
+    auto [fromExit, room3] = run("func escape():\n\tchange_room(garden)\n\nroom:\n\tfunc exit():\n\t\tescape()\n", plain);
+    CHECK(fromExit.contains("room 'kitchen': exit() failed"));
+    CHECK(fromExit.contains("cannot change rooms"));
+    // ready() may: the transition it is part of has completed.
+    auto [fromReady, room4] = run(plain, "room:\n\tfunc ready():\n\t\tchange_room(kitchen)\n");
+    CHECK_EQ(fromReady, std::string("no failure"));
+    CHECK_EQ(room4, std::string("kitchen"));
+    // A failing ready() stops the session too.
+    auto [readyFails, room5] = run(plain, "room:\n\tfunc ready():\n\t\twait(0.1)\n\t\tvar items: array[int] = []\n\t\tprint(items[3])\n");
+    CHECK(readyFails.contains("room 'garden': ready() failed"));
+    // Missing lifecycle handlers are fine.
+    auto [none, room6] = run("", "");
+    CHECK_EQ(none, std::string("no failure"));
+    CHECK_EQ(room6, std::string("garden"));
 }
 
 SCHUIMM_TEST(Runtime_TwoEntitiesCannotShareAnId)

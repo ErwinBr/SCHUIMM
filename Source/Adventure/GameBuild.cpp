@@ -145,6 +145,30 @@ void validateGameProgram(GameBuild& build)
                                  concat("Unknown room '", argument.text, "' in game '", build.sources.game.id, "'."),
                                  {"A room's id is the \"id\" of its room resource, listed in the game resource's \"rooms\"."});
     }
+    // Entry objects named by literals: change_room(kitchen, "back_door"), with the room named by
+    // its authored identifier or a literal get_room("kitchen").
+    for (const script::Expr* call : semantics.nativeCalls()) {
+        const auto& signature = semantics.natives()[semantics.expression(*call).callee];
+        if (signature.name != "change_room" || signature.interfaceName != adventureInterface().name) continue;
+        if (call->arguments.size() < 2 || signature.parameters.size() < 2 || signature.parameters[1] != script::Type::String) continue;
+        const script::Expr& target = *call->arguments[0];
+        const script::Expr& entry = *call->arguments[1];
+        if (entry.kind != script::ExprKind::StringLiteral) continue;
+        std::string roomId;
+        if (target.kind == script::ExprKind::Name) {
+            roomId = target.text;
+        } else if (target.kind == script::ExprKind::Call && target.text == "get_room" && target.arguments.size() == 1 &&
+                   target.arguments[0]->kind == script::ExprKind::StringLiteral) {
+            roomId = target.arguments[0]->text;
+        }
+        const auto room = std::ranges::find_if(build.sources.rooms, [&](const GameRoom& r) { return r.resource->id == roomId; });
+        if (room == build.sources.rooms.end()) continue; // A variable, or not a room: checked when it runs.
+        const auto& objects = room->resource->objects;
+        if (std::ranges::find(objects, entry.text, &room::RoomObjectDefinition::id) != objects.end()) continue;
+        result.diagnostics.error(script::DiagnosticPhase::Semantic, entry.range,
+                                 concat("The room '", roomId, "' has no object '", entry.text, "' to enter by."),
+                                 {"An entry point is the id of an object of the destination room."});
+    }
     for (const script::Expr* call : semantics.nativeCalls()) {
         const auto& signature = semantics.natives()[semantics.expression(*call).callee];
         if (signature.name != "set_cursor" || signature.interfaceName != adventureInterface().name) continue;

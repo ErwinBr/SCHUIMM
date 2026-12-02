@@ -102,6 +102,14 @@ Result<DispatchResult> ScriptHost::dispatch(std::shared_ptr<BehaviourInstance> i
     return result;
 }
 
+Result<InvokeResult> ScriptHost::invokeNow(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
+                                           ExecutionOwner owner)
+{
+    auto result = scheduler_.invokeNow(std::move(instance), event, owner);
+    if (result && result->handled) ++statistics_.started;
+    return result;
+}
+
 Result<DispatchResult> ScriptHost::dispatch(std::shared_ptr<const Program> program, std::string_view object,
                                             std::string_view event, ObjectRef self, std::vector<Value> arguments,
                                             ExecutionOwner owner)

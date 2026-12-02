@@ -154,6 +154,7 @@ public:
     [[nodiscard]] const SessionRoom* findRoomByPath(const AssetPath& path) const noexcept;
     [[nodiscard]] script::ObjectRef currentRoom() const noexcept { return currentRoom_; }
     [[nodiscard]] script::ObjectRef previousRoom() const noexcept { return previousRoom_; }
+    [[nodiscard]] script::ObjectRef entryObject() const noexcept { return entryObject_; }
 
 private:
     friend class AdventureRuntime;
@@ -349,6 +350,13 @@ private:
     script::ObjectRef currentRoom_;   // The entered room's identity, or none.
     script::ObjectRef previousRoom_;  // The room it was entered from, or none.
     bool transitioning_ = false;      // A room transition is in progress (the coordinator's).
+    script::ObjectRef entryObject_;   // The entered room's entry object (change_room), or none.
+    // The coordinator (AdventureRuntime) accepts a transition: the requester's completion token,
+    // or a null token when the request is ignored (a transition is already in progress).
+    std::function<Result<script::CompletionRef>(const SessionRoom& room, std::string entry)> requestTransition_;
+    // Running a room lifecycle handler of the current transition: requests are refused there.
+    bool inRoomInit_ = false;
+    script::CoroutineHandle exitCoroutine_;
 
     GameFonts* fonts_ = nullptr; // The session's (set by AdventureRuntime).
     GameAudio* audio_ = nullptr; // The session's (set by AdventureRuntime).

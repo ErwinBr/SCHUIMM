@@ -112,8 +112,10 @@ See [Text.md](Text.md).
 ## Rooms
 
 See [Rooms.md](Rooms.md).
-* Each adventure session has at most one active room. The host explicitly switches rooms and dispatches
-  `init`, `ready`, and `exit`. See [Room lifecycle handlers](Adventure.md#room-lifecycle-handlers).
+* Each adventure session has at most one active room. Scripts change rooms with `change_room`;
+  one transition at a time (later requests are ignored until it completes, not queued). Rooms
+  are not kept when left: entering a room again starts it from its authored defaults. See
+  [Room transitions](Adventure.md#room-transitions).
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
 * Room object and actor references resolve against the active room and expire when it is destroyed.

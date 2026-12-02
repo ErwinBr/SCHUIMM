@@ -323,10 +323,13 @@ public:
                                                           script::CompletionRef completion = {});
     // Invokes the handler `event` of the script's "room:" declaration, running for this room's
     // behaviour instance (its room variables). {handled = false} without a script, a room
-    // declaration or that handler. Room handlers are dispatched by the engine (the game decides
-    // when, e.g. "init", "ready", "exit"); nothing calls them automatically.
+    // declaration or that handler. A supplied completion resolves when the handler ends.
     [[nodiscard]] Result<script::DispatchResult> dispatchRoom(std::string_view event,
-                                                              std::vector<script::Value> arguments = {});
+                                                              std::vector<script::Value> arguments = {},
+                                                              script::CompletionRef completion = {});
+    // Runs the room handler `event` to completion now, without suspending (ScriptHost::invokeNow):
+    // the room's init().
+    [[nodiscard]] Result<script::InvokeResult> invokeRoom(std::string_view event);
     // Invokes the handler `event` of actor `actorId`'s behaviour (the "actor:" declaration of its
     // actor resource's script), running for that actor: self is the actor, its instance variables
     // are its own. The coroutine (and what it spawns) belongs to the actor's execution owner.

@@ -176,15 +176,92 @@ func start_game():
 `start_game()` and the room and interface lifecycle handlers (`init`, `ready`, `exit`) take no
 arguments and return nothing; the game build reports any other signature.
 
-### Room lifecycle handlers
+### Room transitions
 
-`init`, `ready` and `exit` are the room handler names of the intended room lifecycle (a later
-milestone): instantiate the room, initialise script state, `init` prepares the scene before it is
-shown (it should not suspend), reveal the scene, `ready` begins visible behaviour, `exit` runs on
-departure; then remaining room and actor coroutines are cancelled and the room is destroyed.
-Today nothing dispatches them automatically: the game calls `dispatchRoom("init")` and so on
-itself. When `init` runs, every object and actor of the room exists. Transitions, input gating
-and checking that `init` does not suspend are future work.
+Scripts change rooms with `change_room`; the engine carries the transition out. A host only
+calls `update()` (and `startGame()` once); it never enters rooms itself.
+
+| Function | Category | Notes |
+|---|---|---|
+| `change_room(target: room)` | suspending | leaves the current room and enters `target`; returns when the transition has completed |
+| `change_room(target: room, entry: string)` | suspending | the same, with the id of an object of `target` as its entry point |
+| `get_entry_point() -> object` | immediate | the object the current room was entered by, or `None` |
+
+```python
+object kitchen_door:
+	func use():
+		change_room(kitchen, "garden_door")
+
+room:
+	func init():
+		place_at_entry(hero)   # a designer-written function, see below
+```
+
+**The sequence.** An accepted transition goes through these steps, all between script updates
+(`AdventureRuntime::update`, never inside the scheduler):
+
+1. **Preparation**, inside the `change_room` call: the destination room's resources are loaded
+   and checked, and the entry object must exist in it. An error goes back to the caller and
+   nothing has changed.
+2. **Exit:** the departing room's `exit()` runs as an ordinary room coroutine. It may suspend
+   (walk to the door, play an animation): the room stays fully alive meanwhile, and the next step
+   waits until `exit()` ends. Whatever it started without waiting goes on.
+3. **Swap:** the departing room is destroyed, which cancels everything it owns (its room,
+   object and actor coroutines, walks, animations, interactions, speech and sounds). Then the
+   destination is created from its authored defaults, made current (`get_current_room()`,
+   `get_previous_room()`), and its entry object set. There is never more than one live room;
+   for a moment there is none.
+4. **Init:** the new room's `init()` runs synchronously ([Runtime.md](../Scripting/Runtime.md#synchronous-invocations)):
+   it must not suspend, but it may spawn work and change anything immediately. It runs before
+   anything of the room is drawn or picked.
+5. **Completion:** the transition is over; `ready()` is scheduled (a room coroutine that may
+   suspend and may change rooms again); then the caller of `change_room` resumes, if it still
+   exists.
+
+Missing handlers are skipped. Changing to the current room is a real transition: the room is
+destroyed and created again, with fresh room variables. A transition from no room (the first one)
+has no exit.
+
+**One at a time.** While a transition is in progress (`is_transitioning()`), further
+`change_room` calls are ignored with a warning and return at once: the first accepted request
+wins. There is no queue and no replacement.
+
+**Ownership.** The transition belongs to the session, not to its caller: cancelling the caller
+does not stop it. A caller owned by the departing room (a room or object handler, an actor's
+handler, or anything they spawned) is cancelled when its room is destroyed and does not
+continue after `change_room`. A session coroutine (a global function started by the host,
+`start_game()`, items and interfaces) continues in the new room.
+
+**Rules.** `init()` and `exit()` cannot change rooms (also not through a function they call):
+that is a runtime error, which fails the handler. `ready()` can.
+
+**Entry points.** Any object of the destination room can be its entry point: a door, a rug, an
+invisible area. Nothing is moved: the room's `init()` places whom it likes, for instance with
+the object's interaction position and direction ([Interaction positions and directions](#interaction-positions-and-directions)):
+
+```python
+func place_at_entry(character: actor):
+	var entrance: object = get_entry_point()
+	if entrance == None:
+		return
+	if has_interaction_position(entrance):
+		set_position(character, get_interaction_position(entrance))
+	else:
+		set_position(character, get_position(entrance))
+	if has_interaction_direction(entrance):
+		set_direction(character, get_interaction_direction(entrance))
+```
+
+A literal entry id that the destination room does not have is a build error when the room is
+named directly (`change_room(kitchen, "back_door")`).
+
+**Fatal lifecycle errors.** A failing `start_game()`, room `init()`, `ready()` or `exit()` stops
+the game session: the transition is abandoned, every coroutine of the session ends, the room is
+destroyed, and `AdventureRuntime::failure()` describes what failed (the handler, the room and the
+script error). `update()` then does nothing; the host reports the failure.
+
+**Lower level.** `enterRoom()` and `dispatchRoom()` remain for hosts and tests that drive rooms
+themselves; they dispatch no handler automatically.
 
 ### The game build
 

@@ -7,6 +7,8 @@
 #include "Script/Compiler/AstPrinter.h"
 #include "Script/Runtime/ScriptState.h"
 
+#include <functional>
+
 using namespace schuimm;
 using namespace schuimm::script;
 using namespace schuimm::script::test;
@@ -22,13 +24,14 @@ struct Game {
     std::shared_ptr<GlobalState> globals;
     ScriptScheduler scheduler;
 
-    explicit Game(const Project& project)
+    explicit Game(const Project& project, const std::function<void(NativeRegistry&)>& extraNatives = {})
     {
         if (!project.result.success) std::fprintf(stderr, "%s", project.diagnostics().c_str());
         REQUIRE(project.result.success);
         REQUIRE(registerStandardNatives(natives, [this](std::string_view, std::string_view text) {
                     output.emplace_back(text);
                 }).has_value());
+        if (extraNatives) extraNatives(natives);
         auto bytes = writeBytecode(project.result.module);
         REQUIRE(bytes.has_value());
         auto loaded = Program::load(*bytes, natives, "game");
@@ -337,4 +340,95 @@ SCHUIMM_TEST(Behaviours_InstanceVariablesArePrivate)
     // Nor does another behaviour.
     CHECK(check("object a:\n\tvar n = 1\n\tfunc f():\n\t\tpass\nobject b:\n\tfunc g():\n\t\tprint(n)\n", ScriptRole::Room)
               .find("Undefined variable 'n'") != nullptr);
+}
+
+// --- Synchronous invocation (ScriptScheduler::invokeNow) -------------------------------------
+
+namespace {
+
+// A room script whose handlers are invoked synchronously; natives let them nest invocations
+// and call a suspending native with a side effect.
+const std::vector<FileSpec> invokeGame = {
+    {"Rooms/Hall.sch",
+     "extern func invoke(event: string) -> string\nextern func touch()\n\n"
+     "var depth: int = 0\n\n"
+     "func helper_waits():\n\twait(0.1)\n\n"
+     "func helper_touches():\n\ttouch()\n\n"
+     "func later():\n\tprint(\"spawned ran\")\n\n"
+     "room:\n"
+     "\tfunc init():\n\t\tprint(\"init runs\")\n\t\tspawn later()\n\t\tprint(\"init \" + invoke(\"nested\"))\n\n"
+     "\tfunc nested():\n\t\tprint(\"nested runs\")\n\n"
+     "\tfunc waits():\n\t\thelper_waits()\n\t\tprint(\"never\")\n\n"
+     "\tfunc touches():\n\t\thelper_touches()\n\t\tprint(\"never\")\n\n"
+     "\tfunc recurse():\n\t\tdepth += 1\n\t\tprint(invoke(\"recurse\"))\n\n"
+     "\tfunc spin():\n\t\tvar n = 0\n\t\twhile True:\n\t\t\tn += 1\n",
+     ScriptRole::Room},
+};
+
+} // namespace
+
+SCHUIMM_TEST(Invoke_RunsAHandlerToCompletionNow)
+{
+    int touched = 0;
+    std::shared_ptr<BehaviourInstance> hall;
+    ScriptScheduler* scheduler = nullptr;
+    const auto natives = [&](NativeRegistry& registry) {
+        REQUIRE(registry.add({"invoke", {ScriptType::String}, ScriptType::String, [&](NativeContext&, std::span<const Value> a) {
+                                 auto result = scheduler->invokeNow(hall, a[0].asString(), 7);
+                                 if (!result) return NativeResult::returnValue(Value::fromString("error: " + result.error().message));
+                                 return NativeResult::returnValue(Value::fromString(result->state == CoroutineState::Finished ? "finished" : "failed"));
+                             }}).has_value());
+        NativeFunction touch{"touch", {}, ScriptType::None, [&](NativeContext&, std::span<const Value>) {
+                                 ++touched;
+                                 return NativeResult::returnValue();
+                             }};
+        touch.category = NativeCategory::Suspending;
+        REQUIRE(registry.add(std::move(touch)).has_value());
+    };
+    Game game(compileFiles(invokeGame), natives);
+    scheduler = &game.scheduler;
+    hall = game.instance(BehaviourKind::Room, "Rooms/Hall.sch", {}, Value{});
+    // It runs before invokeNow returns, nested invocations included; what it spawns runs in the
+    // next update, with the invocation's owner.
+    auto init = game.scheduler.invokeNow(hall, "init", 7);
+    REQUIRE(init.has_value());
+    CHECK(init->handled);
+    CHECK(init->state == CoroutineState::Finished);
+    CHECK_EQ(game.joined(), std::string("init runs\nnested runs\ninit finished\n"));
+    CHECK_EQ(game.scheduler.activeCount(7), std::size_t{1});
+    game.output.clear();
+    game.run();
+    CHECK_EQ(game.joined(), std::string("spawned ran\n"));
+    // A missing handler runs nothing.
+    auto missing = game.scheduler.invokeNow(hall, "nothing", 7);
+    REQUIRE(missing.has_value());
+    CHECK(!missing->handled);
+    // It cannot suspend, also not in a function it calls; a suspending native is refused
+    // before it runs.
+    game.output.clear();
+    auto waits = game.scheduler.invokeNow(hall, "waits", 7);
+    REQUIRE(waits.has_value());
+    CHECK(waits->state == CoroutineState::Failed);
+    REQUIRE(waits->error.has_value());
+    CHECK(waits->error->message.contains("cannot suspend"));
+    auto touches = game.scheduler.invokeNow(hall, "touches", 7);
+    REQUIRE(touches.has_value());
+    CHECK(touches->state == CoroutineState::Failed);
+    CHECK_EQ(touched, 0);
+    CHECK(!game.joined().contains("never"));
+    // Nesting is bounded.
+    game.errors.clear();
+    game.output.clear();
+    auto recurse = game.scheduler.invokeNow(hall, "recurse", 7);
+    REQUIRE(recurse.has_value());
+    CHECK(recurse->state == CoroutineState::Finished);
+    CHECK_EQ(game.globals->find("depth")->asInt(), std::int64_t{ScriptScheduler::maxInvokeDepth});
+    CHECK(game.joined().contains("error: Cannot invoke 'recurse': synchronous invocations are nested more than 8 deep"));
+    // An endless loop runs out of the budget: an error, not a pause.
+    auto spin = game.scheduler.invokeNow(hall, "spin", 7);
+    REQUIRE(spin.has_value());
+    CHECK(spin->state == CoroutineState::Failed);
+    REQUIRE(spin->error.has_value());
+    CHECK(spin->error->kind == ScriptErrorKind::ExecutionLimit);
+    CHECK_EQ(game.scheduler.invokeDepth(), 0);
 }

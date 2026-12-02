@@ -17,6 +17,13 @@
 namespace schuimm::script {
 
 // What happens when a coroutine executes more instructions in one update than its budget.
+// The outcome of a synchronous invocation (ScriptScheduler::invokeNow).
+struct InvokeResult {
+    bool handled = false;               // False: no such handler; nothing ran.
+    CoroutineState state = CoroutineState::Finished; // Finished, Failed or Cancelled when handled.
+    std::optional<ScriptError> error;   // Failed: why.
+};
+
 enum class BudgetPolicy : std::uint8_t {
     Fail,    // Default: the coroutine fails with an ExecutionLimit error (script, function, line).
     Preempt, // The coroutine is paused and continues at the next update (a warning is reported once).
@@ -127,6 +134,23 @@ public:
                                                   std::vector<Value> arguments = {},
                                                   ExecutionOwner owner = noExecutionOwner, CompletionRef completion = {});
 
+    // Runs the handler `event` of `instance` to completion now, inside the caller, as its own
+    // coroutine with `owner`: a synchronous invocation for handlers that must have run before
+    // the caller goes on (a room's init, an interface's init and exit). It never suspends: a
+    // suspending native is rejected before its implementation runs, and wait, yield and
+    // awaiting fail, also in functions the handler calls. It may spawn: spawned coroutines run
+    // in the normal updates. It never runs update() or any other coroutine.
+    //   * Nested invocations (a handler that invokes another) are limited to maxInvokeDepth and
+    //     share one instruction budget (settings().instructionBudget); running out is an error.
+    //   * A failure is reported like any coroutine's (the event callback) and returned.
+    //   * Cancelling the invoked coroutine (its owner, during the run) ends it as Cancelled.
+    // InvalidState when the depth limit is reached; InvalidArgument/InvalidState as dispatch().
+    static constexpr int maxInvokeDepth = 8;
+    [[nodiscard]] Result<InvokeResult> invokeNow(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
+                                                 ExecutionOwner owner = noExecutionOwner);
+    // The depth of synchronous invocations running now (0: none).
+    [[nodiscard]] int invokeDepth() const noexcept { return invokeDepth_; }
+
     // The Spawn instruction: a Ready coroutine running function `index` of `program`, owned by
     // the owner of `parent` (the spawning coroutine), with its global state and, for a function
     // of the same behaviour, its behaviour instance.
@@ -222,6 +246,8 @@ private:
     ExecutionOwner lastOwner_ = noExecutionOwner;
     bool updating_ = false;
     std::uint32_t running_ = 0xFFFFFFFFu;
+    int invokeDepth_ = 0;
+    std::uint64_t invokeBudget_ = 0; // What nested synchronous invocations may still execute.
     std::deque<CoroutineHandle> pendingCancellations_;
     bool cancelling_ = false;
     std::vector<std::function<void()>> afterUpdate_;

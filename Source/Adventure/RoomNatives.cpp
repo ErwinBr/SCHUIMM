@@ -33,6 +33,25 @@ void AdventureContext::addRoomNatives(std::unordered_map<std::string, script::Na
     natives["is_transitioning"] = [this](NativeContext&, Arguments) {
         return NativeResult::returnValue(Value::fromBool(transitioning_));
     };
+    natives["get_entry_point"] = [this](NativeContext&, Arguments) {
+        return NativeResult::returnValue(Value::fromObject(entryObject_));
+    };
+    // change_room(room[, entry]): the transition belongs to the session. The caller waits for it
+    // (and resumes after the new room's ready() has been scheduled), but cancelling the caller
+    // does not stop it.
+    natives["change_room"] = [this](NativeContext& context, Arguments a) {
+        if (inRoomInit_ || (exitCoroutine_.isValid() && context.coroutine == exitCoroutine_)) {
+            return NativeResult::error("a room's init() and exit() cannot change rooms: they are part of the transition in progress");
+        }
+        if (a[0].asReference().isNull()) return NativeResult::error("the room reference is null");
+        const SessionRoom* target = findRoom(a[0].asReference());
+        if (target == nullptr) return NativeResult::error("the room reference is not a room of this game session");
+        if (!requestTransition_) return NativeResult::error("no game session is running");
+        auto token = requestTransition_(*target, a.size() > 1 ? std::string(a[1].asString()) : std::string());
+        if (!token) return NativeResult::error(token.error().message);
+        if (!*token) return NativeResult::returnValue(); // Ignored: a transition is in progress.
+        return NativeResult::await(std::move(*token), false);
+    };
 
     // The interaction pose of interact(): an actor's for its current facing (no fallback), an
     // object's as authored. Interface objects and items have none.

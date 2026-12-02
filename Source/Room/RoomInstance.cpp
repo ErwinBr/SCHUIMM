@@ -655,10 +655,17 @@ Result<script::DispatchResult> RoomInstance::dispatch(std::string_view objectId,
     return host_.dispatch(instance, event, std::move(arguments), owner_, std::move(completion));
 }
 
-Result<script::DispatchResult> RoomInstance::dispatchRoom(std::string_view event, std::vector<script::Value> arguments)
+Result<script::DispatchResult> RoomInstance::dispatchRoom(std::string_view event, std::vector<script::Value> arguments,
+                                                          script::CompletionRef completion)
 {
     if (!roomScript_) return script::DispatchResult{};
-    return host_.dispatch(roomScript_, event, std::move(arguments), owner_);
+    return host_.dispatch(roomScript_, event, std::move(arguments), owner_, std::move(completion));
+}
+
+Result<script::InvokeResult> RoomInstance::invokeRoom(std::string_view event)
+{
+    if (!roomScript_) return script::InvokeResult{};
+    return host_.invokeNow(roomScript_, event, owner_);
 }
 
 Result<script::CoroutineHandle> RoomInstance::start(std::string_view function, std::vector<script::Value> arguments)
