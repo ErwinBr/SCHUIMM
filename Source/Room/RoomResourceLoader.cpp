@@ -102,7 +102,7 @@ public:
     {
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "interface resource", 1, 1, version));
-        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "script", "position", "visible", "modal", "layer",
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "script", "position", "visible", "modal", "persistent", "layer",
                                               "props", "objects"}));
         InterfaceResource scene;
         const Json* field = nullptr;
@@ -117,6 +117,9 @@ public:
         }
         if (const Json* visible = optional(root, "visible")) {
             SCHUIMM_JSON_TRY(readBool(*visible, "visible", scene.visible));
+        }
+        if (const Json* persistent = optional(root, "persistent")) {
+            SCHUIMM_JSON_TRY(readBool(*persistent, "persistent", scene.persistent));
         }
         if (const Json* modal = optional(root, "modal")) {
             SCHUIMM_JSON_TRY(readBool(*modal, "modal", scene.modal));

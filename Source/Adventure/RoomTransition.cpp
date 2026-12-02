@@ -86,8 +86,10 @@ void AdventureRuntime::advanceTransition()
         t.phase = Transition::Phase::Swap;
     }
     if (t.phase == Transition::Phase::Swap) {
-        // Destroy the departing room (cancelling what it owns), then create and publish the next.
+        // The temporary (non-persistent) interfaces go first, after their exit() handlers; then
+        // the departing room (cancelling what it owns); then the next room is created.
         const std::string id = t.destination.resource->id;
+        if (!destroyTemporaryScenes()) return;
         if (auto entered = enterPrepared(t.path, t.destination, true); !entered) {
             return fail(concat("room '", id, "' could not be entered: ", entered.error().message));
         }
@@ -139,6 +141,11 @@ void AdventureRuntime::completeTransition()
 
 void AdventureRuntime::watchLifecycle()
 {
+    if (pendingFailure_) {
+        std::string message = std::move(*pendingFailure_);
+        pendingFailure_.reset();
+        return fail(std::move(message));
+    }
     if (startCoroutine_) {
         const auto state = host_.scheduler().state(*startCoroutine_);
         if (state == script::CoroutineState::Failed) {

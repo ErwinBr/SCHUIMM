@@ -49,6 +49,9 @@ public:
     void setName(ItemInstance& item, std::string_view name);
     [[nodiscard]] bool takeChange() noexcept;
     [[nodiscard]] std::vector<ItemInstance*> presentedItems(script::ObjectRef scene);
+    // The scene `scene` is gone: its items are placed nowhere, back at their default position
+    // and visible (their logical state, possession and order stay).
+    void detachScene(script::ObjectRef scene) noexcept;
 
     [[nodiscard]] Result<script::DispatchResult> dispatch(const ItemInstance& item, std::string_view event,
                                                           std::vector<script::Value> arguments = {},

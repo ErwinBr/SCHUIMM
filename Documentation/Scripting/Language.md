@@ -258,7 +258,7 @@ the old reference names nothing. [Rooms](../Architecture/Adventure.md#rooms)
 
 An `interface` handle refers to the scene container. It can be compared to another
 `interface` or `None`. Its objects use `object` references, which widen to `entity`.
-[Interface natives](../Architecture/Adventure.md#persistent-interface-scenes)
+[Interface natives](../Architecture/Adventure.md#interface-lifecycle)
 
 Game sessions can use the engine enums `MouseButton` and `Key` in conventional
 [global input handlers](../Architecture/Adventure.md#global-input-handlers).
@@ -858,8 +858,9 @@ room:                      actor:                      object NAME:
   `self` and private variables, even if it shares source with another item. Global declarations
   in the item source participate in the game-wide program.
 * Interface scripts can contain `interface:` handlers and `object NAME:` handlers for that
-  scene's objects. The optional scene handler `init()` is queued once at game startup in
-  manifest order after all persistent instances exist. [Startup and ownership](../Architecture/Adventure.md#persistent-interface-scenes)
+  scene's objects. The optional scene handlers `init()` and `exit()` run synchronously when a
+  scene instance is created and before it is destroyed; persistent scenes are created at game
+  startup in manifest order. [Startup and ownership](../Architecture/Adventure.md#interface-lifecycle)
 * A declaration **does not create anything**: not the room, not an actor, not an object, and
   it assigns no ids. It is a named scope of functions and variables, not a class: no
   constructors or inheritance, and its variables are private to its handlers (§7.3).

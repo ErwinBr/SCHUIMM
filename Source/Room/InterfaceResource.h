@@ -16,6 +16,9 @@ struct InterfaceResource {
     Vec2 position{};
     bool visible = false;
     bool modal = false;
+    // Loaded when the game starts and kept across room changes (until unloaded); otherwise loaded
+    // with load_interface() and destroyed when the room changes.
+    bool persistent = false;
     std::int64_t layer = 0;
     std::vector<RoomProp> props;
     std::vector<RoomObjectDefinition> objects;

@@ -128,7 +128,8 @@ public:
     // smoothing, Camera2D::follow.
     static constexpr float cameraFollowSmoothing = 4.0f;
 
-    // Starts the game: the global function start_game(), once per session, as a session coroutine
+    // Starts the game: first the persistent interfaces' init() handlers (in declaration order,
+    // synchronously, if the first update() has not run them yet), then the global function start_game(), once per session, as a session coroutine
     // that may suspend (Adventure.md, "Game startup"). Hosts call it after create() (and after
     // configuring the viewport); tests may leave it out. True if the game has a start_game();
     // a game without one is valid. A second call does nothing.
@@ -214,6 +215,21 @@ private:
     void watchLifecycle();
     // A lifecycle failure: the session stops (failure()).
     void fail(std::string message);
+
+    // --- Interface lifecycle (InterfaceLifecycle.cpp) ---
+    [[nodiscard]] Result<std::unique_ptr<InterfaceScene>> createScene(const room::LoadedInterface& definition);
+    // Runs a new scene's init() synchronously; a failure is a lifecycle failure.
+    [[nodiscard]] Status initializeScene(InterfaceScene& scene);
+    // The persistent interfaces' init() handlers, once (startGame() or the first update()).
+    [[nodiscard]] Status initializeInterfaces();
+    [[nodiscard]] Result<script::ObjectRef> loadInterface(std::string_view id);
+    [[nodiscard]] Result<script::CompletionRef> requestUnload(script::ObjectRef scene);
+    // Unloads what unload_interface() asked for (between script updates).
+    void processUnloads();
+    // Destroys a scene: its exit(), then everything it owns; false after a lifecycle failure.
+    bool destroyScene(script::ObjectRef scene);
+    // At a room transition's swap: every loaded non-persistent interface, newest first.
+    bool destroyTemporaryScenes();
     void updateNativeCursor();
 
     script::ScriptHost& host_;
@@ -226,13 +242,23 @@ private:
     std::unique_ptr<GameAudio> audio_; // The session's recordings and playbacks (optional device).
     std::unique_ptr<MusicPlayer> music_; // After audio_: destroyed first, stopping its playbacks.
     bool started_ = false;               // startGame() has run.
+    bool interfacesInitialized_ = false; // The persistent interfaces' init() handlers have run.
     std::optional<script::CoroutineHandle> startCoroutine_; // start_game(), while it runs.
     std::optional<Transition> transition_;
     script::CompletionRef ready_;          // The entered room's ready(), while it runs.
     std::optional<std::string> failure_;
     script::ExecutionOwner owner_;
     Inventory inventory_;
-    std::vector<std::unique_ptr<InterfaceScene>> interfaces_;
+    std::vector<room::LoadedInterface> interfaceDefinitions_; // Every authored interface (declaration order).
+    std::vector<std::unique_ptr<InterfaceScene>> interfaces_;  // The loaded ones, in load order.
+    struct PendingUnload {
+        script::ObjectRef scene;
+        script::CompletionRef done;
+    };
+    std::vector<PendingUnload> pendingUnloads_;
+    std::vector<script::ObjectRef> sceneLifecycle_;        // Scenes whose init() or exit() runs now.
+    bool destroyingTemporaryScenes_ = false;
+    std::optional<std::string> pendingFailure_;            // A failure inside a script update.
     InputFunctions inputFunctions_;
     std::unique_ptr<room::RoomInstance> room_;
     Window* cursorWindow_ = nullptr;

@@ -310,6 +310,8 @@ const script::NativeInterface& adventureInterface()
         add("get_text_vertical_alignment", {Object}, vertical, immediate, "How a text object is aligned on its position, vertically.");
         add("set_text_vertical_alignment", {Object, vertical}, None, immediate, "Aligns a text object's block vertically on its position.");
         add("set_interface", {Item, Interface}, None, immediate, "Place the item in a scene, or detach it with None.");
+        add("load_interface", {String}, Interface, immediate, "Loads the interface (running its init()) unless it is loaded; returns it.");
+        add("unload_interface", {Interface}, None, NativeCategory::Suspending, "Destroys the interface (after its exit()); waits until it is gone.");
         add("get_interface", {Item}, Interface, immediate, "The item's assigned interface, or None.");
         add("get_interface", {String}, Interface, immediate, "Find a persistent interface scene by id.");
         add("get_interface_object", {Interface, String}, Object, immediate, "Find an object in the given interface.");

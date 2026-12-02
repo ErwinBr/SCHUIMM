@@ -98,7 +98,7 @@ void AdventureContext::cancelAll(const std::string& reason, bool includeInterfac
     // Sounds started by the room's and its actors' coroutines stop with the room; the session's
     // play on (until the session ends). Music belongs to no coroutine and is never stopped here.
     if (audio_ != nullptr) {
-        audio_->stopOwned([&](script::ExecutionOwner owner) { return includeInterfaces || owner != sessionOwner_; }, reason,
+        audio_->stopOwned([&](script::ExecutionOwner owner) { return includeInterfaces || !isPersistentOwner(owner); }, reason,
                           recorded_);
     }
     // Move the records out first: delivering notifies schedulers, whose abandon handlers may

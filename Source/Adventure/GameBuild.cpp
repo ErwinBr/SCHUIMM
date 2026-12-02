@@ -133,6 +133,18 @@ void validateGameProgram(GameBuild& build)
                                  concat("Unknown audio '", recording->text, "' in game '", build.sources.game.id, "'."),
                                  {"Declare the recording in the game resource's \"audio\"."});
     }
+    // Interfaces named by literals: load_interface("inventory").
+    for (const script::Expr* call : semantics.nativeCalls()) {
+        const auto& signature = semantics.natives()[semantics.expression(*call).callee];
+        if (signature.name != "load_interface" || signature.interfaceName != adventureInterface().name) continue;
+        const auto& argument = *call->arguments.front();
+        if (argument.kind != script::ExprKind::StringLiteral) continue;
+        const bool known = std::ranges::any_of(build.sources.interfaces, [&](const auto& loaded) { return loaded.resource->id == argument.text; });
+        if (known) continue;
+        result.diagnostics.error(script::DiagnosticPhase::Semantic, argument.range,
+                                 concat("Unknown interface '", argument.text, "' in game '", build.sources.game.id, "'."),
+                                 {"Declare the interface resource in the game resource's \"interfaces\"."});
+    }
     // Rooms named by literals: get_room("kitchen").
     for (const script::Expr* call : semantics.nativeCalls()) {
         const auto& signature = semantics.natives()[semantics.expression(*call).callee];

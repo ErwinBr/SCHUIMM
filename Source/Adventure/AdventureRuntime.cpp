@@ -4,6 +4,7 @@
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
 #include "Room/RoomResourceLoader.h"
+#include "Room/RoomScript.h"
 #include "RoomGraphics/RoomRenderer.h"
 #include "Script/Runtime/EntityHandles.h"
 
@@ -90,17 +91,26 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     if (auto status = runtime->inventory_.initialize(*items, runtime->globals_, runtime->library_); !status) {
         return std::unexpected(status.error());
     }
+    // Every authored interface is loaded as a resource and checked now; only the persistent ones
+    // become scenes (in declaration order). The others wait for load_interface().
     auto loaded = runtime->library_.loadInterfaces(runtime->game_.interfaces);
     if (!loaded) return std::unexpected(loaded.error());
-    for (auto& entry : *loaded) {
-        auto scene = InterfaceScene::create(std::move(entry), host, runtime->owner_, runtime->globals_,
-                                            runtime->game_.pixelPerfect);
-        if (!scene) return std::unexpected(scene.error());
-        if (const auto unknown = (*scene)->unknownFonts(knownFont); !unknown.empty()) {
-            return makeError(ErrorCode::InvalidData, concat("interface '", (*scene)->id(), "' uses the font '", unknown.front(),
-                                                            "', which the game does not declare"));
+    for (const auto& entry : *loaded) {
+        for (const auto& object : entry.resource->objects) {
+            if (object.text && !knownFont(object.text->font)) {
+                return makeError(ErrorCode::InvalidData, concat("interface '", entry.resource->id, "' uses the font '",
+                                                                object.text->font, "', which the game does not declare"));
+            }
         }
-        (*scene)->setTextMetrics(runtime->fonts_.get());
+        if (auto status = room::validateInterfaceScript(*entry.resource, runtime->program_->module()); !status) {
+            return std::unexpected(status.error());
+        }
+    }
+    runtime->interfaceDefinitions_ = std::move(*loaded);
+    for (const auto& entry : runtime->interfaceDefinitions_) {
+        if (!entry.resource->persistent) continue;
+        auto scene = runtime->createScene(entry);
+        if (!scene) return std::unexpected(scene.error());
         runtime->interfaces_.push_back(std::move(*scene));
     }
     natives.context().setInterfaces(&runtime->interfaces_);
@@ -130,9 +140,10 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
     natives.context().setCamera(camera);
     natives.context().setCursorGame(&runtime->game_);
-    for (const auto& scene : runtime->interfaces_) {
-        if (auto init = scene->dispatch(nullptr, "init"); !init) return std::unexpected(init.error());
-    }
+    natives.context().loadInterface_ = [runtime = runtime.get()](std::string_view id) { return runtime->loadInterface(id); };
+    natives.context().unloadInterface_ = [runtime = runtime.get()](script::ObjectRef scene) { return runtime->requestUnload(scene); };
+    // Every persistent interface exists now; their init() handlers run when the game starts
+    // (startGame(), or the first update()), after the host has configured the viewport.
     return runtime;
 }
 
@@ -144,6 +155,8 @@ AdventureRuntime::~AdventureRuntime()
     host_.cancelOwner(owner_);
     leaveRoom();
     natives_.context().setInterfaces(nullptr);
+    natives_.context().loadInterface_ = nullptr;
+    natives_.context().unloadInterface_ = nullptr;
     natives_.context().cancelAll("destroyed", true);
     natives_.context().inventory_ = nullptr;
     natives_.context().resetSpeech(nullptr);
@@ -270,8 +283,32 @@ Result<script::CoroutineHandle> AdventureRuntime::start(std::string_view functio
     return host_.start(globals_, function, std::move(arguments), owner_);
 }
 
+Status AdventureRuntime::initializeInterfaces()
+{
+    if (interfacesInitialized_) return {};
+    interfacesInitialized_ = true;
+    // In declaration order, synchronously; each may refer to every other persistent interface.
+    const std::vector<script::ObjectRef> scenes = [this] {
+        std::vector<script::ObjectRef> handles;
+        for (const auto& scene : interfaces_) handles.push_back(scene->handle());
+        return handles;
+    }();
+    for (const script::ObjectRef handle : scenes) {
+        for (const auto& scene : interfaces_) {
+            if (scene->handle() != handle) continue;
+            if (auto status = initializeScene(*scene); !status) return status;
+            break;
+        }
+    }
+    return {};
+}
+
 Result<bool> AdventureRuntime::startGame()
 {
+    if (auto initialized = initializeInterfaces(); !initialized) {
+        fail(initialized.error().message);
+        return std::unexpected(initialized.error());
+    }
     if (started_) return true;
     const auto index = program_->findFunction(startGameFunction);
     if (!index) {
@@ -428,7 +465,12 @@ void AdventureRuntime::update(double deltaSeconds)
 {
     // Lifecycle work happens here, between script updates: failures stop the session, and room
     // transitions destroy and create rooms.
+    if (!interfacesInitialized_) {
+        if (auto initialized = initializeInterfaces(); !initialized) fail(initialized.error().message);
+    }
     watchLifecycle();
+    if (failure_) return;
+    processUnloads();
     if (failure_) return;
     advanceTransition();
     if (failure_) return;

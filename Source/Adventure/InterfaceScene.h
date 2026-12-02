@@ -18,6 +18,12 @@ public:
     InterfaceScene& operator=(const InterfaceScene&) = delete;
 
     [[nodiscard]] const std::string& id() const noexcept { return loaded_.resource->id; }
+    [[nodiscard]] bool persistent() const noexcept { return loaded_.resource->persistent; }
+    // The execution owner of the scene's coroutines (its handlers and what they spawn): cancelled
+    // when the scene is unloaded.
+    [[nodiscard]] script::ExecutionOwner owner() const noexcept { return owner_; }
+    // The scene's own handle and those of its objects.
+    [[nodiscard]] std::vector<script::ObjectRef> handles() const;
     [[nodiscard]] script::ObjectRef handle() const noexcept { return handle_; }
     [[nodiscard]] Vec2 position() const noexcept { return position_; }
     [[nodiscard]] Status setPosition(Vec2 position);
@@ -34,6 +40,8 @@ public:
     [[nodiscard]] Result<script::DispatchResult> dispatch(const room::RoomObject* object, std::string_view event,
                                                           std::vector<script::Value> arguments = {},
                                                           script::CompletionRef completion = {});
+    // Runs the "interface:" handler `event` (init, exit) to completion now, without suspending.
+    [[nodiscard]] Result<script::InvokeResult> invoke(std::string_view event);
     void setEventListener(room::RoomEventListener* listener) noexcept { events_.listener = listener; }
     // The fonts its text objects are laid out with (as RoomInstance::setTextMetrics).
     void setTextMetrics(room::TextMetricsProvider* fonts) noexcept { textMetrics_ = fonts; }

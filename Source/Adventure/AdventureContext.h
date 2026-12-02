@@ -158,6 +158,8 @@ public:
     [[nodiscard]] script::ObjectRef currentRoom() const noexcept { return currentRoom_; }
     [[nodiscard]] script::ObjectRef previousRoom() const noexcept { return previousRoom_; }
     [[nodiscard]] script::ObjectRef entryObject() const noexcept { return entryObject_; }
+    // The item selected as the cursor (set_cursor(item)), or none.
+    [[nodiscard]] script::ObjectRef cursorItem() const noexcept { return cursorItem_; }
 
     // The room fade (Adventure.md, "Room fades"): one state, shared by fade_in()/fade_out() and
     // automatic transitions. amount 0 shows the room, 1 covers it with the colour.
@@ -263,6 +265,11 @@ private:
     void setCursorGame(const GameResource* game) noexcept;
     [[nodiscard]] std::vector<InterfaceScene*> visibleInterfaces() const;
     void setInterfaces(const std::vector<std::unique_ptr<InterfaceScene>>* scenes);
+    // An interface scene is being destroyed: its speech, speech settings, sounds and animation
+    // waits end with it, and the items placed in it are detached.
+    void forgetScene(const InterfaceScene& scene, std::string_view reason);
+    // The session's and the loaded interfaces' owners: what they started survives room changes.
+    [[nodiscard]] bool isPersistentOwner(script::ExecutionOwner owner) const noexcept;
 
     // Authored identifiers (AuthoredIdentifiers.cpp): the external symbols of the game program.
     // Each type has a table of slots; a slot holds an authored id and the handle of the entity
@@ -387,6 +394,10 @@ private:
     std::function<Result<script::CompletionRef>(const SessionRoom& room, std::string entry, TransitionOptions options)>
         requestTransition_;
     RoomFade roomFade_;
+    // load_interface() / unload_interface() (AdventureRuntime): the interface's handle, and the
+    // caller's completion token (null when there is nothing to unload).
+    std::function<Result<script::ObjectRef>(std::string_view id)> loadInterface_;
+    std::function<Result<script::CompletionRef>(script::ObjectRef scene)> unloadInterface_;
     Logger* logger_ = nullptr;        // The session's (set by AdventureRuntime).
     script::ObjectRef cameraTarget_;  // The actor the camera follows (set_camera_target), or none.
     // Running a room lifecycle handler of the current transition: requests are refused there.

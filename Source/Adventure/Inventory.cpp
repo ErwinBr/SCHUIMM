@@ -119,6 +119,16 @@ void Inventory::setName(ItemInstance& item, std::string_view name)
 
 bool Inventory::takeChange() noexcept { return std::exchange(changed_, false); }
 
+void Inventory::detachScene(script::ObjectRef scene) noexcept
+{
+    for (ItemInstance& item : items_) {
+        if (item.scene != scene) continue;
+        item.scene = {};
+        item.position = {};
+        item.visible = true;
+    }
+}
+
 std::vector<ItemInstance*> Inventory::presentedItems(script::ObjectRef scene)
 {
     std::vector<ItemInstance*> result;

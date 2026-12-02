@@ -59,10 +59,11 @@ The game session owns one persistent instance per item resource and one ordered 
 of references to those items. Placed items join the interface draw and picking order and
 can supply cursor artwork. [Inventory and item behaviours](Adventure.md#inventory-and-item-behaviours)
 
-The session owns persistent interface scenes with their own scripts, objects, screen-space
-origins, visibility and drawing layers. They render between the room and cursor. Unified input
-picks in reverse draw order and captures button targets when the native transition arrives.
-[Persistent interface scenes](Adventure.md#persistent-interface-scenes)
+The session owns interface scenes with their own scripts, objects, screen-space origins,
+visibility and drawing layers: persistent ones for the whole session, temporary ones until the
+next room change. They render between the room and cursor. Unified input picks in reverse draw
+order and captures button targets when the native transition arrives.
+[Interface lifecycle](Adventure.md#interface-lifecycle)
 
 ## Project structure
 

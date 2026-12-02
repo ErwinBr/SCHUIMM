@@ -121,7 +121,10 @@ See [Rooms.md](Rooms.md).
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
 * Room object and actor references resolve against the active room and expire when it is destroyed.
-  Item, interface scene and interface object references are scoped to the game session.
+  Item references are scoped to the game session; interface scene and interface object
+  references to their scene instance (a persistent scene lives until it is unloaded, a temporary
+  one until the next room change). An unloaded interface is not kept: loading it again starts
+  from its resource.
 * A `RoomInstance` must be destroyed outside the script scheduler update. Destruction cancels
   room-owned and actor-owned coroutines. Session work can survive the room change, though a
   session coroutine waiting on a cancelled room operation or entity event is also cancelled.

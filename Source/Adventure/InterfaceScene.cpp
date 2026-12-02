@@ -1,6 +1,7 @@
 #include "Adventure/InterfaceScene.h"
 
 #include "Adventure/AdventureContext.h"
+#include "Adventure/GameAudio.h"
 #include "Adventure/Inventory.h"
 
 #include "Core/Common/StringBuilder.h"
@@ -102,6 +103,19 @@ std::shared_ptr<script::BehaviourInstance> InterfaceScene::behaviour(const room:
     if (object == nullptr) return script_;
     const auto found = std::ranges::find_if(objects_, [object](const auto& entry) { return &entry == object; });
     return found == objects_.end() ? nullptr : objectScripts_[static_cast<std::size_t>(found - objects_.begin())];
+}
+
+std::vector<script::ObjectRef> InterfaceScene::handles() const
+{
+    std::vector<script::ObjectRef> out{handle_};
+    for (const room::RoomObject& object : objects_) out.push_back(object.handle());
+    return out;
+}
+
+Result<script::InvokeResult> InterfaceScene::invoke(std::string_view event)
+{
+    if (!script_) return script::InvokeResult{};
+    return host_.invokeNow(script_, event, owner_);
 }
 
 Result<script::DispatchResult> InterfaceScene::dispatch(const room::RoomObject* object, std::string_view event,
@@ -311,12 +325,61 @@ void AdventureContext::setInterfaces(const std::vector<std::unique_ptr<Interface
     }
 }
 
+bool AdventureContext::isPersistentOwner(script::ExecutionOwner owner) const noexcept
+{
+    if (owner == sessionOwner_) return true;
+    if (interfaces_ != nullptr) {
+        for (const auto& scene : *interfaces_) {
+            if (scene->owner() == owner) return true;
+        }
+    }
+    return false;
+}
+
+void AdventureContext::forgetScene(const InterfaceScene& scene, std::string_view reason)
+{
+    const std::vector<script::ObjectRef> handles = scene.handles();
+    const auto ofScene = [&handles](script::ObjectRef handle) { return std::ranges::find(handles, handle) != handles.end(); };
+    endSpeechWhere([&](const SpeechLine& line) { return ofScene(line.speaker); }, false, reason);
+    std::erase_if(speechOverrides_, [&](const auto& entry) { return ofScene(script::ObjectRef{entry.first}); });
+    if (audio_ != nullptr) {
+        audio_->stopOwned([owner = scene.owner()](script::ExecutionOwner o) { return o == owner; }, reason, recorded_);
+    }
+    for (auto it = playbacks_.begin(); it != playbacks_.end();) {
+        if (!ofScene(it->entity)) {
+            ++it;
+            continue;
+        }
+        it->token->recordCancelled(std::string(reason));
+        recorded_.push_back(std::move(it->token));
+        it = playbacks_.erase(it);
+    }
+    if (inventory_ != nullptr) inventory_->detachScene(scene.handle());
+}
+
 void AdventureContext::addInterfaceNatives(std::unordered_map<std::string, script::NativeImplementation>& natives)
 {
     using script::NativeContext;
     using script::NativeResult;
     using script::Value;
     using Arguments = std::span<const Value>;
+    // load_interface(id): the interface, loaded and initialised now if it was not loaded.
+    natives["load_interface"] = [this](NativeContext&, Arguments args) {
+        if (!loadInterface_) return NativeResult::error("no game session is running");
+        auto scene = loadInterface_(args[0].asString());
+        if (!scene) return NativeResult::error(scene.error().message);
+        return NativeResult::returnValue(Value::fromInterface(*scene));
+    };
+    // unload_interface(scene): waits until the interface is destroyed (between script updates).
+    // A caller that belongs to that interface ends with it.
+    natives["unload_interface"] = [this](NativeContext&, Arguments args) {
+        if (!unloadInterface_) return NativeResult::error("no game session is running");
+        if (args[0].asReference().isNull()) return NativeResult::error("the interface reference is null");
+        auto token = unloadInterface_(args[0].asReference());
+        if (!token) return NativeResult::error(token.error().message);
+        if (!*token) return NativeResult::returnValue(); // Not loaded: nothing to do.
+        return NativeResult::await(std::move(*token), false);
+    };
     natives["get_interface"] = [this](NativeContext&, Arguments args) {
         if (args[0].is(script::ScriptType::Item)) {
             const auto item = resolveItem(args[0]);

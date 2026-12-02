@@ -153,7 +153,8 @@ Who started a coroutine decides who owns it, not the file of the function it run
 |---|---|---|
 | `dispatchRoom`, `dispatchObject`, `RoomInstance::start` | the room instance | the room is destroyed |
 | `dispatchActor` | that actor | its room is destroyed |
-| `AdventureRuntime::start`, item and interface handlers | the session | the session ends |
+| `AdventureRuntime::start`, `start_game()`, item handlers | the session | the session ends |
+| interface and interface object handlers | that interface scene | the scene is unloaded or destroyed (a temporary scene at the next room change) |
 
 A spawned coroutine has its spawner's owner. A room handler that spawns the global function
 `delayed_reward()` gives the room a coroutine that ends with the room. The same function started
@@ -505,19 +506,69 @@ follow-up notification on the next update.
 For static items, `get_animation` returns an empty string. Animation controls have no effect,
 and `play_animation` returns a completed operation that can safely be passed to `wait`.
 
-## Persistent interface scenes
+## Interface lifecycle
 
-The session constructs every interface scene and its objects before queuing any interface
-`init` handlers. The optional `interface: init()` handlers are queued in game declaration order
-before startup calls the host makes after session creation. They run on the ordinary scheduler
-and may suspend. This lets startup code inspect global variables, items and other interfaces.
-An `init` handler is queued once per session, even for an initially hidden scene.
+An interface scene is either **persistent** (`"persistent": true` in its resource) or
+**temporary** (the default):
 
-If an interface `init` handler queries screen dimensions, the host must call
-`AdventureRuntime::configureInput` or `attachCursorDisplay` after creating the runtime
-and before the first `ScriptHost::update`. Until the viewport is configured, the
-screen dimension queries return zero. This also applies when the game starts with
-an interface and enters its first room later.
+| | Persistent | Temporary |
+|---|---|---|
+| created | when the session starts | by `load_interface(id)` |
+| room changes | kept, with all its state | destroyed (after its `exit()`) at the room swap |
+| `unload_interface` | destroys it | destroys it |
+| loaded again | a fresh instance from its authored defaults | the same |
+
+**Startup.** The session creates every persistent scene (in the game's declaration order) and
+resolves their authored identifiers before any of them initialises, so one may refer to another.
+Their `init()` handlers then run synchronously, in declaration order, when the game starts:
+`AdventureRuntime::startGame()` runs them before `start_game()` (or the first `update()` does,
+for hosts that do not call `startGame()`), after the host has configured the viewport. Temporary
+scenes do not exist until they are loaded.
+
+| Function | Category | Notes |
+|---|---|---|
+| `load_interface(id: string) -> interface` | immediate | creates the scene, resolves its identifiers and runs its `init()` before it returns; a loaded scene is returned as it is (no second `init()`). An unknown id is an error (a literal one at build time) |
+| `unload_interface(target: interface)` | suspending | destroys the scene between script updates: its `exit()` runs, everything it owns ends, then the caller goes on. An interface that is not loaded is ignored |
+
+```python
+func open_inventory():
+	load_interface("inventory")
+	set_visible(inventory, True)
+
+object close_button:
+	func click():
+		unload_interface(inventory)
+		print("never printed: this handler belonged to the inventory")
+```
+
+**Lifecycle handlers.** `interface: init()` runs once per scene instance, `exit()` before the
+scene is destroyed (by `unload_interface` or a room change; not when the session ends). Both run
+synchronously and cannot suspend ([Runtime.md](../Scripting/Runtime.md#synchronous-invocations));
+a failure stops the session. Showing and hiding a scene runs neither. A scene cannot be unloaded
+from its own `init()` or `exit()`, and while a room change destroys the temporary scenes no other
+temporary scene can be loaded.
+
+**What a scene owns.** Each loaded scene has an execution owner of its own: its handlers, and
+what they spawn, belong to it. Destroying the scene cancels them (a handler that unloads its own
+scene does not run on), and ends its objects' speech, speech settings and animation waits and the
+sounds its coroutines started. Persistent scenes' coroutines, like the session's, survive room
+changes.
+
+**Destroying a scene resets it.** Its variables, its objects' variables, positions, visibility,
+text and animation are gone; loading it again starts from the resource. The items placed in it
+stay as they are (possession, order, names, variables, the item cursor) but are placed nowhere,
+at position (0, 0), visible: the scene's `init()` places them again, for instance:
+
+```python
+interface:
+	func init():
+		for item in get_inventory():
+			set_interface(item, inventory)
+		layout_inventory()
+```
+
+Authored identifiers follow: after loading, `inventory` names the new scene and its objects;
+after unloading, `None`. A captured `interface` reference stays with the old scene (invalid).
 
 The scene has a virtual-screen origin. Its objects and props use local positions, so moving the
 scene offsets all of its artwork. A scene and its objects retain their identities, display names,

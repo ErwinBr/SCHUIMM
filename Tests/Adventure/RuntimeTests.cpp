@@ -2578,21 +2578,21 @@ SCHUIMM_TEST(Runtime_InterfaceResourcesAndScriptsAreValidated)
     g.write("Game.game.json", manifest);
     const auto compile = [&] { return compileGame(*g.locator, asset("Game.game.json")); };
     CHECK(!compile().has_value());
-    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","actors":[]})");
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","actors":[]})");
     const auto actors = compile();
     REQUIRE(!actors.has_value());
     CHECK(actors.error().message.contains("actors"));
-    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","props":[
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","props":[
         {"id":"box","sprite":"Art/missing.png","position":[0,0]}]})");
     const auto art = compile();
     REQUIRE(!art.has_value());
     CHECK(art.error().message.contains("props[0].sprite"));
 
-    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"Rooms/Kitchen.sch"})");
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","script":"Rooms/Kitchen.sch"})");
     const auto role = compile();
     REQUIRE(!role.has_value());
     CHECK(role.error().message.contains("as an interface script"));
-    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"UI/Panel.sch"})");
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","script":"UI/Panel.sch"})");
     g.write("UI/Panel.sch", "object missing:\n\tfunc act():\n\t\tpass\n");
     const auto missing = compile();
     REQUIRE(missing.has_value());
@@ -2605,7 +2605,7 @@ SCHUIMM_TEST(Runtime_InterfaceResourcesAndScriptsAreValidated)
     CHECK(script::formatDiagnostics((*init)->result).contains("init handler must take no arguments and return nothing"));
 
     g.write("UI/Panel.sch", "interface:\n\tfunc ping():\n\t\tpass\n");
-    g.write("UI/Other.interface.json", R"({"version":1,"id":"panel"})");
+    g.write("UI/Other.interface.json", R"({"version":1,"persistent":true,"id":"panel"})");
     g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Other.interface.json"])"));
     const auto duplicate = compile();
     REQUIRE(!duplicate.has_value());
@@ -2616,12 +2616,12 @@ SCHUIMM_TEST(Runtime_InterfaceSceneStateAndPlaybackPersistAcrossRooms)
 {
     Game g;
     g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Other.interface.json"])"));
-    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"UI/Panel.sch","position":[10,20],"modal":true,"layer":20,
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","script":"UI/Panel.sch","position":[10,20],"modal":true,"layer":20,
        "objects":[{"id":"panel_button","name":"Panel button","position":[1,2],
        "animation_resources":{"main":"Art/button.anim.json"},
        "animations":{"idle":{"resource":"main","clip":"idle"},"flash":{"resource":"main","clip":"flash"}},
        "default_animation":"idle"}]})");
-    g.write("UI/Other.interface.json", R"({"version":1,"id":"other","script":"UI/Other.sch","objects":[{"id":"other_button","position":[1,2]}]})");
+    g.write("UI/Other.interface.json", R"({"version":1,"persistent":true,"id":"other","script":"UI/Other.sch","objects":[{"id":"other_button","position":[1,2]}]})");
     g.write("Art/button.anim.json", R"({"version":1,"clips":{
        "idle":{"loop":true,"frames":[{"image":"Art/sheet.png","source":[0,0,8,8],"pivot":[0,0],"duration":30}]},
        "flash":{"loop":false,"frames":[{"image":"Art/sheet.png","source":[8,0,8,8],"pivot":[0,0],"duration":30}]}}})");
@@ -2724,7 +2724,7 @@ func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 	print(get_name(target))
 )", &camera);
     g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Title.interface.json"])"));
-    g.write("UI/Title.interface.json", R"({"version":1,"id":"title","visible":true,"script":"UI/Title.sch",
+    g.write("UI/Title.interface.json", R"({"version":1,"persistent":true,"id":"title","visible":true,"script":"UI/Title.sch",
         "objects":[{"id":"start","name":"Start","position":[90,20],
         "hit_area":{"type":"rectangle","position":[0,0],"size":[20,20]}}]})");
     g.write("UI/Title.sch", R"(interface:
@@ -2768,12 +2768,12 @@ SCHUIMM_TEST(Runtime_InterfaceDrawingUsesVirtualCoordinatesAndStableLayers)
         "cursors":[{"id":"arrow","image":"Art/cursor.png","hotspot":[0,0]}],"default_cursor":"arrow")"));
     g.write("Art/cursor.png", test::opaquePng(4, 4));
     g.write("Art/hidden.png", test::opaquePng(8, 8));
-    g.write("UI/First.interface.json", R"({"version":1,"id":"first","position":[10,5],"visible":true,"layer":1,
+    g.write("UI/First.interface.json", R"({"version":1,"persistent":true,"id":"first","position":[10,5],"visible":true,"layer":1,
                 "objects":[{"id":"first_button","position":[4,12],"sprite":"Art/sheet.png"}],
                 "props":[{"id":"panel","position":[2,8],"sprite":"Art/sheet.png"}]})");
-    g.write("UI/Second.interface.json", R"({"version":1,"id":"second","position":[20,5],"visible":true,"layer":1,
+    g.write("UI/Second.interface.json", R"({"version":1,"persistent":true,"id":"second","position":[20,5],"visible":true,"layer":1,
                 "objects":[{"id":"second_button","position":[4,12],"sprite":"Art/sheet.png"}]})");
-    g.write("UI/Hidden.interface.json", R"({"version":1,"id":"hidden","position":[30,5],
+    g.write("UI/Hidden.interface.json", R"({"version":1,"persistent":true,"id":"hidden","position":[30,5],
                 "objects":[{"id":"hidden_button","position":[4,12],"sprite":"Art/hidden.png"}]})");
     g.build();
     g.newSession(&camera);
@@ -2822,7 +2822,7 @@ SCHUIMM_TEST(Runtime_PixelPerfectSnapsInterfaceDrawingAndPickingTogether)
 )");
     g.write("Art/tile.png", test::opaquePng(4, 4));
     g.write("Items/Key.item.json", R"({"version":1,"id":"key","name":"Key","sprite":"Art/tile.png","hotspot":[0.75,0.75]})");
-    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","visible":true,"position":[10.25,20.25],
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","visible":true,"position":[10.25,20.25],
        "props":[{"id":"trim","sprite":"Art/tile.png","position":[0,0],"pivot":[0.75,0.75]}],
        "objects":[{"id":"under","position":[-1,-1],"hit_area":{"type":"rectangle","position":[0,0],"size":[8,8]}},
          {"id":"painted","sprite":"Art/tile.png","position":[10,0.25],"pivot":[0.75,0.75]},
@@ -2862,7 +2862,7 @@ SCHUIMM_TEST(Runtime_PixelPerfectSnapsInterfaceDrawingAndPickingTogether)
 SCHUIMM_TEST(Runtime_InterfaceLocalPickingUsesObjectAreasAndBlockingProps)
 {
     Game g;
-    g.write("UI/Picking.interface.json", R"({"version":1,"id":"picking","position":[50,30],"visible":true,
+    g.write("UI/Picking.interface.json", R"({"version":1,"persistent":true,"id":"picking","position":[50,30],"visible":true,
         "props":[{"id":"cover","sprite":"Art/sheet.png","position":[0,10]}],
         "objects":[
             {"id":"behind","position":[0,0],"sprite":"Art/sheet.png"},
@@ -2923,10 +2923,10 @@ func hide_top():
     const auto png = test::testAssetLocator().readBytes(asset("Images/rgba_4x2.png"));
     REQUIRE(png.has_value());
     g.write("Art/coverage.png", *png);
-    g.write("UI/Bottom.interface.json", R"({"version":1,"id":"bottom","visible":true,"layer":10,
+    g.write("UI/Bottom.interface.json", R"({"version":1,"persistent":true,"id":"bottom","visible":true,"layer":10,
       "objects":[{"id":"bottom_target","name":"Bottom","position":[0,0],
                   "hit_area":{"type":"rectangle","position":[0,0],"size":[120,90]}}]})");
-    g.write("UI/Top.interface.json", R"({"version":1,"id":"top","visible":true,"layer":10,"position":[20,10],
+    g.write("UI/Top.interface.json", R"({"version":1,"persistent":true,"id":"top","visible":true,"layer":10,"position":[20,10],
       "objects":[{"id":"top_target","name":"Top","position":[0,0],
                   "hit_area":{"type":"rectangle","position":[0,0],"size":[8,8]}}],
       "props":[{"id":"cover","sprite":"Art/coverage.png","position":[0,10]},
@@ -3020,7 +3020,7 @@ func mouse_released(button: MouseButton, position: vec2, target: entity):
 	print(is_valid(get_mouse_over()))
 )", &camera);
     g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Panel.interface.json"])"));
-    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","visible":true,"position":[118,48],
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","visible":true,"position":[118,48],
       "objects":[{"id":"panel_mug","position":[0,0],
                   "hit_area":{"type":"rectangle","position":[0,0],"size":[5,5]}}]})");
     g.write("Rooms/Kitchen.room.json", R"({"version":1,"id":"kitchen","size":{"width":400,"height":300},
@@ -3120,9 +3120,9 @@ func mouse_pressed(button: MouseButton, position: vec2, target: entity):
     g.write("Art/key.png", *png);
     g.write("Art/plain.png", test::opaquePng(2, 2));
     g.write("Items/Key.item.json", R"({"version":1,"id":"key","name":"Brass key","sprite":"Art/key.png","hotspot":[1,1]})");
-    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","position":[20,15],"visible":true,
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","position":[20,15],"visible":true,
         "objects":[{"id":"under","position":[0,0],"hit_area":{"type":"rectangle","position":[0,0],"size":[60,60]}}]})");
-    g.write("UI/Other.interface.json", R"({"version":1,"id":"other","position":[100,50],"visible":true})");
+    g.write("UI/Other.interface.json", R"({"version":1,"persistent":true,"id":"other","position":[100,50],"visible":true})");
     g.build();
     g.newSession();
     g.enter("Rooms/Kitchen.room.json");
@@ -3293,7 +3293,7 @@ func reject_array():
 		print(get_name(other))
 		print(is_interacting(get_actor("cook")))
 )");
-    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","script":"UI/Panel.sch",
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","script":"UI/Panel.sch",
                "objects":[{"id":"button","position":[0,0]}]})");
     g.write("UI/Panel.sch", R"(interface:
 	func notice(value: float):
@@ -3359,7 +3359,7 @@ void addPersistentEntities(Game& g)
 {
     g.write("Items/Cup.item.json", R"({"version":1,"id":"cup","sprite":"Art/sheet.png"})");
     g.write("UI/Panel.interface.json",
-            R"({"version":1,"id":"panel","objects":[{"id":"panel_button","position":[1,2],"sprite":"Art/sheet.png"}]})");
+            R"({"version":1,"persistent":true,"id":"panel","objects":[{"id":"panel_button","position":[1,2],"sprite":"Art/sheet.png"}]})");
     g.write("Game.game.json", gameWithSettings(R"("items": ["Items/Cup.item.json"], "interfaces": ["UI/Panel.interface.json"])"));
 }
 
@@ -4036,6 +4036,285 @@ SCHUIMM_TEST(Camera_EveryRoomStartsWithItsOwnCamera)
     CHECK(!built || !(*built)->result.success);
 }
 
+// --- The interface lifecycle (Adventure.md, "Interface lifecycle") --------------------------------
+
+namespace {
+
+std::vector<std::byte> halfSecondWav();
+
+// Persistent "hud" and "bar"; temporary "popup" and "bag"; an item; a recording; transitions.
+void addInterfaceLifecycle(Game& g, std::string_view popupExit = "\t\tprint(\"popup exit\")\n")
+{
+    addTransitions(g);
+    g.write("Audio/door.wav", halfSecondWav());
+    g.write("Items/Cup.item.json", R"({"version":1,"id":"cup","name":"cup","sprite":"Art/sheet.png","script":"Items/Cup.sch"})");
+    g.write("Items/Cup.sch", "item:\n\tvar polished: int = 0\n\n\tfunc use():\n\t\tpolished += 1\n");
+    g.write("UI/Hud.interface.json", R"({"version":1,"persistent":true,"id":"hud","script":"UI/Hud.sch",
+        "objects":[{"id":"hud_label","position":[1,1],"hit_area":{"type":"rectangle","position":[0,0],"size":[4,4]}}]})");
+    g.write("UI/Hud.sch", "interface:\n\tvar loads: int = 0\n\n\tfunc init():\n\t\tloads += 1\n"
+                          "\t\tprint(\"hud init \" + str(is_valid(bar)) + \" \" + str(is_valid(popup)))\n\n"
+                          "\tfunc exit():\n\t\tprint(\"hud exit\")\n");
+    g.write("UI/Bar.interface.json", R"({"version":1,"persistent":true,"id":"bar","script":"UI/Bar.sch"})");
+    g.write("UI/Bar.sch", "interface:\n\tfunc init():\n\t\tprint(\"bar init\")\n");
+    g.write("UI/Popup.interface.json", R"({"version":1,"id":"popup","visible":true,"script":"UI/Popup.sch",
+        "objects":[{"id":"close_button","position":[50,50],"hit_area":{"type":"rectangle","position":[0,0],"size":[10,10]}}]})");
+    g.write("UI/Popup.sch", concat("interface:\n\tvar clicks: int = 0\n\n\tfunc init():\n\t\tprint(\"popup init \" + str(clicks))\n\n"
+                                   "\tfunc exit():\n", popupExit, "\n"
+                                   "object close_button:\n\tfunc click():\n\t\tunload_interface(popup)\n\t\tprint(\"never: the popup is gone\")\n\n"
+                                   "\tfunc count():\n\t\tprint(\"clicked\")\n\n"
+                                   "\tfunc linger():\n\t\tspawn later()\n\n"
+                                   "\tfunc later():\n\t\twait(0.5)\n\t\tprint(\"never: the popup's coroutine\")\n\n"
+                                   "\tfunc hum():\n\t\tplay_sound(\"door\", True)\n\t\tsay(self, \"Buzz.\")\n"));
+    g.write("UI/Bag.interface.json", R"({"version":1,"id":"bag","visible":true,"script":"UI/Bag.sch"})");
+    g.write("UI/Bag.sch", "interface:\n\tfunc init():\n\t\tset_interface(cup, bag)\n\t\tset_position(cup, vec2(5, 6))\n\t\tprint(\"bag init\")\n");
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+var kept: interface
+
+func go(target: room):
+	change_room(target)
+	print("arrived")
+
+func open_popup():
+	kept = load_interface("popup")
+	var again = load_interface("popup")
+	print("loaded " + str(kept == again) + " " + str(popup == kept))
+
+func close_popup():
+	unload_interface(popup)
+	print("unloaded " + str(popup == None) + " " + str(is_valid(kept)))
+
+func close_hud():
+	unload_interface(hud)
+	print("hud unloaded " + str(hud == None))
+
+func open_hud():
+	load_interface("hud")
+
+func nothing_to_close():
+	unload_interface(kept)
+	print("nothing to unload")
+
+func wrong():
+	var name = "pop" + "out"
+	load_interface(name)
+
+func items():
+	print(str(get_interface(cup) == None) + " " + str(get_position(cup).x) + "," + str(get_position(cup).y) + " " + str(is_visible(cup)) + " " + str(has_inventory(cup)) + " " + get_name(cup))
+)"));
+    g.write("Game.game.json", gameWithSettings(R"("items": ["Items/Cup.item.json"],
+        "interfaces": ["UI/Hud.interface.json", "UI/Bar.interface.json", "UI/Popup.interface.json", "UI/Bag.interface.json"],
+        "audio": [{"id": "door", "file": "Audio/door.wav"}])"));
+    g.build();
+    g.newSession();
+}
+
+} // namespace
+
+SCHUIMM_TEST(Interfaces_PersistentOnesStartWithTheGameInOrder)
+{
+    Game g;
+    addInterfaceLifecycle(g);
+    // Created with the session (before any init runs, so hud sees bar); temporary ones are absent.
+    CHECK(g.runtime->interfaceScene("hud") != nullptr);
+    CHECK(g.runtime->interfaceScene("bar") != nullptr);
+    CHECK(g.runtime->interfaceScene("popup") == nullptr);
+    CHECK(g.joined().empty());
+    REQUIRE(g.runtime->startGame().has_value());
+    CHECK_EQ(g.joined(), std::string("hud init True False\nbar init\n"));
+    g.frames(2, 0.0);
+    CHECK(g.joined().empty()); // Once only.
+}
+
+SCHUIMM_TEST(Interfaces_LoadAndUnloadOnRequest)
+{
+    Game g;
+    addInterfaceLifecycle(g);
+    REQUIRE(g.runtime->startGame().has_value());
+    (void)g.joined();
+    const auto run = [&](std::string_view f) {
+        REQUIRE(g.runtime->start(f).has_value());
+        g.frames(2, 0.0);
+        return g.joined();
+    };
+    // Loaded with its init() before load_interface returns; loading it again changes nothing.
+    CHECK_EQ(run("open_popup"), std::string("popup init 0\nloaded True True\n"));
+    InterfaceScene* popup = g.runtime->interfaceScene("popup");
+    REQUIRE(popup != nullptr);
+    popup->setVisible(false);
+    CHECK_EQ(run("open_popup"), std::string("loaded True True\n"));
+    CHECK(!g.runtime->interfaceScene("popup")->visible()); // Its state was kept.
+    // Unloaded between updates after its exit(); the (session) caller goes on; captured
+    // references stay stale; the identifier names nothing.
+    CHECK_EQ(run("close_popup"), std::string("popup exit\nunloaded True False\n"));
+    CHECK(g.runtime->interfaceScene("popup") == nullptr);
+    CHECK_EQ(run("nothing_to_close"), std::string("nothing to unload\n"));
+    // A fresh instance after reloading: authored state again.
+    CHECK_EQ(run("open_popup"), std::string("popup init 0\nloaded True True\n"));
+    CHECK(g.runtime->interfaceScene("popup")->visible());
+    // A handler of the popup unloading its own popup ends there; the popup's coroutines end too.
+    const room::RoomObject* close = g.runtime->interfaceScene("popup")->object("close_button");
+    REQUIRE(close != nullptr);
+    g.handled(g.runtime->interfaceScene("popup")->dispatch(close, "linger"));
+    g.handled(g.runtime->interfaceScene("popup")->dispatch(close, "click"));
+    g.frames(10, 0.1);
+    std::string text = g.joined();
+    CHECK(text.contains("popup exit"));
+    CHECK(!text.contains("never"));
+    CHECK(g.runtime->interfaceScene("popup") == nullptr);
+    // Persistent interfaces can be unloaded and loaded again, fresh.
+    CHECK_EQ(run("close_hud"), std::string("hud exit\nhud unloaded True\n"));
+    CHECK_EQ(run("open_hud"), std::string("hud init True False\n"));
+    // Unknown interfaces are errors (a literal one at build time).
+    CHECK(run("wrong").contains("unknown interface 'popout'"));
+}
+
+SCHUIMM_TEST(Interfaces_TemporaryOnesEndWithTheirRoom)
+{
+    Game g;
+    addInterfaceLifecycle(g);
+    REQUIRE(g.runtime->startGame().has_value());
+    (void)g.joined();
+    const script::Value kitchen = script::Value::fromRoom(g.runtime->context().findRoom("kitchen")->handle);
+    const script::Value garden = script::Value::fromRoom(g.runtime->context().findRoom("garden")->handle);
+    // Entering the first room from none destroys the temporary interfaces too.
+    REQUIRE(g.runtime->start("open_popup").has_value());
+    g.frames(1, 0.0);
+    REQUIRE(g.runtime->start("go", {kitchen}).has_value());
+    g.frames(3, 0.0);
+    std::string text = g.joined();
+    CHECK(text.contains("popup exit"));
+    CHECK(g.runtime->interfaceScene("popup") == nullptr);
+    CHECK(g.runtime->interfaceScene("hud") != nullptr); // Persistent: kept, with its state.
+    // Re-entering the same room does it again; the popup's sounds and speech end with it.
+    REQUIRE(g.runtime->start("open_popup").has_value());
+    g.frames(1, 0.0);
+    const room::RoomObject* close = g.runtime->interfaceScene("popup")->object("close_button");
+    g.handled(g.runtime->interfaceScene("popup")->dispatch(close, "hum"));
+    g.frames(1, 0.0);
+    CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{1});
+    CHECK_EQ(g.runtime->context().speechLineCount(), std::size_t{1});
+    REQUIRE(g.runtime->start("go", {kitchen}).has_value());
+    g.frames(6, 0.1); // The kitchen's exit() takes 0.3 s.
+    CHECK(g.joined().contains("popup exit"));
+    g.frames(1, 0.0);
+    CHECK_EQ(g.runtime->audio().playbackCount(), std::size_t{0});
+    CHECK_EQ(g.runtime->context().speechLineCount(), std::size_t{0});
+    // A temporary interface's exit() cannot load another temporary one meanwhile: a lifecycle failure.
+    Game h;
+    addInterfaceLifecycle(h, "\t\tload_interface(\"bag\")\n");
+    REQUIRE(h.runtime->startGame().has_value());
+    REQUIRE(h.runtime->start("open_popup").has_value());
+    h.frames(1, 0.0);
+    const script::Value hGarden = script::Value::fromRoom(h.runtime->context().findRoom("garden")->handle);
+    REQUIRE(h.runtime->start("go", {hGarden}).has_value());
+    h.frames(3, 0.0);
+    REQUIRE(h.runtime->failure().has_value());
+    CHECK(h.runtime->failure()->contains("interface 'popup': exit() failed"));
+    CHECK(h.runtime->failure()->contains("cannot be loaded while a room transition destroys the temporary interfaces"));
+}
+
+SCHUIMM_TEST(Interfaces_ItemsOutliveTheirInterface)
+{
+    Game g;
+    addInterfaceLifecycle(g);
+    g.write("Items/Cup.sch", "item:\n\tvar polished: int = 0\n\n\tfunc use():\n\t\tpolished += 1\n\n\tfunc report():\n\t\tprint(\"polished \" + str(polished))\n");
+    g.write("Scripts/Global.sch", concat(globalScript, R"(
+func prepare():
+	add_inventory(cup)
+	trigger_event(cup, "use")
+	trigger_event(cup, "use")
+	set_name(cup, "shiny cup")
+	load_interface("bag")
+	set_visible(cup, False)
+	set_cursor(cup)
+
+func reload_bag():
+	load_interface("bag")
+	print(get_interface(cup) == bag)
+)"));
+    g.build();
+    g.newSession();
+    REQUIRE(g.runtime->startGame().has_value());
+    const auto run = [&](std::string_view f) {
+        REQUIRE(g.runtime->start(f).has_value());
+        g.frames(2, 0.0);
+        return g.joined();
+    };
+    REQUIRE(g.runtime->start("prepare").has_value());
+    g.frames(8, 0.0); // Each trigger_event waits for its handler.
+    CHECK(g.joined().contains("bag init"));
+    CHECK(run("items").contains("False 5.0,6.0 False True shiny cup"));
+    // The bag goes with the room change; the cup stays, placed nowhere, back at its default
+    // presentation, with its name, its possession, its variables and as the cursor.
+    const script::Value kitchen = script::Value::fromRoom(g.runtime->context().findRoom("kitchen")->handle);
+    REQUIRE(g.runtime->start("go", {kitchen}).has_value());
+    g.frames(3, 0.0);
+    (void)g.joined();
+    CHECK(g.runtime->interfaceScene("bag") == nullptr);
+    CHECK(run("items").contains("True 0.0,0.0 True True shiny cup"));
+    g.handled(g.runtime->dispatchItem("cup", "report"));
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("polished 2\n"));
+    CHECK(!g.runtime->context().cursorItem().isNull()); // Still the cup.
+    // Reloaded, its init() places the cup again.
+    CHECK_EQ(run("reload_bag"), std::string("bag init\nTrue\n"));
+}
+
+SCHUIMM_TEST(Interfaces_LifecycleRulesAndOwnership)
+{
+    // A persistent interface's handler that changes rooms continues in the new room; a temporary
+    // interface's handler ends with its interface.
+    {
+        Game g;
+        addInterfaceLifecycle(g);
+        g.write("UI/Hud.sch", "interface:\n\tfunc init():\n\t\tpass\n\nobject hud_label:\n\tfunc click():\n"
+                              "\t\tchange_room(kitchen)\n\t\tprint(\"hud continues\")\n");
+        g.write("UI/Popup.sch", "object close_button:\n\tfunc click():\n\t\tchange_room(garden)\n\t\tprint(\"never: popup\")\n");
+        g.build();
+        g.newSession();
+        REQUIRE(g.runtime->startGame().has_value());
+        InterfaceScene* hud = g.runtime->interfaceScene("hud");
+        g.handled(hud->dispatch(hud->object("hud_label"), "click"));
+        g.frames(4, 0.1);
+        CHECK(g.joined().contains("hud continues"));
+        REQUIRE(g.runtime->start("open_popup").has_value());
+        g.frames(1, 0.0);
+        InterfaceScene* popup = g.runtime->interfaceScene("popup");
+        g.handled(popup->dispatch(popup->object("close_button"), "click"));
+        g.frames(10, 0.1);
+        const std::string text = g.joined();
+        CHECK(!text.contains("never"));
+        CHECK_EQ(g.runtime->activeRoom()->resource().id, std::string("garden"));
+    }
+    // An init() that suspends fails the load and stops the session.
+    {
+        Game g;
+        addInterfaceLifecycle(g);
+        g.write("UI/Popup.sch", "interface:\n\tfunc init():\n\t\twait(0.1)\n");
+        g.build();
+        g.newSession();
+        REQUIRE(g.runtime->startGame().has_value());
+        REQUIRE(g.runtime->start("open_popup").has_value());
+        g.frames(3, 0.0);
+        CHECK(g.joined().contains("load_interface(): interface 'popup': init() failed"));
+        REQUIRE(g.runtime->failure().has_value());
+        CHECK(g.runtime->failure()->contains("cannot suspend"));
+    }
+    // An interface cannot unload itself while its init() runs (unloading waits: it cannot be
+    // called there at all), and a failing persistent init() stops the game at startGame().
+    {
+        Game g;
+        addInterfaceLifecycle(g);
+        g.write("UI/Bar.sch", "interface:\n\tfunc init():\n\t\tunload_interface(bar)\n");
+        g.build();
+        g.newSession();
+        auto started = g.runtime->startGame();
+        CHECK(!started.has_value());
+        REQUIRE(g.runtime->failure().has_value());
+        CHECK(g.runtime->failure()->contains("interface 'bar': init() failed"));
+    }
+}
+
 SCHUIMM_TEST(Runtime_TwoEntitiesCannotShareAnId)
 {
     Game g;
@@ -4070,11 +4349,11 @@ SCHUIMM_TEST(Runtime_TwoEntitiesCannotShareAnId)
     CHECK(fails("item 'oven' (Items/Cup.item.json) has the same id as object 'oven' (Rooms/Kitchen.room.json)"));
     g.write("Items/Cup.item.json", R"({"version":1,"id":"cup","sprite":"Art/sheet.png"})");
     g.write("UI/Panel.interface.json",
-            R"({"version":1,"id":"panel","objects":[{"id":"cook_2","position":[1,2],"sprite":"Art/sheet.png"}]})");
+            R"({"version":1,"persistent":true,"id":"panel","objects":[{"id":"cook_2","position":[1,2],"sprite":"Art/sheet.png"}]})");
     CHECK(fails("interface object 'cook_2' (UI/Panel.interface.json) has the same id as actor 'cook_2' (Rooms/Kitchen.room.json)"));
     // A keyword as an id is a diagnostic of the compiler.
     g.write("UI/Panel.interface.json",
-            R"({"version":1,"id":"panel","objects":[{"id":"while","position":[1,2],"sprite":"Art/sheet.png"}]})");
+            R"({"version":1,"persistent":true,"id":"panel","objects":[{"id":"while","position":[1,2],"sprite":"Art/sheet.png"}]})");
     auto keyword = compileGame(*g.locator, asset("Game.game.json"));
     REQUIRE(keyword.has_value());
     CHECK(!(*keyword)->result.success);
@@ -4366,7 +4645,7 @@ SCHUIMM_TEST(Runtime_TextObjectsAreDrawnInRoomsAndInterfaces)
     test::FakeRenderer renderer;
     Game g;
     addTextObjects(g, R"("value": "Hi", "font": "ui", "color": "#FFFF00", "outline_width": 2)");
-    g.write("UI/Panel.interface.json", R"({"version":1,"id":"panel","visible":true,"position":[10.25,20.5],
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","visible":true,"position":[10.25,20.5],
        "objects":[{"id":"caption","position":[5.5,3.25],"text":{"value":"Go","font":"big","color":"#FFFFFF80"}}]})");
     for (const bool pixelPerfect : {false, true}) {
         g.write("Game.game.json", gameWithSettings(concat(fontsSetting, R"(, "interfaces": ["UI/Panel.interface.json"], "pixel_perfect": )",
@@ -4468,7 +4747,7 @@ struct SpeechGame {
                                                   R"(, "speech": {"color": "#FFFF80", "outline_width": 1}})"));
         g.write("Items/Cup.item.json", R"({"version":1,"id":"cup","sprite":"Art/sheet.png","speech":{"color":"#80FFFF"}})");
         g.write("UI/Panel.interface.json",
-                R"({"version":1,"id":"panel","visible":true,"position":[400,300],
+                R"({"version":1,"persistent":true,"id":"panel","visible":true,"position":[400,300],
                     "objects":[{"id":"panel_button","position":[10,10],"sprite":"Art/sheet.png"}]})");
         g.write("Audio/door.wav", halfSecondWav());
         auto blip = fs::readFile(path::join(SCHUIMM_TEST_ASSET_DIR, "Audio/tone_stereo_22050_quarter.ogg"));

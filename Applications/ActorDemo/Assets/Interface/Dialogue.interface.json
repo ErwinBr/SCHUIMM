@@ -3,6 +3,7 @@
   "id": "dialogue",
   "position": [12, 208],
   "visible": false,
+  "persistent": true,
   "modal": true,
   "layer": 30,
   "props": [

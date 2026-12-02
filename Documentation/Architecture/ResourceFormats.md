@@ -94,7 +94,7 @@ draw or graphical cursor selection prepares the GPU texture.
 
 ## Interface scene resources
 
-`*.interface.json` describes a persistent scene in virtual-screen coordinates.
+`*.interface.json` describes an interface scene in virtual-screen coordinates.
 
 ```json
 {
@@ -103,6 +103,7 @@ draw or graphical cursor selection prepares the GPU texture.
   "script": "Interface/Inventory.sch",
   "position": [0, 0],
   "visible": false,
+  "persistent": true,
   "modal": true,
   "layer": 20,
   "props": [
@@ -114,8 +115,10 @@ draw or graphical cursor selection prepares the GPU texture.
 }
 ```
 
-Only `version` and `id` are required. Position defaults to `[0, 0]`, visibility and
-modality to `false`, and layer to `0`. The optional script is an interface source. The
+Only `version` and `id` are required. Position defaults to `[0, 0]`, visibility,
+persistence and modality to `false`, and layer to `0`. A persistent scene is created when the
+game starts and kept across room changes; a temporary one is created by `load_interface` and
+destroyed at the next room change ([Adventure.md](Adventure.md#interface-lifecycle)). The optional script is an interface source. The
 prop and object lists share an ID namespace within the scene. Their artwork, names, hit
 areas and animations follow the room definitions. Scene origins use the game's virtual screen. Props and objects are positioned relative to that origin. [Room property definitions](Rooms.md#properties)
 
