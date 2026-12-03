@@ -126,6 +126,14 @@ public:
     void setGamePaused(bool paused) noexcept { gamePaused_ = paused; }
     [[nodiscard]] bool isPauseable(script::PauseKey key) const override;
     [[nodiscard]] bool frozen(script::PauseKey key) const { return gamePaused_ && keyPauseable(key); }
+    // A context's override wins over its key (like the scheduler's coroutines).
+    [[nodiscard]] bool frozen(const script::PauseContext& context) const
+    {
+        return gamePaused_ && (context.override ? *context.override : keyPauseable(context.key));
+    }
+    // The key of room-wide progress (camera follow, room fade, transitions): the active room's,
+    // or the global one without a room.
+    [[nodiscard]] script::PauseKey roomPauseKey() const noexcept;
     [[nodiscard]] const script::PauseResolver& pauseResolver() const noexcept { return *this; }
 
     // quit_game() and restart_game() (Adventure.md, "Quitting and restarting"): a request the
@@ -238,6 +246,8 @@ private:
     [[nodiscard]] Result<script::CompletionRef> fadeRoom(float target, double seconds, std::uint32_t color);
     // The execution owner of the calling coroutine (the session's when unknown).
     [[nodiscard]] script::ExecutionOwner callerOwner(const script::NativeContext& context) const;
+    // The pause context of the calling coroutine (the global pauseable one when unknown).
+    [[nodiscard]] script::PauseContext callerPause(const script::NativeContext& context) const;
 
     struct SpeechAnchor {
         Vec2 position;
@@ -269,6 +279,8 @@ private:
         float layoutWidth = -1.0f;
         bool showText = true;      // False: voice only (the text is not drawn).
         script::ObjectRef voice;   // The recorded voice's playback (null: no voice).
+        // Freezes the timer and the voice: the speaker's key, or the caller's context.
+        script::PauseContext pause;
         // The actor's animation selection when the line selected its talking animation. The line
         // still owns the animation at its end if nothing has been selected since (a facing change
         // is not a selection) and the actor is not walking.

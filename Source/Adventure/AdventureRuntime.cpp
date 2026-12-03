@@ -87,6 +87,8 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     runtime->fonts_ = std::move(*fonts);
     runtime->audio_ = std::make_unique<GameAudio>(locator, runtime->game_.audio, audio, &host.logger());
     runtime->music_ = std::make_unique<MusicPlayer>(*runtime->audio_);
+    runtime->audio_->setFreezePredicate(
+        [&context = natives.context()](const script::PauseContext& pause) { return context.frozen(pause); });
     const auto knownFont = [&fontsOwner = *runtime->fonts_](std::string_view font) { return fontsOwner.contains(font); };
     if (auto status = runtime->inventory_.initialize(*items, runtime->globals_, runtime->library_); !status) {
         return std::unexpected(status.error());
@@ -554,24 +556,30 @@ void AdventureRuntime::update(double deltaSeconds)
     if (failure_) return;
     advanceTransition();
     if (failure_) return;
+    // Game pausing (Adventure.md, "Game pausing"): each system skips what is frozen; the clocks
+    // and everything unpauseable go on.
+    const bool paused = context().isGamePaused();
+    const bool roomFrozen = context().frozen(context().roomPauseKey());
     context().prepareApproaches();
-    if (room_) room_->update(deltaSeconds);
+    if (room_) room_->update(deltaSeconds, paused);
     // The camera follows its target (set_camera_target) once the actors have moved.
-    if (Camera2D* camera = context().camera(); camera != nullptr && room_ && !context().cameraTarget_.isNull()) {
+    if (Camera2D* camera = context().camera(); camera != nullptr && room_ && !roomFrozen && !context().cameraTarget_.isNull()) {
         if (const room::ActorInstance* target = room_->actor(context().cameraTarget_)) {
             camera->follow(target->position(), deltaSeconds, cameraFollowSmoothing);
         } else {
             context().cameraTarget_ = {};
         }
     }
-    for (const auto& scene : interfaces_) scene->update(deltaSeconds);
+    for (const auto& scene : interfaces_) scene->update(deltaSeconds, paused);
     // Speech timers run on the same clock as the room: their outcomes are delivered just below.
     // Audio first: a voiced line ends in the same update as its recording. Music fades first
     // of all, so a faded-out voice is released in the same update.
     if (music_) music_->update(deltaSeconds);
     if (audio_) audio_->update(deltaSeconds, context().recorded_);
-    context().updateRoomFade(deltaSeconds);
-    for (const auto& scene : interfaces_) scene->updateFade(deltaSeconds, context().recorded_);
+    if (!roomFrozen) context().updateRoomFade(deltaSeconds);
+    for (const auto& scene : interfaces_) {
+        if (!context().frozen(scene->handle().id)) scene->updateFade(deltaSeconds, context().recorded_);
+    }
     context().updateSpeech(deltaSeconds);
     context().publish();
     if (inventory_.takeChange()) queueInput(InputHandler::InventoryChanged, {});

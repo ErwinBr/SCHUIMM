@@ -134,6 +134,9 @@ NativeResult AdventureContext::say(const NativeContext& context, const Value* sp
         style = resourceSpeechStyle(*entity);
         line.speaker = speaker->asReference();
         line.speakerValue = *speaker;
+        line.pause = script::PauseContext{line.speaker.id};
+    } else {
+        line.pause = callerPause(context);
     }
     const SpeechSettings defaults = cursorGame_ != nullptr ? cursorGame_->speech : SpeechSettings{};
     const auto found = speechOverrides_.find(line.speaker.id);
@@ -158,6 +161,7 @@ NativeResult AdventureContext::say(const NativeContext& context, const Value* sp
     if (voice && speechVoiceEnabled_) {
         GameAudio::Settings settings;
         settings.bus = AudioBus::Speech;
+        settings.pause = line.pause;
         auto playback = audio_->play(*voice, callerOwner(context), settings);
         if (!playback) return NativeResult::error(playback.error().message);
         line.voice = *playback;
@@ -196,7 +200,7 @@ void AdventureContext::updateSpeech(double deltaSeconds)
             endSpeech(i, false, "the speaker is gone");
             continue;
         }
-        if (!line.timed) continue;
+        if (!line.timed || frozen(line.pause)) continue;
         if (!line.voice.isNull()) {
             // A voiced line lasts as long as its recording (a muted bus changes nothing).
             if (audio_ == nullptr || !audio_->isActive(line.voice)) endSpeech(i, true);

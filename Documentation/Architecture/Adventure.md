@@ -775,6 +775,30 @@ not; what they spawn follows its context.
 Because `start_game()` and `AdventureRuntime::start` coroutines are pauseable, a game resumes
 from a non-pauseable context: an input handler, or a handler of a non-pauseable menu.
 
+**What freezes.** Each system skips only what is frozen; the engine's clocks keep running and
+nothing is advanced later to catch up. Explicit changes (`set_position`, `set_visible`,
+`set_camera_position`, `skip_speech`, `stop_sound` and the like) work while paused, from a
+non-pauseable context.
+
+| Progression | Frozen with | While frozen |
+|---|---|---|
+| Walking | the actor | stays where it is, with its path, segment progress and movement request |
+| Approaches (`walk_to_entity`, `interact`) | the approaching actor | no replanning and no arrival; after the resume a target that moved meanwhile is followed |
+| Animation | the actor or object (room or interface) | keeps its frame and the time within it |
+| Speech timers | the speaker; for a line without a speaker, the coroutine that said it | keeps its remaining time; its recorded voice freezes with it |
+| Sounds (`play_sound`) | the coroutine that started it, as it was then | the voice is held; a silent playback keeps its remaining time |
+| Music | never | music plays on |
+| Camera follow (`set_camera_target`) | the active room | the camera stays; explicit camera calls still move it |
+| Room fade (`fade_in`/`fade_out`, transition fades) | the active room (global without a room) | keeps its amount |
+| Interface fades | the interface | keeps its opacity |
+| Room transitions | the active room (global between rooms) | no phase advances and no swap starts; it continues from the same phase after the resume |
+
+The game pause is separate from the explicit pauses: `pause_animation` and `pause_sound` stay
+in effect after `resume_game()`, and `resume_sound` during a game pause clears only the explicit
+pause (the voice stays held until the context is no longer frozen). `is_paused(sound)` reports
+the explicit pause. An unpauseable actor walks on while the game is paused; when it arrives,
+the result waits for a frozen waiter, which continues after the resume.
+
 ## Functions
 
 | Function | Category | Notes |

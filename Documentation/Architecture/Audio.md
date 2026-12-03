@@ -167,6 +167,12 @@ music) decides its bus. `GameAudio` (`Source/Adventure/GameAudio.h`) plays them 
   scheduler update. No script runs on the audio thread, and nothing polls from the VM. A
   playback that ended is forgotten once its waiters are told: queries on its handle report a
   terminal playback (`is_playing` false, volume and pan 0).
+* **Game pausing.** A playback keeps the pause context of the coroutine (or speech line) that
+  started it, as it was then. While that context is frozen the device voice is held, or a
+  silent playback's remaining time stops; `GameAudio` tracks this `frozen` state apart from the
+  explicit `paused` one and holds the voice while either applies, touching the device only on a
+  change. A sound started in a frozen context (an `init()` during a pause) starts held. Music
+  has no pause context and never freezes ([Adventure.md](Adventure.md#game-pausing)).
 
 The script API is in [Adventure.md](Adventure.md#sounds).
 

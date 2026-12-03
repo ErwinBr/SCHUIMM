@@ -57,8 +57,10 @@ func mouse_pressed(button: MouseButton, position: vec2, target: entity):
 speech speed, plus half a second for reading, and at least one second:
 `max(1.0, 0.5 + characters / speed)`. The speed is in **characters per second** (1 to 1000;
 `set_speech_speed`); higher is faster. An explicit duration (0 or more seconds) replaces the
-calculation. Timers run on the game clock of `AdventureRuntime::update`, so a paused game pauses
-speech.
+calculation. Timers run on the game clock of `AdventureRuntime::update`, so a suspended
+application pauses speech. With the game paused (`pause_game()`), a line's timer and voice freeze
+with its speaker, or, for a line without a speaker, with the coroutine that said it
+([Adventure.md](Adventure.md#game-pausing)); `skip_speech` still ends it.
 
 **Manual advancement.** With `set_speech_auto_advance(False)` (or `"auto_advance": false`), every
 line that starts stays until it is skipped or cancelled, explicit durations included. Both the

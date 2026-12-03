@@ -46,6 +46,7 @@ void AdventureContext::addAudioNatives(std::unordered_map<std::string, script::N
         if (audio_ == nullptr) return NativeResult::error("the game session has no audio");
         GameAudio::Settings settings;
         settings.loop = a.size() > 1 && a[1].asBool();
+        settings.pause = callerPause(context); // The sound freezes with the context that started it.
         auto handle = audio_->play(a[0].asString(), callerOwner(context), settings);
         if (!handle) return NativeResult::error(handle.error().message);
         return NativeResult::returnValue(Value::fromSound(*handle));

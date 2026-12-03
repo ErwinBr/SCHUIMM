@@ -293,7 +293,9 @@ public:
 
     // Advances the room by `deltaSeconds` of engine time: first every walking actor along its path
     // (position, facing, walk/idle animation), then every actor's animation playback.
-    void update(double deltaSeconds);
+    // While `gamePaused`, the pauseable actors and objects are frozen: they neither move nor
+    // animate, and keep their paths, movement requests and animation frames as they are.
+    void update(double deltaSeconds, bool gamePaused = false);
 
     // Walks `actor` (one of this room's) towards `destination` (room coordinates) along a path
     // through the walkable areas, replacing any walk in progress from where the actor stands. With

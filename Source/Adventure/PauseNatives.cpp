@@ -43,6 +43,19 @@ bool AdventureContext::isPauseable(script::PauseKey key) const
     return true; // Unknown (e.g. a destroyed entity's): pauseable.
 }
 
+script::PauseKey AdventureContext::roomPauseKey() const noexcept
+{
+    return room_ != nullptr ? room_->pauseKey() : script::pauseKeyGlobal;
+}
+
+script::PauseContext AdventureContext::callerPause(const NativeContext& context) const
+{
+    if (context.scheduler != nullptr) {
+        if (const auto pause = context.scheduler->pauseContext(context.coroutine)) return *pause;
+    }
+    return {};
+}
+
 bool AdventureContext::keyPauseable(script::PauseKey key) const
 {
     if (key == script::pauseKeyGlobal) return true;

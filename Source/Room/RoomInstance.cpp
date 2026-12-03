@@ -366,17 +366,24 @@ const ActorInstance* RoomInstance::actor(script::ObjectRef handle) const noexcep
     return const_cast<RoomInstance*>(this)->actor(handle);
 }
 
-void RoomInstance::update(double deltaSeconds)
+void RoomInstance::update(double deltaSeconds, bool gamePaused)
 {
     // Movement first (positions, facing, walk/idle), then animation: an actor that arrives during
     // this update plays its idle clip for this update's ticks. Each is advanced exactly once.
+    // The room clock always runs; a frozen actor or object simply skips its share.
     if (std::isfinite(deltaSeconds) && deltaSeconds > 0.0) {
-        for (const std::unique_ptr<ActorInstance>& actor : actors_) actor->advanceMovement(deltaSeconds);
+        for (const std::unique_ptr<ActorInstance>& actor : actors_) {
+            if (!(gamePaused && actor->pauseable())) actor->advanceMovement(deltaSeconds);
+        }
     }
     const std::uint64_t ticks = clock_.advance(deltaSeconds);
     if (ticks == 0) return;
-    for (const std::unique_ptr<ActorInstance>& actor : actors_) actor->update(ticks);
-    for (RoomObject& object : objects_) object.update(ticks);
+    for (const std::unique_ptr<ActorInstance>& actor : actors_) {
+        if (!(gamePaused && actor->pauseable())) actor->update(ticks);
+    }
+    for (RoomObject& object : objects_) {
+        if (!(gamePaused && isPauseable(object))) object.update(ticks);
+    }
 }
 
 Result<MovementRequest> RoomInstance::walkTo(ActorInstance& actor, Vec2 destination, navigation::DestinationPolicy policy)

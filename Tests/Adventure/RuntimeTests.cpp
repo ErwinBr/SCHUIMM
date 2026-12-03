@@ -6788,12 +6788,13 @@ namespace {
 // A hall with an unpauseable clock, a vase that inherits the room and a bell that is explicitly
 // pauseable; an unpauseable menu interface whose button inherits it and whose lamp is explicitly
 // pauseable; an unpauseable item. The global helpers pause, resume and report.
-void addPauseGame(Game& g, std::string_view hallExtra = {}, std::string_view globalExtra = {})
+void addPauseGame(Game& g, std::string_view hallExtra = {}, std::string_view globalExtra = {},
+                  std::string_view gameExtra = {}, AudioDevice* audio = nullptr, Camera2D* camera = nullptr)
 {
     g.write("Rooms/Hall.room.json", R"({ "version": 1, "id": "hall", "size": { "width": 400, "height": 300 },
   "script": "Rooms/Hall.sch",
   "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [400, 0], [400, 300], [0, 300]] } ] },
-  "objects": [ { "id": "clock", "position": [10, 10], "pauseable": false }, { "id": "vase", "position": [20, 20] },
+  "objects": [ { "id": "clock", "position": [10, 10], "pauseable": false, "interaction": {"offset": [0, 20]} }, { "id": "vase", "position": [20, 20] },
                { "id": "bell", "position": [30, 30], "pauseable": true } ],
   "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [100, 100] } ] })");
     g.write("Rooms/Hall.sch", concat(R"(object clock:
@@ -6845,13 +6846,24 @@ func report():
 	print("room " + str(is_pauseable(hall)) + " clock " + str(is_pauseable(clock)) + " vase " + str(is_pauseable(vase)) + " bell " + str(is_pauseable(bell)) + " cook " + str(is_pauseable(cook)))
 	print("menu " + str(is_pauseable(menu)) + " button " + str(is_pauseable(button)) + " lamp " + str(is_pauseable(lamp)) + " cup " + str(is_pauseable(cup)))
 )", globalExtra));
-    g.write("Game.game.json", R"({ "version": 1, "id": "pause_game", "program": "Scripts/Game.schb",
+    g.write("Game.game.json", concat(R"({ "version": 1, "id": "pause_game", "program": "Scripts/Game.schb",
   "global_scripts": ["Scripts/Global.sch", "Scripts/Interface.sch"],
-  "rooms": ["Rooms/Hall.room.json"], "items": ["Items/Cup.item.json"], "interfaces": ["UI/Menu.interface.json"] })");
+  "rooms": ["Rooms/Hall.room.json"], "items": ["Items/Cup.item.json"], "interfaces": ["UI/Menu.interface.json"])",
+                                     gameExtra, " }"));
     g.build();
-    g.newSession();
+    g.newSession(camera, audio);
     g.enter("Rooms/Hall.room.json");
 }
+
+// Starts a global function in the non-pauseable context (as input handlers are).
+void startUnpauseable(Game& g, std::string_view function)
+{
+    REQUIRE(g.host.start(g.runtime->globals(), function, {}, g.runtime->sessionOwner(), script::Suspension::Allowed, {},
+                         script::pauseKeyGlobalUnpauseable)
+                .has_value());
+}
+
+void setPaused(Game& g, bool paused) { g.natives->context().setGamePaused(paused); }
 
 } // namespace
 
@@ -6998,4 +7010,261 @@ SCHUIMM_TEST(Pause_ANewSessionStartsUnpausedAndLifecycleRunsWhilePaused)
     g.newSession();
     CHECK(!g.natives->context().isGamePaused());
     CHECK(!g.host.scheduler().isGamePaused());
+}
+
+SCHUIMM_TEST(Pause_MovementAndAnimationFreezeWithoutLosingProgress)
+{
+    Game g;
+    addPauseGame(g, {}, R"(
+func walk():
+	walk_to(cook, vec2(300, 100))
+	print("arrived")
+
+func free_cook():
+	set_pauseable(cook, False)
+
+func hold_animation():
+	pause_animation(cook)
+)");
+    REQUIRE(g.runtime->start("walk").has_value());
+    g.frames(4);
+    const room::ActorInstance& cook = *g.runtime->activeRoom()->actor("cook");
+    REQUIRE(cook.isWalking());
+    const Vec2 before = cook.position();
+    const auto request = cook.movement().request;
+    const auto elapsed = cook.player().elapsedTicks();
+    setPaused(g, true);
+    g.frames(5, 0.05); // Half the walk clip's 6-tick frame each: an advance would show.
+    // Frozen: no movement, the same path and request, no animation ticks.
+    CHECK(cook.position() == before);
+    CHECK(cook.isWalking());
+    CHECK_EQ(cook.movement().request, request);
+    CHECK_EQ(cook.player().elapsedTicks(), elapsed);
+    setPaused(g, false);
+    g.frames(1, 0.05);
+    // Resumed from exactly where it was: one update's worth of progress, no catch-up.
+    CHECK(std::abs(cook.position().x - (before.x + 5.0f)) < 0.01f);
+    CHECK(cook.player().elapsedTicks() != elapsed);
+
+    // An unpauseable actor walks on while the game is paused; its arrival is delivered, but the
+    // pauseable waiter only continues after the resume.
+    startUnpauseable(g, "free_cook");
+    g.frames();
+    setPaused(g, true);
+    const Vec2 walking = cook.position();
+    g.frames(2);
+    CHECK(std::abs(cook.position().x - (walking.x + 20.0f)) < 0.01f);
+    g.frames(25);
+    CHECK(!cook.isWalking());
+    CHECK_EQ(g.joined(), std::string());
+    setPaused(g, false);
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("arrived\n"));
+
+    // An explicit pause_animation() is separate from the game pause: resuming keeps it.
+    startUnpauseable(g, "hold_animation");
+    g.frames();
+    REQUIRE((cook.player().status() == animation::PlaybackStatus::Paused));
+    setPaused(g, true);
+    g.frames();
+    setPaused(g, false);
+    g.frames();
+    CHECK((cook.player().status() == animation::PlaybackStatus::Paused));
+}
+
+SCHUIMM_TEST(Pause_ApproachesWaitForAFrozenActorAndFollowAMovedTarget)
+{
+    Game g;
+    addPauseGame(g, {}, R"(
+func approach():
+	walk_to_entity(cook, clock)
+	print("reached")
+)");
+    REQUIRE(g.runtime->start("approach").has_value());
+    g.frames(3);
+    room::RoomInstance& room = *g.runtime->activeRoom();
+    const room::ActorInstance& cook = *room.actor("cook");
+    REQUIRE(cook.isWalking());
+    setPaused(g, true);
+    const Vec2 before = cook.position();
+    g.frames(3);
+    // The unpauseable target moves while the approaching actor is frozen: nothing replans yet.
+    REQUIRE(room.object("clock")->setPosition({100, 200}).has_value());
+    g.frames(3);
+    CHECK(cook.position() == before);
+    CHECK_EQ(g.natives->context().pendingWalks(), std::size_t{1});
+    setPaused(g, false);
+    g.frames(30);
+    CHECK_EQ(g.joined(), std::string("reached\n"));
+    CHECK(distance(cook.position(), Vec2{100, 220}) < 1.0); // The clock's interaction point.
+}
+
+SCHUIMM_TEST(Pause_SpeechTimersFreezeWithTheirSpeaker)
+{
+    Game g;
+    addPauseGame(g, {}, R"(
+func lines():
+	spawn say(clock, "Tick", 0.5)
+	say(cook, "Hello", 0.5)
+	print("cook done")
+
+func narrate():
+	say("Meanwhile", 0.5)
+	print("narration done")
+)");
+    REQUIRE(g.runtime->start("lines").has_value());
+    startUnpauseable(g, "narrate");
+    g.frames(2);
+    CHECK_EQ(g.natives->context().speechLineCount(), std::size_t{3});
+    setPaused(g, true);
+    g.frames(10);
+    // The cook's line keeps its remaining time; the unpauseable clock's line and the narration
+    // (said by an unpauseable coroutine) end.
+    CHECK_EQ(g.natives->context().speechLineCount(), std::size_t{1});
+    CHECK_EQ(g.joined(), std::string("narration done\n"));
+    setPaused(g, false);
+    g.frames(3);
+    CHECK_EQ(g.natives->context().speechLineCount(), std::size_t{1});
+    g.frames(3);
+    CHECK_EQ(g.natives->context().speechLineCount(), std::size_t{0});
+    CHECK_EQ(g.joined(), std::string("cook done\n"));
+}
+
+SCHUIMM_TEST(Pause_SoundsFreezeWithTheContextThatStartedThem)
+{
+    // Silent playbacks (no device): a frozen one keeps its remaining duration.
+    {
+        Game g;
+        g.write("Audio/door.wav", halfSecondWav());
+        addPauseGame(g, {}, R"(
+func door():
+	wait(play_sound("door"))
+	print("door done")
+)", R"(, "audio": [{"id": "door", "file": "Audio/door.wav"}])");
+        REQUIRE(g.runtime->start("door").has_value());
+        g.frames(3);
+        setPaused(g, true);
+        g.frames(10);
+        setPaused(g, false);
+        g.frames(2);
+        CHECK_EQ(g.joined(), std::string());
+        g.frames(2);
+        CHECK_EQ(g.joined(), std::string("door done\n"));
+    }
+
+    // Heard playbacks: the device voice is held while frozen or explicitly paused.
+    Logger logger{LogLevel::Error};
+    auto device = AudioDevice::create(std::make_unique<ManualAudioBackend>(), logger);
+    REQUIRE(device.has_value());
+    AudioDevice& audio = **device;
+    Game g;
+    g.write("Audio/door.wav", halfSecondWav());
+    addPauseGame(g, {}, R"(
+var effect: sound
+var held: sound
+var menu_sound: sound
+
+func sounds():
+	effect = play_sound("door", True)
+	held = play_sound("door", True)
+	pause_sound(held)
+
+func menu_noise():
+	menu_sound = play_sound("door", True)
+
+func resume_effect():
+	resume_sound(effect)
+	print(is_paused(effect))
+)", R"(, "audio": [{"id": "door", "file": "Audio/door.wav"}])", device->get());
+    REQUIRE(g.runtime->start("sounds").has_value());
+    startUnpauseable(g, "menu_noise");
+    g.frames();
+    GameAudio& sounds = g.runtime->audio();
+    const auto state = [&](std::string_view name) {
+        return audio.state(sounds.instance(g.runtime->globals()->find(name)->asReference()));
+    };
+    CHECK(state("effect") == PlaybackState::Playing);
+    CHECK(state("held") == PlaybackState::Paused);
+    CHECK(state("menu_sound") == PlaybackState::Playing);
+    setPaused(g, true);
+    g.frames();
+    CHECK(state("effect") == PlaybackState::Paused);
+    CHECK(sounds.isFrozen(g.runtime->globals()->find("effect")->asReference()));
+    CHECK(state("held") == PlaybackState::Paused);
+    CHECK(state("menu_sound") == PlaybackState::Playing);
+    // resume_sound() clears only the explicit pause: the frozen voice stays held.
+    startUnpauseable(g, "resume_effect");
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\n"));
+    CHECK(state("effect") == PlaybackState::Paused);
+    setPaused(g, false);
+    g.frames();
+    // The game resume does not undo pause_sound().
+    CHECK(state("effect") == PlaybackState::Playing);
+    CHECK(state("held") == PlaybackState::Paused);
+    CHECK(state("menu_sound") == PlaybackState::Playing);
+}
+
+SCHUIMM_TEST(Pause_CameraFadesAndTransitionsFreezeWithTheirContext)
+{
+    Camera2D camera({200, 100});
+    Game g;
+    addPauseGame(g, "\nroom:\n\tfunc ready():\n\t\tprint(\"hall ready\")\n", R"(
+func follow():
+	set_pauseable(cook, False)
+	set_camera_target(cook)
+	walk_to(cook, vec2(300, 200))
+
+func fades():
+	spawn fade_in(menu, 1.0)
+	fade_out(1.0)
+
+func travel():
+	change_room(hall, Transition.FADE, 0.5)
+	print("travelled")
+)", {}, nullptr, &camera);
+    // The camera follows with the room: an unpauseable actor walks on, the camera waits.
+    startUnpauseable(g, "follow");
+    g.frames(2);
+    setPaused(g, true);
+    const Vec2 view = camera.position();
+    const Vec2 walker = g.runtime->activeRoom()->actor("cook")->position();
+    g.frames(3);
+    CHECK(g.runtime->activeRoom()->actor("cook")->position() != walker);
+    CHECK(camera.position() == view);
+    setPaused(g, false);
+    g.frames();
+    CHECK(camera.position() != view);
+
+    // The room fade freezes with the room; the unpauseable menu's fade (in) goes on.
+    InterfaceScene* menu = g.runtime->interfaceScene("menu");
+    REQUIRE(menu != nullptr);
+    REQUIRE(g.runtime->start("fades").has_value());
+    g.frames(4);
+    setPaused(g, true);
+    const float amount = g.natives->context().roomFade().amount;
+    const float opacity = menu->opacity();
+    CHECK(amount > 0.0f);
+    g.frames(3);
+    CHECK_EQ(g.natives->context().roomFade().amount, amount);
+    CHECK(menu->opacity() > opacity);
+    setPaused(g, false);
+    g.frames();
+    CHECK(g.natives->context().roomFade().amount > amount);
+    g.frames(10);
+    (void)g.joined();
+
+    // A transition frozen mid-fade goes on from where it was after the resume.
+    REQUIRE(g.runtime->start("travel").has_value());
+    g.frames(3);
+    setPaused(g, true);
+    const float covered = g.natives->context().roomFade().amount;
+    g.frames(20);
+    CHECK_EQ(g.natives->context().roomFade().amount, covered);
+    CHECK_EQ(g.joined(), std::string());
+    setPaused(g, false);
+    g.frames(20);
+    const std::string travelled = g.joined();
+    CHECK(travelled.contains("hall ready\n"));
+    CHECK(travelled.contains("travelled\n"));
 }

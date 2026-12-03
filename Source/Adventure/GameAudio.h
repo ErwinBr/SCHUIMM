@@ -17,6 +17,11 @@
 //     are cancelled. Finishing the coroutine itself stops nothing.
 //   * A playback that ended (naturally or stopped) is forgotten once its waiters are told:
 //     queries on its handle report a terminal playback.
+//   * Game pausing: a playback started with a pause context (Settings::pause, the context of the
+//     coroutine or speech line that started it) is frozen while that context is (the freeze
+//     predicate, set by the session). Freezing is separate from pause()/resume(): the voice is
+//     held while either applies, so resume() during a game pause does not unfreeze it, and a
+//     game resume does not undo pause(). Music has no pause context and never freezes.
 
 #include "Adventure/GameResource.h"
 #include "Audio/AudioDevice.h"
@@ -62,7 +67,13 @@ public:
         float pan = 0.0f;
         bool stream = false;       // Always stream (music), whatever the file's size.
         bool requireVoice = false; // With a device: refuse (InvalidState) instead of simulating.
+        std::optional<script::PauseContext> pause = std::nullopt; // Unset: never frozen (music).
     };
+    // Whether a pause context is frozen now (AdventureContext::frozen); unset: nothing freezes.
+    using FreezePredicate = std::function<bool(const script::PauseContext&)>;
+    void setFreezePredicate(FreezePredicate frozen) { frozen_ = std::move(frozen); }
+    // Frozen by the game pause now (as of the last update(), or since it started).
+    [[nodiscard]] bool isFrozen(script::ObjectRef sound) const;
     // Starts a playback of recording `id` for `owner`. NotFound for an unknown id; the loader's
     // error for a file that cannot be read or decoded. When a device has no free voice the
     // playback is refused (requireVoice) or simulated for its duration with a warning.
@@ -113,7 +124,9 @@ private:
         SoundInstance instance;     // Invalid: silent.
         AudioBus bus = AudioBus::Effects;
         bool loop = false;
-        bool paused = false;
+        bool paused = false;        // pause()/resume().
+        bool frozen = false;        // The game pause (see above).
+        std::optional<script::PauseContext> pause;
         bool ended = false;         // Stopped or played out; removed at the next update().
         float volume = 1.0f;
         float pan = 0.0f;
@@ -132,6 +145,7 @@ private:
     [[nodiscard]] Result<Recording*> recording(std::string_view id);
     [[nodiscard]] Result<double> duration(Recording& recording);
     void applyBusVolumes();
+    [[nodiscard]] bool freezes(const Playback& playback) const;
 
     const AssetLocator& locator_;
     std::vector<AudioDefinition> definitions_;
@@ -140,6 +154,7 @@ private:
     Logger* logger_;
     std::vector<Playback> playbacks_;
     std::array<float, 4> buses_{1.0f, 1.0f, 1.0f, 1.0f};
+    FreezePredicate frozen_;
 };
 
 } // namespace schuimm::adventure

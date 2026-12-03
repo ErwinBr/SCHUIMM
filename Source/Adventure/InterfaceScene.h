@@ -82,7 +82,8 @@ public:
     [[nodiscard]] RectF itemScreenBounds(const ItemInstance& item) const;
     // The ids of the fonts its text objects use that `known` rejects (empty if all are known).
     [[nodiscard]] std::vector<std::string> unknownFonts(const std::function<bool(std::string_view)>& known) const;
-    void update(double seconds);
+    // Advances its objects' animations; while `gamePaused` the pauseable objects are frozen.
+    void update(double seconds, bool gamePaused = false);
 
     struct PickResult {
         script::Value target = script::Value::fromObject({});

@@ -477,6 +477,9 @@ void AdventureContext::refreshApproaches(bool confirmArrivals)
             recorded_.push_back(std::move(token));
             continue;
         }
+        // A frozen actor neither replans nor arrives; once it moves again a target that moved
+        // meanwhile is caught by the replan distance below.
+        if (frozen(actor->handle().id)) continue;
 
         const auto pose = approachTarget(*target);
         Status status;

@@ -183,11 +183,13 @@ Result<script::DispatchResult> InterfaceScene::dispatch(const room::RoomObject* 
                           object != nullptr ? object->handle().id : handle_.id);
 }
 
-void InterfaceScene::update(double seconds)
+void InterfaceScene::update(double seconds, bool gamePaused)
 {
     const auto ticks = clock_.advance(seconds);
     if (ticks == 0) return;
-    for (auto& object : objects_) object.update(ticks);
+    for (auto& object : objects_) {
+        if (!(gamePaused && isPauseable(object))) object.update(ticks);
+    }
 }
 
 Status InterfaceScene::prepareTextures(TextureCache& textures)

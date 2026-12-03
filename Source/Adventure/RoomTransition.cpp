@@ -53,6 +53,9 @@ void AdventureRuntime::advanceTransition()
     if (!transition_) return;
     Transition& t = *transition_;
     AdventureContext& context = natives_.context();
+    // Frozen with the active room (or the global context between rooms): no phase advances and
+    // no swap starts. Each step that does run completes within this call.
+    if (context.frozen(context.roomPauseKey())) return;
     if (t.phase == Transition::Phase::Exit) {
         t.phase = Transition::Phase::Exiting;
         if (room_) {

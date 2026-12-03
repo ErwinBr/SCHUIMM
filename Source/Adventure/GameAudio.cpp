@@ -112,8 +112,10 @@ Result<script::ObjectRef> GameAudio::play(std::string_view id, script::Execution
     playback.loop = settings.loop;
     playback.volume = settings.volume;
     playback.pan = settings.pan;
+    playback.pause = settings.pause;
+    playback.frozen = freezes(playback); // Started in a frozen context (init() during a pause).
     if (device_ != nullptr) {
-        const PlaybackSettings deviceSettings{settings.volume, settings.loop, false, settings.pan, settings.bus};
+        const PlaybackSettings deviceSettings{settings.volume, settings.loop, playback.frozen, settings.pan, settings.bus};
         const bool ogg = file.extension() == ".ogg";
         // A whole recording is decoded once and cached; a streamed one is read for each playback.
         std::optional<std::vector<std::byte>> bytes;
@@ -182,11 +184,16 @@ void GameAudio::stop(script::ObjectRef sound)
     }
 }
 
+bool GameAudio::freezes(const Playback& playback) const
+{
+    return playback.pause && frozen_ && frozen_(*playback.pause);
+}
+
 void GameAudio::pause(script::ObjectRef sound)
 {
     if (Playback* playback = find(sound); playback != nullptr && !playback->paused) {
         playback->paused = true;
-        if (playback->instance.isValid()) device_->pause(playback->instance);
+        if (playback->instance.isValid() && !playback->frozen) device_->pause(playback->instance);
     }
 }
 
@@ -194,8 +201,14 @@ void GameAudio::resume(script::ObjectRef sound)
 {
     if (Playback* playback = find(sound); playback != nullptr && playback->paused) {
         playback->paused = false;
-        if (playback->instance.isValid()) device_->resume(playback->instance);
+        if (playback->instance.isValid() && !playback->frozen) device_->resume(playback->instance);
     }
+}
+
+bool GameAudio::isFrozen(script::ObjectRef sound) const
+{
+    const Playback* playback = find(sound);
+    return playback != nullptr && playback->frozen;
 }
 
 void GameAudio::setVolume(script::ObjectRef sound, float volume)
@@ -288,11 +301,22 @@ void GameAudio::update(double deltaSeconds, std::vector<script::CompletionRef>& 
 {
     for (Playback& playback : playbacks_) {
         if (playback.ended) continue;
+        if (const bool frozen = freezes(playback); frozen != playback.frozen) {
+            // The device voice is held while frozen or paused; only a change touches it.
+            playback.frozen = frozen;
+            if (playback.instance.isValid() && !playback.paused) {
+                if (frozen) {
+                    device_->pause(playback.instance);
+                } else {
+                    device_->resume(playback.instance);
+                }
+            }
+        }
         if (playback.instance.isValid()) {
             // The device knows when its voice ended; the handle's generation keeps a newer
             // playback on the same voice from looking like this one.
             if (device_->state(playback.instance) == PlaybackState::Stopped) playback.ended = true;
-        } else if (!playback.paused && !playback.loop) {
+        } else if (!playback.paused && !playback.frozen && !playback.loop) {
             playback.remaining -= deltaSeconds;
             if (playback.remaining <= 0.0) playback.ended = true;
         }
