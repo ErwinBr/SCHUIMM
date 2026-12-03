@@ -86,6 +86,8 @@ RoomInstance::RoomInstance(LoadedRoom room, script::ScriptHost& host, std::share
     : room_(std::move(room))
     , host_(host)
     , owner_(host.createOwner())
+    , pauseKey_(script::allocateEntityHandle().id)
+    , pauseable_(room_.resource->pauseable)
     , actors_(std::move(actors))
     , globals_(std::move(globals))
 {
@@ -173,6 +175,7 @@ RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef
     , handle_(handle)
     , position_(definition.position)
     , interactive_(definition.interactive)
+    , pauseable_(definition.pauseable)
     , animations_(std::move(animations))
     , text_(definition.text)
 {
@@ -193,6 +196,7 @@ RoomObject::RoomObject(const RoomObject& other)
     , position_(other.position_)
     , visible_(other.visible_)
     , interactive_(other.interactive_)
+    , pauseable_(other.pauseable_)
     , animations_(other.animations_)
     , animation_(other.animation_)
     , player_(other.player_)
@@ -652,20 +656,20 @@ Result<script::DispatchResult> RoomInstance::dispatch(std::string_view objectId,
     }
     const std::shared_ptr<script::BehaviourInstance> instance = objectScript(objectId);
     if (!instance) return script::DispatchResult{};
-    return host_.dispatch(instance, event, std::move(arguments), owner_, std::move(completion));
+    return host_.dispatch(instance, event, std::move(arguments), owner_, std::move(completion), target->handle().id);
 }
 
 Result<script::DispatchResult> RoomInstance::dispatchRoom(std::string_view event, std::vector<script::Value> arguments,
                                                           script::CompletionRef completion)
 {
     if (!roomScript_) return script::DispatchResult{};
-    return host_.dispatch(roomScript_, event, std::move(arguments), owner_, std::move(completion));
+    return host_.dispatch(roomScript_, event, std::move(arguments), owner_, std::move(completion), pauseKey_);
 }
 
 Result<script::InvokeResult> RoomInstance::invokeRoom(std::string_view event)
 {
     if (!roomScript_) return script::InvokeResult{};
-    return host_.invokeNow(roomScript_, event, owner_);
+    return host_.invokeNow(roomScript_, event, owner_, pauseKey_);
 }
 
 Result<script::CoroutineHandle> RoomInstance::start(std::string_view function, std::vector<script::Value> arguments)
@@ -673,7 +677,7 @@ Result<script::CoroutineHandle> RoomInstance::start(std::string_view function, s
     if (!room_.script) {
         return makeError(ErrorCode::NotFound, concat("room '", resource().id, "' has no script (cannot start '", function, "')"));
     }
-    return host_.start(globals_, function, std::move(arguments), owner_);
+    return host_.start(globals_, function, std::move(arguments), owner_, script::Suspension::Allowed, {}, pauseKey_);
 }
 
 std::size_t RoomInstance::activeCoroutineCount() const
@@ -705,7 +709,8 @@ Result<script::DispatchResult> RoomInstance::dispatchActor(std::string_view acto
     for (std::size_t i = 0; i < actors_.size(); ++i) {
         if (actors_[i]->id() != actorId) continue;
         if (!actorScripts_[i]) return script::DispatchResult{};
-        return host_.dispatch(actorScripts_[i], event, std::move(arguments), actorOwners_[i], std::move(completion));
+        return host_.dispatch(actorScripts_[i], event, std::move(arguments), actorOwners_[i], std::move(completion),
+                              actors_[i]->handle().id);
     }
     return makeError(ErrorCode::NotFound, concat("room '", resource().id, "' has no actor '", actorId, "'"));
 }

@@ -97,6 +97,8 @@ struct ActorResource {
     bool perspectiveScale = true;
     std::optional<ActorMovementConfig> movement;
     bool interactive = true;
+    // Whether actors of this resource freeze while the game is paused (independent of the room).
+    bool pauseable = true;
     std::optional<HitArea> hitArea = std::nullopt;
     std::array<InteractionPoint, facingCount> interaction{}; // Indexed by the target's facing.
     SpeechStyle speech{};

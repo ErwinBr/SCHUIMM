@@ -21,6 +21,7 @@ struct ItemDefinition {
     std::optional<Vec2> hotspot;
     std::optional<AssetPath> script;
     room::SpeechStyle speech;
+    bool pauseable = true;
 };
 
 class Decoder : public json::Decoder {
@@ -31,7 +32,7 @@ public:
     {
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "item resource", 1, 1, version));
-        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "sprite", "hotspot", "script", "speech"}));
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "sprite", "hotspot", "script", "speech", "pauseable"}));
         ItemDefinition item;
         const Json* field = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "id", field));
@@ -52,6 +53,9 @@ public:
         }
         if (const Json* speech = optional(root, "speech")) {
             SCHUIMM_JSON_TRY(room::readSpeechStyle(*this, *speech, "speech", false, item.speech));
+        }
+        if (const Json* pauseable = optional(root, "pauseable")) {
+            SCHUIMM_JSON_TRY(readBool(*pauseable, "pauseable", item.pauseable));
         }
         return item;
     }
@@ -81,7 +85,8 @@ Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPa
                                                         (*image)->size.width, "x", (*image)->size.height, " image"));
     }
     return ItemResource{std::move(definition->id), std::move(definition->name), std::move(*definition->sprite),
-                        hotspot, (*image)->size, std::move(definition->script), std::move(definition->speech)};
+                        hotspot, (*image)->size, std::move(definition->script), std::move(definition->speech),
+                        definition->pauseable};
 }
 
 Result<std::vector<std::shared_ptr<const ItemResource>>> loadGameItems(const AssetLocator& locator,

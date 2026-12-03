@@ -41,7 +41,7 @@ public:
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "room resource", roomResourceVersion, roomResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "size", "camera", "script", "background", "props", "objects",
-                                              "scale_map", "navigation", "regions", "actors"}));
+                                              "scale_map", "navigation", "regions", "actors", "pauseable"}));
 
         RoomResource room;
         const Json* value = nullptr;
@@ -70,6 +70,9 @@ public:
         }
         if (const Json* background = optional(root, "background")) {
             SCHUIMM_JSON_TRY(readBackground(*background, "background", room.background));
+        }
+        if (const Json* pauseable = optional(root, "pauseable")) {
+            SCHUIMM_JSON_TRY(readBool(*pauseable, "pauseable", room.pauseable));
         }
 
         SCHUIMM_JSON_TRY(readVisuals(root, room.props, room.objects));
@@ -103,7 +106,7 @@ public:
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "interface resource", 1, 1, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "script", "position", "visible", "modal", "persistent", "layer",
-                                              "props", "objects"}));
+                                              "props", "objects", "pauseable"}));
         InterfaceResource scene;
         const Json* field = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "id", field));
@@ -123,6 +126,9 @@ public:
         }
         if (const Json* modal = optional(root, "modal")) {
             SCHUIMM_JSON_TRY(readBool(*modal, "modal", scene.modal));
+        }
+        if (const Json* pauseable = optional(root, "pauseable")) {
+            SCHUIMM_JSON_TRY(readBool(*pauseable, "pauseable", scene.pauseable));
         }
         if (const Json* layer = optional(root, "layer")) {
             if (!layer->is_number_integer() ||
@@ -216,7 +222,7 @@ private:
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "name", "sprite", "position", "pivot", "animation_resources", "animations",
                                                  "default_animation", "interactive", "hit_area", "interaction", "text",
-                                                 "speech"}));
+                                                 "speech", "pauseable"}));
         RoomObjectDefinition object;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, object.id));
         if (const Json* name = optional(value, "name")) {
@@ -251,6 +257,9 @@ private:
         SCHUIMM_JSON_TRY(readPlacement(value, path, object.position, object.pivot));
         if (const Json* interactive = optional(value, "interactive")) {
             SCHUIMM_JSON_TRY(readBool(*interactive, member(path, "interactive"), object.interactive));
+        }
+        if (const Json* pauseable = optional(value, "pauseable")) {
+            SCHUIMM_JSON_TRY(readBool(*pauseable, member(path, "pauseable"), object.pauseable.emplace()));
         }
         if (const Json* area = optional(value, "hit_area")) {
             SCHUIMM_JSON_TRY(readHitArea(*this, *area, member(path, "hit_area"), object.hitArea));

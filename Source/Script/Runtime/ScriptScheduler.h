@@ -65,11 +65,17 @@ struct DispatchResult {
 //     been reached, each until it waits, yields, finishes, fails or exhausts its budget. A
 //     coroutine runs at most once per update; one started during an update first runs in the
 //     next one. update() never blocks.
-//   * Time is an int64 nanosecond counter advanced by llround(dt * timeScale * 1e9) per update;
-//     a wait deadline is now + llround(seconds * 1e9). Integer time does not accumulate
-//     floating-point error. Negative or non-finite deltas count as 0.
-//   * A coroutine that waits resumes in the first update whose time has reached the deadline,
-//     never in the update in which it started waiting. wait(0) behaves like yield().
+//   * Time is an int64 nanosecond counter advanced by llround(dt * timeScale * 1e9) per update.
+//     A wait keeps its remaining logical duration, llround(seconds * 1e9), which each later
+//     update in which the coroutine is not frozen reduces by that update's delta. Integer time
+//     does not accumulate floating-point error. Negative or non-finite deltas count as 0.
+//   * A coroutine that waits resumes in the first update in which its remaining duration has
+//     reached 0, never in the update in which it started waiting. wait(0) behaves like yield().
+//   * Pausing: with a PauseResolver set, a coroutine whose pause context is pauseable is frozen
+//     while the resolver reports the game as paused. A frozen coroutine runs no instructions and
+//     its wait does not count down; it keeps its frames, registers, owner, awaited token and
+//     place in the start order. A token resolved meanwhile makes it Ready, and its result waits
+//     in the slot until it runs. Cancellation and owner cancellation ignore pausing.
 //   * Exceptions: natives that throw fail their coroutine (see runCoroutine). An exception from
 //     the event or trace callback propagates out of update(), but the scheduler stays usable:
 //     the coroutine that was running is marked Failed and update() may be called again.
@@ -111,7 +117,7 @@ public:
                                                 std::vector<Value> arguments = {},
                                                 ExecutionOwner owner = noExecutionOwner,
                                                 Suspension suspension = Suspension::Allowed,
-                                                CompletionRef completion = {});
+                                                CompletionRef completion = {}, PauseContext pause = {});
 
     // Invokes the handler `event` of the object declaration `object` ("object blender:" ...
     // "func look_at():") as a new coroutine, with `self` as the handler's object context and
@@ -127,7 +133,7 @@ public:
     [[nodiscard]] Result<DispatchResult> dispatch(std::shared_ptr<const Program> program, std::string_view object,
                                                   std::string_view event, ObjectRef self,
                                                   std::vector<Value> arguments = {},
-                                                  ExecutionOwner owner = noExecutionOwner);
+                                                  ExecutionOwner owner = noExecutionOwner, PauseContext pause = {});
     // Invokes the handler `event` of the behaviour `instance` is an instance of, running for that
     // instance: its self, its instance variables and its session's globals. As above, except: a
     // null instance is InvalidArgument and an expired one InvalidState.
@@ -135,7 +141,8 @@ public:
     // ends. Abandoning a pending completion cancels this handler only.
     [[nodiscard]] Result<DispatchResult> dispatch(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
                                                   std::vector<Value> arguments = {},
-                                                  ExecutionOwner owner = noExecutionOwner, CompletionRef completion = {});
+                                                  ExecutionOwner owner = noExecutionOwner, CompletionRef completion = {},
+                                                  PauseContext pause = {});
 
     // Runs the handler `event` of `instance` to completion now, inside the caller, as its own
     // coroutine with `owner`: a synchronous invocation for handlers that must have run before
@@ -147,10 +154,11 @@ public:
     //     share one instruction budget (settings().instructionBudget); running out is an error.
     //   * A failure is reported like any coroutine's (the event callback) and returned.
     //   * Cancelling the invoked coroutine (its owner, during the run) ends it as Cancelled.
+    //   * It runs whether or not the game is paused; `pause` is the context its spawns inherit.
     // InvalidState when the depth limit is reached; InvalidArgument/InvalidState as dispatch().
     static constexpr int maxInvokeDepth = 8;
     [[nodiscard]] Result<InvokeResult> invokeNow(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
-                                                 ExecutionOwner owner = noExecutionOwner);
+                                                 ExecutionOwner owner = noExecutionOwner, PauseContext pause = {});
     // The depth of synchronous invocations running now (0: none).
     [[nodiscard]] int invokeDepth() const noexcept { return invokeDepth_; }
 
@@ -172,6 +180,23 @@ public:
     [[nodiscard]] std::optional<ExecutionOwner> owner(CoroutineHandle handle) const;
     // Whether cancel() was called for the running coroutine (checked by the VM after natives).
     [[nodiscard]] bool isCancelRequested(CoroutineHandle handle) const;
+
+    // Pausing (see the class comment). The resolver must outlive the scheduler or be reset.
+    void setPauseResolver(const PauseResolver* resolver) noexcept { pauseResolver_ = resolver; }
+    [[nodiscard]] const PauseResolver* pauseResolver() const noexcept { return pauseResolver_; }
+    [[nodiscard]] bool isGamePaused() const noexcept { return pauseResolver_ != nullptr && pauseResolver_->isGamePaused(); }
+    // Whether `context` is pauseable: its override, else its key (reserved keys, then the resolver).
+    [[nodiscard]] bool isPauseable(const PauseContext& context) const;
+    // The coroutine's pause context, effective pauseability and whether it is frozen now;
+    // nullopt/false for an unknown, stale or ended coroutine.
+    [[nodiscard]] std::optional<PauseContext> pauseContext(CoroutineHandle handle) const;
+    [[nodiscard]] std::optional<bool> isPauseable(CoroutineHandle handle) const;
+    [[nodiscard]] bool isFrozen(CoroutineHandle handle) const;
+    // Sets the coroutine's explicit override (inherited by what it spawns from now on). False
+    // if the coroutine is unknown, stale or ended.
+    bool setPauseOverride(CoroutineHandle handle, bool pauseable);
+    // The remaining duration of a timed wait in nanoseconds (nullopt: not in a timed wait).
+    [[nodiscard]] std::optional<std::int64_t> remainingWait(CoroutineHandle handle) const;
 
     void update(double deltaSeconds);
     // Runs once after the runnable coroutines of the next (or current) update have had their
@@ -211,7 +236,9 @@ private:
         bool used = false;
         CoroutineState state = CoroutineState::Ready;
         std::unique_ptr<Coroutine> coroutine;
-        std::int64_t wakeTime = 0;
+        bool timedWait = false;         // Waiting for waitRemaining nanoseconds of unfrozen time.
+        std::int64_t waitRemaining = 0;
+        PauseContext pause;
         std::uint64_t startedInUpdate = 0;
         std::uint64_t sequence = 0; // Start order.
         bool budgetWarned = false;
@@ -230,7 +257,8 @@ private:
     class UpdateGuard;
     friend class UpdateGuard;
 
-    CoroutineHandle add(std::unique_ptr<Coroutine> coroutine, ExecutionOwner owner);
+    CoroutineHandle add(std::unique_ptr<Coroutine> coroutine, ExecutionOwner owner, PauseContext pause);
+    [[nodiscard]] bool frozen(const Slot& slot, bool gamePaused) const;
     // From CompletionToken::resolve: the token `handle` waits for has been resolved.
     void onTokenResolved(CoroutineHandle handle, const CompletionToken& token);
     // Cancels a coroutine that is not running; abandons its operation if requested.
@@ -244,6 +272,8 @@ private:
     std::deque<Slot> slots_; // Stable element addresses: natives and callbacks may start coroutines.
     std::vector<std::uint32_t> order_; // Slot indices in start order.
     std::int64_t now_ = 0;
+    std::int64_t lastDelta_ = 0; // Nanoseconds added by the current (last) update.
+    const PauseResolver* pauseResolver_ = nullptr;
     std::uint64_t updates_ = 0;
     std::uint64_t nextSequence_ = 0;
     ExecutionOwner lastOwner_ = noExecutionOwner;

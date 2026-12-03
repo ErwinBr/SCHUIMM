@@ -49,6 +49,16 @@ public:
     void setModal(bool modal) noexcept { modal_ = modal; }
     [[nodiscard]] std::int64_t layer() const noexcept { return layer_; }
     void setLayer(std::int64_t layer) noexcept { layer_ = layer; }
+    // Pausing: the scene's pauseability (the resource's, replaced by set_pauseable); an object
+    // inherits it unless it has its own. The scene's coroutines carry its handle as pause key.
+    [[nodiscard]] bool pauseable() const noexcept { return pauseable_; }
+    void setPauseable(bool pauseable) noexcept { pauseable_ = pauseable; }
+    [[nodiscard]] bool isPauseable(const room::RoomObject& object) const noexcept
+    {
+        return object.pauseable().value_or(pauseable_);
+    }
+    // Objects in resource order.
+    [[nodiscard]] std::span<const room::RoomObject> objects() const noexcept { return objects_; }
 
     [[nodiscard]] room::RoomObject* object(std::string_view id) noexcept;
     [[nodiscard]] room::RoomObject* object(script::ObjectRef handle) noexcept;
@@ -102,6 +112,7 @@ private:
     bool modal_;
     const bool pixelPerfect_;
     std::int64_t layer_;
+    bool pauseable_;
     float opacity_ = 1.0f;
     float fadeTarget_ = 1.0f;
     double fadeRate_ = 0.0;

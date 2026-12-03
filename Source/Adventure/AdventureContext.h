@@ -76,7 +76,7 @@ struct ItemInstance;
 [[nodiscard]] room::Facing facingFromDirection(std::uint32_t directionOrdinal) noexcept;
 [[nodiscard]] std::uint32_t directionFromFacing(room::Facing facing) noexcept;
 
-class AdventureContext final : private room::RoomEventListener {
+class AdventureContext final : private room::RoomEventListener, private script::PauseResolver {
 public:
     AdventureContext() = default;
     ~AdventureContext(); // Detaches from the active room and cancels pending operations.
@@ -117,6 +117,16 @@ public:
     [[nodiscard]] std::size_t pendingWalks() const noexcept { return walks_.size(); }
     [[nodiscard]] std::size_t pendingPlaybacks() const noexcept { return playbacks_.size(); }
     [[nodiscard]] std::size_t undelivered() const noexcept { return recorded_.size(); }
+
+    // Game pausing (Adventure.md, "Game pausing"). The context is the scheduler's PauseResolver
+    // for its session (AdventureRuntime attaches it): pause keys are entity handles (actors, room
+    // objects, interfaces and their objects, items) and the active room's pauseKey(). An unknown
+    // key resolves as pauseable. frozen(key): the game is paused and the key is pauseable.
+    [[nodiscard]] bool isGamePaused() const noexcept override { return gamePaused_; }
+    void setGamePaused(bool paused) noexcept { gamePaused_ = paused; }
+    [[nodiscard]] bool isPauseable(script::PauseKey key) const override;
+    [[nodiscard]] bool frozen(script::PauseKey key) const { return gamePaused_ && keyPauseable(key); }
+    [[nodiscard]] const script::PauseResolver& pauseResolver() const noexcept { return *this; }
 
     // quit_game() and restart_game() (Adventure.md, "Quitting and restarting"): a request the
     // host carries out between script updates. Quitting wins over restarting.
@@ -221,6 +231,9 @@ private:
     void addAudioNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addRoomNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addFadeNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addPauseNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    // isPauseable, also for the reserved global keys.
+    [[nodiscard]] bool keyPauseable(script::PauseKey key) const;
     // fade_in()/fade_out() of the room: a completion token, or null when it is already done.
     [[nodiscard]] Result<script::CompletionRef> fadeRoom(float target, double seconds, std::uint32_t color);
     // The execution owner of the calling coroutine (the session's when unknown).
@@ -387,6 +400,7 @@ private:
     void roomDestroyed() override;
 
     room::RoomInstance* room_ = nullptr;
+    bool gamePaused_ = false; // Transient session control: every session starts unpaused.
     Inventory* inventory_ = nullptr;
     const std::vector<std::unique_ptr<InterfaceScene>>* interfaces_ = nullptr;
     Camera2D* camera_ = nullptr;

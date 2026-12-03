@@ -137,6 +137,8 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     natives.context().roomFade_ = {};
     natives.context().cameraTarget_ = {};
     natives.context().sessionRequest_ = AdventureContext::SessionRequest::None;
+    natives.context().gamePaused_ = false; // A new session (also a restart's) starts unpaused.
+    host.scheduler().setPauseResolver(&natives.context().pauseResolver());
     natives.state_->session = true;
     if (camera != nullptr) camera->setPixelSnap(runtime->game_.pixelPerfect);
     natives.context().setCamera(camera);
@@ -175,6 +177,8 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().cameraTarget_ = {};
     natives_.context().transitioning_ = false;
     natives_.context().sessionRequest_ = AdventureContext::SessionRequest::None;
+    natives_.context().gamePaused_ = false;
+    if (host_.scheduler().pauseResolver() == &natives_.context().pauseResolver()) host_.scheduler().setPauseResolver(nullptr);
     natives_.context().inRoomInit_ = false;
     natives_.context().exitCoroutine_ = {};
     natives_.context().refreshExternals();
@@ -530,8 +534,11 @@ void AdventureRuntime::queueInput(InputHandler handler, std::vector<script::Valu
         const auto type = program_->module().functions[*index].parameters.front();
         arguments.front() = script::Value::fromEnum(type.enumIndex, arguments.front().enumOrdinal());
     }
+    // Input handlers stay available while the game is paused; inventory_changed is gameplay.
+    const script::PauseKey pause =
+        handler == InputHandler::InventoryChanged ? script::pauseKeyGlobal : script::pauseKeyGlobalUnpauseable;
     (void)host_.start(globals_, signature.name, std::move(arguments), owner_,
-                      signature.maySuspend ? script::Suspension::Allowed : script::Suspension::Forbidden);
+                      signature.maySuspend ? script::Suspension::Allowed : script::Suspension::Forbidden, {}, pause);
 }
 
 void AdventureRuntime::update(double deltaSeconds)

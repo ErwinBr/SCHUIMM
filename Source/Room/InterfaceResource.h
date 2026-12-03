@@ -20,6 +20,7 @@ struct InterfaceResource {
     // with load_interface() and destroyed when the room changes.
     bool persistent = false;
     std::int64_t layer = 0;
+    bool pauseable = true; // Whether the interface freezes while the game is paused.
     std::vector<RoomProp> props;
     std::vector<RoomObjectDefinition> objects;
 };

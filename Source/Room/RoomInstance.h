@@ -115,6 +115,10 @@ public:
     void setVisible(bool visible) noexcept { visible_ = visible; }
     [[nodiscard]] bool interactive() const noexcept { return interactive_; }
     void setInteractive(bool interactive) noexcept { interactive_ = interactive; }
+    // The object's own pauseability: the authored value, replaced by set_pauseable; nullopt
+    // inherits its room's or interface's (resolved by the owner, so it follows parent changes).
+    [[nodiscard]] std::optional<bool> pauseable() const noexcept { return pauseable_; }
+    void setPauseable(bool pauseable) noexcept { pauseable_ = pauseable; }
 
     // Free-form state for the game (not used by the engine).
     std::map<std::string, bool, std::less<>> flags;
@@ -163,6 +167,7 @@ private:
     Vec2 position_;
     bool visible_ = true;
     bool interactive_;
+    std::optional<bool> pauseable_;
     std::shared_ptr<const ObjectAnimationSet> animations_;
     std::string animation_;
     animation::AnimationPlayer player_;
@@ -355,6 +360,14 @@ public:
     // The script state of the room's "room:" declaration (its room variables); null without one.
     [[nodiscard]] const std::shared_ptr<script::BehaviourInstance>& roomScript() const noexcept { return roomScript_; }
 
+    // Pausing: the room's pauseability (the resource's, replaced by set_pauseable) and the key its
+    // handlers' coroutines carry (unique, never reused). An object inherits the room's value
+    // unless it has its own.
+    [[nodiscard]] bool pauseable() const noexcept { return pauseable_; }
+    void setPauseable(bool pauseable) noexcept { pauseable_ = pauseable; }
+    [[nodiscard]] bool isPauseable(const RoomObject& object) const noexcept { return object.pauseable().value_or(pauseable_); }
+    [[nodiscard]] script::PauseKey pauseKey() const noexcept { return pauseKey_; }
+
     // Coroutines of this instance (started by it, or spawned by those) that have not ended yet.
     [[nodiscard]] std::size_t activeCoroutineCount() const;
 
@@ -386,6 +399,8 @@ private:
     LoadedRoom room_;
     script::ScriptHost& host_;
     script::ExecutionOwner owner_; // Of every coroutine this instance starts (and they spawn).
+    script::PauseKey pauseKey_;
+    bool pauseable_;
     RoomEventSink events_;         // Shared by the actors and objects (stable address).
     TextMetricsProvider* textMetrics_ = nullptr;
     std::vector<RoomObject> objects_;

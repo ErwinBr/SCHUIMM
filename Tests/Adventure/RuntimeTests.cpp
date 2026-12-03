@@ -14,6 +14,7 @@
 #include "Adventure/GameSession.h"
 #include "Adventure/InterfaceScene.h"
 #include "Audio/AudioDevice.h"
+#include "Room/RoomResourceLoader.h"
 #include "GraphicsResources/GlyphMetricsCache.h"
 #include "RoomGraphics/RoomRenderer.h"
 #include "Core/Common/StringBuilder.h"
@@ -6778,4 +6779,223 @@ func lines():
     CHECK(text.contains("Unknown audio 'dor'"));
     CHECK(text.contains("Unknown audio 'theme'"));
     CHECK(!text.contains("'door'"));
+}
+
+// --- Game pausing (Milestone 4.8 Part I) -------------------------------------------------------
+
+namespace {
+
+// A hall with an unpauseable clock, a vase that inherits the room and a bell that is explicitly
+// pauseable; an unpauseable menu interface whose button inherits it and whose lamp is explicitly
+// pauseable; an unpauseable item. The global helpers pause, resume and report.
+void addPauseGame(Game& g, std::string_view hallExtra = {}, std::string_view globalExtra = {})
+{
+    g.write("Rooms/Hall.room.json", R"({ "version": 1, "id": "hall", "size": { "width": 400, "height": 300 },
+  "script": "Rooms/Hall.sch",
+  "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [400, 0], [400, 300], [0, 300]] } ] },
+  "objects": [ { "id": "clock", "position": [10, 10], "pauseable": false }, { "id": "vase", "position": [20, 20] },
+               { "id": "bell", "position": [30, 30], "pauseable": true } ],
+  "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [100, 100] } ] })");
+    g.write("Rooms/Hall.sch", concat(R"(object clock:
+	func tick():
+		update_clock("clock")
+
+	func chain():
+		spawn helper_loop("clock child")
+
+	func ping():
+		print("clock ping")
+
+object vase:
+	func tick():
+		update_clock("vase")
+
+	func ping():
+		print("vase ping")
+
+object bell:
+	func ping():
+		print("bell ping")
+)", hallExtra));
+    g.write("Items/Cup.item.json", R"({"version":1,"id":"cup","sprite":"Art/sheet.png","pauseable":false})");
+    g.write("UI/Menu.interface.json", R"({"version":1,"persistent":true,"id":"menu","pauseable":false,"script":"UI/Menu.sch",
+        "objects":[{"id":"button","position":[1,1]},{"id":"lamp","position":[5,5],"pauseable":true}]})");
+    g.write("UI/Menu.sch", "object button:\n\tfunc tick():\n\t\tupdate_clock(\"button\")\n\n"
+                           "\tfunc ping():\n\t\tprint(\"button ping\")\n");
+    g.write("Scripts/Interface.sch", concat(interfaceScript, R"(
+func update_clock(name: string):
+	while True:
+		wait(0.1)
+		print(name)
+
+func helper_loop(name: string):
+	update_clock(name)
+
+func pause():
+	pause_game()
+	pause_game()
+	print("paused " + str(is_game_paused()))
+
+func resume():
+	resume_game()
+	resume_game()
+	print("paused " + str(is_game_paused()))
+
+func report():
+	print("room " + str(is_pauseable(hall)) + " clock " + str(is_pauseable(clock)) + " vase " + str(is_pauseable(vase)) + " bell " + str(is_pauseable(bell)) + " cook " + str(is_pauseable(cook)))
+	print("menu " + str(is_pauseable(menu)) + " button " + str(is_pauseable(button)) + " lamp " + str(is_pauseable(lamp)) + " cup " + str(is_pauseable(cup)))
+)", globalExtra));
+    g.write("Game.game.json", R"({ "version": 1, "id": "pause_game", "program": "Scripts/Game.schb",
+  "global_scripts": ["Scripts/Global.sch", "Scripts/Interface.sch"],
+  "rooms": ["Rooms/Hall.room.json"], "items": ["Items/Cup.item.json"], "interfaces": ["UI/Menu.interface.json"] })");
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Hall.room.json");
+}
+
+} // namespace
+
+SCHUIMM_TEST(Pause_ResourceDefaultsInheritanceAndOverrides)
+{
+    Game g;
+    addPauseGame(g, {}, R"(
+func change():
+	set_pauseable(menu, True)
+	set_pauseable(hall, False)
+	report()
+	set_pauseable(vase, True)
+	set_pauseable(button, False)
+	set_pauseable(hall, True)
+	set_pauseable(menu, False)
+	set_pauseable(cook, False)
+	set_pauseable(cup, True)
+	report()
+	pause_game()
+	print("still " + str(is_pauseable(clock)))
+)");
+    REQUIRE(g.runtime->start("report").has_value());
+    g.frames();
+    // Defaults: rooms, actors and interfaces are pauseable; objects inherit unless authored.
+    CHECK_EQ(g.joined(), std::string("room True clock False vase True bell True cook True\n"
+                                     "menu False button False lamp True cup False\n"));
+    REQUIRE(g.runtime->start("change").has_value());
+    g.frames();
+    // Inheritance stays dynamic (vase and button follow their parents); explicit values and the
+    // actor do not; then the runtime overrides.
+    CHECK_EQ(g.joined(), std::string("room False clock False vase False bell True cook True\n"
+                                     "menu True button True lamp True cup False\n"
+                                     "room True clock False vase True bell True cook False\n"
+                                     "menu False button False lamp True cup True\n"
+                                     "still False\n"));
+    // The authored definitions are untouched: a new instance starts from them again.
+    g.natives->context().setGamePaused(false);
+    g.enter("Rooms/Hall.room.json");
+    REQUIRE(g.runtime->start("report").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("room True clock False vase True bell True cook True\n"
+                                     "menu False button False lamp True cup True\n"));
+}
+
+SCHUIMM_TEST(Pause_InvalidPauseablePropertiesAreRejected)
+{
+    Game g;
+    g.write("Bad/Room.room.json", R"({ "version": 1, "id": "bad", "size": { "width": 10, "height": 10 }, "pauseable": 1 })");
+    g.write("Bad/Object.room.json", R"({ "version": 1, "id": "bad", "size": { "width": 10, "height": 10 },
+        "objects": [ { "id": "o", "position": [1, 1], "pauseable": "no" } ] })");
+    g.write("Bad/Prop.room.json", R"({ "version": 1, "id": "bad", "size": { "width": 10, "height": 10 },
+        "props": [ { "id": "p", "position": [1, 1], "sprite": "Art/sheet.png", "pauseable": false } ] })");
+    g.write("Bad/Menu.interface.json", R"({"version":1,"id":"menu","pauseable":"yes"})");
+    const auto room = room::loadRoomResource(*g.locator, asset("Bad/Room.room.json"));
+    REQUIRE(!room.has_value());
+    CHECK(room.error().message.contains("pauseable"));
+    const auto object = room::loadRoomResource(*g.locator, asset("Bad/Object.room.json"));
+    REQUIRE(!object.has_value());
+    CHECK(object.error().message.contains("objects[0].pauseable"));
+    const auto prop = room::loadRoomResource(*g.locator, asset("Bad/Prop.room.json"));
+    REQUIRE(!prop.has_value()); // Props have nothing that progresses: no pauseability.
+    CHECK(prop.error().message.contains("pauseable"));
+    const auto menu = room::loadInterfaceResource(*g.locator, asset("Bad/Menu.interface.json"));
+    REQUIRE(!menu.has_value());
+    CHECK(menu.error().message.contains("pauseable"));
+}
+
+SCHUIMM_TEST(Pause_CoroutinesFollowTheirHandlersContext)
+{
+    Game g;
+    addPauseGame(g, {}, R"(
+func start_ticks():
+	spawn trigger_event(clock, "tick")
+	spawn trigger_event(vase, "tick")
+	spawn trigger_event(button, "tick")
+	trigger_event(clock, "chain")
+)");
+    REQUIRE(g.runtime->start("start_ticks").has_value());
+    g.frames(2);
+    (void)g.joined();
+    REQUIRE(g.runtime->start("pause").has_value());
+    g.frames();
+    CHECK(g.joined().starts_with("paused True\n"));
+    g.frames(3);
+    // The clock, its spawned global helper (an ordinary call chain) and the menu's button go on;
+    // the vase (the room's) is frozen.
+    const std::string paused = g.joined();
+    CHECK(paused.contains("clock\n"));
+    CHECK(paused.contains("clock child\n"));
+    CHECK(paused.contains("button\n"));
+    CHECK(!paused.contains("vase\n"));
+    g.natives->context().setGamePaused(false); // A pauseable session coroutine could not resume it.
+    g.frames(2);
+    CHECK(g.joined().contains("vase\n"));
+}
+
+SCHUIMM_TEST(Pause_InputHandlersAndDispatchedEventsWhilePaused)
+{
+    Game g;
+    addPauseGame(g, {}, R"(
+func key_pressed(key: Key):
+	print("key " + str(is_game_paused()))
+	report_later()
+	trigger_event(clock, "ping")
+	trigger_event(vase, "ping")
+	print("handler done")
+
+func report_later():
+	spawn later()
+
+func later():
+	wait(0.1)
+	print("later")
+)");
+    g.runtime->configureInput({200, 100}, {200, 100}, {.virtualResolution = {200, 100}}, true, false);
+    REQUIRE(g.runtime->start("pause").has_value());
+    g.frames();
+    (void)g.joined();
+    g.runtime->collectInput(KeyEvent{Key::P, true, false});
+    g.frames(4);
+    // The handler and what it spawns run; the unpauseable clock answers; the vase's handler is
+    // dispatched but frozen, so the handler waits for it.
+    CHECK_EQ(g.joined(), std::string("key True\nclock ping\nlater\n"));
+    g.natives->context().setGamePaused(false); // A pauseable session coroutine could not resume it.
+    g.frames(2);
+    CHECK_EQ(g.joined(), std::string("vase ping\nhandler done\n"));
+}
+
+SCHUIMM_TEST(Pause_ANewSessionStartsUnpausedAndLifecycleRunsWhilePaused)
+{
+    Game g;
+    addPauseGame(g, "\nroom:\n\tfunc init():\n\t\tprint(\"hall init \" + str(is_game_paused()))\n"
+                    "\t\tspawn helper_loop(\"hall loop\")\n");
+    (void)g.joined();
+    REQUIRE(g.runtime->start("pause").has_value());
+    g.frames();
+    (void)g.joined();
+    // An explicit room entry runs the synchronous init() to completion while paused; what it
+    // spawns follows the room's context and stays frozen.
+    g.enter("Rooms/Hall.room.json");
+    REQUIRE(g.runtime->activeRoom()->invokeRoom("init").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string("hall init True\n"));
+    g.newSession();
+    CHECK(!g.natives->context().isGamePaused());
+    CHECK(!g.host.scheduler().isGamePaused());
 }

@@ -707,6 +707,74 @@ func open_pause_menu():
 * Room fades (`fade_out()` without an interface) never cover interfaces, and interface fades
   never touch the room.
 
+## Game pausing
+
+The game has one session-wide pause state. Pausing freezes the **automatic progression** of
+everything pauseable and leaves everything non-pauseable running; it never cancels, recreates or
+resets anything, and it adds no policy: no interface appears, nothing dims, the cursor and input
+are unchanged. A designer builds the pause menu in scripts:
+
+```python
+func open_pause_menu():
+	pause_game()
+	set_visible(pause_menu, True)
+
+func close_pause_menu():
+	set_visible(pause_menu, False)
+	resume_game()
+```
+
+| Function | Category | Notes |
+|---|---|---|
+| `pause_game()` / `resume_game()` | immediate | harmless when already in that state; no counters or nesting |
+| `is_game_paused() -> bool` | immediate | |
+| `set_pauseable(target, value: bool)` | immediate | for an `entity` (actor, object, item), `interface`, `room` (the active one) or `coroutine` |
+| `is_pauseable(target) -> bool` | immediate | the **effective** pauseability (not whether it is frozen now); False for a coroutine that has ended |
+
+Every session starts unpaused, a restarted one too: the pause state is transient session control
+(saved games will load unpaused).
+
+**Pauseability.** Rooms, actors, interfaces and items are pauseable by default; room objects and
+interface objects inherit their room or interface unless they say otherwise
+([ResourceFormats.md](ResourceFormats.md#pre-release-resource-format-and-compatibility-policy)).
+Actors have their own value, independent of the room. Inheritance stays dynamic: after
+`set_pauseable(inventory, False)` every object of the inventory that has no value of its own
+is non-pauseable. `set_pauseable` on an object gives it a value of its own for the rest of its
+instance's life; definitions never change, so a new instance of a room starts from the
+resource again. Null and expired references are errors as for other natives; a room must be the
+active one.
+
+**Pause contexts.** Whether a coroutine may run while the game is paused is its pause context,
+separate from its execution owner (which still decides when it is destroyed;
+[Runtime.md](../Scripting/Runtime.md#pausing)):
+
+| Coroutine | Pause context |
+|---|---|
+| A room handler, room `start()` | the room |
+| An actor handler | the actor |
+| A room object or interface object handler | the object (still owned by the room or interface) |
+| An interface handler | the interface |
+| An item handler | the item |
+| `start_game()`, `AdventureRuntime::start`, `inventory_changed()` | pauseable global |
+| `mouse_pressed`, `mouse_released`, `mouse_moved`, `mouse_scrolled`, `mouse_over_changed`, `key_pressed`, `key_released` | non-pauseable global |
+
+An ordinary function call keeps the caller's context, however deep, so a global helper called
+by a non-pauseable clock goes on during a pause. `spawn` copies the spawner's context, including
+an explicit coroutine override (`set_pauseable(task, True)`). `trigger_event` and `interact`
+start the target's handler in the target's context; the caller keeps its own, and waits as
+usual. A non-pauseable input handler can therefore drive a non-pauseable menu while a
+pauseable room object's handler, dispatched the same way, waits for the resume.
+
+A frozen coroutine keeps everything (frames, registers, remaining wait, awaited operation);
+waits do not count down while it is frozen, and nothing catches up after the resume. An
+operation that completes meanwhile keeps its result for it. Cancellation, room and interface
+destruction, restart and fatal-error cleanup work while paused. Synchronous lifecycle handlers
+(`init()`, `exit()`) always run to completion when an engine operation invokes them, paused or
+not; what they spawn follows its context.
+
+Because `start_game()` and `AdventureRuntime::start` coroutines are pauseable, a game resumes
+from a non-pauseable context: an input handler, or a handler of a non-pauseable menu.
+
 ## Functions
 
 | Function | Category | Notes |

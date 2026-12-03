@@ -86,6 +86,7 @@ source. The shipped runtime loads the compiled program and item definitions. [Th
 | `sprite` | asset path, **required** | static image artwork |
 | `hotspot` | point | artwork-local coordinates inside the image, defaults to its centre |
 | `script` | asset path | an optional `.sch` source containing one `item:` declaration |
+| `pauseable` | boolean | whether the item's handlers freeze while the game is paused, defaults to `true` |
 
 The build and session loader validate image headers and dimensions through the image metadata
 cache. The hotspot is the common anchor for interface placement and item cursors.
@@ -116,7 +117,7 @@ draw or graphical cursor selection prepares the GPU texture.
 ```
 
 Only `version` and `id` are required. Position defaults to `[0, 0]`, visibility,
-persistence and modality to `false`, and layer to `0`. A persistent scene is created when the
+persistence and modality to `false`, layer to `0` and `pauseable` to `true`. A persistent scene is created when the
 game starts and kept across room changes; a temporary one is created by `load_interface` and
 destroyed at the next room change ([Adventure.md](Adventure.md#interface-lifecycle)). The optional script is an interface source. The
 prop and object lists share an ID namespace within the scene. Their artwork, names, hit
@@ -148,6 +149,26 @@ Room objects, actor resources and actor placements can declare optional
 `interactive` and [`hit_area`](Rooms.md#picking-entities) fields. With neither field supplied,
 sprite-based entities are interactive and use the current frame's alpha for picking. Defaults
 and placement overrides are resolved when the room instance is created.
+
+**Pauseability.** Rooms, actor resources, interfaces and items take an optional boolean
+`"pauseable"` (default `true`): whether they freeze while the game is paused
+([Adventure.md](Adventure.md#game-pausing)). Room objects and interface objects take the same
+property, but omitting it means *inherit the containing room or interface* (dynamically, also
+after `set_pauseable` changes the parent), not `true`. An actor's value is its own, independent
+of the room. Props have no `pauseable`: nothing about a prop progresses on its own, so the key
+is rejected as unknown. A value that is not a boolean is rejected with the property's path.
+
+```json
+{
+  "version": 1,
+  "id": "pause_menu",
+  "persistent": true,
+  "pauseable": false,
+  "visible": false,
+  "modal": true,
+  "objects": [ { "id": "spinner", "position": [300, 200], "pauseable": true } ]
+}
+```
 
 Entity events are authored in the associated room or actor script's behaviour block.
 Room-object `interaction` definitions author an optional local offset and final direction.

@@ -3,6 +3,7 @@
 #include "Script/Bytecode/Module.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,40 @@ struct CoroutineHandle {
 // coroutine that spawned them. Opaque to the scheduler; noExecutionOwner (0) is "no owner".
 using ExecutionOwner = std::uint64_t;
 inline constexpr ExecutionOwner noExecutionOwner = 0;
+
+// Whether a coroutine may advance while the game is paused: its pause context. Independent of
+// the execution owner (which decides when it is destroyed). The key names whatever the host
+// resolves pauseability through (an adventure entity's handle); the scheduler only knows the
+// two reserved keys. An explicit override (set_pauseable on a coroutine) takes precedence over
+// the key. Spawned coroutines copy their parent's whole context, override included.
+using PauseKey = std::uint64_t;
+inline constexpr PauseKey pauseKeyGlobal = 0;                         // Pauseable global execution.
+inline constexpr PauseKey pauseKeyGlobalUnpauseable = ~PauseKey{0}; // Non-pauseable global execution.
+
+struct PauseContext {
+    constexpr PauseContext() noexcept = default;
+    // Implicit: a key alone is a context without an override.
+    constexpr PauseContext(PauseKey pauseKey, std::optional<bool> explicitOverride = std::nullopt) noexcept // NOLINT
+        : key(pauseKey)
+        , override(explicitOverride)
+    {
+    }
+
+    PauseKey key = pauseKeyGlobal;
+    std::optional<bool> override; // Explicit pauseability of the coroutine; nullopt: from the key.
+
+    friend bool operator==(const PauseContext&, const PauseContext&) = default;
+};
+
+// The host side of pausing: whether the game is paused and whether a key is pauseable. The
+// scheduler resolves the reserved keys itself; other keys are the host's (an unknown key, e.g.
+// of a destroyed entity, should resolve as pauseable). Game thread only.
+class PauseResolver {
+public:
+    virtual ~PauseResolver() = default;
+    [[nodiscard]] virtual bool isGamePaused() const noexcept = 0;
+    [[nodiscard]] virtual bool isPauseable(PauseKey key) const = 0;
+};
 
 enum class CoroutineState : std::uint8_t {
     Ready,     // Runs at the next scheduler update.

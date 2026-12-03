@@ -34,7 +34,7 @@ Status Inventory::initialize(std::span<const std::shared_ptr<const ItemResource>
         if (!mask) return std::unexpected(mask.error());
         if ((*mask)->size() != resource->size) return makeError(ErrorCode::InvalidData, "item image size changed while loading");
         instances.push_back({.resource = resource, .handle = handle, .behaviour = std::move(state),
-                             .name = resource->name, .mask = std::move(*mask)});
+                             .name = resource->name, .pauseable = resource->pauseable, .mask = std::move(*mask)});
     }
     items_ = std::move(instances);
     contents_.clear();
@@ -161,7 +161,7 @@ Result<script::DispatchResult> Inventory::dispatch(const ItemInstance& item, std
                                                     script::CompletionRef completion)
 {
     if (!item.behaviour) return script::DispatchResult{};
-    return host_.dispatch(item.behaviour, event, std::move(arguments), owner_, std::move(completion));
+    return host_.dispatch(item.behaviour, event, std::move(arguments), owner_, std::move(completion), item.handle.id);
 }
 
 void AdventureContext::addInventoryNatives(std::unordered_map<std::string, script::NativeImplementation>& natives)

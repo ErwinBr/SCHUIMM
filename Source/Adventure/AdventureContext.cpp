@@ -586,6 +586,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     addRoomNatives(natives);
     addFadeNatives(natives);
     addInterfaceNatives(natives);
+    addPauseNatives(natives);
 
 
     // --- Lookup ---

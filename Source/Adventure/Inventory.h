@@ -23,6 +23,7 @@ struct ItemInstance {
     std::string name;
     bool visible = true;
     bool interactive = true;
+    bool pauseable = true; // The resource's, replaced by set_pauseable.
     Vec2 position{};
     script::ObjectRef scene{};
     const std::shared_ptr<const room::AlphaMask> mask{};

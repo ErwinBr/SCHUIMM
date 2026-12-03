@@ -34,7 +34,7 @@ public:
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "script", "animation_resources", "animations",
                                               "default_animation", "default_facing", "default_scale",
                                               "perspective_scale", "movement", "interactive", "hit_area", "interaction",
-                                              "speech"}));
+                                              "speech", "pauseable"}));
         ActorResource actor;
         const Json* value = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "id", value));
@@ -70,6 +70,9 @@ public:
         }
         if (const Json* interactive = optional(root, "interactive")) {
             SCHUIMM_JSON_TRY(readBool(*interactive, "interactive", actor.interactive));
+        }
+        if (const Json* pauseable = optional(root, "pauseable")) {
+            SCHUIMM_JSON_TRY(readBool(*pauseable, "pauseable", actor.pauseable));
         }
         if (const Json* area = optional(root, "hit_area")) {
             SCHUIMM_JSON_TRY(readHitArea(*this, *area, "hit_area", actor.hitArea));

@@ -113,6 +113,10 @@ public:
     void setVisible(bool visible) noexcept { visible_ = visible; }
     [[nodiscard]] bool interactive() const noexcept { return interactive_; }
     void setInteractive(bool interactive) noexcept { interactive_ = interactive; }
+    // Whether the actor freezes while the game is paused: its resource's value, replaced by
+    // set_pauseable. Independent of the room's pauseability.
+    [[nodiscard]] bool pauseable() const noexcept { return pauseable_; }
+    void setPauseable(bool pauseable) noexcept { pauseable_ = pauseable; }
 
     // Scale: effective = base x perspective. The base scale is the actor's own; the perspective
     // scale comes from the room's scale map at the actor's ground y (1 without a map or when
@@ -192,6 +196,7 @@ private:
     Facing facing_;
     bool visible_;
     bool interactive_;
+    bool pauseable_;
     float baseScale_;
     bool perspectiveScaling_;
     const ScaleMap* perspective_;

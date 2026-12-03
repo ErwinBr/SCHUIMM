@@ -370,7 +370,7 @@ handlers keep the target's room ownership. [Coroutine ownership](../Architecture
                ▼        update(): run until...
            ┌─Ready ──────────────► Running ──► finished ───► Finished
            │   ▲                    │    │
-  yield()  │   │ deadline reached   │    ├──► error / budget ─► Failed
+  yield()  │   │ wait elapsed       │    ├──► error / budget ─► Failed
   wait(0)  └───┤                    │    │
                └──── Waiting ◄──────┘    └──► (cancel) ─────► Cancelled
                  wait(d), await(token)
@@ -399,15 +399,22 @@ Scripts cannot inspect an ended coroutine (there is no joining), so nothing is l
 
 `update(deltaSeconds)`:
 
-1. Advances scheduler time: `time += llround(deltaSeconds × timeScale × 10⁹)` nanoseconds.
-   Time is an `int64_t` count of nanoseconds, so it does not drift through repeated
-   floating-point additions, and a wait deadline is `time + llround(seconds × 10⁹)`, compared
-   exactly. Negative or non-finite deltas count as 0.
-2. Runs, in start order, every coroutine that is Ready, or Waiting with `deadline ≤ time`, until
-   it waits, yields, finishes, fails or exhausts its instruction budget. Each coroutine runs at
-   most once per update. A coroutine started during an update (e.g. from a callback) first runs in
-   the next update. A coroutine never resumes in the update in which it suspended.
-3. Never blocks: waiting coroutines cost nothing (they are not polled).
+1. Advances scheduler time: `time += delta`, with `delta = llround(deltaSeconds × timeScale × 10⁹)`
+   nanoseconds. Time is an `int64_t` count of nanoseconds, so it does not drift through repeated
+   floating-point additions. Negative or non-finite deltas count as 0.
+2. Visits, in start order, every coroutine that has not ended:
+   - a **frozen** coroutine (see [Pausing](#pausing)) is skipped: it runs nothing and its wait
+     does not count down;
+   - a timed wait keeps its **remaining** duration, `llround(seconds × 10⁹)` when it starts; each
+     later update in which the coroutine is not frozen subtracts `delta`, and it runs once the
+     remainder is ≤ 0. Without pausing this is the same as a deadline of `time + duration`;
+   - a Ready coroutine runs until it waits, yields, finishes, fails or exhausts its instruction
+     budget.
+
+   Each coroutine runs at most once per update. A coroutine started during an update (e.g. from a
+   callback) first runs in the next update. A coroutine never resumes in the update in which it
+   suspended.
+3. Never blocks: a coroutine awaiting a token is woken by its resolution, not polled.
 
 Completion, failure, cancellation and budget warnings are reported to an event callback.
 
@@ -491,13 +498,42 @@ scheduler's internal state on the way out, and a coroutine interrupted in the mi
 is marked `Failed` ("Aborted by an exception thrown from a scheduler callback"), so the scheduler
 stays usable.
 
+### Pausing
+
+A coroutine's **pause context** decides whether it may advance while the game is paused. It is
+independent of its execution owner, which decides when it is destroyed.
+- `PauseContext{key, override}` (`RuntimeTypes.h`). The key names what the host resolves
+  pauseability through; the adventure layer uses entity handles
+  ([Adventure.md](../Architecture/Adventure.md#game-pausing)). `pauseKeyGlobal` (0) is pauseable
+  global execution and `pauseKeyGlobalUnpauseable` non-pauseable global execution. The optional
+  override, set with `setPauseOverride(handle, pauseable)` (the script's
+  `set_pauseable(coroutine, ...)`), takes precedence over the key.
+- `start(globals, …)`, both `dispatch` overloads and `invokeNow` take a `PauseContext`
+  (default: `pauseKeyGlobal`). An ordinary call keeps the caller's context; `spawn` copies the
+  parent's whole context, override included. Changing the parent's override later does not
+  change its children.
+- `setPauseResolver(resolver)` connects the host: `isGamePaused()` and `isPauseable(key)` for
+  non-reserved keys. Without a resolver nothing is ever frozen. An unknown key (a destroyed
+  entity's) should resolve as pauseable.
+- A coroutine is **frozen** while the game is paused and its context is pauseable. It keeps its
+  frames, registers, owner, awaited token and place in the start order; no catch-up runs after
+  the resume, and its remaining wait is what it was. A token resolved while it is frozen makes
+  it Ready and the result waits in its record until it runs, even after the engine has dropped
+  the token.
+- Cancellation, `cancelOwner` and `clear` work on frozen coroutines as on any other.
+- `invokeNow` runs to completion whether or not the game is paused (a lifecycle handler is never
+  left half done); its context is what its spawns inherit.
+- Inspection: `pauseContext`, `isPauseable(handle)`, `isFrozen(handle)` and
+  `remainingWait(handle)` (nanoseconds of a timed wait) report the state Part II of save/load
+  will serialize.
+
 ### Time
 
 Waits use **scaled game time**: the `Application` passes the same frame delta it gives
 `ApplicationListener::onUpdate` — clamped to 0.25 s, and 0 for the first frame after a resume —
 and nothing is updated while the application is suspended. `SchedulerSettings::timeScale`
-scales it (slow motion, pause with 0). For waits in real time (e.g. UI that runs during a game
-pause), run a second scheduler fed with unscaled deltas.
+scales it (slow motion). Game pausing is selective instead (see [Pausing](#pausing)): it freezes
+pauseable coroutines without stopping the clock.
 
 ### Instruction budget
 

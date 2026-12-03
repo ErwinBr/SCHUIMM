@@ -709,3 +709,186 @@ SCHUIMM_TEST(Completion_RecordedFailureFailsTheWaiterWithoutRunningItAgain)
     CHECK_EQ(f.errors[1].stack[1].function, std::string("delayed"));
     CHECK(f.output.empty());
 }
+
+// --- pausing (Milestone 4.8 Part I) -----------------------------------------------------------
+
+namespace {
+
+// Stands in for the adventure runtime: keys 1..9 are pauseable unless listed as unpauseable.
+struct TestResolver final : PauseResolver {
+    bool paused = false;
+    std::vector<PauseKey> unpauseable;
+    bool isGamePaused() const noexcept override { return paused; }
+    bool isPauseable(PauseKey key) const override
+    {
+        return std::find(unpauseable.begin(), unpauseable.end(), key) == unpauseable.end();
+    }
+};
+
+CoroutineHandle startWith(Fixture& f, const std::shared_ptr<const Program>& program, const char* function, PauseContext pause,
+                          ExecutionOwner owner = noExecutionOwner)
+{
+    auto handle = f.scheduler.start(GlobalState::create(program), function, {}, owner, Suspension::Allowed, {}, pause);
+    REQUIRE(handle.has_value());
+    return *handle;
+}
+
+} // namespace
+
+SCHUIMM_TEST(Pause_FrozenWaitsKeepTheirRemainingDuration)
+{
+    Fixture f;
+    TestResolver resolver;
+    f.scheduler.setPauseResolver(&resolver);
+    const auto program = f.load("func main():\n\tlog(\"a\")\n\twait(5.0)\n\tlog(\"b\")\n");
+    const auto main = startWith(f, program, "main", {1});
+    f.scheduler.update(0.0);
+    f.scheduler.update(2.0);
+    CHECK(f.scheduler.remainingWait(main) == std::optional<std::int64_t>(3'000'000'000));
+    for (int cycle = 0; cycle < 3; ++cycle) { // Repeated pause cycles accumulate nothing.
+        resolver.paused = true;
+        CHECK(f.scheduler.isFrozen(main));
+        for (int i = 0; i < 4; ++i) f.scheduler.update(10.0);
+        CHECK(f.scheduler.remainingWait(main) == std::optional<std::int64_t>(3'000'000'000 - cycle * 500'000'000));
+        resolver.paused = false;
+        f.scheduler.update(0.5);
+    }
+    CHECK(!f.scheduler.isFrozen(main));
+    CHECK_EQ(f.joined(), std::string("1:a\n"));
+    f.scheduler.update(1.4); // 0.1 s left: no catch-up for the paused time.
+    CHECK_EQ(f.joined(), std::string("1:a\n"));
+    f.scheduler.update(0.1);
+    CHECK_EQ(f.joined(), std::string("1:a\n19:b\n"));
+}
+
+SCHUIMM_TEST(Pause_ContextsResolveThroughKeysAndOverrides)
+{
+    Fixture f;
+    TestResolver resolver;
+    resolver.unpauseable = {2};
+    f.scheduler.setPauseResolver(&resolver);
+    const auto program = f.load("func tick(name: string):\n\twhile True:\n\t\tlog(name)\n\t\tyield()\n"
+                                "func a():\n\ttick(\"a\")\n" // An ordinary call keeps the caller's context.
+                                "func b():\n\ttick(\"b\")\n"
+                                "func g():\n\ttick(\"g\")\n"
+                                "func u():\n\ttick(\"u\")\n");
+    const auto a = startWith(f, program, "a", {1});
+    const auto b = startWith(f, program, "b", {2});
+    const auto g = startWith(f, program, "g", {pauseKeyGlobal});
+    const auto u = startWith(f, program, "u", {pauseKeyGlobalUnpauseable});
+    CHECK(f.scheduler.isPauseable(a) == std::optional<bool>(true));
+    CHECK(f.scheduler.isPauseable(b) == std::optional<bool>(false));
+    CHECK(f.scheduler.isPauseable(g) == std::optional<bool>(true));
+    CHECK(f.scheduler.isPauseable(u) == std::optional<bool>(false));
+    f.scheduler.update(0.0);
+    resolver.paused = true;
+    f.scheduler.update(0.1);
+    CHECK_EQ(f.joined(), std::string("1:a\n1:b\n1:g\n1:u\n2:b\n2:u\n"));
+    // Overrides take precedence over the key, and changing the key's pauseability is dynamic.
+    CHECK(f.scheduler.setPauseOverride(a, false));
+    CHECK(f.scheduler.setPauseOverride(u, true));
+    resolver.unpauseable = {};
+    f.output.clear();
+    f.scheduler.update(0.1);
+    CHECK_EQ(f.joined(), std::string("3:a\n"));
+    CHECK(f.scheduler.pauseContext(a)->override == std::optional<bool>(false));
+    CHECK(!f.scheduler.isPauseable(CoroutineHandle{}).has_value());
+    CHECK(!f.scheduler.setPauseOverride(CoroutineHandle{}, true));
+}
+
+SCHUIMM_TEST(Pause_SpawnedCoroutinesInheritTheContextAndOverride)
+{
+    Fixture f;
+    TestResolver resolver;
+    f.scheduler.setPauseResolver(&resolver);
+    const auto program = f.load("var first: coroutine = None\nvar second: coroutine = None\n"
+                                "func child(name: string):\n\twhile True:\n\t\tlog(name)\n\t\tyield()\n"
+                                "func main():\n\tfirst = spawn child(\"first\")\n\tlog(\"spawned\")\n\tyield()\n"
+                                "\tsecond = spawn child(\"second\")\n\twhile True:\n\t\tyield()\n");
+    const auto main = startWith(f, program, "main", {pauseKeyGlobalUnpauseable});
+    f.scheduler.update(0.0); // main spawns `first` (unpauseable by inheritance)
+    CHECK(f.scheduler.setPauseOverride(main, true));
+    f.scheduler.update(0.0); // first runs; main spawns `second` with main's override
+    resolver.paused = true;
+    f.output.clear();
+    f.scheduler.update(0.0);
+    // `first` keeps the context it was spawned with; `second` copied the override (pauseable).
+    CHECK_EQ(f.joined(), std::string("3:first\n"));
+    CHECK(f.scheduler.isFrozen(main));
+}
+
+SCHUIMM_TEST(Pause_ACompletionWhileFrozenIsKeptUntilTheWaiterRuns)
+{
+    Fixture f;
+    TestResolver resolver;
+    f.scheduler.setPauseResolver(&resolver);
+    f.newToken();
+    f.newToken();
+    f.add("operation_result", {ScriptType::Int}, ScriptType::Bool, [&f](NativeContext&, std::span<const Value> arguments) {
+        return NativeResult::await(f.tokens.at(static_cast<std::size_t>(arguments[0].asInt())));
+    });
+    const auto program = f.load("extern func operation_result(index: int) -> bool\n"
+                                "func main():\n\twalk(0)\n\tlog(\"walked\")\n\tprint(operation_result(1))\n");
+    const auto main = startWith(f, program, "main", {1});
+    f.scheduler.update(0.0);
+    resolver.paused = true;
+    f.tokens[0]->complete();
+    f.tokens[0] = {}; // The engine drops its reference: the waiter keeps the outcome.
+    f.scheduler.update(0.1);
+    f.scheduler.update(0.1);
+    CHECK(f.output.empty());
+    CHECK(f.scheduler.state(main) == CoroutineState::Ready);
+    resolver.paused = false;
+    f.scheduler.update(0.1);
+    CHECK_EQ(f.joined(), std::string("4:walked\n"));
+    resolver.paused = true;
+    f.tokens[1]->complete(false);
+    f.scheduler.update(0.1);
+    CHECK_EQ(f.joined(), std::string("4:walked\n"));
+    resolver.paused = false;
+    f.scheduler.update(0.1);
+    CHECK_EQ(f.joined(), std::string("4:walked\n6:False\n"));
+}
+
+SCHUIMM_TEST(Pause_FrozenCoroutinesCanBeCancelled)
+{
+    Fixture f;
+    TestResolver resolver;
+    f.scheduler.setPauseResolver(&resolver);
+    f.newToken();
+    const auto program = f.load("func waiter():\n\twait(1.0)\n\tlog(\"unreachable\")\n"
+                                "func walker():\n\twalk(0)\n\tlog(\"unreachable\")\n");
+    const auto waiter = startWith(f, program, "waiter", {1});
+    const auto walker = startWith(f, program, "walker", {1}, 77);
+    f.scheduler.update(0.0);
+    resolver.paused = true;
+    f.scheduler.update(0.1);
+    CHECK(f.scheduler.cancel(waiter));
+    CHECK_EQ(f.scheduler.cancelOwner(77), std::size_t{1});
+    CHECK(f.scheduler.state(waiter) == CoroutineState::Cancelled);
+    CHECK(f.scheduler.state(walker) == CoroutineState::Cancelled);
+    CHECK_EQ(f.abandoned, 1); // The frozen waiter gave up its operation as usual.
+    CHECK_EQ(f.scheduler.activeCount(), std::size_t{0});
+    resolver.paused = false;
+    f.scheduler.update(2.0);
+    CHECK(f.output.empty());
+}
+
+SCHUIMM_TEST(Pause_ResumingKeepsTheStartOrder)
+{
+    Fixture f;
+    TestResolver resolver;
+    resolver.unpauseable = {3};
+    f.scheduler.setPauseResolver(&resolver);
+    const auto program = f.load("func tick(name: string):\n\twhile True:\n\t\tlog(name)\n\t\tyield()\n"
+                                "func a():\n\ttick(\"a\")\nfunc b():\n\ttick(\"b\")\nfunc c():\n\ttick(\"c\")\n");
+    startWith(f, program, "a", {1});
+    startWith(f, program, "b", {3});
+    startWith(f, program, "c", {1});
+    resolver.paused = true;
+    f.scheduler.update(0.0);
+    f.scheduler.update(0.0);
+    resolver.paused = false;
+    f.scheduler.update(0.0);
+    CHECK_EQ(f.joined(), std::string("1:b\n2:b\n3:a\n3:b\n3:c\n"));
+}

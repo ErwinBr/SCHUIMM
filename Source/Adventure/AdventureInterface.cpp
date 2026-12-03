@@ -119,6 +119,18 @@ const script::NativeInterface& adventureInterface()
         add("get_current_room", {}, Room, immediate, "The entered room, or a null reference without one.");
         add("get_previous_room", {}, Room, immediate, "The room the current one was entered from, or a null reference.");
         add("is_transitioning", {}, Bool, immediate, "Whether a room transition is in progress.");
+        // Game pausing (Adventure.md, "Game pausing"): pauseable execution and gameplay freeze.
+        add("pause_game", {}, None, immediate, "Freezes everything pauseable; non-pauseable resources go on.");
+        add("resume_game", {}, None, immediate, "Lets everything pauseable progress again.");
+        add("is_game_paused", {}, Bool, immediate, "Whether the game is paused.");
+        add("set_pauseable", {Entity, Bool}, None, immediate, "Whether the actor, object or item freezes while the game is paused.");
+        add("set_pauseable", {Interface, Bool}, None, immediate, "Whether the interface (and objects inheriting it) freezes while paused.");
+        add("set_pauseable", {Room, Bool}, None, immediate, "Whether the active room (and objects inheriting it) freezes while paused.");
+        add("set_pauseable", {Coroutine, Bool}, None, immediate, "Whether the coroutine (and what it spawns from now on) freezes while paused.");
+        add("is_pauseable", {Entity}, Bool, immediate, "Whether the actor, object or item freezes while the game is paused.");
+        add("is_pauseable", {Interface}, Bool, immediate, "Whether the interface freezes while the game is paused.");
+        add("is_pauseable", {Room}, Bool, immediate, "Whether the active room freezes while the game is paused.");
+        add("is_pauseable", {Coroutine}, Bool, immediate, "Whether the coroutine freezes while the game is paused (False once it has ended).");
         add("quit_game", {}, None, NativeCategory::Suspending, "Asks the host to end the game; the caller does not continue.");
         add("restart_game", {}, None, NativeCategory::Suspending,
             "Asks the host to start the game again from the beginning; the caller does not continue.");

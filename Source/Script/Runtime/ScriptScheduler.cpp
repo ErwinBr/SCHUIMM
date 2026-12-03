@@ -96,12 +96,12 @@ Result<CoroutineHandle> ScriptScheduler::start(std::shared_ptr<const Program> pr
     if (!coroutine) {
         return std::unexpected(coroutine.error());
     }
-    return add(std::move(*coroutine), owner);
+    return add(std::move(*coroutine), owner, {});
 }
 
 Result<CoroutineHandle> ScriptScheduler::start(std::shared_ptr<GlobalState> globals, std::string_view function,
                                                std::vector<Value> arguments, ExecutionOwner owner, Suspension suspension,
-                                               CompletionRef completion)
+                                               CompletionRef completion, PauseContext pause)
 {
     if (!globals || !globals->program()) {
         return makeError(ErrorCode::InvalidArgument, "No global state");
@@ -115,7 +115,7 @@ Result<CoroutineHandle> ScriptScheduler::start(std::shared_ptr<GlobalState> glob
     }
     (*coroutine)->suspension_ = suspension;
     (*coroutine)->bindState(std::move(globals));
-    const CoroutineHandle handle = add(std::move(*coroutine), owner);
+    const CoroutineHandle handle = add(std::move(*coroutine), owner, pause);
     if (completion) {
         completion->setAbandonHandler([this, handle] { cancel(handle); });
         slots_[handle.index].completion = std::move(completion);
@@ -128,6 +128,7 @@ Result<CoroutineHandle> ScriptScheduler::spawn(CoroutineHandle parent, std::shar
 {
     const Slot* spawner = find(parent);
     const ExecutionOwner owner = spawner != nullptr ? spawner->owner : noExecutionOwner;
+    const PauseContext pause = spawner != nullptr ? spawner->pause : PauseContext{};
     auto coroutine = Coroutine::createCall(std::move(program), index, std::move(arguments), settings_.limits);
     if (!coroutine) {
         return std::unexpected(coroutine.error());
@@ -147,12 +148,12 @@ Result<CoroutineHandle> ScriptScheduler::spawn(CoroutineHandle parent, std::shar
     if (parentCoroutine != nullptr && parentCoroutine->globals()) {
         (*coroutine)->bindState(parentCoroutine->globals(), std::move(instance));
     }
-    return add(std::move(*coroutine), owner);
+    return add(std::move(*coroutine), owner, pause);
 }
 
 Result<DispatchResult> ScriptScheduler::dispatch(std::shared_ptr<const Program> program, std::string_view object,
                                                  std::string_view event, ObjectRef self, std::vector<Value> arguments,
-                                                 ExecutionOwner owner)
+                                                 ExecutionOwner owner, PauseContext pause)
 {
     if (!program) {
         return makeError(ErrorCode::InvalidArgument, "No program");
@@ -169,11 +170,12 @@ Result<DispatchResult> ScriptScheduler::dispatch(std::shared_ptr<const Program> 
     if (!instance) {
         return std::unexpected(instance.error());
     }
-    return dispatch(std::move(*instance), event, std::move(arguments), owner);
+    return dispatch(std::move(*instance), event, std::move(arguments), owner, {}, pause);
 }
 
 Result<DispatchResult> ScriptScheduler::dispatch(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
-                                                 std::vector<Value> arguments, ExecutionOwner owner, CompletionRef completion)
+                                                 std::vector<Value> arguments, ExecutionOwner owner, CompletionRef completion,
+                                                 PauseContext pause)
 {
     if (!instance) {
         return makeError(ErrorCode::InvalidArgument, "No behaviour instance");
@@ -193,7 +195,7 @@ Result<DispatchResult> ScriptScheduler::dispatch(std::shared_ptr<BehaviourInstan
     if (completion && !completion->isPending()) {
         return makeError(ErrorCode::InvalidArgument, "The invocation completion token is already resolved");
     }
-    const auto handle = add(std::move(*coroutine), owner);
+    const auto handle = add(std::move(*coroutine), owner, pause);
     if (completion) {
         completion->setAbandonHandler([this, handle] { cancel(handle); });
         slots_[handle.index].completion = std::move(completion);
@@ -202,7 +204,7 @@ Result<DispatchResult> ScriptScheduler::dispatch(std::shared_ptr<BehaviourInstan
 }
 
 Result<InvokeResult> ScriptScheduler::invokeNow(std::shared_ptr<BehaviourInstance> instance, std::string_view event,
-                                                ExecutionOwner owner)
+                                                ExecutionOwner owner, PauseContext pause)
 {
     if (!instance) {
         return makeError(ErrorCode::InvalidArgument, "No behaviour instance");
@@ -223,7 +225,7 @@ Result<InvokeResult> ScriptScheduler::invokeNow(std::shared_ptr<BehaviourInstanc
         return std::unexpected(coroutine.error());
     }
     (*coroutine)->suspension_ = Suspension::Forbidden;
-    const CoroutineHandle handle = add(std::move(*coroutine), owner);
+    const CoroutineHandle handle = add(std::move(*coroutine), owner, pause);
     Slot& slot = slots_[handle.index]; // A deque: stable while nested invocations add slots.
     slot.startedInUpdate = updates_;   // Never picked up by an update loop that is running now.
     // The outermost invocation brings the budget; nested ones consume the same one as they run,
@@ -276,7 +278,7 @@ Result<InvokeResult> ScriptScheduler::invokeNow(std::shared_ptr<BehaviourInstanc
     return result;
 }
 
-CoroutineHandle ScriptScheduler::add(std::unique_ptr<Coroutine> coroutine, ExecutionOwner owner)
+CoroutineHandle ScriptScheduler::add(std::unique_ptr<Coroutine> coroutine, ExecutionOwner owner, PauseContext pause)
 {
     std::uint32_t index = 0;
     while (index < slots_.size() && slots_[index].used) {
@@ -291,7 +293,9 @@ CoroutineHandle ScriptScheduler::add(std::unique_ptr<Coroutine> coroutine, Execu
     slot.program = coroutine->program().name();
     slot.function = coroutine->entryFunction();
     slot.coroutine = std::move(coroutine);
-    slot.wakeTime = now_;
+    slot.timedWait = false;
+    slot.waitRemaining = 0;
+    slot.pause = pause;
     slot.startedInUpdate = updating_ ? updates_ : 0;
     slot.sequence = nextSequence_++;
     slot.budgetWarned = false;
@@ -425,6 +429,54 @@ bool ScriptScheduler::isCancelRequested(CoroutineHandle handle) const
     return slot != nullptr && slot->cancelRequested;
 }
 
+bool ScriptScheduler::isPauseable(const PauseContext& context) const
+{
+    if (context.override) return *context.override;
+    if (context.key == pauseKeyGlobal) return true;
+    if (context.key == pauseKeyGlobalUnpauseable) return false;
+    return pauseResolver_ == nullptr || pauseResolver_->isPauseable(context.key);
+}
+
+bool ScriptScheduler::frozen(const Slot& slot, bool gamePaused) const
+{
+    return gamePaused && isPauseable(slot.pause);
+}
+
+std::optional<PauseContext> ScriptScheduler::pauseContext(CoroutineHandle handle) const
+{
+    const Slot* slot = find(handle);
+    if (slot == nullptr || isTerminal(slot->state)) return std::nullopt;
+    return slot->pause;
+}
+
+std::optional<bool> ScriptScheduler::isPauseable(CoroutineHandle handle) const
+{
+    const auto context = pauseContext(handle);
+    if (!context) return std::nullopt;
+    return isPauseable(*context);
+}
+
+bool ScriptScheduler::isFrozen(CoroutineHandle handle) const
+{
+    const Slot* slot = find(handle);
+    return slot != nullptr && !isTerminal(slot->state) && frozen(*slot, isGamePaused());
+}
+
+bool ScriptScheduler::setPauseOverride(CoroutineHandle handle, bool pauseable)
+{
+    Slot* slot = find(handle);
+    if (slot == nullptr || isTerminal(slot->state)) return false;
+    slot->pause.override = pauseable;
+    return true;
+}
+
+std::optional<std::int64_t> ScriptScheduler::remainingWait(CoroutineHandle handle) const
+{
+    const Slot* slot = find(handle);
+    if (slot == nullptr || slot->state != CoroutineState::Waiting || !slot->timedWait) return std::nullopt;
+    return slot->waitRemaining;
+}
+
 void ScriptScheduler::onTokenResolved(CoroutineHandle handle, const CompletionToken& token)
 {
     Slot* slot = find(handle);
@@ -436,7 +488,7 @@ void ScriptScheduler::onTokenResolved(CoroutineHandle handle, const CompletionTo
             slot->awaiting = {};
         }
         slot->state = CoroutineState::Ready;
-        slot->wakeTime = now_;
+        slot->timedWait = false;
         return;
     }
     slot->abandonCancels = false; // The operation ended by itself: nothing to abandon.
@@ -453,9 +505,11 @@ void ScriptScheduler::update(double deltaSeconds)
     SCHUIMM_VERIFY(!updating_, "ScriptScheduler::update called re-entrantly");
     ++updates_;
     const double scaled = deltaSeconds * settings_.timeScale;
+    lastDelta_ = 0;
     if (std::isfinite(scaled) && scaled > 0.0) {
         const double nanoseconds = std::min(scaled * 1e9, 1e15); // At most ~11.6 days per update.
-        now_ += static_cast<std::int64_t>(std::llround(nanoseconds));
+        lastDelta_ = static_cast<std::int64_t>(std::llround(nanoseconds));
+        now_ += lastDelta_;
     }
     const UpdateGuard guard(*this);
     // Coroutines started during this update are appended to order_ but skipped below.
@@ -466,8 +520,15 @@ void ScriptScheduler::update(double deltaSeconds)
         if (!slot.used || isTerminal(slot.state) || slot.startedInUpdate == updates_) {
             continue;
         }
-        if (slot.state == CoroutineState::Waiting && slot.wakeTime > now_) {
-            continue;
+        // Asked per coroutine: a coroutine earlier in this update may have paused the game.
+        if (frozen(slot, isGamePaused())) {
+            continue; // Frozen: no instructions, and its wait does not count down.
+        }
+        if (slot.state == CoroutineState::Waiting) {
+            if (!slot.timedWait) continue; // Awaiting a token: woken by its resolution.
+            slot.waitRemaining -= lastDelta_;
+            if (slot.waitRemaining > 0) continue;
+            slot.timedWait = false;
         }
         const CoroutineHandle handle{index, slot.generation};
         if (slot.state == CoroutineState::Ready && slot.awaiting) {
@@ -500,16 +561,15 @@ void ScriptScheduler::update(double deltaSeconds)
                 after.state = CoroutineState::Ready;
             } else {
                 after.state = CoroutineState::Waiting;
-                after.wakeTime = run.waitNanoseconds > std::numeric_limits<std::int64_t>::max() - now_
-                                     ? std::numeric_limits<std::int64_t>::max()
-                                     : now_ + run.waitNanoseconds;
+                after.timedWait = true;
+                after.waitRemaining = run.waitNanoseconds;
             }
             break;
         case RunOutcome::Yielded: after.state = CoroutineState::Ready; break;
         case RunOutcome::Cancelled: finish(after, handle, CoroutineState::Cancelled); break;
         case RunOutcome::Awaiting:
             after.state = CoroutineState::Waiting;
-            after.wakeTime = std::numeric_limits<std::int64_t>::max();
+            after.timedWait = false;
             after.awaiting = std::move(run.token);
             after.abandonCancels = run.abandonCancels;
             after.awaitResultRegister = run.awaitResultRegister;

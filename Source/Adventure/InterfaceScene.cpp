@@ -24,6 +24,7 @@ InterfaceScene::InterfaceScene(room::LoadedInterface loaded, script::ScriptHost&
     , modal_(loaded_.resource->modal)
     , pixelPerfect_(pixelPerfect)
     , layer_(loaded_.resource->layer)
+    , pauseable_(loaded_.resource->pauseable)
 {
     const auto& definitions = loaded_.resource->objects;
     objects_.reserve(definitions.size());
@@ -169,7 +170,7 @@ std::vector<script::ObjectRef> InterfaceScene::handles() const
 Result<script::InvokeResult> InterfaceScene::invoke(std::string_view event)
 {
     if (!script_) return script::InvokeResult{};
-    return host_.invokeNow(script_, event, owner_);
+    return host_.invokeNow(script_, event, owner_, handle_.id);
 }
 
 Result<script::DispatchResult> InterfaceScene::dispatch(const room::RoomObject* object, std::string_view event,
@@ -178,7 +179,8 @@ Result<script::DispatchResult> InterfaceScene::dispatch(const room::RoomObject* 
 {
     const auto instance = behaviour(object);
     if (!instance) return script::DispatchResult{};
-    return host_.dispatch(instance, event, std::move(arguments), owner_, std::move(completion));
+    return host_.dispatch(instance, event, std::move(arguments), owner_, std::move(completion),
+                          object != nullptr ? object->handle().id : handle_.id);
 }
 
 void InterfaceScene::update(double seconds)

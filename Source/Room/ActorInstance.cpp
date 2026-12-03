@@ -92,6 +92,7 @@ ActorInstance::ActorInstance(std::string id, script::ObjectRef handle, std::shar
     , facing_(configuration.facing)
     , visible_(configuration.visible)
     , interactive_(configuration.interactive)
+    , pauseable_(resource_ ? resource_->pauseable : true)
     , baseScale_(configuration.baseScale)
     , perspectiveScaling_(resource_->perspectiveScale)
     , perspective_(perspective)

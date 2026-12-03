@@ -83,6 +83,9 @@ struct RoomObjectDefinition {
     InteractionPoint interaction{};
 
     std::optional<std::string> name{};
+    // Whether the object keeps progressing while the game is paused; nullopt: as its room (or
+    // interface) does. An explicit value overrides the parent.
+    std::optional<bool> pauseable = std::nullopt;
 
     friend bool operator==(const RoomObjectDefinition&, const RoomObjectDefinition&) = default;
 };
@@ -174,6 +177,7 @@ struct RoomResource {
     std::vector<RoomRegion> regions;
     std::vector<ActorPlacement> actors;
     RoomCamera camera = {};
+    bool pauseable = true; // Whether the room freezes while the game is paused.
 
     [[nodiscard]] const RoomObjectDefinition* findObject(std::string_view objectId) const noexcept
     {
