@@ -91,9 +91,10 @@ Status ActorDemoListener::onInitialize(Application& app)
     if (options_.automatic) {
         if (auto tour = session_->runtime().start("auto_tour"); !tour) return std::unexpected(tour.error());
     }
-    app.logger().info(category, "Menus: Esc   Left-click: act   Right-click/C: cycle walk, look, use, talk   Wheel/Z: zoom   "
+    app.logger().info(category, "Menus: Esc (pauses the game)   Left-click: act   Right-click/C: cycle walk, look, use, talk   Wheel/Z: zoom   "
                                 "B: inventory   Q: verb coin   S: cancel and stop   F: use fan directly   "
-                                "M: move plate hotspot   P: scripted walkthrough   Tab/R: next room / re-enter room");
+                                "M: move plate hotspot   P: scripted walkthrough   Tab/R: next room / re-enter room   "
+                                "I/Shift+I: thumbnail preview");
     app.logger().info(category, "Kitchen and speech: A: automatic/manual speech   K: skip speech   T: text/voice   "
                                 "N/E: music/effects volume   X: pause music");
     app.logger().info(category, "Debugging: G: overlay   1-9: select actor   arrows: facing   Space: pause animation   "

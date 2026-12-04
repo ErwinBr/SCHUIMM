@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "id": "preview",
+  "position": [12, 12],
+  "visible": false,
+  "layer": 35,
+  "pauseable": false,
+  "script": "Scripts/Preview.sch",
+  "props": [
+    { "id": "preview_panel", "sprite": "Interface/menu-panel.png", "position": [0, 0], "pivot": [0, 0] }
+  ],
+  "objects": [
+    { "id": "preview_large", "position": [8, 8], "interactive": false },
+    { "id": "preview_small", "position": [176, 8], "interactive": false },
+    { "id": "preview_size", "position": [204, 48], "interactive": false,
+      "text": { "value": "", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
+                "horizontal_alignment": "center" } },
+    { "id": "preview_close", "position": [120, 114],
+      "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
+      "text": { "value": "Close", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
+                "horizontal_alignment": "center" } }
+  ]
+}

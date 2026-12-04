@@ -79,11 +79,19 @@ Everything below is scripted (`Scripts/Game.sch`, the room scripts, `Scripts/Mai
    room again at once.
 4. **B** loads the inventory (a temporary interface) and fades it in; **B** or **Close** unloads
    it. Its `init()` places the items again, the selected item stays on the cursor.
-5. **Esc** fades in the pause menu (Resume, Restart, Quit). The game goes on behind it (there is
-   no pause); clicks only reach the menu. **Restart** starts the game again from the main menu:
+5. **Esc** fades in the pause menu (Resume, Restart, Quit) with a clang, and pauses the game:
+   walks, animations (the lamp at the left edge of the courtyard), speech, sounds and room
+   scripts stop where they are; the music plays on, and the beacon on the courtyard's north wall
+   (`"pauseable": false`) keeps flickering. Clicks only reach the menu. **Resume** (or Esc) lets
+   everything continue from where it stopped. **Restart** starts the game again from the main menu:
    the score, the inventory and the rooms start afresh, the music and effects volumes (**N**,
    **E**) and the speech settings (**A**, **T**) are kept. **Quit** ends the application.
-6. Look closely at a fading menu or the inventory: the panel, its text and the items fade as one
+6. **I** captures a thumbnail of the game (160 × 90, without the cursor) and shows it in the
+   preview panel at the top left, large and small; **Shift+I** captures into a 96 × 96 box
+   (96 × 54) and replaces both. The panel's text names the size. Press I while paused: the
+   capture shows the paused game, and the panel works. **Close** resets the objects and unloads
+   the panel. Hidden interfaces and debugging aids (G) are not in the capture.
+7. Look closely at a fading menu or the inventory: the panel, its text and the items fade as one
    layer (text outlines do not show the panel through them).
 
 | Input | What to check |
@@ -178,10 +186,13 @@ sound.
 `Adventure_TheDemoKitchenConversations` drives the same scripts headlessly.
 
 `ActorDemoSmoke` runs `ActorDemo --auto`, which starts the game's `auto_tour()`: the menu, the
-courtyard's and kitchen's smoke callbacks, both doors, the inventory, the hall and the pause menu;
-it ends with `quit_game()`, so the run lasts as long as the tour (about 16 seconds).
+courtyard's and kitchen's smoke callbacks, both doors, the inventory, the hall and the pause menu,
+with two thumbnail captures shown in the preview while paused (the tour runs in a coroutine that
+is not pauseable); it ends with `quit_game()`, so the run lasts as long as the tour (about 17
+seconds).
 `Adventure_TheDemoLifecycleIsScripted` drives the menus, doors, entry points, Tab/R, the
-inventory, the pause menu, restart and quit headlessly through a `GameSession`.
+inventory, the pause menu (the game paused, the lamp frozen, the beacon flickering), restart and
+quit headlessly through a `GameSession`.
 `Adventure_TheDemoGameRunsThroughItsRooms` covers the complete walkthrough headlessly.
 `Adventure_DemoPointAndClickInputsAndRoomReplacement` drives the shipped scripts with
 mouse and keyboard events, then repeats room changes with interactions pending.
@@ -215,7 +226,8 @@ that the cursor and camera align to whole virtual pixels.
 | **Space** | pause / resume | The actor freezes and continues where it was. |
 | **V** | visibility | The actor disappears, but keeps animating: make it visible again and it is mid-cycle. |
 | **−** / **=** | scale | The figure scales around its feet. |
-| **Esc** | pause menu (scripted) | Quit is in the menu; closing the window quits too. |
+| **Esc** | pause menu (scripted) | The game pauses behind it; Quit is in the menu; closing the window quits too. |
+| **I** / **Shift+I** | thumbnail preview (scripted) | A capture of the game without the cursor, large and small; also while paused. |
 
 The lamps flicker (a whole-image clip with no source rectangles) and share one texture per image
 with each other and across rooms.

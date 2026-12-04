@@ -134,8 +134,14 @@ See [Rooms.md](Rooms.md).
   rather than reuse it.
 * A fatal lifecycle error stops the game for good: the host restarts it (`GameSession::restart`)
   or reports it; the failed session cannot be resumed.
-* There is no game pause: a pause menu is an ordinary modal interface, and rooms, actors and
-  coroutines keep running behind it.
+* Game pausing is one flag (`pause_game`/`resume_game`), not a stack: nested pause requests
+  (a menu opened from a paused cut-scene) are the game's to count.
+* Props have no `pauseable`: nothing about a prop progresses on its own.
+* A sound keeps the pause context of the coroutine that started it, as it was then: a later
+  `set_pauseable` on that coroutine or entity is seen through the key, but a sound started by a
+  coroutine that ended does not follow a new coroutine.
+* A frozen coroutine keeps its remaining wait; nothing catches up after the resume, so timers
+  measure unpaused time only. There is no paused-time clock for scripts.
 * `quit_game()` and `restart_game()` suspend, so a synchronous `init()` or `exit()` cannot call
   them. A restart keeps the audio bus volumes and speech settings only; there is no save game.
 * Interface fades change opacity only, linearly; there is no sliding or scaling. A fading

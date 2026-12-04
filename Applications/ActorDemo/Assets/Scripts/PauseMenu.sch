@@ -1,4 +1,5 @@
-# The pause menu (Esc): loaded and faded in on request, faded out and unloaded again.
+# The pause menu (Esc): it pauses the game while it is open. The menu itself is not pauseable
+# ("pauseable": false in its resource), so its buttons and its fade work while the game waits.
 
 object pause_resume:
 	func click():

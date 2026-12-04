@@ -229,6 +229,14 @@ func key_pressed(key: Key):
 		if not is_valid(main_menu):
 			toggle_pause_menu()
 		return
+	# I: a thumbnail preview, also while paused (input handlers are never paused).
+	if key == Key.I:
+		if is_valid(get_current_room()):
+			if is_key_down(Key.LEFT_SHIFT) or is_key_down(Key.RIGHT_SHIFT):
+				spawn show_preview(96, 96)
+			else:
+				spawn show_preview(0, 0)
+		return
 	if is_valid(main_menu) or is_valid(pause_menu):
 		return
 	# Tab and R: the rooms in turn, and the current room afresh.

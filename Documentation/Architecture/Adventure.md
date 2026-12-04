@@ -1391,9 +1391,13 @@ music and fades in a non-persistent main menu. New game shows the persistent ver
 a door's `use` handler plays its opening animation, spawns a line of speech and calls
 `change_room(target, entry)`, so the animation and the line carry on into the fade-out. Each
 room's `init()` calls `place_at_entry(hero)`, which stands the hero at the entry door's
-interaction position. Esc loads and fades in the pause menu (Resume, Restart, Quit); Tab and R
-are script shortcuts that call `change_room`. `--auto` starts the global `auto_tour()`, which
-the smoke test uses to visit every room. The game's [global interface script](../../Applications/ActorDemo/Assets/Scripts/Interface.sch)
+interaction position. Esc loads and fades in the pause menu (Resume, Restart, Quit) and pauses
+the game; the menu is `"pauseable": false`, so its fade and buttons work, and so does the
+courtyard's beacon, an animated object that keeps flickering. I and Shift+I capture a thumbnail
+and show it on the objects of a preview panel (also unpauseable). Tab and R are script shortcuts
+that call `change_room`. `--auto` starts the global `auto_tour()`, which the smoke test uses to
+visit every room; it pauses the game itself, so it runs its steps in a coroutine it makes
+unpauseable with `set_pauseable(tour, False)`. The game's [global interface script](../../Applications/ActorDemo/Assets/Scripts/Interface.sch)
 chooses its verb and uses the captured target and position to call `interact` or `walk_to`. It updates the cursor on hover or on a verb change and uses `is_interacting`
 to decide when to accept another click. With Walk selected, a click calls `walk_to`.
 During an approach, a new interaction for the same hero replaces the pending one.

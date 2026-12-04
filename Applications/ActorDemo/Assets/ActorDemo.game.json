@@ -27,8 +27,10 @@
     "Interface/Inventory.interface.json",
     "Interface/Dialogue.interface.json",
     "Interface/MainMenu.interface.json",
-    "Interface/PauseMenu.interface.json"
+    "Interface/PauseMenu.interface.json",
+    "Interface/Preview.interface.json"
   ],
+  "thumbnail": { "width": 160, "height": 90 },
   "transition": { "effect": "fade", "duration": 0.4, "color": "#000000" },
   "cursors": [
     { "id": "default", "image": "Interface/cursor-default.png", "hotspot": [1, 1] },

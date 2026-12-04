@@ -935,12 +935,27 @@ SCHUIMM_TEST(Adventure_TheDemoLifecycleIsScripted)
     frame();
     CHECK(scene("inventory") == nullptr);
 
-    // Esc: the pause menu, faded in and out; Restart starts the game again from its menu and
-    // keeps the player's settings.
+    // Esc: the pause menu, faded in and out; it pauses the game while it is open. The lamp
+    // (pauseable) stops flickering, the beacon (not pauseable) and the menu's fade go on.
+    // Restart starts the game again from its menu, unpaused, and keeps the player's settings.
+    CHECK(!runtime().context().isGamePaused());
     key(Key::Escape);
     REQUIRE(scene("pause_menu") != nullptr);
+    CHECK(runtime().context().isGamePaused());
+    const room::ActorInstance* lamp = runtime().activeRoom()->actor("lamp");
+    const room::RoomObject* beacon = runtime().activeRoom()->object("beacon");
+    REQUIRE(lamp != nullptr);
+    REQUIRE(beacon != nullptr);
+    if (lamp != nullptr && beacon != nullptr) {
+        const std::uint64_t lampTicks = lamp->player().elapsedTicks();
+        const std::uint64_t beaconTicks = beacon->player().elapsedTicks();
+        for (int i = 0; i < 30; ++i) frame();
+        CHECK_EQ(lamp->player().elapsedTicks(), lampTicks);
+        CHECK(beacon->player().elapsedTicks() != beaconTicks);
+    }
     CHECK(until([&] { return opacityOf("pause_menu") >= 1.0f; }, 1.0));
     key(Key::Escape);
+    CHECK(!runtime().context().isGamePaused());
     CHECK(until([&] { return scene("pause_menu") == nullptr; }, 1.0));
     key(Key::N); // Music volume: 0.5.
     const float music = runtime().audio().busVolume(ScriptAudioBus::Music);
@@ -949,6 +964,7 @@ SCHUIMM_TEST(Adventure_TheDemoLifecycleIsScripted)
     CHECK(until([&] { return opacityOf("pause_menu") >= 1.0f; }, 1.0));
     click({320, 197}); // Restart.
     CHECK(until([&] { return session.restarts() == 1u; }, 1.0));
+    CHECK(!runtime().context().isGamePaused());
     CHECK(runtime().activeRoom() == nullptr);
     CHECK(scene("main_menu") != nullptr);
     CHECK(runtime().audio().busVolume(ScriptAudioBus::Music) == music);

@@ -5,13 +5,14 @@
   "visible": false,
   "modal": true,
   "layer": 40,
+  "pauseable": false,
   "script": "Scripts/PauseMenu.sch",
   "props": [
     { "id": "pause_menu_panel", "sprite": "Interface/menu-panel.png", "position": [0, 0], "pivot": [0, 0] }
   ],
   "objects": [
     { "id": "pause_menu_title", "position": [120, 16], "interactive": false,
-      "text": { "value": "Menu", "font": "speech", "color": "#F6CA74", "outline_color": "#1C1F28", "outline_width": 2,
+      "text": { "value": "Paused", "font": "speech", "color": "#F6CA74", "outline_color": "#1C1F28", "outline_width": 2,
                 "horizontal_alignment": "center" } },
     { "id": "pause_resume", "position": [120, 56],
       "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },

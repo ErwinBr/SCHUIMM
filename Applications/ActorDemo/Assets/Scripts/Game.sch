@@ -41,14 +41,47 @@ func go_through(door: object, target: room, entry: string, line: string):
 	change_room(target, entry)
 
 
-# Esc: the menu with Resume, Restart and Quit. The game goes on behind it.
+# Esc: the menu with Resume, Restart and Quit. The game pauses behind it: walks, animations,
+# speech, sounds and room scripts wait, while the music, the beacon in the courtyard (not
+# pauseable) and the menu itself go on. Restart and Quit need no resume.
 func toggle_pause_menu():
 	if is_valid(pause_menu):
+		resume_game()
 		fade_out(pause_menu, 0.2)
 		unload_interface(pause_menu)
 	else:
+		pause_game()
+		play_sound("clang")
 		load_interface("pause_menu")
 		fade_in(pause_menu, 0.2)
+
+
+# I (and Shift+I for a 96 x 96 box): a thumbnail of the game as it is now, without the cursor,
+# shown on two objects of the preview panel; the small one at a size of its own. The capture
+# comes first, so the panel is not in it. Showing a new capture replaces the old one.
+func show_preview(width: int, height: int):
+	var shot: image
+	if width == 0:
+		shot = capture_thumbnail()
+	else:
+		shot = capture_thumbnail(width, height)
+	if not is_valid(preview):
+		load_interface("preview")
+		fade_in(preview, 0.2)
+	set_image(preview_large, shot)
+	set_image(preview_small, shot, vec2(56, 32))
+	set_text(preview_size, str(get_image_width(shot)) + "x" + str(get_image_height(shot)))
+	print("preview: " + str(get_image_width(shot)) + "x" + str(get_image_height(shot)))
+
+
+# The preview's Close button: the objects show their own (empty) artwork again, then the panel goes.
+func close_preview():
+	if not is_valid(preview):
+		return
+	fade_out(preview, 0.2)
+	reset_image(preview_large)
+	reset_image(preview_small)
+	unload_interface(preview)
 
 
 # Tab: the rooms in turn (the hall can only be reached this way).
@@ -64,9 +97,16 @@ func next_room() -> room:
 
 
 # ActorDemo --auto starts this: a tour through the menu, the rooms (by their doors), the
-# inventory and the pause menu. It ends the game, so the smoke run ends when the tour does.
+# inventory, the pause menu with a thumbnail preview while paused. It ends the game, so the smoke
+# run ends when the tour does. The tour pauses the game itself, so its steps run in a coroutine
+# that is not pauseable (spawned children keep that).
 func auto_tour():
 	touring = True
+	var tour: coroutine = spawn tour_steps()
+	set_pauseable(tour, False)
+
+
+func tour_steps():
 	wait(1.0)
 	new_game()
 	wait(2.0)
@@ -80,7 +120,12 @@ func auto_tour():
 	change_room(hall)
 	wait(1.0)
 	toggle_pause_menu()
-	wait(1.0)
+	wait(0.5)
+	show_preview(0, 0)
+	wait(0.5)
+	show_preview(96, 96)
+	wait(0.5)
+	close_preview()
 	toggle_pause_menu()
 	print("tour: done")
 	quit_game()

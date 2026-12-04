@@ -7497,6 +7497,25 @@ SCHUIMM_TEST(Capture_CancelledFailedAndInvalidRequests)
     CHECK_EQ(delivered, 16u);
 }
 
+SCHUIMM_TEST(Capture_WithoutARoomTheInterfacesAreCaptured)
+{
+    test::FakeRenderer renderer;
+    Game g{captureScript};
+    g.runtime.reset();
+    ResourceCache<Image> images{*g.locator, loadImage};
+    TextureCache textures{renderer, images};
+    {
+        Session s(g, &textures, &images);
+        CHECK(s.runtime().activeRoom() == nullptr);
+        s.start("snap_one");
+        s.frames(1, 0.0);
+        REQUIRE(s.session->draw(renderer).has_value());
+        s.frames(1, 0.0);
+        CHECK_EQ(g.joined(), std::string("one 320x180\n")); // The default bounds.
+        CHECK_EQ(renderer.readPixelsCalls, 1);
+    }
+}
+
 SCHUIMM_TEST(Capture_ARestartOrAStoppedGameCancelsWaitingCaptures)
 {
     const std::int64_t tokens = script::CompletionToken::liveCount();
