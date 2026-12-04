@@ -488,8 +488,8 @@ There is no new loop or service. In a game's `ApplicationListener`, each frame r
    Room changes happen here too, outside the script update. Within `update`:
    1. Every walking actor moves along its path by `dt` seconds: position, then facing and the
       walk or idle animation.
-   2. The room's `AnimationClock` turns `dt` into ticks.
-   3. Every actor's playback advances by those ticks, visible or not.
+   2. Every actor's own `AnimationClock` turns `dt` into ticks, and its playback advances by
+      those ticks, visible or not (an actor frozen by the game pause skips both).
 
    An actor that arrives during an update spends that update's ticks on its idle clip. Movement
    time and animation ticks are separate, and each is advanced exactly once per update.

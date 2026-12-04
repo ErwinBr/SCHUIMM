@@ -23,9 +23,10 @@
 // until the instance is destroyed. Each actor is allocated on its own and can be neither copied
 // nor moved, so its address is stable.
 //
-// Updating: update(deltaSeconds) converts engine time to animation ticks (one AnimationClock per
-// instance, so every actor and animated object advances by the same ticks) and advances all of
-// them once, visible or not. drawList() only reads: drawing never advances anything.
+// Updating: update(deltaSeconds) advances every actor and animated object once, visible or not.
+// Each has its own AnimationClock (engine time to animation ticks): all receive the same deltas,
+// so entities that are never paused advance by the same ticks, and a frozen one keeps its
+// fraction of a tick until it advances again. drawList() only reads: drawing never advances anything.
 //
 // Coroutines: the instance is the execution owner of the coroutines it starts (dispatch(),
 // dispatchRoom(), start()) and of those they spawn; each actor is the owner of its own
@@ -181,6 +182,10 @@ public:
     [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return player_; }
     // Advances playback by whole animation ticks (RoomInstance::update; nothing else does).
     animation::AdvanceResult update(std::uint64_t ticks) noexcept;
+    // Advances playback by engine time through the object's own animation clock (see
+    // ActorInstance::advanceAnimation).
+    animation::AdvanceResult advanceAnimation(double seconds) noexcept { return update(clock_.advance(seconds)); }
+    [[nodiscard]] const animation::AnimationClock& animationClock() const noexcept { return clock_; }
 
 private:
     friend class RoomInstance;
@@ -199,6 +204,7 @@ private:
     std::shared_ptr<const ObjectAnimationSet> animations_;
     std::string animation_;
     animation::AnimationPlayer player_;
+    animation::AnimationClock clock_;
     const RoomEventSink* events_ = nullptr; // The room's (set by RoomInstance); null for snapshots.
     std::uint64_t reportedGeneration_ = 0;
     std::optional<TextAppearance> text_;
@@ -438,7 +444,6 @@ private:
     TextMetricsProvider* textMetrics_ = nullptr;
     std::vector<RoomObject> objects_;
     std::vector<std::unique_ptr<ActorInstance>> actors_;
-    animation::AnimationClock clock_;
     std::shared_ptr<script::GlobalState> globals_;
     // Per object (objectScripts_[i] for objects_[i]): its behaviour instance, or null.
     std::vector<std::shared_ptr<script::BehaviourInstance>> objectScripts_;

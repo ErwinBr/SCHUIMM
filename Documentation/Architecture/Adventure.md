@@ -769,7 +769,10 @@ usual. A non-pauseable input handler can therefore drive a non-pauseable menu wh
 pauseable room object's handler, dispatched the same way, waits for the resume.
 
 A frozen coroutine keeps everything (frames, registers, remaining wait, awaited operation);
-waits do not count down while it is frozen, and nothing catches up after the resume. An
+waits do not count down while it is frozen, and nothing catches up after the resume. Wait
+time is counted at the start of the scheduler update, before any script runs, so a pause or
+resume made by a coroutine during an update charges no paused time and loses no unpaused time
+([Runtime.md](../Scripting/Runtime.md)). An
 operation that completes meanwhile keeps its result for it. Cancellation, room and interface
 destruction, restart and fatal-error cleanup work while paused. Synchronous lifecycle handlers
 (`init()`, `exit()`) always run to completion when an engine operation invokes them, paused or
@@ -787,9 +790,9 @@ non-pauseable context.
 |---|---|---|
 | Walking | the actor | stays where it is, with its path, segment progress and movement request |
 | Approaches (`walk_to_entity`, `interact`) | the approaching actor | no replanning and no arrival; after the resume a target that moved meanwhile is followed |
-| Animation | the actor or object (room or interface) | keeps its frame and the time within it |
+| Animation | the actor or object (room or interface) | keeps its frame and the time within it, down to the fraction of a tick (each entity has its own `AnimationClock`) |
 | Speech timers | the speaker; for a line without a speaker, the coroutine that said it | keeps its remaining time; its recorded voice freezes with it |
-| Sounds (`play_sound`) | the coroutine that started it, as it was then | the voice is held; a silent playback keeps its remaining time |
+| Sounds (`play_sound`) | the coroutine that started it, as it was then | the voice is held from the `pause_game()` (or `set_pauseable`) call on, not from the next frame; a silent playback keeps its remaining time |
 | Music | never | music plays on |
 | Camera follow (`set_camera_target`) | the active room | the camera stays; explicit camera calls still move it |
 | Room fade (`fade_in`/`fade_out`, transition fades) | the active room (global without a room) | keeps its amount |
@@ -1508,7 +1511,7 @@ by the game build) covers the game session:
 - old references staying invalid after a room is recreated;
 - a new session starting afresh after one ended with suspended coroutines and a pending walk;
 - natives without a session, a second session, unknown rooms, a missing or broken program.
-- game pausing (`Pause_*`): pause contexts and inheritance, and what freezes;
+- game pausing (`Pause_*`): pause contexts and inheritance, what freezes, animation phases kept to the fraction of a tick, and voices held from the `pause_game()` call;
 - thumbnails (`Capture_*`, with `FakeRenderer`): the size rule and the `"thumbnail"` setting,
   delivery after the next frame in request order, one render for several requests, no cursor in
   the capture, a frozen waiter continuing after the resume, cancelled, failed, invalid and

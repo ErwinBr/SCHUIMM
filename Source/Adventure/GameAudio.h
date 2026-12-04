@@ -72,7 +72,7 @@ public:
     // Whether a pause context is frozen now (AdventureContext::frozen); unset: nothing freezes.
     using FreezePredicate = std::function<bool(const script::PauseContext&)>;
     void setFreezePredicate(FreezePredicate frozen) { frozen_ = std::move(frozen); }
-    // Frozen by the game pause now (as of the last update(), or since it started).
+    // Frozen by the game pause now (as of the last syncFrozen() or update(), or since it started).
     [[nodiscard]] bool isFrozen(script::ObjectRef sound) const;
     // Starts a playback of recording `id` for `owner`. NotFound for an unknown id; the loader's
     // error for a file that cannot be read or decoded. When a device has no free voice the
@@ -104,6 +104,9 @@ public:
     // Finds playbacks that ended (the device's state, or the game clock when silent) and
     // records their outcome in `recorded` (AdventureRuntime::update, before publish()).
     void update(double deltaSeconds, std::vector<script::CompletionRef>& recorded);
+    // Holds or releases device voices to match the freeze predicate now (a pause change made by
+    // a script), without advancing time or recording outcomes; update() also calls it first.
+    void syncFrozen();
     // Stops and forgets every playback, music included (a session that stopped, which runs no
     // update() to collect them); their waits are cancelled with `reason`.
     void stopAll(std::string_view reason, std::vector<script::CompletionRef>& recorded);

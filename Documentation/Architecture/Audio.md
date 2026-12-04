@@ -171,7 +171,10 @@ music) decides its bus. `GameAudio` (`Source/Adventure/GameAudio.h`) plays them 
   started it, as it was then. While that context is frozen the device voice is held, or a
   silent playback's remaining time stops; `GameAudio` tracks this `frozen` state apart from the
   explicit `paused` one and holds the voice while either applies, touching the device only on a
-  change. A sound started in a frozen context (an `init()` during a pause) starts held. Music
+  change. The pause natives call `GameAudio::syncFrozen()` after a change, so a voice is held
+  (or released) from the `pause_game()`, `resume_game()` or `set_pauseable` call on, not from the
+  next runtime update; the sync advances no time and completes nothing, and `update()` runs it
+  first as well. A sound started in a frozen context (an `init()` during a pause) starts held. Music
   has no pause context and never freezes ([Adventure.md](Adventure.md#game-pausing)).
 
 The script API is in [Adventure.md](Adventure.md#sounds).

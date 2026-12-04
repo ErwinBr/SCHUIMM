@@ -123,7 +123,6 @@ private:
     double fadeRate_ = 0.0;
     script::CompletionRef fadeToken_;
     room::RoomEventSink events_;
-    animation::AnimationClock clock_;
     std::vector<room::RoomObject> objects_;
     std::vector<std::shared_ptr<script::BehaviourInstance>> objectScripts_;
     std::shared_ptr<script::BehaviourInstance> script_;

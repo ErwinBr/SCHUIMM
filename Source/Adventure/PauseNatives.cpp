@@ -2,6 +2,7 @@
 // adventure instances and the pause natives.
 
 #include "Adventure/AdventureContext.h"
+#include "Adventure/GameAudio.h"
 #include "Adventure/InterfaceScene.h"
 #include "Adventure/Inventory.h"
 #include "Core/Common/StringBuilder.h"
@@ -67,10 +68,12 @@ void AdventureContext::addPauseNatives(std::unordered_map<std::string, script::N
 {
     natives["pause_game"] = [this](NativeContext&, Arguments) {
         gamePaused_ = true;
+        if (audio_ != nullptr) audio_->syncFrozen(); // Voices are held from the call on.
         return NativeResult::returnValue();
     };
     natives["resume_game"] = [this](NativeContext&, Arguments) {
         gamePaused_ = false;
+        if (audio_ != nullptr) audio_->syncFrozen();
         return NativeResult::returnValue();
     };
     natives["is_game_paused"] = [this](NativeContext&, Arguments) { return NativeResult::returnValue(Value::fromBool(gamePaused_)); };
@@ -117,7 +120,11 @@ void AdventureContext::addPauseNatives(std::unordered_map<std::string, script::N
         }
         return value ? NativeResult::returnValue() : NativeResult::returnValue(Value::fromBool(result));
     };
-    natives["set_pauseable"] = [pauseable](NativeContext& context, Arguments a) { return pauseable(context, a[0], a[1].asBool()); };
+    natives["set_pauseable"] = [this, pauseable](NativeContext& context, Arguments a) {
+        NativeResult result = pauseable(context, a[0], a[1].asBool());
+        if (audio_ != nullptr) audio_->syncFrozen();
+        return result;
+    };
     natives["is_pauseable"] = [pauseable](NativeContext& context, Arguments a) { return pauseable(context, a[0], std::nullopt); };
 }
 

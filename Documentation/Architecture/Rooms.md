@@ -138,8 +138,8 @@ At run time each animated object has its own `AnimationPlayer`, so objects shari
 never share playback. It starts its default animation when the room instance is created. It is
 advanced by `RoomInstance::update` together with the actors, visible or not, and drawn with its
 current frame. While the game is paused, `update(deltaSeconds, gamePaused)` skips the pauseable
-actors (movement and animation) and objects, which keep their state exactly; the room's
-animation clock runs on ([Adventure.md](Adventure.md#game-pausing)). `RoomObject` offers validated `setPosition` and `setVisible`, and
+actors (movement and animation) and objects, which keep their state exactly, including the
+fraction of a tick in each one's own animation clock ([Adventure.md](Adventure.md#game-pausing)). `RoomObject` offers validated `setPosition` and `setVisible`, and
 `playAnimation`, `pause`, `resume`, `stop` and `restart`, with the player's same-clip rules. On a
 static object or a hotspot the animation controls fail with `InvalidState`.
 - An object declares **no** events, handler names or capabilities. Which events an object reacts to is decided by the room script alone (see [Script association](#script-association)).

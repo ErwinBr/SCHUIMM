@@ -15,7 +15,7 @@ and anything else that needs a frame animation can too.
 |---|---|---|---|
 | `AnimationResource` (`Animation/AnimationResource.h`) | named clips, each an ordered list of frames | no | by every player, through `shared_ptr` |
 | `AnimationPlayer` (`Animation/AnimationPlayer.h`) | which clip, how far into it, and whether it is playing | yes | no: each player is independent |
-| `AnimationClock` (`Animation/AnimationClock.h`) | turns seconds into whole ticks without losing fractions | yes | one per room instance |
+| `AnimationClock` (`Animation/AnimationClock.h`) | turns seconds into whole ticks without losing fractions | yes | one per actor and per room or interface object |
 
 A frame names its image by asset path, so loading a resource needs no graphics context. The
 GPU textures are made separately ([Actors.md](Actors.md#rendering)).
@@ -92,6 +92,9 @@ no fixed-rate update: `Application` passes each frame's delta as double seconds,
 - 60 updates of 1/60 s give 60 ticks, and so do 144 updates of 1/144 s.
 - One update of 2/60 s gives 2 ticks.
 - Splitting an interval into several updates gives the same total, up to that rounding.
+
+Each animated actor and object owns its clock, so an entity frozen by the game pause keeps its
+fraction of a tick along with its frame, and resumes with the same phase it stopped at.
 
 Playback therefore does not depend on the frame rate, the refresh rate, VSync, or how often
 anything is drawn. Negative and non-finite deltas count as 0. A single delta over 10^6 s counts as

@@ -7206,6 +7206,145 @@ func resume_effect():
     CHECK(state("menu_sound") == PlaybackState::Playing);
 }
 
+SCHUIMM_TEST(Pause_AnimationsKeepTheirFractionalPhase)
+{
+    Game g;
+    addPauseGame(g);
+    // The hall and the menu again, with the cook's looping idle clip on objects that freeze
+    // (vase, lamp) and on objects that do not (clock, button).
+    constexpr std::string_view animated = R"("animation_resources": { "main": "Art/cook.anim.json" },
+      "animations": { "idle": { "resource": "main", "clip": "idle" } }, "default_animation": "idle")";
+    g.write("Rooms/Hall.room.json", concat(R"({ "version": 1, "id": "hall", "size": { "width": 400, "height": 300 },
+  "script": "Rooms/Hall.sch",
+  "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [400, 0], [400, 300], [0, 300]] } ] },
+  "objects": [ { "id": "clock", "position": [10, 10], "pauseable": false, "interaction": {"offset": [0, 20]}, )", animated, R"( },
+               { "id": "vase", "position": [20, 20], )", animated, R"( }, { "id": "bell", "position": [30, 30], "pauseable": true } ],
+  "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [100, 100] } ] })"));
+    g.write("UI/Menu.interface.json", concat(R"({"version":1,"persistent":true,"id":"menu","pauseable":false,"script":"UI/Menu.sch",
+        "objects":[{"id":"button","position":[1,1],)", animated, R"(},{"id":"lamp","position":[5,5],"pauseable":true,)", animated, "}]}"));
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Hall.room.json");
+    room::RoomInstance& room = *g.runtime->activeRoom();
+    InterfaceScene* menu = g.runtime->interfaceScene("menu");
+    const room::ActorInstance* cook = room.actor("cook");
+    const room::RoomObject* vase = room.object("vase");
+    const room::RoomObject* clock = room.object("clock");
+    if (menu == nullptr || cook == nullptr || vase == nullptr || clock == nullptr) {
+        CHECK(false);
+        return;
+    }
+    const room::RoomObject* lamp = menu->object("lamp");
+    const room::RoomObject* button = menu->object("button");
+    if (lamp == nullptr || button == nullptr) {
+        CHECK(false);
+        return;
+    }
+
+    struct Tracked {
+        const char* name;
+        const animation::AnimationPlayer& player;
+        const animation::AnimationClock& clock;
+        bool freezes;
+        animation::AnimationClock expected{}; // The deltas this entity should have seen.
+        std::uint64_t ticks = 0;
+    };
+    std::vector<Tracked> tracked;
+    tracked.push_back({"cook", cook->player(), cook->animationClock(), true});
+    tracked.push_back({"vase", vase->player(), vase->animationClock(), true});
+    tracked.push_back({"lamp", lamp->player(), lamp->animationClock(), true});
+    tracked.push_back({"clock", clock->player(), clock->animationClock(), false});
+    tracked.push_back({"button", button->player(), button->animationClock(), false});
+    std::vector<std::uint64_t> start;
+    for (const Tracked& entry : tracked) start.push_back(entry.player.elapsedTicks());
+
+    bool paused = false;
+    const auto step = [&](double dt) {
+        g.frames(1, dt);
+        for (Tracked& entry : tracked) {
+            if (!(paused && entry.freezes)) entry.ticks += entry.expected.advance(dt);
+        }
+    };
+    const auto compare = [&](const char* when) {
+        for (std::size_t i = 0; i < tracked.size(); ++i) {
+            const Tracked& entry = tracked[i];
+            if (entry.clock.remainder() != entry.expected.remainder() ||
+                entry.player.elapsedTicks() != start[i] + entry.ticks) {
+                std::fprintf(stderr, "%s %s: remainder %llu (expected %llu), ticks %llu (expected %llu)\n", when, entry.name,
+                             static_cast<unsigned long long>(entry.clock.remainder()),
+                             static_cast<unsigned long long>(entry.expected.remainder()),
+                             static_cast<unsigned long long>(entry.player.elapsedTicks() - start[i]),
+                             static_cast<unsigned long long>(entry.ticks));
+                CHECK(false);
+            }
+        }
+    };
+    step(0.01); // 0.6 of a tick: a fraction below the next tick.
+    compare("before");
+    CHECK(tracked[0].clock.remainder() == 600'000'000);
+    paused = true;
+    setPaused(g, true);
+    step(0.01); // A shared clock would cross a tick here (1.2) that frozen entities skip.
+    compare("paused");
+    paused = false;
+    setPaused(g, false);
+    step(0.01); // Frozen ones: 0.6 + 0.6, one tick and 0.2 of the next.
+    compare("resumed");
+    CHECK(tracked[0].clock.remainder() == 200'000'000);
+    CHECK_EQ(tracked[0].ticks, std::uint64_t{1});
+    for (int i = 0; i < 7; ++i) step(0.01);
+    compare("later");
+}
+
+SCHUIMM_TEST(Pause_TheAudioVoiceIsHeldWhenTheGamePauses)
+{
+    Logger logger{LogLevel::Error};
+    auto device = AudioDevice::create(std::make_unique<ManualAudioBackend>(), logger);
+    REQUIRE(device.has_value());
+    AudioDevice& audio = **device;
+    Game g;
+    g.write("Audio/door.wav", halfSecondWav());
+    addPauseGame(g, {}, R"(
+var effect: sound
+var held: sound
+
+func sounds():
+	effect = play_sound("door", True)
+	held = play_sound("door", True)
+	pause_sound(held)
+
+func hold():
+	pause_game()
+
+func release():
+	resume_game()
+)", R"(, "audio": [{"id": "door", "file": "Audio/door.wav"}])", device->get());
+    REQUIRE(g.runtime->start("sounds").has_value());
+    g.frames();
+    GameAudio& sounds = g.runtime->audio();
+    const auto handle = [&](std::string_view name) { return g.runtime->globals()->find(name)->asReference(); };
+    const auto state = [&](std::string_view name) { return audio.state(sounds.instance(handle(name))); };
+    REQUIRE(state("effect") == PlaybackState::Playing);
+    REQUIRE(state("held") == PlaybackState::Paused);
+    const std::size_t playbacks = sounds.playbackCount();
+
+    // The scripts run after the runtime update: the pause reaches the voice in the call, not
+    // one frame later. No time passes and nothing completes.
+    startUnpauseable(g, "hold");
+    g.host.update(0.1);
+    CHECK(state("effect") == PlaybackState::Paused);
+    CHECK(sounds.isFrozen(handle("effect")));
+    CHECK(state("held") == PlaybackState::Paused);
+    CHECK_EQ(sounds.playbackCount(), playbacks);
+    startUnpauseable(g, "release");
+    g.host.update(0.1);
+    CHECK(state("effect") == PlaybackState::Playing);
+    CHECK(!sounds.isFrozen(handle("effect")));
+    CHECK(state("held") == PlaybackState::Paused); // pause_sound() is kept.
+    CHECK_EQ(sounds.playbackCount(), playbacks);
+    CHECK_EQ(g.joined(), std::string());
+}
+
 SCHUIMM_TEST(Pause_CameraFadesAndTransitionsFreezeWithTheirContext)
 {
     Camera2D camera({200, 100});

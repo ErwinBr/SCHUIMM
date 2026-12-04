@@ -33,6 +33,7 @@
 //   * Visibility affects drawing and hit testing. Invisible actors keep animating.
 //   * update(ticks) advances playback; nothing else does (drawing is read-only).
 
+#include "Animation/AnimationClock.h"
 #include "Animation/AnimationPlayer.h"
 #include "Room/RoomEvents.h"
 #include "Core/Common/Error.h"
@@ -163,6 +164,11 @@ public:
 
     // Advances playback by whole animation ticks.
     animation::AdvanceResult update(std::uint64_t ticks) noexcept;
+    // Advances playback by engine time through the actor's own animation clock (RoomInstance::
+    // update): the fraction of a tick carries over, and a frozen actor, which is not advanced,
+    // keeps its fraction for after the resume.
+    animation::AdvanceResult advanceAnimation(double seconds) noexcept { return update(clock_.advance(seconds)); }
+    [[nodiscard]] const animation::AnimationClock& animationClock() const noexcept { return clock_; }
 
     // The current frame as it is to be drawn (also when invisible: callers skip those).
     [[nodiscard]] ActorRenderState renderState() const;
@@ -203,6 +209,7 @@ private:
     std::string animation_;
     bool flipX_;
     animation::AnimationPlayer player_;
+    animation::AnimationClock clock_;
     float walkSpeed_;
     MovementController movement_;
     // The room's event sink (set by RoomInstance; null outside a room) and the last playback

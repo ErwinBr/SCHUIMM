@@ -895,6 +895,106 @@ SCHUIMM_TEST(Pause_ResumingKeepsTheStartOrder)
     CHECK_EQ(f.joined(), std::string("1:b\n2:b\n3:a\n3:b\n3:c\n"));
 }
 
+namespace {
+
+// pause_now() / resume_now() flip the test resolver from inside a coroutine; thaw(b) sets the
+// pause override of the coroutine in `target` (as set_pauseable does).
+const std::string pauseExterns = "extern func pause_now()\nextern func resume_now()\nextern func thaw(value: bool)\n";
+
+void addPauseControls(Fixture& f, TestResolver& resolver, CoroutineHandle& target)
+{
+    f.add("pause_now", {}, ScriptType::None, [&resolver](NativeContext&, std::span<const Value>) {
+        resolver.paused = true;
+        return NativeResult::returnValue();
+    });
+    f.add("resume_now", {}, ScriptType::None, [&resolver](NativeContext&, std::span<const Value>) {
+        resolver.paused = false;
+        return NativeResult::returnValue();
+    });
+    f.add("thaw", {ScriptType::Bool}, ScriptType::None, [&target](NativeContext& context, std::span<const Value> arguments) {
+        CHECK(context.scheduler->setPauseOverride(target, !arguments[0].asBool()));
+        return NativeResult::returnValue();
+    });
+}
+
+} // namespace
+
+SCHUIMM_TEST(Pause_AResumeDuringAnUpdateChargesNoPausedTime)
+{
+    Fixture f;
+    TestResolver resolver;
+    CoroutineHandle target;
+    addPauseControls(f, resolver, target);
+    f.scheduler.setPauseResolver(&resolver);
+    const auto program = f.load(pauseExterns + "func controller():\n\tyield()\n\tresume_now()\n"
+                                               "func waiter():\n\twait(1.0)\n\tlog(\"done\")\n");
+    startWith(f, program, "controller", {pauseKeyGlobalUnpauseable}); // Earlier in the order.
+    const auto waiter = startWith(f, program, "waiter", {1});
+    f.scheduler.update(0.0);
+    resolver.paused = true;
+    f.scheduler.update(0.6); // Paused at the boundary: the controller resumes the game.
+    CHECK(!resolver.paused);
+    CHECK(f.scheduler.remainingWait(waiter) == std::optional<std::int64_t>(1'000'000'000));
+    f.scheduler.update(0.6);
+    CHECK(f.scheduler.remainingWait(waiter) == std::optional<std::int64_t>(400'000'000));
+    CHECK(f.output.empty());
+    f.scheduler.update(0.4);
+    CHECK_EQ(f.joined(), std::string("4:done\n"));
+}
+
+SCHUIMM_TEST(Pause_APauseDuringAnUpdateKeepsTheElapsedTime)
+{
+    Fixture f;
+    TestResolver resolver;
+    CoroutineHandle target;
+    addPauseControls(f, resolver, target);
+    f.scheduler.setPauseResolver(&resolver);
+    const auto program = f.load(pauseExterns + "func controller():\n\tyield()\n\tpause_now()\n"
+                                               "func slow():\n\twait(1.0)\n\tlog(\"slow\")\n"
+                                               "func fast():\n\twait(0.3)\n\tlog(\"fast\")\n");
+    startWith(f, program, "controller", {pauseKeyGlobalUnpauseable});
+    const auto slow = startWith(f, program, "slow", {1});
+    const auto fast = startWith(f, program, "fast", {1});
+    f.scheduler.update(0.0);
+    f.scheduler.update(0.5); // Unpaused at the boundary: both are charged, then the game pauses.
+    CHECK(resolver.paused);
+    CHECK(f.scheduler.remainingWait(slow) == std::optional<std::int64_t>(500'000'000));
+    CHECK(f.scheduler.remainingWait(fast) == std::optional<std::int64_t>(0)); // Never below zero.
+    CHECK(f.output.empty()); // `fast` ran out, but it is frozen now.
+    f.scheduler.update(5.0);
+    CHECK(f.scheduler.remainingWait(slow) == std::optional<std::int64_t>(500'000'000));
+    CHECK(f.output.empty());
+    resolver.paused = false;
+    f.scheduler.update(0.0); // The expired wait continues in the first update after the resume.
+    CHECK_EQ(f.joined(), std::string("4:fast\n"));
+    f.scheduler.update(0.5);
+    CHECK_EQ(f.joined(), std::string("4:fast\n5:slow\n"));
+}
+
+SCHUIMM_TEST(Pause_AnOverrideChangedDuringAnUpdateCountsFromTheBoundary)
+{
+    Fixture f;
+    TestResolver resolver;
+    CoroutineHandle target;
+    addPauseControls(f, resolver, target);
+    f.scheduler.setPauseResolver(&resolver);
+    const auto program = f.load(pauseExterns + "func controller():\n\tyield()\n\tthaw(True)\n\tyield()\n\tthaw(False)\n"
+                                               "func waiter():\n\twait(1.0)\n\tlog(\"done\")\n");
+    startWith(f, program, "controller", {pauseKeyGlobalUnpauseable});
+    target = startWith(f, program, "waiter", {1});
+    f.scheduler.update(0.0);
+    resolver.paused = true;
+    f.scheduler.update(0.6); // Frozen at the boundary, then made unpauseable: nothing charged.
+    CHECK(!f.scheduler.isFrozen(target));
+    CHECK(f.scheduler.remainingWait(target) == std::optional<std::int64_t>(1'000'000'000));
+    f.scheduler.update(0.6); // Not frozen at the boundary, then made pauseable: charged.
+    CHECK(f.scheduler.isFrozen(target));
+    CHECK(f.scheduler.remainingWait(target) == std::optional<std::int64_t>(400'000'000));
+    f.scheduler.update(1.0);
+    CHECK(f.scheduler.remainingWait(target) == std::optional<std::int64_t>(400'000'000));
+    CHECK(f.output.empty());
+}
+
 // --- typed results of awaited operations (Milestone 4.8 Part I) --------------------------------
 
 namespace {

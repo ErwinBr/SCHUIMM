@@ -514,19 +514,29 @@ void ScriptScheduler::update(double deltaSeconds)
     const UpdateGuard guard(*this);
     // Coroutines started during this update are appended to order_ but skipped below.
     const std::size_t count = order_.size();
+    // Time first, at the boundary: the delta elapsed before this update, so it counts for the
+    // timed waits that were not frozen then, before any coroutine can pause or resume the game
+    // or change a pauseability. Never below zero (the remaining wait is inspectable state).
+    if (lastDelta_ > 0) {
+        const bool paused = isGamePaused();
+        for (std::size_t i = 0; i < count; ++i) {
+            Slot& slot = slots_[order_[i]];
+            if (!slot.used || slot.state != CoroutineState::Waiting || !slot.timedWait || frozen(slot, paused)) continue;
+            slot.waitRemaining = std::max<std::int64_t>(0, slot.waitRemaining - lastDelta_);
+        }
+    }
     for (std::size_t i = 0; i < count; ++i) {
         const std::uint32_t index = order_[i];
         Slot& slot = slots_[index];
         if (!slot.used || isTerminal(slot.state) || slot.startedInUpdate == updates_) {
             continue;
         }
-        // Asked per coroutine: a coroutine earlier in this update may have paused the game.
-        if (frozen(slot, isGamePaused())) {
-            continue; // Frozen: no instructions, and its wait does not count down.
-        }
+        // Who runs is asked per coroutine, now: one earlier in this update may have paused or
+        // resumed the game. A frozen one runs no instructions; a wait that ran out meanwhile
+        // continues in the first update it is not frozen.
+        if (frozen(slot, isGamePaused())) continue;
         if (slot.state == CoroutineState::Waiting) {
             if (!slot.timedWait) continue; // Awaiting a token: woken by its resolution.
-            slot.waitRemaining -= lastDelta_;
             if (slot.waitRemaining > 0) continue;
             slot.timedWait = false;
         }

@@ -201,6 +201,7 @@ RoomObject::RoomObject(const RoomObject& other)
     , animations_(other.animations_)
     , animation_(other.animation_)
     , player_(other.player_)
+    , clock_(other.clock_)
     , reportedGeneration_(other.reportedGeneration_)
     , text_(other.text_)
     , image_(other.image_)
@@ -372,19 +373,18 @@ void RoomInstance::update(double deltaSeconds, bool gamePaused)
 {
     // Movement first (positions, facing, walk/idle), then animation: an actor that arrives during
     // this update plays its idle clip for this update's ticks. Each is advanced exactly once.
-    // The room clock always runs; a frozen actor or object simply skips its share.
+    // A frozen actor or object is not advanced at all: its movement, frame and the fraction of a
+    // tick on its animation clock stay as they are.
     if (std::isfinite(deltaSeconds) && deltaSeconds > 0.0) {
         for (const std::unique_ptr<ActorInstance>& actor : actors_) {
             if (!(gamePaused && actor->pauseable())) actor->advanceMovement(deltaSeconds);
         }
     }
-    const std::uint64_t ticks = clock_.advance(deltaSeconds);
-    if (ticks == 0) return;
     for (const std::unique_ptr<ActorInstance>& actor : actors_) {
-        if (!(gamePaused && actor->pauseable())) actor->update(ticks);
+        if (!(gamePaused && actor->pauseable())) actor->advanceAnimation(deltaSeconds);
     }
     for (RoomObject& object : objects_) {
-        if (!(gamePaused && isPauseable(object))) object.update(ticks);
+        if (!(gamePaused && isPauseable(object))) object.advanceAnimation(deltaSeconds);
     }
 }
 

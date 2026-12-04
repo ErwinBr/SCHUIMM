@@ -536,6 +536,14 @@ independent of its execution owner, which decides when it is destroyed.
   the resume, and its remaining wait is what it was. A token resolved while it is frozen makes
   it Ready and the result waits in its record until it runs, even after the engine has dropped
   the token.
+- **Time is accounted at the update boundary.** `update(dt)` first charges `dt` to every timed
+  wait that is not frozen at its start, before any coroutine runs; a remaining wait never goes
+  below zero. Then it runs the coroutines in start order, asking each, when its turn comes,
+  whether it is frozen now. So a coroutine that pauses or resumes the game, or changes a
+  pauseability, during an update decides who runs after it, but not how much time the others
+  were charged: a resume charges nobody for the paused interval, and a pause keeps the
+  unpaused time already counted. A wait that ran out while frozen continues in the first
+  update in which it is not frozen.
 - Cancellation, `cancelOwner` and `clear` work on frozen coroutines as on any other.
 - `invokeNow` runs to completion whether or not the game is paused (a lifecycle handler is never
   left half done); its context is what its spawns inherit.

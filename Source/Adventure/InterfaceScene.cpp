@@ -185,10 +185,9 @@ Result<script::DispatchResult> InterfaceScene::dispatch(const room::RoomObject* 
 
 void InterfaceScene::update(double seconds, bool gamePaused)
 {
-    const auto ticks = clock_.advance(seconds);
-    if (ticks == 0) return;
+    // Each object has its own animation clock: a frozen one keeps its fraction of a tick.
     for (auto& object : objects_) {
-        if (!(gamePaused && isPauseable(object))) object.update(ticks);
+        if (!(gamePaused && isPauseable(object))) object.advanceAnimation(seconds);
     }
 }
 

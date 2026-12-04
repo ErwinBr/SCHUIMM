@@ -297,7 +297,7 @@ void GameAudio::applyBusVolumes()
     }
 }
 
-void GameAudio::update(double deltaSeconds, std::vector<script::CompletionRef>& recorded)
+void GameAudio::syncFrozen()
 {
     for (Playback& playback : playbacks_) {
         if (playback.ended) continue;
@@ -312,6 +312,14 @@ void GameAudio::update(double deltaSeconds, std::vector<script::CompletionRef>& 
                 }
             }
         }
+    }
+}
+
+void GameAudio::update(double deltaSeconds, std::vector<script::CompletionRef>& recorded)
+{
+    syncFrozen();
+    for (Playback& playback : playbacks_) {
+        if (playback.ended) continue;
         if (playback.instance.isValid()) {
             // The device knows when its voice ended; the handle's generation keeps a newer
             // playback on the same voice from looking like this one.
