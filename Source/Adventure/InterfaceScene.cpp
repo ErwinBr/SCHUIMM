@@ -246,7 +246,7 @@ std::optional<RectF> InterfaceScene::textScreenBounds(const room::RoomObject& ob
 
 std::optional<RectF> InterfaceScene::artworkScreenBounds(const room::RoomObject& object) const
 {
-    if (object.hasText()) return textScreenBounds(object);
+    if (object.showsText()) return textScreenBounds(object);
     if (const auto frame = object.sprite(loaded_.artwork.imageSizes)) return screenSprite(*frame).destination;
     return std::nullopt;
 }
@@ -269,7 +269,7 @@ std::vector<std::string> InterfaceScene::unknownFonts(const std::function<bool(s
 
 Vec2 InterfaceScene::hitAreaOrigin(const room::RoomObject& object) const
 {
-    if (pixelPerfect_ && object.hasText()) {
+    if (pixelPerfect_ && object.showsText()) {
         // The text's snap offset applies to its authored hit area too.
         if (const auto local = object.textBounds(textMetrics_, object.position())) {
             const Vec2 topLeft{local->x, local->y};
@@ -306,7 +306,7 @@ InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition, std::span<I
             const auto& object = objects_[entry->index];
             if (!object.interactive()) continue;
             const auto& area = object.definition().hitArea;
-            if (!area && object.hasText()) {
+            if (!area && object.showsText()) {
                 if (room::textCovers(textScreenBounds(object), screenPosition)) return {script::Value::fromObject(object.handle())};
                 continue;
             }
@@ -324,7 +324,8 @@ Extent2D InterfaceScene::imageSize(const AssetPath& path) const noexcept
     return size != loaded_.artwork.imageSizes.end() ? size->second : Extent2D{};
 }
 
-Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const> items, const room::FontLookup& fonts) const
+Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const> items, const room::FontLookup& fonts,
+                            DynamicTextureCache* dynamic) const
 {
     if (!textures_) return makeError(ErrorCode::InvalidState, concat("interface textures not prepared for '", id(), "'"));
     for (const auto& entry : sceneOrder(items)) {
@@ -334,7 +335,7 @@ Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const>
                 return makeError(ErrorCode::InvalidState, concat("item texture not prepared for '", item.resource->id, "'"));
             }
             renderer.drawTexture(*item.texture, screenSprite(item.sprite()).destination);
-        } else if (entry.kind == room::RoomDrawKind::Object && objects_[entry.index].hasText()) {
+        } else if (entry.kind == room::RoomDrawKind::Object && objects_[entry.index].showsText()) {
             const room::RoomObject& object = objects_[entry.index];
             const TextBlock* block = object.textBlock(textMetrics_);
             const room::TextAppearance* text = object.text();
@@ -344,7 +345,8 @@ Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const>
                 drawTextBlock(renderer, *font, *block, {bounds->x, bounds->y}, room::textPaint(*text));
             }
         } else if (const auto frame = sprite(entry)) {
-            renderer.drawSprite(room::makeSprite(screenSprite(*frame), *textures_));
+            if (auto status = room::prepareDynamicSprite(*frame, dynamic); !status) return status;
+            renderer.drawSprite(room::makeSprite(screenSprite(*frame), *textures_, 0, dynamic));
         }
     }
     return {};

@@ -1,6 +1,7 @@
 #include "Room/RoomInstance.h"
 
 #include "Core/Common/Assert.h"
+#include "Core/Image/Image.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Room/RoomScript.h"
@@ -28,7 +29,7 @@ namespace {
 
 RoomSprite frameSprite(ActorRenderState state)
 {
-    return {std::move(state.image), state.source, state.destination, state.flipX};
+    return {std::move(state.image), state.source, state.destination, state.flipX, nullptr};
 }
 
 } // namespace
@@ -202,6 +203,7 @@ RoomObject::RoomObject(const RoomObject& other)
     , player_(other.player_)
     , reportedGeneration_(other.reportedGeneration_)
     , text_(other.text_)
+    , image_(other.image_)
 {
 }
 
@@ -512,10 +514,33 @@ std::optional<RoomSprite> makeStaticSceneSprite(const std::map<AssetPath, Extent
     const Extent2D extent = size->second;
     return RoomSprite{image, RectI{0, 0, extent.width, extent.height},
                       RectF{position.x - pivot.x, position.y - pivot.y, static_cast<float>(extent.width),
-                            static_cast<float>(extent.height)}, false};
+                            static_cast<float>(extent.height)}, false, nullptr};
 }
 
 std::optional<RoomSprite> RoomObject::sprite(const std::map<AssetPath, Extent2D>& sizes) const
+{
+    if (!image_) return artworkSprite(sizes);
+    const Vec2 topLeft = position() - imageHotspot(sizes);
+    return RoomSprite{std::nullopt, RectI{0, 0, image_->image->width(), image_->image->height()},
+                      RectF{topLeft.x, topLeft.y, image_->size.x, image_->size.y}, false, image_->image};
+}
+
+void RoomObject::setImage(std::shared_ptr<const Image> image, Vec2 size)
+{
+    image_ = ImageOverride{std::move(image), size};
+}
+
+Vec2 RoomObject::imageHotspot(const std::map<AssetPath, Extent2D>& sizes) const
+{
+    if (!image_) return {};
+    const auto artwork = artworkSprite(sizes);
+    if (!artwork || artwork->destination.width <= 0.0f || artwork->destination.height <= 0.0f) return {};
+    // The pivot within the artwork as drawn (objects are not scaled or flipped).
+    const Vec2 pivot = position() - Vec2{artwork->destination.x, artwork->destination.y};
+    return {pivot.x * image_->size.x / artwork->destination.width, pivot.y * image_->size.y / artwork->destination.height};
+}
+
+std::optional<RoomSprite> RoomObject::artworkSprite(const std::map<AssetPath, Extent2D>& sizes) const
 {
     if (player().hasClip()) {
         return frameSprite(makeActorRenderState(player().currentFrame(), position(), 1.0f, false));
@@ -552,7 +577,7 @@ std::optional<RectF> RoomInstance::artworkBounds(const ActorInstance& actor) con
 
 std::optional<RectF> RoomInstance::artworkBounds(const RoomObject& object) const
 {
-    if (object.hasText()) return object.textBounds(textMetrics_, object.position());
+    if (object.showsText()) return object.textBounds(textMetrics_, object.position());
     if (const auto sprite = object.sprite(room_.imageSizes)) return sprite->destination;
     return std::nullopt;
 }
@@ -564,7 +589,7 @@ RoomDrawList RoomInstance::drawList() const
     const auto order = sceneOrder();
     list.items.reserve(order.size());
     for (const ScenePlacement& item : order) {
-        if (item.kind == RoomDrawKind::Object && objects_[item.index].hasText()) {
+        if (item.kind == RoomDrawKind::Object && objects_[item.index].showsText()) {
             const RoomObject& object = objects_[item.index];
             const TextBlock* block = object.textBlock(textMetrics_);
             const TextAppearance* appearance = object.text();
@@ -592,14 +617,11 @@ bool textCovers(const std::optional<RectF>& bounds, Vec2 point) noexcept
            point.x < bounds->x + bounds->width && point.y < bounds->y + bounds->height;
 }
 
-bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position,
-                       const std::map<AssetPath, std::shared_ptr<const AlphaMask>>& masks)
-{
-    const auto mask = masks.find(sprite.image);
-    return mask != masks.end() && sceneSpriteCovers(sprite, position, *mask->second);
-}
+namespace {
 
-bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position, const AlphaMask& mask)
+// Whether `point` falls on a covered pixel of the sprite's source region, as drawn.
+template <typename Covers>
+bool spriteCovers(const RoomSprite& sprite, Vec2 position, Covers covers)
 {
     const auto& destination = sprite.destination;
     const auto width = static_cast<double>(destination.width);
@@ -609,9 +631,31 @@ bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position, const AlphaMask&
     if (x < 0.0 || y < 0.0 || x >= width || y >= height) return false;
 
     const auto& source = sprite.source;
-    const int column = static_cast<int>(x / width * source.width);
-    const int row = static_cast<int>(y / height * source.height);
-    return mask.covers(source.x + (sprite.flipX ? source.width - 1 - column : column), source.y + row);
+    const int column = std::min(static_cast<int>(x / width * source.width), source.width - 1);
+    const int row = std::min(static_cast<int>(y / height * source.height), source.height - 1);
+    return covers(source.x + (sprite.flipX ? source.width - 1 - column : column), source.y + row);
+}
+
+} // namespace
+
+bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position,
+                       const std::map<AssetPath, std::shared_ptr<const AlphaMask>>& masks)
+{
+    if (sprite.dynamic) {
+        // A run-time image: its own pixels, with the alpha mask's rule (any alpha covers).
+        const Image& image = *sprite.dynamic;
+        return spriteCovers(sprite, position, [&image](int x, int y) {
+            return x >= 0 && y >= 0 && x < image.width() && y < image.height() && image.pixel(x, y)[3] > 0;
+        });
+    }
+    if (!sprite.image) return false;
+    const auto mask = masks.find(*sprite.image);
+    return mask != masks.end() && sceneSpriteCovers(sprite, position, *mask->second);
+}
+
+bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position, const AlphaMask& mask)
+{
+    return spriteCovers(sprite, position, [&mask](int x, int y) { return mask.covers(x, y); });
 }
 
 script::Value RoomInstance::entityAt(Vec2 position) const
@@ -637,7 +681,7 @@ script::Value RoomInstance::entityAt(Vec2 position) const
             }
         } else if (item.kind == RoomDrawKind::Object) {
             const RoomObject& object = objects_[item.index];
-            if (object.interactive() && !object.definition().hitArea && object.hasText()) {
+            if (object.interactive() && !object.definition().hitArea && object.showsText()) {
                 // A text object without a hit area: the rectangle of its laid-out text.
                 if (textCovers(object.textBounds(textMetrics_, object.position()), position)) {
                     return script::Value::fromObject(object.handle());

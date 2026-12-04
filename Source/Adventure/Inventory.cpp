@@ -143,7 +143,7 @@ room::RoomSprite ItemInstance::sprite() const
     const auto size = resource->size;
     const auto topLeft = position - resource->hotspot;
     return {resource->sprite, {0, 0, size.width, size.height},
-            {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)}};
+            {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)}, false, nullptr};
 }
 
 Status ItemInstance::prepareTexture(TextureCache& textures)

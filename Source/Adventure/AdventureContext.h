@@ -249,6 +249,7 @@ private:
     void addFadeNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addPauseNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addCaptureNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addImageNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     // isPauseable, also for the reserved global keys.
     [[nodiscard]] bool keyPauseable(script::PauseKey key) const;
     // fade_in()/fade_out() of the room: a completion token, or null when it is already done.

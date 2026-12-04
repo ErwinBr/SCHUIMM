@@ -447,11 +447,12 @@ Status AdventureRuntime::drawInterfaces(Renderer2D& renderer, TextureCache& text
     const Transform2D saved = renderer.view();
     renderer.resetView();
     const auto fonts = fonts_->lookup(renderer);
+    DynamicTextureCache& dynamic = dynamicTextures(renderer);
     for (std::size_t i = 0; i < visible.size(); ++i) {
         InterfaceScene& scene = *visible[i];
         Status status;
         if (scene.opacity() >= 1.0f) {
-            status = scene.draw(renderer, items[i], fonts); // Opaque: drawn directly.
+            status = scene.draw(renderer, items[i], fonts, &dynamic); // Opaque: drawn directly.
         } else if (scene.opacity() > 0.0f) {
             status = drawFadingScene(renderer, scene, items[i], fonts);
         }
@@ -481,7 +482,7 @@ Status AdventureRuntime::drawFadingScene(Renderer2D& renderer, InterfaceScene& s
     }
     renderer.beginRenderTarget(*fadeTarget_);
     renderer.clear(Color{0.0f, 0.0f, 0.0f, 0.0f});
-    const Status status = scene.draw(renderer, items, fonts);
+    const Status status = scene.draw(renderer, items, fonts, dynamicTextures_.get());
     renderer.endRenderTarget();
     if (!status) return status;
     // The target holds premultiplied colour and tints are straight alpha, so a tint of
@@ -494,8 +495,18 @@ Status AdventureRuntime::drawFadingScene(Renderer2D& renderer, InterfaceScene& s
     return {};
 }
 
+DynamicTextureCache& AdventureRuntime::dynamicTextures(Renderer2D& renderer)
+{
+    if (!dynamicTextures_ || &dynamicTextures_->renderer() != &renderer) {
+        dynamicTextures_ = std::make_unique<DynamicTextureCache>(renderer);
+    }
+    dynamicTextures_->purge();
+    return *dynamicTextures_;
+}
+
 void AdventureRuntime::releaseRenderTargets() noexcept
 {
+    dynamicTextures_.reset();
     fadeTarget_.reset();
     fadeTargetRenderer_ = nullptr;
 }

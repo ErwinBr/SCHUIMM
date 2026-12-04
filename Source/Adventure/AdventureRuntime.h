@@ -39,6 +39,7 @@
 #include "Adventure/Inventory.h"
 #include "Core/Common/Error.h"
 #include "Graphics/Common/Camera2D.h"
+#include "GraphicsResources/DynamicTextureCache.h"
 #include "GraphicsResources/TextureCache.h"
 #include "Platform/Interface/Window.h"
 #include "Resource/AssetLocator.h"
@@ -177,9 +178,14 @@ public:
     // whole virtual screen. Draw it after the room and before the interfaces, speech and cursor,
     // which it never covers. Nothing is drawn while the room is fully shown.
     void drawRoomFade(Renderer2D& renderer);
-    // Releases the render target used for fading interfaces (before the graphics device goes;
-    // the next draw creates it again).
+    // Releases the render target used for fading interfaces and the textures of run-time images
+    // (before the graphics device goes; the next draw creates them again).
     void releaseRenderTargets() noexcept;
+    // The textures of images objects show (set_image), for `renderer`: made on first use, and
+    // rid of the textures of images nothing shows or holds any more on every call (once a frame).
+    [[nodiscard]] DynamicTextureCache& dynamicTextures(Renderer2D& renderer);
+    // nullptr before the first draw (tests, diagnostics).
+    [[nodiscard]] const DynamicTextureCache* dynamicTextureCache() const noexcept { return dynamicTextures_.get(); }
     // The drawing fonts of the game for room::drawRoom (text objects of the room).
     [[nodiscard]] room::FontLookup fontLookup(Renderer2D& renderer) { return fonts_->lookup(renderer); }
     // The game's fonts (layout metrics; drawing fonts once a renderer asks).
@@ -289,6 +295,7 @@ private:
     Window* cursorWindow_ = nullptr;
     std::unique_ptr<RenderTarget> fadeTarget_; // For fading interfaces (drawFadingScene).
     Renderer2D* fadeTargetRenderer_ = nullptr;
+    std::unique_ptr<DynamicTextureCache> dynamicTextures_; // For images objects show.
     std::vector<TextureCache::Handle> cursorTextures_;
     // Process-unique identity of the last unified hover notification.
     script::ObjectRef lastMouseOver_;

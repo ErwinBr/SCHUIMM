@@ -599,6 +599,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     addInterfaceNatives(natives);
     addPauseNatives(natives);
     addCaptureNatives(natives);
+    addImageNatives(natives);
 
 
     // --- Lookup ---
@@ -821,7 +822,15 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
             if (!entity) return failure(entity.error());
             Extent2D size;
             Vec2 hotspot;
-            if (entity->item != nullptr) {
+            if (const room::ImageOverride* image = entity->object != nullptr ? entity->object->imageOverride() : nullptr) {
+                // The image as shown: its display size (whole pixels for the width and height) and
+                // the hotspot that keeps the artwork's anchor.
+                const auto& sizes = entity->scene != nullptr ? entity->scene->imageSizes() : room_->imageSizes();
+                const Vec2 shown = entity->object->imageHotspot(sizes);
+                if (field == Measurement::Size) return NativeResult::returnValue(vec2Value(image->size));
+                size = {static_cast<int>(std::lround(image->size.x)), static_cast<int>(std::lround(image->size.y))};
+                hotspot = shown;
+            } else if (entity->item != nullptr) {
                 size = entity->item->resource->size;
                 hotspot = entity->item->resource->hotspot;
             } else if (entity->object != nullptr && entity->object->hasText()) {

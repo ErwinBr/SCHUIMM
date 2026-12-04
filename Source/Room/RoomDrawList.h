@@ -17,8 +17,13 @@
 
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
+
+namespace schuimm {
+class Image;
+}
 
 namespace schuimm::room {
 
@@ -30,12 +35,14 @@ struct RoomText {
     Vec2 topLeft;
 };
 
-// One image region drawn into a room-space rectangle.
+// One image region drawn into a room-space rectangle: a region of an image asset, or (`dynamic`
+// set, `image` unset) of an image made at run time (RoomObject::setImage).
 struct RoomSprite {
-    AssetPath image;
+    std::optional<AssetPath> image;
     RectI source;      // Image pixels.
     RectF destination; // Room coordinates.
     bool flipX = false;
+    std::shared_ptr<const Image> dynamic;
 };
 
 enum class RoomDrawKind { Prop, Object, Actor, Item };

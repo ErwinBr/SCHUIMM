@@ -87,12 +87,40 @@ namespace schuimm::room {
 // Assignment is deleted, so the identity cannot be overwritten through objects() either. Copying
 // one out gives a snapshot that does not affect the room; so does "moving" one out, because there
 // is no move constructor (an rvalue is copied), so the room's object keeps its state.
+// A run-time image shown in place of an object's artwork (set_image): the pixels, shared with
+// the script value and anything else showing them, and the size they are drawn at.
+struct ImageOverride {
+    std::shared_ptr<const Image> image;
+    Vec2 size;
+};
+// The largest side of a displayed image, in virtual pixels.
+inline constexpr float maxImageDisplaySize = 16384.0f;
+
 class RoomObject {
 public:
     [[nodiscard]] static RoomObject create(const RoomObjectDefinition& definition,
                                            std::shared_ptr<const ObjectAnimationSet> animations);
     void setPlaybackEventSink(const RoomEventSink* sink) noexcept { events_ = sink; }
+    // What the object shows: its image override if it has one, else its current artwork (the
+    // animation frame or the static sprite); nullopt for text objects and objects without artwork.
     [[nodiscard]] std::optional<RoomSprite> sprite(const std::map<AssetPath, Extent2D>& sizes) const;
+    // The authored artwork, ignoring an image override.
+    [[nodiscard]] std::optional<RoomSprite> artworkSprite(const std::map<AssetPath, Extent2D>& sizes) const;
+
+    // --- Image override (Adventure.md, "Dynamic images") -----------------------------------------
+    // The override leaves the artwork, animation and text underneath unchanged (animation goes
+    // on; text changes apply) and is drawn in their place. Its hotspot keeps the artwork's anchor
+    // relative to the size: the artwork pivot scaled by display size / artwork size (the current
+    // frame of an animation), or (0, 0) (the top-left at the position) for text and objects
+    // without artwork. It lives as long as the object.
+    [[nodiscard]] const ImageOverride* imageOverride() const noexcept { return image_ ? &*image_ : nullptr; }
+    // `image` must not be null, `size` positive and finite (the natives check).
+    void setImage(std::shared_ptr<const Image> image, Vec2 size);
+    void resetImage() noexcept { image_.reset(); }
+    // The override's hotspot (see above); (0, 0) without an override.
+    [[nodiscard]] Vec2 imageHotspot(const std::map<AssetPath, Extent2D>& sizes) const;
+    // A text object whose text is shown (no image override).
+    [[nodiscard]] bool showsText() const noexcept { return text_.has_value() && !image_; }
 
     // A copy is a snapshot: it reports no events (RoomEvents.h).
     RoomObject(const RoomObject& other);
@@ -174,6 +202,7 @@ private:
     const RoomEventSink* events_ = nullptr; // The room's (set by RoomInstance); null for snapshots.
     std::uint64_t reportedGeneration_ = 0;
     std::optional<TextAppearance> text_;
+    std::optional<ImageOverride> image_;
     mutable std::optional<TextBlock> layout_;            // Cached textBlock().
     mutable TextMetricsProvider* layoutFonts_ = nullptr; // The provider layout_ was made with.
 };
@@ -316,6 +345,8 @@ public:
     // The background, props, visible objects and visible actors, in drawing order (RoomDrawList.h).
     [[nodiscard]] RoomDrawList drawList() const;
     [[nodiscard]] Extent2D imageSize(const AssetPath& path) const noexcept;
+    // The sizes of the room's images (RoomObject::sprite).
+    [[nodiscard]] const std::map<AssetPath, Extent2D>& imageSizes() const noexcept { return room_.imageSizes; }
     // The foremost eligible entity at a room-space point. A prop can occlude the point,
     // in which case this returns the same null entity reference as a miss.
     [[nodiscard]] script::Value entityAt(Vec2 position) const;

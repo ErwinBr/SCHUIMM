@@ -7,7 +7,7 @@
 | `schuimm_graphics` (`Source/Graphics/Interface`, `Source/Graphics/Common`) | `GraphicsDevice`, `Renderer2D`, `Texture`, `RenderTarget`, `Sprite`, presentation maths; `Camera2D`, `SpriteBatcher`, `ShelfPacker`, `TextLayout`. No graphics API. | Core |
 | `schuimm_graphics_opengl` (`Source/Graphics/OpenGL`) | The OpenGL 3.3 core backend: device, batched renderer, textures, render targets. | graphics, platform interface |
 | `schuimm_graphics_resources` (`Source/GraphicsResources`) | `TextureCache` (image assets → textures), `Font` (font faces → glyph atlases). Uses only `Renderer2D`. | graphics, resource |
-| `schuimm_room_graphics` (`Source/RoomGraphics`) | `RoomTextures` (a room's background, prop, object and actor images → textures through `TextureCache`), `drawRoom` (a room's draw list → sprites). See [Actors.md](Actors.md#rendering). | room, graphics resources |
+| `schuimm_room_graphics` (`Source/RoomGraphics`) | `RoomTextures` (a room's background, prop, object and actor images → textures through `TextureCache`), `drawRoom` (a room's draw list → sprites; run-time images through `DynamicTextureCache`). See [Actors.md](Actors.md#rendering). | room, graphics resources |
 
 The generic resource layer never depends on graphics, and the renderer never depends on the
 resource layer: `schuimm_graphics_resources` is the only bridge. Public interfaces expose no
@@ -185,6 +185,10 @@ renderer.drawTexture((*target)->texture(), {0, 0, 640, 360});
   is caught by an assertion.
 * The scene itself is a render target at the virtual resolution owned by the device; it is the
   bottom of the stack during a frame.
+* `DynamicTextureCache` (`GraphicsResources`) gives run-time images (`set_image`) their
+  textures: keyed by the `Image` object, uploaded once on first draw and shared by every object
+  showing it, held only weakly so the texture goes (`purge()`, once a frame) when nothing holds the
+  image. The adventure runtime owns it; `releaseRenderTargets()` releases it with the device.
 * `readPixels(target)` reads a target back to the CPU as an `Image` (rows top to bottom; an
   off-screen target is not flipped). Pending draws are flushed first. The premultiplied contents
   are divided by their alpha, with rounding, so the image has straight alpha like loaded images;

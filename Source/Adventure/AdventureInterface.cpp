@@ -136,6 +136,11 @@ const script::NativeInterface& adventureInterface()
             "The game as the next frame shows it, without the cursor, fitted in the game's thumbnail size.");
         add("capture_thumbnail", {Int, Int}, Image, NativeCategory::Suspending,
             "The same, fitted in this width and height (1 to 4096 pixels each), keeping the game's aspect ratio.");
+        // Dynamic images (Adventure.md, "Dynamic images"): an object shows an image instead of its artwork.
+        add("set_image", {Object, Image}, None, immediate, "Shows the image instead of the object's artwork, at the image's size.");
+        add("set_image", {Object, Image, Vec2}, None, immediate,
+            "Shows the image instead of the object's artwork, scaled to this size (virtual pixels).");
+        add("reset_image", {Object}, None, immediate, "Shows the object's own artwork or text again.");
         add("quit_game", {}, None, NativeCategory::Suspending, "Asks the host to end the game; the caller does not continue.");
         add("restart_game", {}, None, NativeCategory::Suspending,
             "Asks the host to start the game again from the beginning; the caller does not continue.");

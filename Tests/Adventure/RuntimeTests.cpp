@@ -7519,3 +7519,282 @@ SCHUIMM_TEST(Capture_ARestartOrAStoppedGameCancelsWaitingCaptures)
     }
     CHECK_EQ(script::CompletionToken::liveCount(), tokens);
 }
+
+// --- Dynamic images (set_image, reset_image) ----------------------------------------------------
+
+namespace {
+
+constexpr std::string_view imageScript = R"(
+func show(target: object, picture: image):
+	set_image(target, picture)
+
+func show_sized(target: object, picture: image, size: vec2):
+	set_image(target, picture, size)
+
+func reset(target: object):
+	reset_image(target)
+
+func measure(target: object):
+	print(get_width(target))
+	print(get_height(target))
+	print(get_size(target))
+	print(get_hotspot(target))
+
+func relabel(target: object):
+	set_text(target, "Changed")
+	print(get_text(target))
+
+func show_none(target: object):
+	var nothing: image
+	set_image(target, nothing)
+)";
+
+// The kitchen with a static sign (64 x 64, pivot at its bottom centre), an animated fan, an
+// object without artwork, a text label, and an object with a custom hit area; a persistent
+// "frame" interface with a static object.
+struct ImageGame {
+    Game g{imageScript};
+
+    ImageGame()
+    {
+        auto font = fs::readFile(path::join(SCHUIMM_DEMO_ASSET_DIR, "Fonts/NotoSans-Regular.ttf"));
+        REQUIRE(font.has_value());
+        g.write("Fonts/Noto.ttf", *font);
+        g.write("Art/fan.anim.json", R"({ "version": 1, "clips": {
+  "spin": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "duration": 6 },
+                                     { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [4, 16], "duration": 6 } ] } } })");
+        g.write("Rooms/Kitchen.room.json", R"({ "version": 1, "id": "kitchen", "size": { "width": 400, "height": 300 },
+  "script": "Rooms/Kitchen.sch",
+  "objects": [
+    { "id": "mug", "position": [50, 50] }, { "id": "oven", "position": [200, 50] },
+    { "id": "sign", "position": [100, 100], "sprite": "Art/sheet.png", "pivot": [32, 64] },
+    { "id": "fan", "position": [200, 100], "animation_resources": { "main": "Art/fan.anim.json" },
+      "animations": { "spin": { "resource": "main", "clip": "spin" } }, "default_animation": "spin" },
+    { "id": "plain", "position": [300, 100] },
+    { "id": "label", "position": [100, 200], "text": { "value": "Hello", "font": "ui" } },
+    { "id": "pad", "position": [300, 200], "sprite": "Art/sheet.png",
+      "hit_area": { "type": "rectangle", "position": [0, 0], "size": [8, 8] } } ] })");
+        g.write("UI/Frame.interface.json", R"({"version":1,"persistent":true,"id":"frame","position":[10,20],"visible":true,
+       "objects":[{"id":"frame_picture","position":[4,4],"sprite":"Art/sheet.png"}]})");
+        g.write("Game.game.json", gameWithSettings(concat(fontsSetting, R"(, "interfaces": ["UI/Frame.interface.json"])")));
+        g.build();
+        g.newSession();
+        g.enter("Rooms/Kitchen.room.json");
+        g.frames(1, 0.0);
+        (void)g.joined();
+    }
+
+    room::RoomObject& object(std::string_view id) { return *g.runtime->activeRoom()->object(id); }
+    room::RoomObject& framePicture() { return *g.runtime->interfaceScene("frame")->object("frame_picture"); }
+    void call(std::string_view function, std::vector<script::Value> arguments)
+    {
+        REQUIRE(g.runtime->start(function, std::move(arguments)).has_value());
+        g.frames(1, 0.0);
+    }
+    script::Value ref(const room::RoomObject& target) { return script::Value::fromObject(target.handle()); }
+    std::optional<room::RoomSprite> drawn(std::string_view id)
+    {
+        const room::RoomObject& target = object(id);
+        for (const auto& item : g.runtime->activeRoom()->drawList().items) {
+            if (item.kind == room::RoomDrawKind::Object && g.runtime->activeRoom()->objects()[item.index].handle() == target.handle()) {
+                return item.sprite;
+            }
+        }
+        return std::nullopt;
+    }
+};
+
+// A width x height image: column 0 transparent, the rest opaque red.
+std::shared_ptr<const Image> testImage(int width, int height)
+{
+    Image image = Image::create({width, height}).value();
+    for (int y = 0; y < height; ++y) {
+        for (int x = 1; x < width; ++x) {
+            auto pixel = image.pixel(x, y);
+            pixel[0] = 255;
+            pixel[3] = 255;
+        }
+    }
+    return std::make_shared<const Image>(std::move(image));
+}
+
+} // namespace
+
+SCHUIMM_TEST(Images_AnObjectShowsAnImageAnchoredLikeItsArtwork)
+{
+    ImageGame t;
+    const auto picture = testImage(4, 2);
+    // A static sprite: the pivot (32, 64) of a 64 x 64 sprite scales to the image's size.
+    t.call("show", {t.ref(t.object("sign")), script::Value::fromImage(picture)});
+    auto sign = t.drawn("sign");
+    REQUIRE(sign.has_value());
+    CHECK(sign->dynamic == picture);
+    CHECK(!sign->image.has_value());
+    CHECK(sign->destination == (RectF{98, 98, 4, 2}));
+    CHECK(sign->source == (RectI{0, 0, 4, 2}));
+    t.call("measure", {t.ref(t.object("sign"))});
+    CHECK_EQ(t.g.joined(), std::string("4\n2\nvec2(4.0, 2.0)\nvec2(2.0, 2.0)\n"));
+    // An explicit size; replacing the override.
+    t.call("show_sized", {t.ref(t.object("sign")), script::Value::fromImage(picture), script::Value::fromVec2(128, 32)});
+    sign = t.drawn("sign");
+    REQUIRE(sign.has_value());
+    CHECK(sign->destination == (RectF{36, 68, 128, 32}));
+    t.call("measure", {t.ref(t.object("sign"))});
+    CHECK_EQ(t.g.joined(), std::string("128\n32\nvec2(128.0, 32.0)\nvec2(64.0, 32.0)\n"));
+    // artworkBounds follow the image; a reset restores the sprite.
+    CHECK(t.g.runtime->activeRoom()->artworkBounds(t.object("sign")) == std::optional<RectF>(RectF{36, 68, 128, 32}));
+    t.call("reset", {t.ref(t.object("sign"))});
+    t.call("reset", {t.ref(t.object("sign"))}); // Idempotent.
+    sign = t.drawn("sign");
+    REQUIRE(sign.has_value());
+    CHECK(!sign->dynamic);
+    CHECK(sign->destination == (RectF{68, 36, 64, 64}));
+    CHECK_EQ(t.g.joined(), std::string());
+
+    // An animated object: the current frame's pivot, and the animation goes on underneath.
+    t.call("show_sized", {t.ref(t.object("fan")), script::Value::fromImage(picture), script::Value::fromVec2(32, 32)});
+    CHECK_EQ(t.object("fan").player().frameIndex(), 0u);
+    CHECK(t.drawn("fan")->destination == (RectF{184, 68, 32, 32})); // Pivot (8, 16) of 16 x 16.
+    t.g.frames(1, 0.1);
+    CHECK_EQ(t.object("fan").player().frameIndex(), 1u);
+    CHECK(t.drawn("fan")->destination == (RectF{196, 68, 32, 32})); // Pivot (4, 16) of 32 x 16.
+    t.call("reset", {t.ref(t.object("fan"))});
+    CHECK(t.drawn("fan")->destination == (RectF{196, 84, 32, 16}));
+
+    // Without artwork: the image's top-left at the position (it was not drawn before).
+    CHECK(!t.drawn("plain").has_value());
+    t.call("show", {t.ref(t.object("plain")), script::Value::fromImage(picture)});
+    CHECK(t.drawn("plain")->destination == (RectF{300, 100, 4, 2}));
+    t.call("measure", {t.ref(t.object("plain"))});
+    CHECK_EQ(t.g.joined(), std::string("4\n2\nvec2(4.0, 2.0)\nvec2(0.0, 0.0)\n"));
+
+    // A text object: drawn as the image; text changes apply underneath and show after a reset.
+    t.call("show", {t.ref(t.object("label")), script::Value::fromImage(picture)});
+    auto label = t.drawn("label");
+    REQUIRE(label.has_value());
+    CHECK(label->destination == (RectF{100, 200, 4, 2}));
+    t.call("relabel", {t.ref(t.object("label"))});
+    CHECK_EQ(t.g.joined(), std::string("Changed\n"));
+    CHECK(t.drawn("label")->dynamic == picture);
+    t.call("reset", {t.ref(t.object("label"))});
+    CHECK(!t.drawn("label").has_value()); // A text item again.
+    CHECK_EQ(t.object("label").text()->value, std::string("Changed"));
+
+    // Hidden objects keep the override and measure it.
+    t.object("sign").setVisible(false);
+    t.call("show", {t.ref(t.object("sign")), script::Value::fromImage(picture)});
+    t.call("measure", {t.ref(t.object("sign"))});
+    CHECK_EQ(t.g.joined(), std::string("4\n2\nvec2(4.0, 2.0)\nvec2(2.0, 2.0)\n"));
+}
+
+SCHUIMM_TEST(Images_InvalidRequestsKeepTheCurrentAppearance)
+{
+    ImageGame t;
+    const auto picture = testImage(4, 2);
+    t.call("show", {t.ref(t.object("sign")), script::Value::fromImage(picture)});
+    for (const script::Value& size : {script::Value::fromVec2(0, 5), script::Value::fromVec2(-1, 1),
+                                      script::Value::fromVec2(20000, 1), script::Value::fromVec2(std::nan(""), 1)}) {
+        t.call("show_sized", {t.ref(t.object("sign")), script::Value::fromImage(testImage(8, 8)), size});
+        CHECK(t.g.joined().contains("set_image(): the size"));
+    }
+    t.call("show_none", {t.ref(t.object("sign"))});
+    CHECK(t.g.joined().contains("the image is None"));
+    t.call("show", {script::Value::fromObject({}), script::Value::fromImage(picture)});
+    CHECK(!t.g.joined().empty());
+    const room::ImageOverride* kept = t.object("sign").imageOverride();
+    REQUIRE(kept != nullptr);
+    if (kept != nullptr) {
+        CHECK(kept->image == picture);
+        CHECK(kept->size == (Vec2{4, 2}));
+    }
+}
+
+SCHUIMM_TEST(Images_PickingTestsTheImagesPixelsOrTheAuthoredArea)
+{
+    ImageGame t;
+    const auto picture = testImage(4, 2); // Column 0 transparent.
+    room::RoomInstance& room = *t.g.runtime->activeRoom();
+    // Sign at 40 x 20: hotspot (20, 20), drawn at (80, 80); each image pixel is 10 x 10.
+    t.call("show_sized", {t.ref(t.object("sign")), script::Value::fromImage(picture), script::Value::fromVec2(40, 20)});
+    const auto at = [&](Vec2 p) { return room.entityAt(p).asReference(); };
+    CHECK(at({85, 90}).isNull());                          // The transparent column.
+    CHECK(at({90, 90}) == t.object("sign").handle());       // Its first opaque column.
+    CHECK(at({119.9f, 99.9f}) == t.object("sign").handle()); // The far corner.
+    CHECK(at({120, 90}).isNull());
+    CHECK(at({100, 100}).isNull());
+    // Text objects pick by the image, not the text rectangle.
+    t.call("show_sized", {t.ref(t.object("label")), script::Value::fromImage(picture), script::Value::fromVec2(40, 20)});
+    CHECK(at({105, 205}).isNull());
+    CHECK(at({115, 205}) == t.object("label").handle());
+    // An authored hit area stays the area.
+    t.call("show_sized", {t.ref(t.object("pad")), script::Value::fromImage(picture), script::Value::fromVec2(100, 100)});
+    CHECK(at({304, 204}) == t.object("pad").handle());
+    CHECK(at({350, 250}).isNull());
+    // A reset restores sprite picking.
+    t.call("reset", {t.ref(t.object("sign"))});
+    CHECK(at({85, 90}) == t.object("sign").handle());
+    // Interface objects: the same, in screen space (the scene is at (10, 20)).
+    InterfaceScene& frame = *t.g.runtime->interfaceScene("frame");
+    t.call("show_sized", {t.ref(t.framePicture()), script::Value::fromImage(picture), script::Value::fromVec2(40, 20)});
+    CHECK(frame.pick({15, 30}, {}).target.asReference().isNull());
+    CHECK(frame.pick({25, 30}, {}).target.asReference() == t.framePicture().handle());
+    CHECK(frame.artworkScreenBounds(t.framePicture()) == std::optional<RectF>(RectF{14, 24, 40, 20}));
+}
+
+SCHUIMM_TEST(Images_ImagesLiveWithTheObjectsShowingThemAndShareATexture)
+{
+    test::FakeRenderer renderer;
+    ImageGame t;
+    t.g.runtime.reset();
+    ResourceCache<Image> images(*t.g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    {
+        Session s(t.g, &textures, &images);
+        REQUIRE(s.runtime().enterRoom(asset("Rooms/Kitchen.room.json")).has_value());
+        s.frames(1, 0.0);
+        (void)t.g.joined();
+        auto picture = testImage(4, 2);
+        room::RoomInstance& room = *s.runtime().activeRoom();
+        InterfaceScene& frame = *s.runtime().interfaceScene("frame");
+        const auto show = [&](const room::RoomObject& target, script::Value size) {
+            REQUIRE(s.runtime().start("show_sized", {script::Value::fromObject(target.handle()), script::Value::fromImage(picture), size}).has_value());
+            s.frames(1, 0.0);
+        };
+        // One image on two room objects and an interface object, at different sizes: one upload.
+        show(*room.object("sign"), script::Value::fromVec2(8, 4));
+        show(*room.object("plain"), script::Value::fromVec2(40, 20));
+        show(*frame.object("frame_picture"), script::Value::fromVec2(4, 2));
+        CHECK_EQ(t.g.joined(), std::string());
+        REQUIRE(s.session->draw(renderer).has_value());
+        const DynamicTextureCache* cache = s.runtime().dynamicTextureCache();
+        REQUIRE(cache != nullptr);
+        CHECK_EQ(cache->uploads(), 1u);
+        CHECK_EQ(cache->size(), 1u);
+        std::size_t shown = 0;
+        for (const Sprite& sprite : renderer.sprites) {
+            if (sprite.texture == cache->find(picture)) ++shown;
+        }
+        CHECK_EQ(shown, 3u);
+        REQUIRE(s.session->draw(renderer).has_value());
+        CHECK_EQ(cache->uploads(), 1u);
+        // Three objects hold the image (and the test).
+        CHECK_EQ(picture.use_count(), 4);
+        // Leaving the room releases its objects' images; the persistent interface keeps its own.
+        REQUIRE(s.runtime().enterRoom(asset("Rooms/Garden.room.json")).has_value());
+        s.frames(1, 0.0);
+        CHECK_EQ(picture.use_count(), 2);
+        CHECK(s.runtime().interfaceScene("frame")->object("frame_picture")->imageOverride() != nullptr);
+        // Once nothing holds the image, its texture goes at the next draw.
+        REQUIRE(s.runtime().start("reset", {script::Value::fromObject(frame.object("frame_picture")->handle())}).has_value());
+        s.frames(1, 0.0);
+        const Image* identity = picture.get();
+        picture.reset();
+        (void)identity;
+        REQUIRE(s.session->draw(renderer).has_value());
+        CHECK_EQ(s.runtime().dynamicTextureCache()->size(), 0u);
+        s.session->releaseGraphics();
+        CHECK(s.runtime().dynamicTextureCache() == nullptr);
+    }
+    textures.unloadAll();
+    CHECK_EQ(renderer.liveTextures, 0);
+}

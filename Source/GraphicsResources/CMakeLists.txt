@@ -4,6 +4,7 @@
 # depends on it.
 add_library(schuimm_graphics_resources STATIC
     Font.cpp
+    DynamicTextureCache.cpp
     GlyphMetricsCache.cpp
     TextDrawing.cpp
     TextureCache.cpp)

@@ -131,7 +131,8 @@ Rules:
 - `hit_area`: optional rectangle or polygon in object-local coordinates (see [Picking entities](#picking-entities)).
 - `interaction`: optional local offset and final direction (see [Object interaction positions](#object-interaction-positions)).
 - `sprite`, an animation configuration and `text` exclude each other. This constrains the resource,
-  not what the object may show during play.
+  not what the object may show during play: `set_image` shows a run-time image in place of any of
+  them ([Dynamic images](Adventure.md#dynamic-images)).
 
 At run time each animated object has its own `AnimationPlayer`, so objects sharing a resource
 never share playback. It starts its default animation when the room instance is created. It is

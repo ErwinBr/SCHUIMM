@@ -8,6 +8,7 @@
 #include "Core/Common/Error.h"
 #include "Graphics/Interface/Renderer2D.h"
 #include "Graphics/Interface/Sprite.h"
+#include "GraphicsResources/DynamicTextureCache.h"
 #include "GraphicsResources/TextDrawing.h"
 #include "Room/RoomDrawList.h"
 #include "RoomGraphics/RoomTextures.h"
@@ -18,8 +19,13 @@
 
 namespace schuimm::room {
 
-// The sprite for one room sprite (texture: nullptr if `textures` lacks the image).
-[[nodiscard]] Sprite makeSprite(const RoomSprite& sprite, const RoomTextures& textures, int layer = 0);
+// The sprite for one room sprite (texture: nullptr if `textures` lacks the image, or for a
+// dynamic image `dynamic` has no texture of).
+[[nodiscard]] Sprite makeSprite(const RoomSprite& sprite, const RoomTextures& textures, int layer = 0,
+                                const DynamicTextureCache* dynamic = nullptr);
+// Uploads the dynamic image of `sprite`, if it has one, to `dynamic`. A sprite with a dynamic
+// image and no cache: InvalidState.
+[[nodiscard]] Status prepareDynamicSprite(const RoomSprite& sprite, DynamicTextureCache* dynamic);
 
 // The drawing font of a game font id (nullptr if unknown).
 using FontLookup = std::function<Font*(std::string_view font)>;
@@ -29,8 +35,9 @@ using FontLookup = std::function<Font*(std::string_view font)>;
 [[nodiscard]] TextPaint textPaint(const TextAppearance& text, int layer = 0) noexcept;
 
 // Submits the background and every item: sprites, and text objects through `fonts` (text is
-// skipped without it). NotFound (nothing submitted) if an image was not prepared.
+// skipped without it). Dynamic images (RoomObject::setImage) are uploaded to `dynamic` first.
+// NotFound (nothing submitted) if an image was not prepared; errors of prepareDynamicSprite.
 [[nodiscard]] Status drawRoom(Renderer2D& renderer, const RoomDrawList& list, const RoomTextures& textures,
-                              int layer = 0, const FontLookup& fonts = {});
+                              int layer = 0, const FontLookup& fonts = {}, DynamicTextureCache* dynamic = nullptr);
 
 } // namespace schuimm::room

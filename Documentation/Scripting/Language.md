@@ -274,7 +274,11 @@ var preview: image
 func remember_screen():
 	preview = capture_thumbnail()
 	print(get_image_size(preview))
+	set_image(preview_object, preview)
 ```
+
+`set_image(object, picture)` shows it on a room or interface object
+([Dynamic images](../Architecture/Adventure.md#dynamic-images)).
 
 An `interface` handle refers to the scene container. It can be compared to another
 `interface` or `None`. Its objects use `object` references, which widen to `entity`.

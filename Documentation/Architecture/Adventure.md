@@ -843,8 +843,61 @@ game cancel waiting requests. A failed read-back fails the caller with an error 
 (a loop that does not wait for its captures). A headless session without textures fails the
 request.
 
-**Identity and lifetime.** Each capture is a new image; it lives as long as a script value (or,
-later, an object showing it) refers to it.
+**Identity and lifetime.** Each capture is a new image; it lives as long as a script value or an
+object showing it ([Dynamic images](#dynamic-images)) refers to it.
+
+## Dynamic images
+
+A room or interface object can show an `image` instead of its artwork:
+
+```python
+func show_preview():
+	var shot: image = capture_thumbnail()
+	set_image(preview_large, shot)
+	set_image(preview_small, shot, vec2(80, 45))
+
+func hide_preview():
+	reset_image(preview_large)
+	reset_image(preview_small)
+```
+
+| Function | Category | Notes |
+|---|---|---|
+| `set_image(target: object, picture: image)` | immediate | shows the image at its own size; replaces an earlier image |
+| `set_image(target: object, picture: image, size: vec2)` | immediate | scaled to `size` (virtual pixels; each side above 0, at most 16384) |
+| `reset_image(target: object)` | immediate | shows the object's own artwork or text again; nothing happens without an image |
+
+Room objects and interface objects can show images; actors and items cannot (the `object` type
+excludes them). A `None` image, an invalid size, or a null or expired object is an error, and
+the object keeps what it showed.
+
+**What stays underneath.** The image replaces only what is drawn. An animated object keeps
+playing (its operations, events and frame changes go on); a text object keeps its text, and
+`set_text` and the other text natives change it while the image is shown; after `reset_image`
+the object shows its current artwork or text. Position, visibility, interactivity, depth order,
+pausing and opacity of a fading interface work as before.
+
+**Anchor.** The image keeps the object's anchor relative to its size: the hotspot is the
+artwork's pivot scaled by display size ÷ artwork size. For an animated object this is the
+current frame's pivot and size, so the image follows the frame's anchor as the animation plays.
+A text object or an object without artwork puts the image's top-left corner at its position.
+For a 64 × 64 sprite with pivot (32, 64), an image shown at 128 × 32 has its hotspot at (64, 32).
+
+**Measuring.** `get_width`, `get_height`, `get_size` and `get_hotspot` report the image as shown:
+its display size (the width and height rounded to whole pixels) and its hotspot. They work while
+the object is hidden.
+
+**Picking.** An authored `hit_area` stays the object's area. Without one, the image's own pixels
+decide: a point hits where the pixel drawn there has any alpha (the rule of the artwork's alpha
+masks), read from the image in memory, never from the GPU. A text object shown as an image picks
+by the image, not by its text rectangle.
+
+**Identity and lifetime.** An object shows the image itself, not a copy: showing one capture on
+several objects shares its pixels and its texture, which is uploaded once when first drawn.
+The image lives as long as a script value or an object refers to it. An object's image ends with
+the object: when its room is left, when a non-persistent interface is unloaded, or when the game
+restarts. A persistent interface keeps its objects' images across rooms. The texture of an
+image goes at the first frame after nothing holds the image any more.
 
 ## Functions
 
@@ -1457,3 +1510,8 @@ by the game build) covers the game session:
   the capture, a frozen waiter continuing after the resume, cancelled, failed, invalid and
   too many requests, and restart. `RenderingTests` checks the OpenGL read-back (orientation and
   straight alpha); `CoreTests` the un-premultiplying and the area average.
+- dynamic images (`Images_*`): the anchor of static, animated, text and artless objects, explicit
+  sizes, measurements, the animation and text going on underneath, invalid requests keeping the
+  current image, picking by the image's alpha (room and interface objects) and by an authored
+  area, one texture for an image on several objects, and images released with their room while a
+  persistent interface keeps its own.

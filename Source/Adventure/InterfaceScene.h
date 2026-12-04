@@ -91,9 +91,13 @@ public:
     };
     [[nodiscard]] PickResult pick(Vec2 screenPosition, std::span<ItemInstance* const> items = {}) const;
     [[nodiscard]] Extent2D imageSize(const AssetPath& path) const noexcept;
+    // The sizes of the scene's images (RoomObject::sprite).
+    [[nodiscard]] const std::map<AssetPath, Extent2D>& imageSizes() const noexcept { return loaded_.artwork.imageSizes; }
 
     [[nodiscard]] Status prepareTextures(TextureCache& textures);
-    [[nodiscard]] Status draw(Renderer2D& renderer, std::span<ItemInstance* const> items, const room::FontLookup& fonts = {}) const;
+    // Objects showing a run-time image (set_image) need `dynamic`.
+    [[nodiscard]] Status draw(Renderer2D& renderer, std::span<ItemInstance* const> items, const room::FontLookup& fonts = {},
+                              DynamicTextureCache* dynamic = nullptr) const;
 
 private:
     [[nodiscard]] std::vector<room::ScenePlacement> sceneOrder(std::span<ItemInstance* const> items) const;

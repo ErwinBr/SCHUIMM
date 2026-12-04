@@ -31,6 +31,9 @@ engine class rather than to what a game sees, the class is named.
 * A thumbnail is scaled down by averaging the covered pixels; there is no sharpening or gamma-
   correct filtering.
 * The OpenGL read-back runs in the integration tests, which CI runs only on Linux.
+* Images shown with `set_image` are drawn with the room's texture filtering and have no mipmaps,
+  so an image shown much smaller than its pixels can shimmer. Each image is one texture: an image
+  larger than the device's maximum texture size cannot be shown (the draw fails).
 * Sprite layer ordering applies between two flushes. Changing the view, switching render targets
   or clearing flushes, so draws before and after such a call are never interleaved by layer.
 * Up to 16 textures per batch (fewer if the driver reports fewer units). The fragment shader
