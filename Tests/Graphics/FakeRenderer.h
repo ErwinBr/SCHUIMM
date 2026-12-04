@@ -7,6 +7,7 @@
 #include "Graphics/Interface/Renderer2D.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace schuimm::test {
@@ -80,7 +81,8 @@ public:
     Transform2D currentView;
     std::vector<const RenderTarget*> targetStack;
 
-    Extent2D virtualResolution() const override { return {640, 360}; }
+    Extent2D virtualSize{640, 360};
+    Extent2D virtualResolution() const override { return virtualSize; }
     Extent2D targetSize() const override { return targetStack.empty() ? virtualResolution() : targetStack.back()->size(); }
     int textureSlots() const override { return 16; }
     void clear(Color) override { ++clears; }
@@ -147,6 +149,29 @@ public:
     }
     void beginRenderTarget(RenderTarget& target) override { targetStack.push_back(&target); }
     void endRenderTarget() override { targetStack.pop_back(); }
+    // A deterministic picture instead of GPU contents: pixel (x, y) is (x, y, 128, 255) modulo
+    // 256, or readPixelsFailure when set.
+    int readPixelsCalls = 0;
+    const RenderTarget* lastReadTarget = nullptr;
+    std::optional<Error> readPixelsFailure;
+    Result<Image> readPixels(const RenderTarget& target) override
+    {
+        ++readPixelsCalls;
+        lastReadTarget = &target;
+        if (readPixelsFailure) return std::unexpected(*readPixelsFailure);
+        auto image = Image::create(target.size());
+        if (!image) return std::unexpected(image.error());
+        for (int y = 0; y < image->height(); ++y) {
+            for (int x = 0; x < image->width(); ++x) {
+                auto pixel = image->pixel(x, y);
+                pixel[0] = static_cast<std::uint8_t>(x % 256);
+                pixel[1] = static_cast<std::uint8_t>(y % 256);
+                pixel[2] = 128;
+                pixel[3] = 255;
+            }
+        }
+        return image;
+    }
     RenderStatistics lastFrameStatistics() const override { return {}; }
 };
 

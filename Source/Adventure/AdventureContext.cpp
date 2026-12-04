@@ -111,6 +111,14 @@ void AdventureContext::cancelAll(const std::string& reason, bool includeInterfac
     });
     playbacks.insert(playbacks.end(), std::make_move_iterator(firstCancelled), std::make_move_iterator(playbacks_.end()));
     playbacks_.erase(firstCancelled, playbacks_.end());
+    // Captures belong to the session: they end with it (a restart, quit or failure).
+    if (includeInterfaces) {
+        for (CaptureRequest& request : captures_) {
+            request.token->recordCancelled(reason);
+            recorded_.push_back(std::move(request.token));
+        }
+        captures_.clear();
+    }
     std::vector<script::CompletionRef> recorded = std::move(recorded_);
     walks_.clear();
     interactions_.clear();
@@ -590,6 +598,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     addFadeNatives(natives);
     addInterfaceNatives(natives);
     addPauseNatives(natives);
+    addCaptureNatives(natives);
 
 
     // --- Lookup ---

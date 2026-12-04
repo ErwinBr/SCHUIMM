@@ -132,6 +132,11 @@ public:
     // drawn while that target is being rendered into.
     virtual void beginRenderTarget(RenderTarget& target) = 0;
     virtual void endRenderTarget() = 0;
+    // Reads the contents of `target` back from the GPU (pending draws are flushed first) as an
+    // Image: straight alpha, rows top to bottom. The premultiplied contents are divided by their
+    // alpha with rounding; a pixel with alpha 0 reads as transparent black. Reading stalls the
+    // CPU until the GPU has finished drawing, so use it sparingly (thumbnails, screenshots).
+    [[nodiscard]] virtual Result<Image> readPixels(const RenderTarget& target) = 0;
 
     // --- Statistics ------------------------------------------------------------------------
     // Counters of the last completed frame.

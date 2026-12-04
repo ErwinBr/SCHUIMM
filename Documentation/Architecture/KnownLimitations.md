@@ -24,6 +24,13 @@ engine class rather than to what a game sees, the class is named.
 * Textures: RGBA8 only, no mipmaps, no compressed formats. Only dynamic textures can be updated
   after creation.
 * Render targets have no depth or stencil buffer and no MSAA.
+* `readPixels` (thumbnails) waits for the GPU, so a capture costs a frame some time. Reading back
+  un-premultiplies the colour: at low alpha a channel has few distinct values, so translucent
+  pixels of a capture lose some precision. Game captures are opaque except where the game draws
+  nothing over the black clear, so this rarely shows.
+* A thumbnail is scaled down by averaging the covered pixels; there is no sharpening or gamma-
+  correct filtering.
+* The OpenGL read-back runs in the integration tests, which CI runs only on Linux.
 * Sprite layer ordering applies between two flushes. Changing the view, switching render targets
   or clearing flushes, so draws before and after such a call are never interleaved by layer.
 * Up to 16 textures per batch (fewer if the driver reports fewer units). The fragment shader

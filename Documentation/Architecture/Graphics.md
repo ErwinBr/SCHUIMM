@@ -185,6 +185,12 @@ renderer.drawTexture((*target)->texture(), {0, 0, 640, 360});
   is caught by an assertion.
 * The scene itself is a render target at the virtual resolution owned by the device; it is the
   bottom of the stack during a frame.
+* `readPixels(target)` reads a target back to the CPU as an `Image` (rows top to bottom; an
+  off-screen target is not flipped). Pending draws are flushed first. The premultiplied contents
+  are divided by their alpha, with rounding, so the image has straight alpha like loaded images;
+  a transparent pixel becomes transparent black (`Core/Image/ImageOperations.h`). It stalls until
+  the GPU has drawn the target, so it is meant for occasional use (thumbnails), not every frame.
+  `GameSession` uses it for `capture_thumbnail()` (Adventure.md, "Thumbnails").
 
 ## Device and frame flow (OpenGL)
 

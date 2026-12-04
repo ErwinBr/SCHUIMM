@@ -89,6 +89,7 @@ public:
     [[nodiscard]] Result<std::unique_ptr<RenderTarget>> createRenderTarget(const RenderTargetDescription& description) override;
     void beginRenderTarget(RenderTarget& target) override;
     void endRenderTarget() override;
+    [[nodiscard]] Result<Image> readPixels(const RenderTarget& target) override;
     [[nodiscard]] RenderStatistics lastFrameStatistics() const override { return lastStatistics_; }
 
     // --- Device-internal frame protocol ---------------------------------------------------

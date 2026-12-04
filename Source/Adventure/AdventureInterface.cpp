@@ -131,6 +131,11 @@ const script::NativeInterface& adventureInterface()
         add("is_pauseable", {Interface}, Bool, immediate, "Whether the interface freezes while the game is paused.");
         add("is_pauseable", {Room}, Bool, immediate, "Whether the active room freezes while the game is paused.");
         add("is_pauseable", {Coroutine}, Bool, immediate, "Whether the coroutine freezes while the game is paused (False once it has ended).");
+        // Thumbnails (Adventure.md, "Thumbnails"): the next rendered frame, without the cursor.
+        add("capture_thumbnail", {}, Image, NativeCategory::Suspending,
+            "The game as the next frame shows it, without the cursor, fitted in the game's thumbnail size.");
+        add("capture_thumbnail", {Int, Int}, Image, NativeCategory::Suspending,
+            "The same, fitted in this width and height (1 to 4096 pixels each), keeping the game's aspect ratio.");
         add("quit_game", {}, None, NativeCategory::Suspending, "Asks the host to end the game; the caller does not continue.");
         add("restart_game", {}, None, NativeCategory::Suspending,
             "Asks the host to start the game again from the beginning; the caller does not continue.");

@@ -136,6 +136,14 @@ public:
     [[nodiscard]] script::PauseKey roomPauseKey() const noexcept;
     [[nodiscard]] const script::PauseResolver& pauseResolver() const noexcept { return *this; }
 
+    // capture_thumbnail() (Adventure.md, "Thumbnails"): requests wait, in order, for the next
+    // rendered frame. The host renders the game once without the cursor into a virtual-size
+    // target and hands the pixels to completeCaptures(); publish() delivers the images.
+    [[nodiscard]] std::size_t pendingCaptures() const noexcept { return captures_.size(); }
+    // Resolves every pending request with `frame` (resized to each request's size), or fails them
+    // with its error.
+    void completeCaptures(const Result<Image>& frame);
+
     // quit_game() and restart_game() (Adventure.md, "Quitting and restarting"): a request the
     // host carries out between script updates. Quitting wins over restarting.
     enum class SessionRequest : std::uint8_t { None, Restart, Quit };
@@ -240,6 +248,7 @@ private:
     void addRoomNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addFadeNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addPauseNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addCaptureNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     // isPauseable, also for the reserved global keys.
     [[nodiscard]] bool keyPauseable(script::PauseKey key) const;
     // fade_in()/fade_out() of the room: a completion token, or null when it is already done.
@@ -426,6 +435,11 @@ private:
     std::vector<Interaction> interactions_;
     std::vector<Playback> playbacks_;
     std::vector<script::CompletionRef> recorded_; // Ended, waiting for publish() to deliver.
+    struct CaptureRequest {
+        script::CompletionRef token;
+        Extent2D size;
+    };
+    std::vector<CaptureRequest> captures_; // capture_thumbnail() requests, oldest first.
 
     struct ExternalTable {
         std::vector<std::string> ids;                       // Per slot.

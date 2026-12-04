@@ -265,7 +265,16 @@ their pixels happen to match: every capture is a new image, and copying an image
 it. An image is never changed, so it can be shown in several places at once. Its size is read
 with `get_image_width(i)`, `get_image_height(i)` and `get_image_size(i)` (a `vec2` in pixels); a
 `None` image is an error for these. An image lives as long as anything uses it: a variable, an
-array, or an object showing it. `print` shows `image(320x180)`.
+array, or an object showing it. `print` shows `image(320x180)`. In a game,
+`capture_thumbnail()` makes one from the screen ([Thumbnails](../Architecture/Adventure.md#thumbnails)):
+
+```python
+var preview: image
+
+func remember_screen():
+	preview = capture_thumbnail()
+	print(get_image_size(preview))
+```
 
 An `interface` handle refers to the scene container. It can be compared to another
 `interface` or `None`. Its objects use `object` references, which widen to `entity`.

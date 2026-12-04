@@ -99,6 +99,16 @@ struct SpeechSettings {
 inline constexpr float minSpeechSpeed = 1.0f;
 inline constexpr float maxSpeechSpeed = 1000.0f;
 
+// capture_thumbnail() (Adventure.md, "Thumbnails"): the image fits in a bounding box, the game's
+// `"thumbnail": {"width", "height"}` (default 320 x 180) or the native's explicit size, each side
+// 1 to maxThumbnailSize pixels.
+inline constexpr int maxThumbnailSize = 4096;
+inline constexpr Extent2D defaultThumbnailSize{320, 180};
+// The size of a thumbnail of a `virtualSize` game that fits in `bounds`: the game's aspect ratio
+// is kept, it is never enlarged, and each side is at least 1 pixel. A 4:3 game in 320 x 180
+// gives 240 x 180.
+[[nodiscard]] Extent2D thumbnailSize(Extent2D virtualSize, Extent2D bounds) noexcept;
+
 struct GameResource {
     std::string id;
     AssetPath program;
@@ -113,6 +123,7 @@ struct GameResource {
     SpeechSettings speech{};
     TransitionSettings transition{};
     std::vector<AudioDefinition> audio{};
+    Extent2D thumbnail = defaultThumbnailSize; // The bounds of capture_thumbnail().
 
     [[nodiscard]] bool hasRoom(const AssetPath& room) const noexcept;
     [[nodiscard]] const FontDefinition* findFont(std::string_view fontId) const noexcept;

@@ -8,6 +8,7 @@ add_library(schuimm_core STATIC
     Text/TextBlock.cpp
     Text/Utf8.cpp
     Image/Image.cpp
+    Image/ImageOperations.cpp
     Input/InputState.cpp
     Input/InputTypes.cpp
     Logging/Logger.cpp

@@ -310,6 +310,48 @@ SCHUIMM_TEST(Rendering_RenderTargetRenderAndSample)
     checkPixel(frame, 5, 0, {0, 0, 255});
 }
 
+SCHUIMM_TEST(Rendering_ReadPixelsReturnsStraightAlphaTopDown)
+{
+    Context ctx;
+    REQUIRE(ctx.create());
+    auto created = ctx.renderer().createRenderTarget({{4, 4}, {TextureFilter::Nearest}});
+    REQUIRE(created.has_value());
+    RenderTarget& target = **created;
+    // A straight-alpha picture: uploaded (premultiplied on the GPU), drawn into the target, read.
+    std::vector<std::uint8_t> rgba(4 * 4 * 4, 0);
+    const auto set = [&](int x, int y, std::array<std::uint8_t, 4> c) {
+        for (std::size_t i = 0; i < 4; ++i) rgba[(static_cast<std::size_t>(y) * 4 + static_cast<std::size_t>(x)) * 4 + i] = c[i];
+    };
+    for (int x = 0; x < 4; ++x) set(x, 0, {255, 0, 0, 255});    // top row red
+    set(0, 3, {0, 200, 100, 128});                                // translucent, bottom left
+    set(3, 3, {10, 20, 30, 0});                                   // transparent, bottom right
+    auto picture = makeTexture(ctx.renderer(), {4, 4}, rgba, {TextureFilter::Nearest});
+    REQUIRE(picture != nullptr);
+    Result<Image> read = makeError(ErrorCode::Unknown, "not read");
+    (void)ctx.renderFrame([&](Renderer2D& r) {
+        r.beginRenderTarget(target);
+        r.clear({0, 0, 0, 0});
+        r.drawTexture(*picture, {0, 0, 4, 4});
+        r.endRenderTarget();
+        read = r.readPixels(target);
+        // Drawing to the screen goes on afterwards.
+        r.clear({0, 0, 1, 1});
+    });
+    REQUIRE(read.has_value());
+    CHECK(read->size() == (Extent2D{4, 4}));
+    const auto top = read->pixel(2, 0);
+    CHECK_EQ(int{top[0]}, 255); // Row 0 is the top (orientation).
+    CHECK_EQ(int{top[3]}, 255);
+    const auto translucent = read->pixel(0, 3);
+    CHECK(std::abs(int{translucent[1]} - 200) <= 2); // Straight again, within the rounding.
+    CHECK(std::abs(int{translucent[2]} - 100) <= 2);
+    CHECK(std::abs(int{translucent[3]} - 128) <= 1);
+    const auto clear = read->pixel(3, 3);
+    for (std::size_t i = 0; i < 4; ++i) CHECK_EQ(int{clear[i]}, 0);
+    const auto empty = read->pixel(1, 1);
+    CHECK_EQ(int{empty[3]}, 0);
+}
+
 SCHUIMM_TEST(Rendering_NestedRenderTargetsRestoreParentAndView)
 {
     Context ctx;

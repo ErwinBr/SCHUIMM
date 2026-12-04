@@ -215,8 +215,8 @@ auto session = adventure::GameSession::create({.host = app.scripts(), .natives =
     .audio = app.audio(), .window = &app.window(), .presentation = app.graphics().presentation()}).value();
 // onWindowEvent:  session->collectInput(event);
 // onUpdate:       session->update(dt); if (session->quitRequested()) app.requestQuit();
-// onRender:       session->draw(renderer);  (or drawRoom, then the host's own room-space
-//                 drawing, then drawOverlay)
+// onRender:       session->draw(renderer);  (or serviceCaptures, drawRoom, then the host's
+//                 own room-space drawing, then drawOverlay)
 // onShutdown:     the session goes before the textures and the graphics device.
 ```
 
@@ -224,7 +224,10 @@ auto session = adventure::GameSession::create({.host = app.scripts(), .natives =
   first, then `AdventureRuntime::update`.
 * **Draw order:** the room through the camera, the room fade, the interfaces, speech, the cursor.
   Room textures are prepared when the room changes; `releaseGraphics()` lets go of everything
-  that belongs to the graphics device.
+  that belongs to the graphics device (the capture target included).
+* **Thumbnails:** `serviceCaptures()` carries out waiting `capture_thumbnail()` requests before
+  the frame is drawn ([Thumbnails](#thumbnails)). `draw()` calls it; a host that draws the game
+  itself calls it first.
 * **Restart** keeps the window, renderer, audio device and resource caches; `restart()` lets a
   host restart the game itself (after a failure, for instance).
 * **A lifecycle failure** (`AdventureRuntime::failure`) is logged once; the game stops advancing
@@ -798,6 +801,50 @@ in effect after `resume_game()`, and `resume_sound` during a game pause clears o
 pause (the voice stays held until the context is no longer frozen). `is_paused(sound)` reports
 the explicit pause. An unpauseable actor walks on while the game is paused; when it arrives,
 the result waits for a frozen waiter, which continues after the resume.
+
+## Thumbnails
+
+`capture_thumbnail()` returns a picture of the game as the player sees it, as an `image`
+(Language.md, "Images"), for a save slot or a preview:
+
+```python
+func show_preview():
+	var shot: image = capture_thumbnail()
+	print(get_image_size(shot))
+	var small: image = capture_thumbnail(96, 96)
+```
+
+| Function | Category | Notes |
+|---|---|---|
+| `capture_thumbnail() -> image` | suspending | fitted in the game's `"thumbnail"` size (default 320 × 180) |
+| `capture_thumbnail(width: int, height: int) -> image` | suspending | fitted in this size; each side 1 to 4096 |
+
+**What it shows.** The room through the camera, the room fade, the interfaces and speech, at the
+virtual resolution: no letterbox, no cursor, and nothing the host draws on top (debugging aids).
+
+**Size.** The picture keeps the game's aspect ratio and fits inside the requested size; it is
+never larger than the virtual resolution and each side is at least one pixel. A 640 × 480 game
+in 320 × 180 gives 240 × 180. It is scaled down by averaging the covered pixels (in premultiplied
+alpha, so transparent pixels do not bleed colour), and its pixels have straight alpha, like
+images loaded from files.
+
+**When.** The request waits for the next rendered frame. The frame order is: the update runs
+scripts (the request), then the host renders (the capture, then the normal frame), then the next
+update delivers the image and the caller continues. So the picture shows the game as it is at
+the end of the update that asked for it; a change the caller makes after the call is not in it.
+Several requests in one frame share one render, and their callers continue in request order.
+
+**Pausing.** Capturing happens while the game is paused. A caller that is frozen gets its image
+when the game resumes.
+
+**Ending early.** A caller that is cancelled drops its request. Restarting, quitting and a stopped
+game cancel waiting requests. A failed read-back fails the caller with an error naming
+`capture_thumbnail()`; the frame is drawn as usual. More than 16 waiting requests is an error
+(a loop that does not wait for its captures). A headless session without textures fails the
+request.
+
+**Identity and lifetime.** Each capture is a new image; it lives as long as a script value (or,
+later, an object showing it) refers to it.
 
 ## Functions
 
@@ -1404,3 +1451,9 @@ by the game build) covers the game session:
 - old references staying invalid after a room is recreated;
 - a new session starting afresh after one ended with suspended coroutines and a pending walk;
 - natives without a session, a second session, unknown rooms, a missing or broken program.
+- game pausing (`Pause_*`): pause contexts and inheritance, and what freezes;
+- thumbnails (`Capture_*`, with `FakeRenderer`): the size rule and the `"thumbnail"` setting,
+  delivery after the next frame in request order, one render for several requests, no cursor in
+  the capture, a frozen waiter continuing after the resume, cancelled, failed, invalid and
+  too many requests, and restart. `RenderingTests` checks the OpenGL read-back (orientation and
+  straight alpha); `CoreTests` the un-premultiplying and the area average.

@@ -71,10 +71,17 @@ public:
     [[nodiscard]] Status drawRoom(Renderer2D& renderer);
     // In screen space: the room fade, the interfaces, speech, then the cursor.
     [[nodiscard]] Status drawOverlay(Renderer2D& renderer);
-    // Both, in that order.
+    // serviceCaptures, then both, in that order.
     [[nodiscard]] Status draw(Renderer2D& renderer);
+    // Carries out the capture_thumbnail() requests (Adventure.md, "Thumbnails"): when any are
+    // waiting, draws the room and the overlay without the cursor into a target of the virtual
+    // size, reads it back and resolves them (delivered at the next update). Call at the start of
+    // rendering, before drawing the frame; draw() does. A host that draws the game itself (with
+    // drawRoom/drawOverlay) calls it first. Errors fail the waiting captures, not the frame.
+    void serviceCaptures(Renderer2D& renderer);
     // Releases what belongs to the graphics device (room textures, the interfaces' fade target,
-    // the drawing fonts); call before the device goes. The next draw prepares them again.
+    // the capture target, the drawing fonts); call before the device goes. The next draw
+    // prepares them again.
     void releaseGraphics() noexcept;
 
     // Starts the game again from the beginning now (what restart_game() asks for). Not while
@@ -94,6 +101,9 @@ private:
     explicit GameSession(GameSessionEnvironment environment);
     [[nodiscard]] Status startRuntime();
     [[nodiscard]] Status prepareRoomTextures();
+    // The overlay without the cursor: the room fade, the interfaces and speech.
+    [[nodiscard]] Status drawGameOverlay(Renderer2D& renderer);
+    [[nodiscard]] Result<Image> renderCapture(Renderer2D& renderer);
     void checkFailure();
 
     struct InputConfiguration {
@@ -108,6 +118,8 @@ private:
     Camera2D camera_;
     std::unique_ptr<AdventureRuntime> runtime_;
     std::unique_ptr<room::RoomTextures> roomTextures_;
+    std::unique_ptr<RenderTarget> captureTarget_; // capture_thumbnail()'s, made on first use.
+    Renderer2D* captureRenderer_ = nullptr;
     std::uint64_t texturedRoom_ = 0; // The runtime's room generation the textures belong to.
     bool quit_ = false;
     std::optional<std::string> failure_;

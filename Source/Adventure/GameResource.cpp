@@ -9,6 +9,7 @@
 #include "Resource/ResourceCache.h"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <set>
 
@@ -31,7 +32,7 @@ public:
         SCHUIMM_JSON_TRY(readVersion(root, "game resource", gameResourceVersion, gameResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors",
                                                "default_cursor", "pixel_perfect", "items", "interfaces", "fonts",
-                                               "speech", "audio", "transition"}));
+                                               "speech", "audio", "transition", "thumbnail"}));
         std::string id;
         std::optional<AssetPath> program;
         std::vector<AssetPath> globalScripts;
@@ -70,6 +71,9 @@ public:
         }
         if (const Json* transition = optional(root, "transition")) {
             SCHUIMM_JSON_TRY(readTransition(*transition, game));
+        }
+        if (const Json* thumbnail = optional(root, "thumbnail")) {
+            SCHUIMM_JSON_TRY(readThumbnail(*thumbnail, game.thumbnail));
         }
         if (const Json* audio = optional(root, "audio")) {
             SCHUIMM_JSON_TRY(readAudio(*audio, game.audio));
@@ -168,6 +172,19 @@ private:
         return {};
     }
 
+    Status readThumbnail(const Json& value, Extent2D& bounds) const
+    {
+        SCHUIMM_JSON_TRY(readJsonObject(value, "thumbnail"));
+        SCHUIMM_JSON_TRY(onlyKnown(value, "thumbnail", {"width", "height"}));
+        if (const Json* width = optional(value, "width")) {
+            SCHUIMM_JSON_TRY(readInteger(*width, "thumbnail.width", 1, maxThumbnailSize, bounds.width));
+        }
+        if (const Json* height = optional(value, "height")) {
+            SCHUIMM_JSON_TRY(readInteger(*height, "thumbnail.height", 1, maxThumbnailSize, bounds.height));
+        }
+        return {};
+    }
+
     Status readTransition(const Json& value, GameResource& game) const
     {
         TransitionSettings& transition = game.transition;
@@ -248,6 +265,19 @@ private:
 };
 
 } // namespace
+
+Extent2D thumbnailSize(Extent2D virtualSize, Extent2D bounds) noexcept
+{
+    if (virtualSize.isEmpty() || bounds.isEmpty()) return {1, 1};
+    const double vw = virtualSize.width;
+    const double vh = virtualSize.height;
+    const double scale = std::min({static_cast<double>(bounds.width) / vw, static_cast<double>(bounds.height) / vh, 1.0});
+    const auto side = [scale](double length, int limit) {
+        const double scaled = std::round(length * scale);
+        return static_cast<int>(std::clamp(scaled, 1.0, static_cast<double>(limit)));
+    };
+    return {side(vw, std::min(bounds.width, virtualSize.width)), side(vh, std::min(bounds.height, virtualSize.height))};
+}
 
 bool GameResource::hasRoom(const AssetPath& room) const noexcept
 {

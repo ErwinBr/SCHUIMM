@@ -51,6 +51,7 @@ Script sources (`.sch`) are text; the compiled game program is a generated binar
 | `transition` | object | how rooms change and fade by default: `effect` (`"immediate"`, the default, or `"fade"`), `duration` (seconds per fade phase, 0 to 3600, default 0.5) and `color` (an opaque colour code, `"#RRGGBB"` or alpha `FF`, default black). See [Adventure.md](Adventure.md#room-fades) |
 | `speech` | object | game-wide speech settings: `font` (a font id; default the first font), `color`, `outline_color` (colour codes; default white with a black outline), `outline_width` (0 to 32, default 2), `max_width` (virtual pixels, default 600), `margin` (kept free at every screen edge, default 20), `speed` (characters per second, 1 to 1000, default 20) and `auto_advance` (default `true`). See [Speech.md](Speech.md) |
 | `audio` | array of objects | named recordings: a unique `id` and a `file` (`.wav` or `.ogg`). Scripts play them by id ([Audio.md](Audio.md#adventure-audio)) |
+| `thumbnail` | object | the size `capture_thumbnail()` fits its picture in: `width` and `height` (pixels, 1 to 4096 each; default 320 × 180). The picture keeps the game's aspect ratio. See [Adventure.md](Adventure.md#thumbnails) |
 | `pixel_perfect` | boolean | aligns the room camera translation, software cursor anchor and interface artwork to whole virtual pixels. Interface picking follows the aligned placements. Defaults to `false` |
 
 The game loader opens every font file once to check that it is a supported font, and the build

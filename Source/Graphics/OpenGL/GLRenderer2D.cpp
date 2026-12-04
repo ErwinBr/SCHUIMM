@@ -2,6 +2,7 @@
 
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
+#include "Core/Image/ImageOperations.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -576,6 +577,26 @@ Result<std::unique_ptr<RenderTarget>> GLRenderer2D::createRenderTarget(const Ren
     }
     auto texture = std::make_unique<GLTexture>(std::move(textureHandle), size, description.settings, TextureUsage::Static, nullptr);
     return std::unique_ptr<RenderTarget>(std::make_unique<GLRenderTarget>(std::move(framebuffer), std::move(texture), liveRenderTargets_));
+}
+
+Result<Image> GLRenderer2D::readPixels(const RenderTarget& target)
+{
+    flush();
+    const auto& glTarget = static_cast<const GLRenderTarget&>(target);
+    auto created = Image::create(glTarget.size(), PixelFormat::RGBA8);
+    if (!created) return std::unexpected(created.error());
+    Image image = std::move(*created);
+    // Off-screen targets are not flipped (see uProjection): row 0 of the framebuffer is the top.
+    gl_.BindFramebuffer(READ_FRAMEBUFFER, glTarget.framebuffer());
+    gl_.PixelStorei(PACK_ALIGNMENT, 1);
+    gl_.ReadPixels(0, 0, image.width(), image.height(), RGBA, UNSIGNED_BYTE, image.pixels().data());
+    gl_.BindFramebuffer(FRAMEBUFFER, targets_.empty() ? 0 : targets_.back().framebuffer);
+    if (const GLenum error = gl_.GetError(); error != NO_ERROR_) {
+        return makeError(ErrorCode::GraphicsFailure, concat("OpenGL error 0x", std::hex, error, std::dec, " while reading a ",
+                                                            describeSize(image.size()), " render target"));
+    }
+    unpremultiply(image);
+    return image;
 }
 
 } // namespace schuimm::gl

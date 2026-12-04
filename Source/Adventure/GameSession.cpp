@@ -147,26 +147,63 @@ Status GameSession::drawRoom(Renderer2D& renderer)
     return room::drawRoom(renderer, room->drawList(), *roomTextures_, 0, runtime_->fontLookup(renderer));
 }
 
-Status GameSession::drawOverlay(Renderer2D& renderer)
+Status GameSession::drawGameOverlay(Renderer2D& renderer)
 {
     if (!runtime_ || environment_.textures == nullptr) return {};
     renderer.resetView();
     runtime_->drawRoomFade(renderer);
     if (auto status = runtime_->drawInterfaces(renderer, *environment_.textures); !status) return status;
     runtime_->drawSpeech(renderer);
-    runtime_->drawCursor(renderer);
+    return {};
+}
+
+Status GameSession::drawOverlay(Renderer2D& renderer)
+{
+    if (auto status = drawGameOverlay(renderer); !status) return status;
+    if (runtime_ && environment_.textures != nullptr) runtime_->drawCursor(renderer);
     return {};
 }
 
 Status GameSession::draw(Renderer2D& renderer)
 {
+    serviceCaptures(renderer);
     if (auto status = drawRoom(renderer); !status) return status;
     return drawOverlay(renderer);
+}
+
+void GameSession::serviceCaptures(Renderer2D& renderer)
+{
+    if (!runtime_ || runtime_->context().pendingCaptures() == 0) return;
+    runtime_->context().completeCaptures(renderCapture(renderer));
+}
+
+Result<Image> GameSession::renderCapture(Renderer2D& renderer)
+{
+    if (environment_.textures == nullptr) return makeError(ErrorCode::InvalidState, "the game is not drawn (it has no textures)");
+    // The game as the frame shows it, in virtual pixels: no letterbox, no cursor and nothing a
+    // host draws on top (debugging aids).
+    const Extent2D screen = renderer.virtualResolution();
+    if (!captureTarget_ || captureRenderer_ != &renderer || captureTarget_->size() != screen) {
+        captureTarget_.reset();
+        auto created = renderer.createRenderTarget({screen, {TextureFilter::Nearest}});
+        if (!created) return std::unexpected(created.error());
+        captureTarget_ = std::move(*created);
+        captureRenderer_ = &renderer;
+    }
+    renderer.beginRenderTarget(*captureTarget_);
+    renderer.clear(Color{0.0f, 0.0f, 0.0f, 1.0f});
+    Status status = drawRoom(renderer);
+    if (status) status = drawGameOverlay(renderer);
+    renderer.endRenderTarget();
+    if (!status) return std::unexpected(status.error());
+    return renderer.readPixels(*captureTarget_);
 }
 
 void GameSession::releaseGraphics() noexcept
 {
     roomTextures_.reset();
+    captureTarget_.reset();
+    captureRenderer_ = nullptr;
     if (runtime_) {
         runtime_->releaseRenderTargets();
         runtime_->fonts().releaseDrawingFonts();

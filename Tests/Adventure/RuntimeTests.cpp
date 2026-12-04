@@ -4719,12 +4719,13 @@ struct Session {
     Game& g;
     std::unique_ptr<GameSession> session;
 
-    explicit Session(Game& owner, TextureCache* textures = nullptr, ResourceCache<Image>* images = nullptr)
+    explicit Session(Game& owner, TextureCache* textures = nullptr, ResourceCache<Image>* images = nullptr,
+                     Window* window = nullptr)
         : g(owner)
     {
         auto created = GameSession::create({.host = &g.host, .natives = &*g.natives, .assets = g.locator.get(),
                                             .game = asset("Game.game.json"), .images = images, .textures = textures,
-                                            .presentation = {.virtualResolution = {640, 360}}});
+                                            .window = window, .presentation = {.virtualResolution = {640, 360}}});
         if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
         REQUIRE(created.has_value());
         session = std::move(*created);
@@ -7267,4 +7268,254 @@ func travel():
     const std::string travelled = g.joined();
     CHECK(travelled.contains("hall ready\n"));
     CHECK(travelled.contains("travelled\n"));
+}
+
+// --- Thumbnails (capture_thumbnail) --------------------------------------------------------------
+
+SCHUIMM_TEST(Capture_ThumbnailSizesFitTheBoundsAndKeepTheAspectRatio)
+{
+    CHECK(thumbnailSize({640, 360}, {320, 180}) == (Extent2D{320, 180}));
+    CHECK(thumbnailSize({640, 480}, {320, 180}) == (Extent2D{240, 180})); // 4:3 in 16:9 bounds.
+    CHECK(thumbnailSize({640, 360}, {100, 100}) == (Extent2D{100, 56}));
+    CHECK(thumbnailSize({320, 200}, {4096, 4096}) == (Extent2D{320, 200})); // Never enlarged.
+    CHECK(thumbnailSize({4000, 10}, {1, 1}) == (Extent2D{1, 1}));            // At least a pixel.
+    CHECK(thumbnailSize({0, 0}, {320, 180}) == (Extent2D{1, 1}));
+
+    Game g;
+    const auto gamePath = asset("Game.game.json");
+    const auto load = [&](std::string_view fields) {
+        g.write(gamePath.view(), gameWithSettings(fields));
+        return loadGameResource(*g.locator, gamePath);
+    };
+    auto defaults = load(R"("pixel_perfect": false)");
+    REQUIRE(defaults.has_value());
+    CHECK(defaults->thumbnail == (Extent2D{320, 180}));
+    auto set = load(R"("thumbnail": {"width": 160, "height": 4096})");
+    REQUIRE(set.has_value());
+    CHECK(set->thumbnail == (Extent2D{160, 4096}));
+    auto partial = load(R"("thumbnail": {"height": 90})");
+    REQUIRE(partial.has_value());
+    CHECK(partial->thumbnail == (Extent2D{320, 90}));
+    for (const auto& [fields, property] : {
+             std::pair<std::string_view, std::string_view>{R"("thumbnail": {"width": 0})", "thumbnail.width"},
+             {R"("thumbnail": {"height": 4097})", "thumbnail.height"},
+             {R"("thumbnail": {"width": 1.5})", "thumbnail.width"},
+             {R"("thumbnail": {"depth": 3})", "depth"},
+             {R"("thumbnail": [320, 180])", "thumbnail"},
+         }) {
+        const auto invalid = load(fields);
+        REQUIRE(!invalid.has_value());
+        CHECK(invalid.error().message.contains(property));
+    }
+}
+
+namespace {
+
+constexpr std::string_view captureScript = R"(
+var last: image
+var snapper: coroutine
+
+func snap(name: string, width: int, height: int):
+	var shot: image
+	if width == 0:
+		shot = capture_thumbnail()
+	else:
+		shot = capture_thumbnail(width, height)
+	last = shot
+	print(name + " " + str(get_image_width(shot)) + "x" + str(get_image_height(shot)))
+
+func snap_two():
+	spawn snap("a", 0, 0)
+	spawn snap("b", 100, 100)
+
+func snap_one():
+	snap("one", 0, 0)
+
+func start_snap():
+	snapper = spawn snap("cancelled", 0, 0)
+
+func stop_snap():
+	cancel(snapper)
+
+func snap_too_many():
+	for i in range(17):
+		spawn snap("many", 0, 0)
+
+func snap_invalid():
+	snap("invalid", 1, -2)
+	print("never: invalid")
+)";
+
+// A drawing session: the kitchen entered, a cursor over the screen.
+struct CaptureSession {
+    test::MockWindow window;
+    test::FakeRenderer renderer;
+    Game g{captureScript, nullptr, gameWithSettings(R"("cursors": [{"id":"arrow","image":"Art/sheet.png","hotspot":[0,0]}],
+        "default_cursor": "arrow", "thumbnail": {"width": 160, "height": 160})")};
+    ResourceCache<Image> images{*g.locator, loadImage};
+    TextureCache textures{renderer, images};
+    std::unique_ptr<Session> s;
+
+    CaptureSession()
+    {
+        g.runtime.reset();
+        window.windowSize = {640, 360};
+        window.pixelSize = {640, 360};
+        window.pointer = Vec2{100, 100};
+        s = std::make_unique<Session>(g, &textures, &images, &window);
+        REQUIRE(s->runtime().enterRoom(asset("Rooms/Kitchen.room.json")).has_value());
+        s->frames(1, 0.0);
+        (void)g.joined();
+    }
+    ~CaptureSession()
+    {
+        s.reset();
+    }
+    void draw()
+    {
+        renderer.sprites.clear();
+        renderer.spriteTargets.clear();
+        REQUIRE(s->session->draw(renderer).has_value());
+    }
+};
+
+} // namespace
+
+SCHUIMM_TEST(Capture_ThumbnailsArriveInOrderAfterTheNextFrame)
+{
+    const std::int64_t images = script::ImageObject::liveCount();
+    {
+        CaptureSession c;
+        Session& s = *c.s;
+        s.start("snap_two");
+        s.frames(3, 0.1);
+        // Nothing is drawn yet: the requests wait.
+        CHECK_EQ(s.runtime().context().pendingCaptures(), 2u);
+        CHECK_EQ(c.g.joined(), std::string());
+        CHECK_EQ(c.renderer.readPixelsCalls, 0);
+        // One render serves both; the waiters continue at the next update, in order.
+        c.draw();
+        CHECK_EQ(c.renderer.readPixelsCalls, 1);
+        CHECK_EQ(s.runtime().context().pendingCaptures(), 0u);
+        CHECK_EQ(c.g.joined(), std::string());
+        s.frames(1, 0.0);
+        // The game's bounds (160 x 160) and explicit ones (100 x 100), each 16:9 like the game.
+        CHECK_EQ(c.g.joined(), std::string("a 160x90\nb 100x56\n"));
+        // The pixels: the frame read back, averaged down (the fake's blue channel is 128).
+        const script::ImageObject* last = s.runtime().globals()->find("last")->asImage();
+        REQUIRE(last != nullptr);
+        CHECK_EQ(last->image().pixel(0, 0)[2], 128);
+        CHECK_EQ(last->image().pixel(0, 0)[3], 255);
+        // The capture saw the game without the cursor: the screen has one sprite more.
+        const RenderTarget* target = c.renderer.lastReadTarget;
+        s.start("snap_one");
+        s.frames(1, 0.0);
+        c.draw();
+        const auto count = [&](const RenderTarget* into) {
+            return std::count(c.renderer.spriteTargets.begin(), c.renderer.spriteTargets.end(), into);
+        };
+        CHECK(count(target) > 0);
+        CHECK_EQ(count(nullptr), count(target) + 1);
+        CHECK_EQ(c.renderer.renderTargetsCreated, 1); // The target is kept.
+        // Frames without requests do not capture.
+        c.draw();
+        CHECK_EQ(c.renderer.readPixelsCalls, 2);
+        s.frames(1, 0.0);
+        CHECK_EQ(c.g.joined(), std::string("one 160x90\n"));
+        // A 4:3 game in the same bounds.
+        c.renderer.virtualSize = {640, 480};
+        s.start("snap_one");
+        s.frames(1, 0.0);
+        c.draw();
+        s.frames(1, 0.0);
+        CHECK_EQ(c.g.joined(), std::string("one 160x120\n"));
+        CHECK_EQ(c.renderer.renderTargetsCreated, 2);
+        s.session->releaseGraphics();
+        CHECK_EQ(c.renderer.internalTextures, 0);
+    }
+    CHECK_EQ(script::ImageObject::liveCount(), images);
+}
+
+SCHUIMM_TEST(Capture_AFrozenWaiterReceivesItsImageAfterTheResume)
+{
+    CaptureSession c;
+    Session& s = *c.s;
+    s.start("snap_one");
+    s.frames(1, 0.0);
+    // Paused after the request: the capture still happens, the waiter continues on resume.
+    s.runtime().context().setGamePaused(true);
+    c.draw();
+    CHECK_EQ(c.renderer.readPixelsCalls, 1);
+    s.frames(3, 0.1);
+    CHECK_EQ(c.g.joined(), std::string());
+    s.runtime().context().setGamePaused(false);
+    s.frames(1, 0.0);
+    CHECK_EQ(c.g.joined(), std::string("one 160x90\n"));
+}
+
+SCHUIMM_TEST(Capture_CancelledFailedAndInvalidRequests)
+{
+    CaptureSession c;
+    Session& s = *c.s;
+    // A cancelled waiter's request goes: nothing is rendered for it.
+    s.start("start_snap");
+    s.frames(2, 0.0);
+    CHECK_EQ(s.runtime().context().pendingCaptures(), 1u);
+    s.start("stop_snap");
+    s.frames(1, 0.0);
+    CHECK_EQ(s.runtime().context().pendingCaptures(), 0u);
+    c.draw();
+    CHECK_EQ(c.renderer.readPixelsCalls, 0);
+    s.frames(1, 0.0);
+    CHECK_EQ(c.g.joined(), std::string());
+    // A failed read fails the waiter, not the frame.
+    c.renderer.readPixelsFailure = Error{ErrorCode::GraphicsFailure, "the GPU said no"};
+    s.start("snap_one");
+    s.frames(1, 0.0);
+    c.draw();
+    s.frames(1, 0.0);
+    std::string text = c.g.joined();
+    CHECK(text.contains("capture_thumbnail(): the GPU said no"));
+    CHECK(!text.contains("one "));
+    c.renderer.readPixelsFailure.reset();
+    // Invalid sizes and too many waiting requests are errors of the caller.
+    s.start("snap_invalid");
+    s.frames(1, 0.0);
+    text = c.g.joined();
+    CHECK(!text.contains("never"));
+    CHECK(text.contains("the size 1 x -2 is not valid: each side must be 1 to 4096 pixels"));
+    s.start("snap_too_many");
+    s.frames(2, 0.0);
+    CHECK_EQ(s.runtime().context().pendingCaptures(), 16u);
+    text = c.g.joined();
+    CHECK(text.contains("more than 16 captures are waiting"));
+    c.draw();
+    s.frames(1, 0.0);
+    text = c.g.joined();
+    std::size_t delivered = 0;
+    for (std::size_t at = text.find("many 160x90"); at != std::string::npos; at = text.find("many 160x90", at + 1)) ++delivered;
+    CHECK_EQ(delivered, 16u);
+}
+
+SCHUIMM_TEST(Capture_ARestartOrAStoppedGameCancelsWaitingCaptures)
+{
+    const std::int64_t tokens = script::CompletionToken::liveCount();
+    {
+        CaptureSession c;
+        Session& s = *c.s;
+        s.start("snap_one");
+        s.frames(1, 0.0);
+        CHECK_EQ(s.runtime().context().pendingCaptures(), 1u);
+        REQUIRE(s.session->restart().has_value());
+        CHECK_EQ(s.runtime().context().pendingCaptures(), 0u);
+        c.draw();
+        CHECK_EQ(c.renderer.readPixelsCalls, 0);
+        s.frames(2, 0.0);
+        CHECK(!c.g.joined().contains("one "));
+        // Waiting when the game stops (here: the session ends).
+        s.start("snap_one");
+        s.frames(1, 0.0);
+        CHECK_EQ(s.runtime().context().pendingCaptures(), 1u);
+    }
+    CHECK_EQ(script::CompletionToken::liveCount(), tokens);
 }

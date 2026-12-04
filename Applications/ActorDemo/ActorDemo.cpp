@@ -248,6 +248,8 @@ void ActorDemoListener::onUpdate(Application& app, double deltaSeconds)
 
 void ActorDemoListener::onRender(Application&, Renderer2D& renderer)
 {
+    // Thumbnails first: capture_thumbnail() sees the game without the cursor and the aids below.
+    if (session_) session_->serviceCaptures(renderer);
     renderer.clear(Color::black());
     if (!session_) return;
     // The room through the camera, the debugging aids in room space, then the room fade,
