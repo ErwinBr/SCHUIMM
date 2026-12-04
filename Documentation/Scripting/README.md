@@ -81,6 +81,7 @@ Language and bytecode 4.2 support persistent item and interface references and t
 Language and bytecode 4.3 add [authored identifiers](Language.md#38-authored-identifiers): the scripts of a game name its entities by their ids.
 Language and bytecode 4.4 add the `sound` playback handle type.
 Language and bytecode 4.5 add the `room` type: authored rooms by their ids.
+Language and bytecode 4.6 add the `image` type: immutable pixels, such as captured thumbnails.
 
 | Document | Contents |
 |---|---|

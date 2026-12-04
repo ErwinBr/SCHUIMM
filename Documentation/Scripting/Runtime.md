@@ -74,6 +74,8 @@ An ended coroutine releases both with its frames. Reading a variable without the
   `ObjectRef { std::uint64_t id; }`. That is an opaque handle chosen by the engine (see
   [Object handlers](#behaviour-handlers-and-dispatch)); it owns nothing, and id 0 is the null
   reference. A register declared `entity` holds any of these kinds. An `interface` register holds a separate scene handle.
+- `image`: a pointer to an `ImageObject`, or null (`Value::fromImage`, `Value::nullImage`,
+  `asImage()`).
 
 `Value::matches(TypeRef)` decides whether a value fits a declared type: `any` takes everything
 but None, `entity` takes actor, object and item references, and an enum value must belong to the
@@ -94,6 +96,12 @@ the array by reference, including across call frames and coroutine suspension. T
 `copy()` operation and direct iteration create independent, shallow copies. Program
 initializers likewise create fresh mutable storage for each global state or behaviour instance.
 Arrays hold scalar values and cannot form ownership cycles.
+
+Images are `ImageObject`s: an intrusive, non-atomic reference count around a
+`std::shared_ptr<const Image>` (Core's straight-alpha RGBA8, rows top to bottom). The pixels never
+change. Engine systems that keep showing an image hold the same `shared_ptr`, so one image is one
+object wherever it is used, and image equality is the identity of that `Image`. Images
+reference nothing, so they cannot form cycles; `ImageObject::liveCount()` serves leak checks.
 
 ## Virtual machine
 
@@ -199,7 +207,8 @@ Enum values cross the boundary as ordinals:
 
 **The core interface** (`coreInterface()`, bound by `registerStandardNatives`) is what every
 script sees: `print(any)`, `wait(float)`, `yield()`, `cancel(coroutine)`, the vector functions
-`length`, `distance`, `normalize` and `lerp` ([Language.md §6.2](Language.md#62-built-in-functions)),
+`length`, `distance`, `normalize` and `lerp`, the image sizes `get_image_width`,
+`get_image_height` and `get_image_size` ([Language.md §6.2](Language.md#62-built-in-functions)),
 and the hidden `await_operation(operation)`. Hidden declarations cannot be called by name; the
 compiler turns `wait(op)` with an `operation` argument into a call of it.
 
@@ -244,8 +253,14 @@ extern func play_sound(name: string, volume: float)   # in the script
   - `Background`: starts an operation and returns at once, possibly with an `operation`
     reference (`play_animation`).
 * **Suspending native results.** `waitFor` and `yieldNow` require a None return type.
-  `await` supports None and `bool`. On successful completion, the interpreter or scheduler
-  writes the token's boolean to the destination register before continuing. A failed token
+  `await` supports any return type: the result is the token's payload
+  (`recordCompleted(Value)`; `true` by default), so a native can return a value that only
+  exists later, such as an image. On successful completion the interpreter
+  (token already completed) or the scheduler (when the waiter continues) checks the payload
+  against the native's declared result type and writes it to the destination register; a
+  mismatch fails the waiter with a Native error ("the operation completed with int instead of
+  image"). The interpreter knows no particular type here. Natives returning None ignore the
+  payload. A failed token
   propagates the original script error and appends the waiting caller's stack.
 * An exception thrown by an implementation is caught at the call and fails the calling coroutine
   with a `Native` error ("threw an exception: …"); other coroutines are unaffected.
@@ -461,8 +476,9 @@ A `CompletionToken` (`Runtime/Completion.h`) represents **one** accepted engine 
 as a walk request or an animation playback. It is never "whatever the actor is doing now".
 - **Resolution, in two steps** that an engine system may separate:
   - `recordCompleted(result)`, `recordFailed(error)` or `recordCancelled(reason)` fix the
-    outcome the moment the operation ends. The first record wins. A completion defaults to
-    `true`. Cancellation reasons include "stopped", "replaced" or "destroyed".
+    outcome the moment the operation ends. The first record wins. A completion's result is a
+    `Value` (the awaiting native's result) and defaults to `true`; the token keeps it, and
+    frees it with itself, whether or not a waiter ever receives it. Cancellation reasons include "stopped", "replaced" or "destroyed".
     `state()` reports the outcome at once, and a new wait sees it, but nobody is notified.
   - `deliver()` notifies the waiters, once, at a safe point; the adventure layer does it in
     `publish()`.

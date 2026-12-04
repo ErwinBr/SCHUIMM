@@ -4,11 +4,14 @@
 #include "Script/Runtime/NativeRegistry.h"
 
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <span>
 #include <string>
 
 namespace schuimm::script {
+
+inline constexpr std::uint32_t noImport = 0xFFFFFFFFu;
 
 enum class RunOutcome : std::uint8_t {
     Finished,        // The entry function returned; Coroutine::result() holds its value.
@@ -28,8 +31,17 @@ struct RunResult {
     ScriptError error;              // Failed, and the location for BudgetExhausted.
     CompletionRef token;            // Awaiting.
     bool abandonCancels = false;    // Awaiting.
-    std::uint32_t awaitResultRegister = noReturnRegister; // Absolute register for a boolean result.
+    // Awaiting a native with a result: the absolute register it goes to, and the native's import
+    // (whose declared result type the delivered value must have).
+    std::uint32_t awaitResultRegister = noReturnRegister;
+    std::uint32_t awaitImport = noImport;
 };
+
+// The result of a completed operation for the native `import` of `program` that awaited it:
+// the token's payload checked against the native's declared result type (an enum ordinal gets
+// the module's enum index), or the error message of a mismatch.
+[[nodiscard]] std::expected<Value, std::string> awaitedResult(const Program& program, std::uint32_t import,
+                                                              const Value& payload);
 
 // Called before each instruction when tracing is enabled (debugging only).
 struct TraceEvent {

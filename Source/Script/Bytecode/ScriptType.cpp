@@ -23,13 +23,14 @@ const char* toString(ScriptType type) noexcept
     case ScriptType::Interface: return "interface";
     case ScriptType::Sound: return "sound";
     case ScriptType::Room: return "room";
+    case ScriptType::Image: return "image";
     }
     return "?";
 }
 
 std::optional<ScriptType> scriptTypeFromByte(std::uint8_t value) noexcept
 {
-    if (value > static_cast<std::uint8_t>(ScriptType::Room)) {
+    if (value > static_cast<std::uint8_t>(ScriptType::Image)) {
         return std::nullopt;
     }
     return static_cast<ScriptType>(value);

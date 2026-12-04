@@ -37,10 +37,10 @@ void CompletionToken::release() noexcept
     }
 }
 
-void CompletionToken::recordCompleted(bool result)
+void CompletionToken::recordCompleted(Value result)
 {
     if (!isPending()) return;
-    result_ = result;
+    result_ = std::move(result);
     record(State::Completed, {});
 }
 
@@ -53,9 +53,9 @@ void CompletionToken::recordFailed(ScriptError error)
 
 void CompletionToken::recordCancelled(std::string reason) { record(State::Cancelled, std::move(reason)); }
 
-void CompletionToken::complete(bool result)
+void CompletionToken::complete(Value result)
 {
-    recordCompleted(result);
+    recordCompleted(std::move(result));
     deliver();
 }
 

@@ -248,7 +248,8 @@ private:
         ExecutionOwner owner = noExecutionOwner;
         bool cancelRequested = false;
         CompletionRef completion;    // Optional token resolved when a linked invocation ends.
-        std::uint32_t awaitResultRegister = noReturnRegister;
+        std::uint32_t awaitResultRegister = noReturnRegister; // Where an awaited result goes.
+        std::uint32_t awaitImport = 0;                        // The native awaiting it (its type).
         CompletionRef awaiting;      // The token a Waiting coroutine waits for.
         bool abandonCancels = false; // Give up `awaiting` when cancelled (abandon handler).
     };

@@ -26,6 +26,7 @@
 // Tokens use a non-atomic reference count, like strings: game thread only.
 
 #include "Script/Runtime/RuntimeTypes.h"
+#include "Script/Runtime/Value.h"
 
 #include <cstdint>
 #include <functional>
@@ -52,18 +53,22 @@ public:
     // Why the operation was cancelled ("stopped", "replaced", "destroyed", ...); empty otherwise.
     [[nodiscard]] const std::string& cancelReason() const noexcept { return reason_; }
 
-    // Record the outcome (only the first record has an effect) without notifying anyone.
-    void recordCompleted(bool result = true);
+    // Record the outcome (only the first record has an effect) without notifying anyone. The
+    // payload of a completed operation is the result of a native that awaits it (any type: a
+    // bool for walk_to's arrival, an image for a capture); natives returning None ignore it.
+    // The waiter checks it against the native's declared result type when it continues.
+    void recordCompleted(bool result = true) { recordCompleted(Value::fromBool(result)); }
+    void recordCompleted(Value result);
     void recordFailed(ScriptError error);
-    // Boolean payload of a completed wait. Waits returning None ignore it.
-    [[nodiscard]] bool result() const noexcept { return result_; }
+    [[nodiscard]] const Value& result() const noexcept { return result_; }
     [[nodiscard]] const ScriptError* failure() const noexcept { return error_.get(); }
     void recordCancelled(std::string reason);
     // Notify the waiters of the recorded outcome (once; nothing if none is recorded yet).
     void deliver();
     [[nodiscard]] bool isDelivered() const noexcept { return delivered_; }
     // record + deliver.
-    void complete(bool result = true);
+    void complete(bool result = true) { complete(Value::fromBool(result)); }
+    void complete(Value result);
     void fail(ScriptError error);
     void cancel(std::string reason);
 
@@ -108,7 +113,7 @@ private:
     State state_ = State::Pending;
     bool awaitable_ = true;
     bool delivered_ = false;
-    bool result_ = true;
+    Value result_ = Value::fromBool(true);
     std::unique_ptr<ScriptError> error_;
     std::string reason_;
     std::string notAwaitable_;

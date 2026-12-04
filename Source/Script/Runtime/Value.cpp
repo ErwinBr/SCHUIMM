@@ -5,6 +5,8 @@
 
 #include "Script/Bytecode/Semantics.h"
 
+#include "Core/Image/Image.h"
+
 #include <algorithm>
 #include <stdexcept>
 
@@ -15,6 +17,12 @@ bool equalReferences(const Value& left, const Value& right) noexcept
     if (left.is(ScriptType::Interface) && right.is(ScriptType::Interface)) return left.asReference() == right.asReference();
     if (left.is(ScriptType::Sound) && right.is(ScriptType::Sound)) return left.asReference() == right.asReference();
     if (left.is(ScriptType::Room) && right.is(ScriptType::Room)) return left.asReference() == right.asReference();
+    if (left.is(ScriptType::Image) && right.is(ScriptType::Image)) {
+        const ImageObject* a = left.asImage();
+        const ImageObject* b = right.asImage();
+        if (a == nullptr || b == nullptr) return a == b;
+        return &a->image() == &b->image();
+    }
     if (!left.matches(ScriptType::Entity) || !right.matches(ScriptType::Entity)) return false;
     const ObjectRef a = left.asReference();
     const ObjectRef b = right.asReference();
@@ -24,10 +32,14 @@ bool equalReferences(const Value& left, const Value& right) noexcept
 namespace {
 std::int64_t liveStrings = 0;
 std::int64_t liveArrays = 0;
+std::int64_t liveImages = 0;
 
 bool equalElements(const Value& left, const Value& right) noexcept
 {
-    if (left.matches(ScriptType::Entity) || left.is(ScriptType::Interface) || left.is(ScriptType::Sound) || left.is(ScriptType::Room)) return equalReferences(left, right);
+    if (left.matches(ScriptType::Entity) || left.is(ScriptType::Interface) || left.is(ScriptType::Sound) || left.is(ScriptType::Room) ||
+        left.is(ScriptType::Image)) {
+        return equalReferences(left, right);
+    }
     if (left.type() != right.type()) return false;
     switch (left.type()) {
     case ScriptType::Bool: return left.asBool() == right.asBool();
@@ -72,6 +84,44 @@ void StringObject::release() noexcept
 }
 
 std::int64_t StringObject::liveCount() noexcept { return liveStrings; }
+
+ImageObject::ImageObject(std::shared_ptr<const Image> image)
+    : image_(std::move(image))
+{
+    ++liveImages;
+}
+
+ImageObject::~ImageObject() { --liveImages; }
+
+ImageObject* ImageObject::create(std::shared_ptr<const Image> image)
+{
+    if (!image) throw std::invalid_argument("An image object needs pixels");
+    return new ImageObject(std::move(image));
+}
+
+void ImageObject::release() noexcept
+{
+    if (--references_ == 0) delete this;
+}
+
+std::int64_t ImageObject::liveCount() noexcept { return liveImages; }
+
+Value Value::fromImage(std::shared_ptr<const Image> image)
+{
+    if (!image) return nullImage();
+    Value v;
+    v.image_ = ImageObject::create(std::move(image));
+    v.type_ = ScriptType::Image;
+    return v;
+}
+
+Value Value::nullImage() noexcept
+{
+    Value v;
+    v.type_ = ScriptType::Image;
+    v.image_ = nullptr;
+    return v;
+}
 
 ArrayObject::ArrayObject(TypeRef element, std::vector<Value> values)
     : element_(element)
@@ -168,6 +218,7 @@ void Value::copyPayload(const Value& other) noexcept
     case ScriptType::Coroutine: coroutine_ = other.coroutine_; break;
     case ScriptType::Operation: operation_ = other.operation_; break;
     case ScriptType::Array: array_ = other.array_; break;
+    case ScriptType::Image: image_ = other.image_; break;
     default: vec2_ = {0.0, 0.0}; break;
     }
 }
@@ -180,6 +231,8 @@ void Value::retainPayload() const noexcept
         operation_->retain();
     } else if (type_ == ScriptType::Array) {
         array_->retain();
+    } else if (type_ == ScriptType::Image && image_ != nullptr) {
+        image_->retain();
     }
 }
 
@@ -225,6 +278,8 @@ void Value::reset() noexcept
         operation_->release();
     } else if (type_ == ScriptType::Array) {
         array_->release();
+    } else if (type_ == ScriptType::Image && image_ != nullptr) {
+        image_->release();
     }
     type_ = ScriptType::None;
     vec2_ = {0.0, 0.0};
@@ -367,6 +422,10 @@ std::string toDisplayString(const Value& value)
         return value.asOperation() != nullptr ? std::string("operation(") + toString(value.asOperation()->state()) + ")"
                                               : std::string("operation#null");
     case ScriptType::Array: return displayArray(value.asArray(), nullptr);
+    case ScriptType::Image:
+        return value.asImage() != nullptr ? "image(" + std::to_string(value.asImage()->image().width()) + "x" +
+                                                std::to_string(value.asImage()->image().height()) + ")"
+                                          : std::string("image#null");
     default: return "None";
     }
 }

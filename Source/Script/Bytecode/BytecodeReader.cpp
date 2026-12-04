@@ -336,6 +336,7 @@ struct Validator {
         if (type.kind == ScriptType::Interface && module.formatMinor < 2) return bad("interface types require bytecode 4.2");
         if (type.kind == ScriptType::Item && module.formatMinor == 0) return bad("item types require bytecode 4.1");
         if (type.kind == ScriptType::Room && module.formatMinor < 5) return bad("room types require bytecode 4.5");
+        if (type.kind == ScriptType::Image && module.formatMinor < 6) return bad("image types require bytecode 4.6");
         if (type.kind == ScriptType::Array) {
             if (!isArrayElement(type.elementKind) || (type.elementKind != ScriptType::Enum && type.enumIndex != 0)) {
                 return bad("invalid array element type");
@@ -831,6 +832,7 @@ struct Validator {
             if (left == Interface && right == Interface) return {};
             if (left == Sound && right == Sound) return {};
             if (left == Room && right == Room) return {};
+            if (left == Image && right == Image) return {};
             if (!isEntityReference(left) || !isEntityReference(right)) return bad("operands must be entity references");
             if (left != right && left != Entity && right != Entity) {
                 return bad(left == Item || right == Item

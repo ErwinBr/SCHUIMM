@@ -6,6 +6,8 @@
 #include "Core/Common/StringBuilder.h"
 #include "Script/Bytecode/Disassembler.h"
 
+#include "Core/Image/Image.h"
+
 #include <functional>
 #include <unordered_map>
 
@@ -528,4 +530,105 @@ SCHUIMM_TEST(Interface_NativeEnumResultsAreChecked)
     };
     const std::string text = output("func main():\n\tprint(mood_of(1))\n", bind, {&testInterface()});
     CHECK(contains(text, "invalid enum ordinal 9"));
+}
+
+// --- Images (format 4.6) -------------------------------------------------------------------------
+
+namespace {
+
+std::shared_ptr<const Image> testImage(int width, int height)
+{
+    return std::make_shared<const Image>(Image::create({width, height}).value());
+}
+
+// make_image(w, h): new pixels each call; shared_image(): the same pixels every time.
+void addImageNatives(NativeRegistry& natives)
+{
+    static const std::shared_ptr<const Image> shared = testImage(8, 3);
+    REQUIRE(natives
+                .add({"make_image", {ScriptType::Int, ScriptType::Int}, ScriptType::Image,
+                      [](NativeContext&, std::span<const Value> a) {
+                          return NativeResult::returnValue(
+                              Value::fromImage(testImage(static_cast<int>(a[0].asInt()), static_cast<int>(a[1].asInt()))));
+                      }})
+                .has_value());
+    REQUIRE(natives
+                .add({"shared_image", {}, ScriptType::Image,
+                      [](NativeContext&, std::span<const Value>) { return NativeResult::returnValue(Value::fromImage(shared)); }})
+                .has_value());
+}
+
+const std::string imageExterns = "extern func make_image(w: int, h: int) -> image\nextern func shared_image() -> image\n";
+
+} // namespace
+
+SCHUIMM_TEST(Language_ImageValuesAreReferencesToImmutablePixels)
+{
+    const std::int64_t live = ImageObject::liveCount();
+    const std::string source = imageExterns + R"(var kept: image
+var gallery: array[image]
+
+func size_of(picture: image) -> vec2:
+	return get_image_size(picture)
+
+func pick(flag: bool) -> image:
+	if flag:
+		return shared_image()
+	return None
+
+func main():
+	var a: image = make_image(4, 2)
+	var b = a
+	var nothing: image = None
+	print(a)
+	print(get_image_width(a))
+	print(get_image_height(b))
+	print(size_of(a))
+	print(a == b)
+	print(a == make_image(4, 2))
+	print(shared_image() == shared_image())
+	print(nothing == None)
+	print(pick(False) == None)
+	print(pick(True) != None)
+	print(nothing)
+	kept = a
+	print(kept == b)
+	gallery = [a, shared_image()]
+	print(len(gallery))
+	print(shared_image() in gallery)
+	print(make_image(8, 3) in gallery)
+	print(gallery)
+	print(get_image_width(nothing))
+)";
+    CHECK_EQ(output(source, addImageNatives),
+             std::string("image(4x2)\n4\n2\nvec2(4.0, 2.0)\nTrue\nFalse\nTrue\nTrue\nTrue\nTrue\nimage#null\nTrue\n2\nTrue\nFalse\n"
+                         "[image(4x2), image(8x3)]\n"
+                         "test.sch:36:8: Native function error in 'main': get_image_width(): the image is None\n"));
+    // Every image object made by the runs was released (the shared pixels belong to the test).
+    CHECK_EQ(ImageObject::liveCount(), live);
+}
+
+SCHUIMM_TEST(Language_ImageTypeErrors)
+{
+    const auto errors = [](const std::string& text) { return compileSource(imageExterns + entityExterns + text); };
+    CHECK(errors("func f():\n\tvar i: image = 3\n").has("Cannot assign a value of type 'int' to variable 'i' of type 'image'"));
+    CHECK(errors("func f(i: image, a: actor) -> bool:\n\treturn i == a\n").has("cannot be applied to 'image' and 'actor'"));
+    CHECK(errors("func f(i: image) -> bool:\n\treturn i < i\n").has("Operator '<'"));
+    CHECK(errors("func f(i: image) -> entity:\n\treturn i\n").has("Cannot return a value of type 'image'"));
+    CHECK(errors("func f(i: image) -> int:\n\treturn get_image_width(i)\nfunc g():\n\tvar image: int = 1\n").result.success);
+}
+
+SCHUIMM_TEST(Bytecode_ImageTypesRequireFormat46)
+{
+    const Compiled c = compileSource(imageExterns + "func main():\n\tvar i = shared_image()\n\tprint(i == make_image(1, 1))\n", false);
+    REQUIRE(c.result.success);
+    Module m = c.result.module;
+    REQUIRE(validateModule(m).has_value());
+    auto bytes = writeBytecode(m);
+    REQUIRE(bytes.has_value());
+    auto read = readBytecode(*bytes);
+    REQUIRE(read.has_value());
+    CHECK(read->formatMinor == 6);
+    m.formatMinor = 5;
+    CHECK(rejected(m, "image types require bytecode 4.6"));
 }

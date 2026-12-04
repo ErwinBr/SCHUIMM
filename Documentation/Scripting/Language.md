@@ -1,12 +1,14 @@
-# SCHUIMM Script — language specification (version 4.5)
+# SCHUIMM Script — language specification (version 4.6)
 
 SCHUIMM Script is a small, statically typed scripting language with Python-inspired syntax,
 made for 2D adventure games: readable scripts that call engine functions and wait without
 blocking the game. It is **not** Python; see [Differences from Python](#differences-from-python).
 
 This document describes the language as implemented by `schuimmc` and the SCHUIMM runtime.
-The language version (4.5) is recorded in every bytecode file and is independent of the bytecode
+The language version (4.6) is recorded in every bytecode file and is independent of the bytecode
 format version ([Bytecode.md](Bytecode.md)).
+
+Version 4.6 adds the `image` type: immutable pixels, such as a captured thumbnail (§3.3).
 
 Version 4.5 adds the `room` type: an authored room, named by its id like other authored entities
 (§3.3, §3.8).
@@ -255,6 +257,15 @@ is valid whether or not the room is entered, so `kitchen` is the same room befor
 after a visit. It is nullable (`get_room("nowhere")` is `None`), can be compared with `==` and
 `!=`, and stored in variables. A room reference belongs to its game session: after a restart
 the old reference names nothing. [Rooms](../Architecture/Adventure.md#rooms)
+
+An `image` refers to immutable pixels (RGBA), made by engine functions; a script cannot make
+one up. It is nullable, can be stored in variables, arrays and globals, passed, returned and
+compared with `==` and `!=`. Two image values are equal when they are the same image, not when
+their pixels happen to match: every capture is a new image, and copying an image value shares
+it. An image is never changed, so it can be shown in several places at once. Its size is read
+with `get_image_width(i)`, `get_image_height(i)` and `get_image_size(i)` (a `vec2` in pixels); a
+`None` image is an error for these. An image lives as long as anything uses it: a variable, an
+array, or an object showing it. `print` shows `image(320x180)`.
 
 An `interface` handle refers to the scene container. It can be compared to another
 `interface` or `None`. Its objects use `object` references, which widen to `entity`.
@@ -636,6 +647,8 @@ language; the others are the core interface:
 | `distance(a: vec2, b: vec2) -> float` | `length(b - a)`. |
 | `normalize(v: vec2) -> vec2` | `v` scaled to length 1; `vec2(0, 0)` if `v` has length 0 or a non-finite length (never NaN). |
 | `lerp(a: vec2, b: vec2, t: float) -> vec2` | `a + (b - a) * t`; `t` is not clamped. |
+| `get_image_width(i: image) -> int`, `get_image_height(i: image) -> int` | The size of an image in pixels; a `None` image is a runtime error. |
+| `get_image_size(i: image) -> vec2` | `vec2(width, height)` of an image. |
 | `int(x)`, `float(x)`, `str(x)` | Conversions (§3.2). |
 | `vec2(x, y)` | A vector (§3.5). |
 
@@ -1077,7 +1090,7 @@ Deliberate, so that scripts stay predictable and fast to check:
 * Function parameters require types; there are no default or keyword arguments.
 * `wait`/`yield` are functions provided by the engine, not keywords.
 
-## 12. Limitations (version 4.5)
+## 12. Limitations (version 4.6)
 
 * No nested arrays, array slicing, dictionaries or general structures.
 * No `break`/`continue`, `//=` or `%=`.

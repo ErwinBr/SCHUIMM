@@ -1,6 +1,7 @@
 #include "Script/Runtime/StandardNatives.h"
 
 #include "Core/Common/StringBuilder.h"
+#include "Core/Image/Image.h"
 #include "Script/Bytecode/Semantics.h"
 #include "Script/Runtime/ScriptScheduler.h"
 
@@ -71,6 +72,21 @@ Status registerStandardNatives(NativeRegistry& registry, PrintSink print)
         const Value& b = arguments[1];
         return returnVec2(a.vec2X() + (b.vec2X() - a.vec2X()) * t, a.vec2Y() + (b.vec2Y() - a.vec2Y()) * t);
     };
+    // Images: a null image is an error, as a null reference is for other natives.
+    const auto withImage = [](auto result) {
+        return [result](NativeContext&, std::span<const Value> arguments) {
+            const ImageObject* image = arguments[0].asImage();
+            if (image == nullptr) return NativeResult::error("the image is None");
+            return NativeResult::returnValue(result(image->image()));
+        };
+    };
+    implementations["get_image_width"] =
+        withImage([](const Image& image) { return Value::fromInt(image.width()); });
+    implementations["get_image_height"] =
+        withImage([](const Image& image) { return Value::fromInt(image.height()); });
+    implementations["get_image_size"] = withImage([](const Image& image) {
+        return Value::fromVec2(static_cast<double>(image.width()), static_cast<double>(image.height()));
+    });
     return registry.bind(coreInterface(), std::move(implementations));
 }
 

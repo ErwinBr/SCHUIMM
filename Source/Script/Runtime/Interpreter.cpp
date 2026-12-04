@@ -300,7 +300,8 @@ struct Interpreter {
             case Opcode::NeRef: {
                 const bool interfaces = (r[in.b].is(ScriptType::Interface) && r[in.c].is(ScriptType::Interface)) ||
                                         (r[in.b].is(ScriptType::Sound) && r[in.c].is(ScriptType::Sound)) ||
-                                        (r[in.b].is(ScriptType::Room) && r[in.c].is(ScriptType::Room));
+                                        (r[in.b].is(ScriptType::Room) && r[in.c].is(ScriptType::Room)) ||
+                                        (r[in.b].is(ScriptType::Image) && r[in.c].is(ScriptType::Image));
                 if (!interfaces && (!r[in.b].matches(ScriptType::Entity) || !r[in.c].matches(ScriptType::Entity))) return typeMismatch();
                 const bool same = equalReferences(r[in.b], r[in.c]);
                 r[in.a] = Value::fromBool(in.opcode == Opcode::EqRef ? same : !same);
@@ -483,10 +484,11 @@ struct Interpreter {
                 if (!maySuspend && (outcome.kind == NativeResult::Kind::Wait || outcome.kind == NativeResult::Kind::Yield)) {
                     return suspensionError();
                 }
-                const bool awaitsBool = outcome.kind == NativeResult::Kind::Await && import.returnType.kind == ScriptType::Bool;
-                if ((outcome.kind == NativeResult::Kind::Wait || outcome.kind == NativeResult::Kind::Yield ||
-                     outcome.kind == NativeResult::Kind::Await) &&
-                    import.returnType.kind != ScriptType::None && !awaitsBool) {
+                // A native with a result may await an operation (the result is the operation's
+                // payload), but not wait or yield.
+                const bool awaitsResult = outcome.kind == NativeResult::Kind::Await && import.returnType.kind != ScriptType::None;
+                if ((outcome.kind == NativeResult::Kind::Wait || outcome.kind == NativeResult::Kind::Yield) &&
+                    import.returnType.kind != ScriptType::None) {
                     if (outcome.token && outcome.abandonCancels) outcome.token->abandon();
                     return fail(ScriptErrorKind::Native,
                                 concat(native.name, "(): a native function with a result cannot suspend (wait/yield)"));
@@ -528,7 +530,11 @@ struct Interpreter {
                         return fail(ScriptErrorKind::Native, concat(native.name, "(): ", token->notAwaitableMessage()));
                     }
                     if (token->state() == CompletionToken::State::Completed) {
-                        if (awaitsBool) r[in.a] = Value::fromBool(token->result());
+                        if (awaitsResult) {
+                            auto value = awaitedResult(program, in.b, token->result());
+                            if (!value) return fail(ScriptErrorKind::Native, std::move(value.error()));
+                            r[in.a] = std::move(*value);
+                        }
                         break;
                     }
                     if (const ScriptError* error = token->failure()) {
@@ -546,7 +552,10 @@ struct Interpreter {
                     result.outcome = RunOutcome::Awaiting;
                     result.token = std::move(outcome.token);
                     result.abandonCancels = outcome.abandonCancels;
-                    if (awaitsBool) result.awaitResultRegister = frame.base + in.a;
+                    if (awaitsResult) {
+                        result.awaitResultRegister = frame.base + in.a;
+                        result.awaitImport = in.b;
+                    }
                     return result;
                 }
                 case NativeResult::Kind::Error:
@@ -623,6 +632,26 @@ RunResult runCoroutine(Coroutine& coroutine, std::uint64_t budget, NativeContext
 {
     InstructionBudget own{budget, 0};
     return runCoroutine(coroutine, own, context, trace);
+}
+
+std::expected<Value, std::string> awaitedResult(const Program& program, std::uint32_t import, const Value& payload)
+{
+    const Module& module = program.module();
+    const NativeImport& declaration = module.imports[import];
+    const std::string& name = program.native(import).name;
+    Value value = payload;
+    if (declaration.returnType.kind == ScriptType::Enum && value.is(ScriptType::Enum)) {
+        const std::uint32_t ordinal = value.enumOrdinal();
+        if (ordinal >= module.enums[declaration.returnType.enumIndex].members.size()) {
+            return std::unexpected(concat(name, "(): the operation completed with an invalid enum ordinal ", ordinal));
+        }
+        value = Value::fromEnum(declaration.returnType.enumIndex, ordinal);
+    }
+    if (!value.matches(declaration.returnType)) {
+        return std::unexpected(concat(name, "(): the operation completed with ", toString(value.type()), " instead of ",
+                                      formatType(module, declaration.returnType)));
+    }
+    return value;
 }
 
 } // namespace schuimm::script

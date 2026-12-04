@@ -151,6 +151,10 @@ const NativeInterface& coreInterface()
             "The vector scaled to length 1; vec2(0, 0) for a zero (or non-finite) vector.");
         add("lerp", {Vec2, Vec2, Float}, Vec2, NativeCategory::Immediate, true,
             "a + (b - a) * t (t is not clamped).");
+        add("get_image_width", {Image}, Int, NativeCategory::Immediate, true, "The width of an image in pixels.");
+        add("get_image_height", {Image}, Int, NativeCategory::Immediate, true, "The height of an image in pixels.");
+        add("get_image_size", {Image}, Vec2, NativeCategory::Immediate, true,
+            "The size of an image in pixels, as vec2(width, height).");
         return interface;
     }();
     return core;

@@ -4,10 +4,15 @@
 #include "Script/Runtime/RuntimeTypes.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <span>
 #include <vector>
+
+namespace schuimm {
+class Image;
+}
 
 namespace schuimm::script {
 
@@ -43,6 +48,34 @@ private:
     std::uint32_t references_ = 1;
 };
 
+// The value of the script type "image": immutable RGBA pixels (straight alpha, rows top to
+// bottom) with an intrusive, non-atomic reference count, like strings. The pixels are a shared,
+// immutable Image: engine systems that keep using an image (an object showing it) hold the same
+// shared_ptr, so the image is one object however many places use it, and its identity (the
+// Image pointer) is what script equality compares. Game thread only.
+class ImageObject {
+public:
+    // `image` must not be null.
+    [[nodiscard]] static ImageObject* create(std::shared_ptr<const Image> image);
+
+    [[nodiscard]] const Image& image() const noexcept { return *image_; }
+    [[nodiscard]] const std::shared_ptr<const Image>& shared() const noexcept { return image_; }
+    [[nodiscard]] std::uint32_t referenceCount() const noexcept { return references_; }
+
+    void retain() noexcept { ++references_; }
+    void release() noexcept;
+
+    // Live image objects in the process (single-threaded use): for leak checks in tests.
+    [[nodiscard]] static std::int64_t liveCount() noexcept;
+
+private:
+    explicit ImageObject(std::shared_ptr<const Image> image);
+    ~ImageObject();
+
+    std::shared_ptr<const Image> image_;
+    std::uint32_t references_ = 1;
+};
+
 // Opaque handle of an engine entity (an actor or an object of the current room): the value of the
 // script types "actor" and "object" (and "entity", which holds either), and of "self" in object
 // handlers. The engine chooses the ids and owns the entities and their state; scripts only compare
@@ -60,14 +93,15 @@ struct ObjectRef {
     friend bool operator==(const ObjectRef&, const ObjectRef&) = default;
 };
 
-// A register value: a 24-byte tagged union. Copying a string, operation or array Value adds a reference.
+// A register value: a 24-byte tagged union. Copying a string, operation, array or image Value adds a reference.
 //
 //   vec2         two doubles (the script float), a value: copies are independent;
 //   enum         the enum's index in the module's enum table, and the ordinal of the member;
 //   actor/object an ObjectRef (id 0 is the null reference of that type);
 //   coroutine    a CoroutineHandle (generation-checked; the invalid handle is the null
 //                coroutine). It never keeps a coroutine's stack alive;
-//   operation    a reference to a CompletionToken (Completion.h), or null.
+//   operation    a reference to a CompletionToken (Completion.h), or null;
+//   image        a reference to an ImageObject, or null.
 class Value {
 public:
     Value() noexcept = default;
@@ -93,6 +127,9 @@ public:
     [[nodiscard]] static Value fromCoroutine(CoroutineHandle handle) noexcept;
     [[nodiscard]] static Value fromOperation(const CompletionRef& operation) noexcept;
     [[nodiscard]] static Value fromArray(TypeRef element, std::vector<Value> values = {});
+    // An image value (null `image`: the null image).
+    [[nodiscard]] static Value fromImage(std::shared_ptr<const Image> image);
+    [[nodiscard]] static Value nullImage() noexcept;
     // Takes over one reference of `string`.
     [[nodiscard]] static Value adoptString(StringObject* string) noexcept;
 
@@ -113,6 +150,8 @@ public:
     // The token of an operation value (null for the null operation); the Value keeps it alive.
     [[nodiscard]] CompletionToken* asOperation() const noexcept { return operation_; }
     [[nodiscard]] ArrayObject& asArray() const noexcept { return *array_; }
+    // The object of an image value (null for the null image); the Value keeps it alive.
+    [[nodiscard]] const ImageObject* asImage() const noexcept { return image_; }
     void setVec2X(double x) noexcept { vec2_.x = x; }
     void setVec2Y(double y) noexcept { vec2_.y = y; }
     [[nodiscard]] const StringObject* stringObject() const noexcept { return type_ == ScriptType::String ? string_ : nullptr; }
@@ -148,10 +187,12 @@ private:
         CoroutineHandle coroutine_;
         CompletionToken* operation_;
         ArrayObject* array_;
+        ImageObject* image_;
     };
 };
 
-// Compares two entity references or two interface references, including typed nulls.
+// Compares two references of one kind (entities, interfaces, sounds, rooms, images), including
+// typed nulls. Images are equal when they are the same pixels (the same Image).
 [[nodiscard]] bool equalReferences(const Value& left, const Value& right) noexcept;
 
 // Mutable array storage shared by copies of a Value. Its fixed element type and the exclusion

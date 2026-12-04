@@ -31,6 +31,7 @@ enum class Type : std::uint32_t {
     Interface,
     Sound,
     Room,
+    Image,
     Entity,    // An actor or a room object.
     Vec2,
     Coroutine,
@@ -79,7 +80,7 @@ inline constexpr std::uint32_t maxEnumTypes = 0x10000;
 // Types whose values include the null handle None: references, coroutines and operations.
 [[nodiscard]] constexpr bool isNullable(Type type) noexcept
 {
-    return isReference(type) || type == Type::Interface || type == Type::Sound || type == Type::Room || type == Type::Coroutine || type == Type::Operation;
+    return isReference(type) || type == Type::Interface || type == Type::Sound || type == Type::Room || type == Type::Image || type == Type::Coroutine || type == Type::Operation;
 }
 
 // A compile-time constant: the initial value of a global or instance variable (also the default

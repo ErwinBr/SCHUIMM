@@ -6,6 +6,8 @@
 
 #include "Script/Runtime/Completion.h"
 
+#include "Core/Image/Image.h"
+
 #include <algorithm>
 
 using namespace schuimm;
@@ -891,4 +893,114 @@ SCHUIMM_TEST(Pause_ResumingKeepsTheStartOrder)
     resolver.paused = false;
     f.scheduler.update(0.0);
     CHECK_EQ(f.joined(), std::string("1:b\n2:b\n3:a\n3:b\n3:c\n"));
+}
+
+// --- typed results of awaited operations (Milestone 4.8 Part I) --------------------------------
+
+namespace {
+
+std::shared_ptr<const Image> pixels(int width, int height)
+{
+    return std::make_shared<const Image>(Image::create({width, height}).value());
+}
+
+// capture(i) -> image and count(i) -> int await tokens[i]; the payload is their result.
+void addTypedAwaits(Fixture& f)
+{
+    const auto awaiting = [&f](NativeContext&, std::span<const Value> arguments) {
+        const CompletionRef& token = f.tokens.at(static_cast<std::size_t>(arguments[0].asInt()));
+        token->setAbandonHandler([&f] { ++f.abandoned; });
+        return NativeResult::await(token, true);
+    };
+    f.add("capture", {ScriptType::Int}, ScriptType::Image, awaiting);
+    f.add("count", {ScriptType::Int}, ScriptType::Int, awaiting);
+}
+
+const std::string typedExterns = "extern func capture(index: int) -> image\nextern func count(index: int) -> int\n";
+
+} // namespace
+
+SCHUIMM_TEST(Completion_TypedResultsReachTheRegisterNowOrLater)
+{
+    const std::int64_t live = ImageObject::liveCount();
+    {
+        Fixture f;
+        addTypedAwaits(f);
+        for (int i = 0; i < 3; ++i) f.newToken();
+        f.tokens[0]->complete(Value::fromImage(pixels(2, 1)));
+        const auto program = f.load(typedExterns + "func later() -> image:\n\treturn capture(1)\n"
+                                                    "func main():\n\tprint(capture(0))\n\tvar shot = later()\n"
+                                                    "\tprint(get_image_size(shot))\n\tprint(count(2) + 1)\n");
+        const auto main = f.start(program);
+        f.run(1);
+        CHECK_EQ(f.joined(), std::string("1:image(2x1)\n"));
+        CHECK(f.scheduler.state(main) == CoroutineState::Waiting);
+        // Recorded now, delivered later: the waiter gets the recorded value.
+        f.tokens[1]->recordCompleted(Value::fromImage(pixels(5, 7)));
+        f.tokens[1]->recordCompleted(Value::fromImage(pixels(1, 1))); // First record wins.
+        f.tokens[1]->deliver();
+        f.run(1);
+        f.tokens[2]->complete(Value::fromInt(41));
+        f.run(1);
+        CHECK(f.scheduler.state(main) == CoroutineState::Finished);
+        CHECK_EQ(f.joined(), std::string("1:image(2x1)\n2:vec2(5.0, 7.0)\n3:42\n"));
+        CHECK(f.errors.empty());
+    }
+    CHECK_EQ(ImageObject::liveCount(), live);
+}
+
+SCHUIMM_TEST(Completion_AResultOfTheWrongTypeFailsTheWaiter)
+{
+    Fixture f;
+    addTypedAwaits(f);
+    for (int i = 0; i < 2; ++i) f.newToken();
+    f.tokens[0]->complete(Value::fromInt(3));
+    const auto program = f.load(typedExterns + "func now():\n\tprint(capture(0))\n"
+                                               "func later():\n\tprint(capture(1))\n\tlog(\"unreachable\")\n");
+    const auto now = f.start(program, "now");
+    const auto later = f.start(program, "later");
+    f.run(1);
+    CHECK(f.scheduler.state(now) == CoroutineState::Failed);
+    f.tokens[1]->complete(); // A bool where an image is declared.
+    f.run(1);
+    CHECK(f.scheduler.state(later) == CoroutineState::Failed);
+    REQUIRE(f.errors.size() == 2);
+    CHECK_EQ(f.errors[0].message, std::string("capture(): the operation completed with int instead of image"));
+    CHECK_EQ(f.errors[1].message, std::string("capture(): the operation completed with bool instead of image"));
+    CHECK_EQ(f.errors[1].stack.front().function, std::string("later"));
+    CHECK(f.output.empty());
+}
+
+SCHUIMM_TEST(Completion_CancelledAndFrozenWaitersOfTypedResults)
+{
+    const std::int64_t live = ImageObject::liveCount();
+    {
+        Fixture f;
+        TestResolver resolver;
+        f.scheduler.setPauseResolver(&resolver);
+        addTypedAwaits(f);
+        for (int i = 0; i < 2; ++i) f.newToken();
+        const auto program = f.load(typedExterns + "func shoot(index: int):\n\tprint(capture(index))\n"
+                                                   "func cancelled():\n\tshoot(0)\n"
+                                                   "func frozen():\n\tshoot(1)\n");
+        const auto cancelled = startWith(f, program, "cancelled", {1});
+        const auto frozen = startWith(f, program, "frozen", {2});
+        f.run(1);
+        // Cancelled before delivery: the operation is abandoned; a result recorded afterwards
+        // is never written anywhere and is freed with the token.
+        CHECK(f.scheduler.cancel(cancelled));
+        CHECK_EQ(f.abandoned, 1);
+        f.tokens[0]->complete(Value::fromImage(pixels(3, 3)));
+        // Delivered while frozen: kept until the waiter runs again.
+        resolver.paused = true;
+        f.tokens[1]->complete(Value::fromImage(pixels(4, 4)));
+        f.run(3);
+        CHECK(f.output.empty());
+        resolver.paused = false;
+        f.run(1);
+        CHECK(f.scheduler.state(frozen) == CoroutineState::Finished);
+        CHECK_EQ(f.joined(), std::string("5:image(4x4)\n"));
+        f.tokens.clear();
+    }
+    CHECK_EQ(ImageObject::liveCount(), live);
 }

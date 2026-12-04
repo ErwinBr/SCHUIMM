@@ -540,7 +540,19 @@ void ScriptScheduler::update(double deltaSeconds)
                 continue;
             }
             if (slot.awaitResultRegister != noReturnRegister) {
-                slot.coroutine->registers_[slot.awaitResultRegister] = Value::fromBool(completion->result());
+                // The payload is checked against the awaiting native's result type now, when the
+                // waiter continues (it may have been recorded long before, e.g. while frozen).
+                auto value = awaitedResult(slot.coroutine->program(), slot.awaitImport, completion->result());
+                if (!value) {
+                    slot.awaitResultRegister = noReturnRegister;
+                    ScriptError cause;
+                    cause.kind = ScriptErrorKind::Native;
+                    cause.message = std::move(value.error());
+                    slot.error = slot.coroutine->awaitError(cause);
+                    finish(slot, handle, CoroutineState::Failed);
+                    continue;
+                }
+                slot.coroutine->registers_[slot.awaitResultRegister] = std::move(*value);
             }
             slot.awaitResultRegister = noReturnRegister;
         }
@@ -573,6 +585,7 @@ void ScriptScheduler::update(double deltaSeconds)
             after.awaiting = std::move(run.token);
             after.abandonCancels = run.abandonCancels;
             after.awaitResultRegister = run.awaitResultRegister;
+            after.awaitImport = run.awaitImport;
             after.awaiting->addWaiter(*this, handle);
             break;
         case RunOutcome::BudgetExhausted:
