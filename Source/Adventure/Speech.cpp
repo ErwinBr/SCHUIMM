@@ -109,6 +109,12 @@ void AdventureContext::endSpeech(std::size_t index, bool completed, std::string_
     recorded_.push_back(std::move(line.token));
 }
 
+void AdventureContext::abandonSpeech(std::uint64_t id)
+{
+    const auto it = std::find_if(speech_.begin(), speech_.end(), [id](const SpeechLine& l) { return l.id == id; });
+    if (it != speech_.end()) endSpeech(static_cast<std::size_t>(it - speech_.begin()), false, "cancelled");
+}
+
 void AdventureContext::endSpeechWhere(const std::function<bool(const SpeechLine&)>& predicate, bool completed,
                                       std::string_view reason)
 {
@@ -171,10 +177,7 @@ NativeResult AdventureContext::say(const NativeContext& context, const Value* sp
     // replaces the old one, whose say() is cancelled.
     endSpeechWhere([&](const SpeechLine& other) { return other.speaker == line.speaker; }, false, "replaced");
     // The caller was cancelled: its line goes, and only its line.
-    line.token->setAbandonHandler([this, id = line.id] {
-        const auto it = std::find_if(speech_.begin(), speech_.end(), [id](const SpeechLine& l) { return l.id == id; });
-        if (it != speech_.end()) endSpeech(static_cast<std::size_t>(it - speech_.begin()), false, "cancelled");
-    });
+    line.token->setAbandonHandler([this, id = line.id] { abandonSpeech(id); });
     // An actor that is not walking plays its talking animation while it speaks. A walking actor
     // keeps walking (speech never stops a walk).
     if (speaker != nullptr) {

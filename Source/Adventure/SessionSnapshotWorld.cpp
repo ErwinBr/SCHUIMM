@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <tuple>
+#include <utility>
 #include <unordered_map>
 
 namespace schuimm::adventure {
@@ -33,6 +35,10 @@ Error worldInvalid(std::string record, std::string field, std::string message)
 {
     return snap::invalid("world", std::move(record), std::move(field), std::move(message));
 }
+
+// The domains the host's identities live in (the script's own are the script snapshot's).
+constexpr std::array hostDomains{Domain::Actor, Domain::Object, Domain::Item,     Domain::Interface, Domain::Sound,
+                                 Domain::Room,  Domain::PauseKey, Domain::Owner, Domain::MovementRequest};
 
 constexpr bool isEntityDomain(Domain domain) noexcept
 {
@@ -104,6 +110,24 @@ public:
         return reference;
     }
 
+    // A pause context of the engine (a speech line's): its key as a coroutine's would be.
+    [[nodiscard]] Result<snap::PauseRecord> pause(const script::PauseContext& context)
+    {
+        snap::PauseRecord record;
+        record.override = context.override;
+        if (context.key == script::pauseKeyGlobal) {
+            record.key = snap::PauseRecord::Key::Global;
+        } else if (context.key == script::pauseKeyGlobalUnpauseable) {
+            record.key = snap::PauseRecord::Key::GlobalUnpauseable;
+        } else {
+            record.key = snap::PauseRecord::Key::Host;
+            auto key = capturePauseKey(context.key);
+            if (!key) return std::unexpected(key.error());
+            record.hostKey = *key;
+        }
+        return record;
+    }
+
     [[nodiscard]] std::uint32_t staleCount(Domain domain) const
     {
         return static_cast<std::uint32_t>(identities_.staleCount(domain));
@@ -133,6 +157,7 @@ public:
                                     Domain::PauseKey}) {
             identities_.setStaleAllocator(domain, [](SnapshotId) { return script::allocateEntityHandle().id; });
         }
+        identities_.setStaleAllocator(Domain::MovementRequest, [](SnapshotId) { return room::allocateMovementRequest(); });
         identities_.setStaleAllocator(Domain::Owner, [&host](SnapshotId) { return host.createOwner(); });
     }
 
@@ -176,6 +201,9 @@ snap::ReferenceShape shapeOf(const SessionSnapshot& snapshot)
     if (world.room) {
         shape.live[index(Domain::Actor)] = world.room->actors.size();
         objects = world.room->objects.size();
+        for (const ActorRecord& actor : world.room->actors) {
+            if (!actor.movementRequest.isNull()) ++shape.live[index(Domain::MovementRequest)];
+        }
     }
     for (const InterfaceRecord& scene : world.interfaces) objects += scene.objects.size();
     shape.live[index(Domain::Object)] = objects;
@@ -189,8 +217,7 @@ snap::ReferenceShape shapeOf(const SessionSnapshot& snapshot)
     shape.live[index(Domain::Token)] = snapshot.script.tokens.size();
     shape.live[index(Domain::Behaviour)] = snapshot.script.behaviours.size();
     shape.live[index(Domain::Coroutine)] = snapshot.script.coroutines.size();
-    for (const Domain domain : {Domain::Actor, Domain::Object, Domain::Item, Domain::Interface, Domain::Sound, Domain::Room,
-                                Domain::PauseKey, Domain::Owner}) {
+    for (const Domain domain : hostDomains) {
         shape.stale[index(domain)] = world.stale[index(domain)];
     }
     shape.stale[index(Domain::Coroutine)] = snapshot.script.staleCoroutines;
@@ -231,16 +258,11 @@ std::optional<std::string> AdventureRuntime::snapshotIneligibility() const
     if (transition_ || context.transitioning_ || context.roomFade_.transitionOwned) return "a room transition is in progress";
     if (!pendingUnloads_.empty() || destroyingTemporaryScenes_) return "interfaces are being unloaded";
     if (!context.captures_.empty()) return "a thumbnail capture is pending";
-    // Operations in progress are captured from Stage D (operations) and E (audio) on.
-    if (!context.walks_.empty() || !context.interactions_.empty()) return "an actor is walking or interacting";
-    if (room_) {
-        for (const room::ActorInstance& actor : room_->actors()) {
-            if (actor.isWalking()) return concat("the actor '", actor.id(), "' is walking");
-        }
+    for (const auto& interaction : context.interactions_) {
+        // Queued dispatches run after the script update that queued them (never at a boundary).
+        if (interaction.dispatchQueued && interaction.completion->isPending()) return "an interaction is being dispatched";
     }
-    if (!context.playbacks_.empty()) return "an animation is being waited for";
-    if (!context.speech_.empty()) return "a line is being spoken";
-    if (!context.recorded_.empty()) return "operation outcomes are waiting to be delivered";
+    // Sounds and music are captured from Stage E (audio) on.
     if (audio_->playbackCount() > 0 || !music_->track().empty()) return "sounds or music are playing";
     return host_.scheduler().snapshotIneligibility();
 }
@@ -267,6 +289,7 @@ Result<SessionSnapshot> AdventureRuntime::captureSnapshot()
         const auto actors = room_->actors();
         for (std::size_t i = 0; i < actors.size(); ++i) {
             mapper.addLive(Domain::Actor, actors[i].handle().id);
+            if (actors[i].movement().request != 0) mapper.addLive(Domain::MovementRequest, actors[i].movement().request);
             mapper.addOwner(room_->actorOwner(actors[i].id()), {OwnerRecord::Kind::Actor, static_cast<std::uint32_t>(i)});
         }
         for (const room::RoomObject& object : room_->objects()) mapper.addLive(Domain::Object, object.handle().id);
@@ -313,7 +336,10 @@ Result<SessionSnapshot> AdventureRuntime::captureSnapshot()
         for (const room::ActorInstance& actor : room_->actors()) {
             auto reference = behaviour(room_->actorScript(actor.id()));
             if (!reference) return std::unexpected(reference.error());
-            room.actors.push_back({actor.id(), actor.captureState(), *reference});
+            ActorRecord record{actor.id(), actor.captureState(), {}, *reference};
+            record.movementRequest = mapper.entity(Domain::MovementRequest, script::ObjectRef{record.state.movement.request});
+            record.state.movement.request = 0;
+            room.actors.push_back(std::move(record));
         }
         for (const room::RoomObject& entity : room_->objects()) {
             auto record = object(entity, room_->objectScript(entity.id()));
@@ -403,14 +429,95 @@ Result<SessionSnapshot> AdventureRuntime::captureSnapshot()
     if (!ready) return std::unexpected(ready.error());
     snapshot.lifecycle.ready = *ready;
 
+    // Operations in progress: what the engine does on behalf of waiting coroutines.
+    OperationsSnapshot& operations = snapshot.operations;
+    for (const auto& walk : context.walks_) {
+        WalkRecord record;
+        record.actor = mapper.entity(Domain::Actor, walk.actor);
+        record.request = mapper.entity(Domain::MovementRequest, script::ObjectRef{walk.request});
+        auto walkToken = token(walk.token);
+        if (!walkToken) return std::unexpected(walkToken.error());
+        record.token = *walkToken;
+        if (walk.target) {
+            auto target = capture.value(*walk.target);
+            if (!target) return std::unexpected(target.error());
+            record.target = std::move(*target);
+        }
+        record.playerInteraction = walk.playerInteraction;
+        operations.walks.push_back(std::move(record));
+    }
+    for (const auto& interaction : context.interactions_) {
+        InteractionRecord record;
+        record.actor = mapper.entity(Domain::Actor, interaction.actor);
+        auto target = capture.value(interaction.target);
+        if (!target) return std::unexpected(target.error());
+        record.target = std::move(*target);
+        record.event = interaction.event;
+        for (const script::Value& argument : interaction.arguments) {
+            auto value = capture.value(argument);
+            if (!value) return std::unexpected(value.error());
+            record.arguments.push_back(std::move(*value));
+        }
+        record.roomTarget = interaction.roomTarget;
+        auto completion = token(interaction.completion);
+        auto approach = token(interaction.approach);
+        if (!completion) return std::unexpected(completion.error());
+        if (!approach) return std::unexpected(approach.error());
+        record.completion = *completion;
+        record.approach = *approach;
+        record.arrivalPosition = interaction.arrival.position;
+        if (interaction.arrival.direction) record.arrivalDirection = static_cast<std::uint8_t>(*interaction.arrival.direction);
+        record.arrivalRequest = mapper.entity(Domain::MovementRequest, script::ObjectRef{interaction.arrivalRequest});
+        record.arrivalActorPosition = interaction.arrivalActorPosition;
+        if (interaction.handler.isValid()) record.handler = capture.coroutine(interaction.handler);
+        operations.interactions.push_back(std::move(record));
+    }
+    for (const auto& playback : context.playbacks_) {
+        auto playbackToken = token(playback.token);
+        if (!playbackToken) return std::unexpected(playbackToken.error());
+        operations.playbacks.push_back({mapper.entity(playback.actor ? Domain::Actor : Domain::Object, playback.entity),
+                                        playback.persistent, playback.generation, *playbackToken});
+    }
+    for (const auto& line : context.speech_) {
+        SpeechLineRecord record;
+        record.id = line.id;
+        if (!line.speaker.isNull()) {
+            auto speaker = capture.value(line.speakerValue);
+            if (!speaker) return std::unexpected(speaker.error());
+            record.speaker = std::move(*speaker);
+        }
+        record.text = line.text;
+        record.remaining = line.remaining;
+        record.timed = line.timed;
+        auto lineToken = token(line.token);
+        if (!lineToken) return std::unexpected(lineToken.error());
+        record.token = *lineToken;
+        record.font = line.font;
+        record.color = line.color;
+        record.outlineColor = line.outlineColor;
+        record.outlineWidth = line.outlineWidth;
+        record.showText = line.showText;
+        record.voice = mapper.entity(Domain::Sound, line.voice);
+        auto pause = mapper.pause(line.pause);
+        if (!pause) return std::unexpected(pause.error());
+        record.pause = *pause;
+        record.talking = line.talking;
+        operations.speech.push_back(std::move(record));
+    }
+    operations.nextSpeechLine = context.nextSpeechLine_;
+    for (const script::CompletionRef& recorded : context.recorded_) {
+        auto reference = token(recorded);
+        if (!reference) return std::unexpected(reference.error());
+        operations.recorded.push_back(*reference);
+    }
+
     // The script state last: it records every coroutine, global and object reached so far.
     auto script = capture.finish();
     if (!script) return std::unexpected(script.error());
     snapshot.script = std::move(*script);
     world.pauseKeys = std::move(mapper.pauseKeys);
     world.owners = std::move(mapper.owners);
-    for (const Domain domain : {Domain::Actor, Domain::Object, Domain::Item, Domain::Interface, Domain::Sound, Domain::Room,
-                                Domain::PauseKey, Domain::Owner}) {
+    for (const Domain domain : hostDomains) {
         world.stale[index(domain)] = mapper.staleCount(domain);
     }
     return snapshot;
@@ -427,8 +534,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         if (auto status = snap::checkCount("world", snap::toString(static_cast<Domain>(d)), shape.live[d]); !status) return status;
         if (auto status = snap::checkCount("world", snap::toString(static_cast<Domain>(d)), world.stale[d]); !status) return status;
         const auto domain = static_cast<Domain>(d);
-        if (world.stale[d] != 0 && !isEntityDomain(domain) && domain != Domain::Sound && domain != Domain::Room &&
-            domain != Domain::PauseKey && domain != Domain::Owner) {
+        if (world.stale[d] != 0 && std::ranges::find(hostDomains, domain) == hostDomains.end()) {
             return std::unexpected(worldInvalid({}, "stale", concat("no stale identities of ", snap::toString(domain))));
         }
     }
@@ -498,6 +604,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         return behaviourOf(record.behaviour, instance, &expected, name);
     };
 
+    std::set<SnapshotId> requests;
     // Rooms: the session's, by authored id.
     if (world.rooms.size() != context.rooms_.size()) return std::unexpected(worldInvalid({}, "rooms", "not the game's rooms"));
     for (std::size_t i = 0; i < world.rooms.size(); ++i) {
@@ -536,7 +643,21 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
             const ActorRecord& actor = record.actors[i];
             const std::string actorName = concat("actor '", actor.id, "'");
             if (actor.id != actors[i].id()) return std::unexpected(worldInvalid(actorName, "id", concat("expected '", actors[i].id(), "'")));
-            if (auto status = actors[i].restoreState(actor.state); !status) {
+            // The last walk request: present unless the actor never walked, each its own.
+            if (auto status = reference(actor.movementRequest, Domain::MovementRequest, true, actorName, "movementRequest"); !status) {
+                return status;
+            }
+            if (actor.movementRequest.isNull() != (actor.state.movement.status == room::MovementStatus::Idle) ||
+                (!actor.movementRequest.isNull() && actor.movementRequest.state != Reference::State::Live) ||
+                actor.state.movement.request != 0) {
+                return std::unexpected(worldInvalid(actorName, "movementRequest", "does not match the movement"));
+            }
+            if (!actor.movementRequest.isNull() && !requests.insert(actor.movementRequest.id).second) {
+                return std::unexpected(worldInvalid(actorName, "movementRequest", "belongs to two actors"));
+            }
+            room::ActorInstance::State state = actor.state;
+            if (!actor.movementRequest.isNull()) state.movement.request = 1; // Any request: ids are remapped.
+            if (auto status = actors[i].restoreState(state); !status) {
                 return std::unexpected(worldInvalid(actorName, "state", status.error().message));
             }
             const snap::ValueRecord expected = self(script::ScriptType::Actor, Domain::Actor, i);
@@ -661,11 +782,188 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         if (!valid) return std::unexpected(worldInvalid("owner", {}, "has no entity"));
     }
 
+    if (auto status = validateOperations(snapshot, shape); !status) return status;
+
     const LifecycleSnapshot& lifecycle = snapshot.lifecycle;
     if (auto status = reference(lifecycle.startOutcome, Domain::Token, true, "lifecycle", "startOutcome"); !status) return status;
     if (auto status = reference(lifecycle.ready, Domain::Token, true, "lifecycle", "ready"); !status) return status;
     if (!lifecycle.startOutcome.isNull() && !lifecycle.started) {
         return std::unexpected(worldInvalid("lifecycle", "startOutcome", "the game has not started"));
+    }
+    return {};
+}
+
+Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, const snap::ReferenceShape& shape)
+{
+    const WorldSnapshot& world = snapshot.world;
+    const OperationsSnapshot& operations = snapshot.operations;
+    const auto& settings = host_.scheduler().settings();
+    const auto reference = [&](const Reference& ref, Domain domain, bool nullAllowed, const std::string& record,
+                               std::string_view field) {
+        return snap::checkReference(shape, ref, domain, nullAllowed, "operations", record, field);
+    };
+    const auto fail = [](const std::string& record, std::string field, std::string message) -> Status {
+        return std::unexpected(snap::invalid("operations", record, std::move(field), std::move(message)));
+    };
+    const auto value = [&](const ValueRecord& record, std::optional<script::TypeRef> declared, const std::string& name,
+                           const std::string& field) {
+        return snap::validateHostValue(snapshot.script, *program_, shape, settings, record, declared, name, field);
+    };
+    // A token the operation waits to resolve: live, and still pending.
+    const auto pendingToken = [&](const Reference& ref, const std::string& record, std::string_view field) -> Status {
+        if (auto status = reference(ref, Domain::Token, false, record, field); !status) return status;
+        if (ref.state != Reference::State::Live || snapshot.script.tokens[ref.id].state != script::CompletionToken::State::Pending) {
+            return fail(record, std::string(field), "must be a pending operation");
+        }
+        return {};
+    };
+    const auto point = [](Vec2 p) {
+        return std::isfinite(p.x) && std::isfinite(p.y) && std::fabs(p.x) <= room::maxActorCoordinate &&
+               std::fabs(p.y) <= room::maxActorCoordinate;
+    };
+    const auto liveActor = [&](const Reference& ref, const std::string& record) -> Status {
+        if (auto status = reference(ref, Domain::Actor, false, record, "actor"); !status) return status;
+        if (ref.state != Reference::State::Live) return fail(record, "actor", "must be an actor of the room");
+        return {};
+    };
+    // The behaviour record of a live entity, for its event handlers.
+    std::vector<const ObjectRecord*> objects;
+    if (world.room) {
+        for (const ObjectRecord& object : world.room->objects) objects.push_back(&object);
+    }
+    for (const InterfaceRecord& scene : world.interfaces) {
+        for (const ObjectRecord& object : scene.objects) objects.push_back(&object);
+    }
+    const auto behaviourOf = [&](const Reference& entity) -> Reference {
+        if (entity.state != Reference::State::Live) return Reference::null(Domain::Behaviour);
+        switch (entity.domain) {
+        case Domain::Actor: return world.room->actors[entity.id].behaviour;
+        case Domain::Object: return objects[entity.id]->behaviour;
+        case Domain::Item: return world.items[entity.id].behaviour;
+        case Domain::Interface: return world.interfaces[entity.id].behaviour;
+        default: return Reference::null(Domain::Behaviour);
+        }
+    };
+
+    std::set<SnapshotId> tokens;
+    const auto ownToken = [&](const Reference& ref, const std::string& record) -> Status {
+        if (!tokens.insert(ref.id).second) return fail(record, "token", "belongs to two operations");
+        return {};
+    };
+    for (std::size_t i = 0; i < operations.walks.size(); ++i) {
+        const WalkRecord& walk = operations.walks[i];
+        const std::string name = concat("walk ", i);
+        if (auto status = liveActor(walk.actor, name); !status) return status;
+        if (auto status = reference(walk.request, Domain::MovementRequest, false, name, "request"); !status) return status;
+        if (auto status = pendingToken(walk.token, name, "token"); !status) return status;
+        if (auto status = ownToken(walk.token, name); !status) return status;
+        if (walk.target) {
+            if (auto status = value(*walk.target, script::TypeRef(script::ScriptType::Entity), name, "target"); !status) return status;
+        } else if (walk.playerInteraction) {
+            return fail(name, "target", "an interaction's approach has a target");
+        }
+    }
+    for (std::size_t i = 0; i < operations.interactions.size(); ++i) {
+        const InteractionRecord& interaction = operations.interactions[i];
+        const std::string name = concat("interaction ", i);
+        if (auto status = liveActor(interaction.actor, name); !status) return status;
+        if (auto status = value(interaction.target, script::TypeRef(script::ScriptType::Entity), name, "target"); !status) return status;
+        if (auto status = reference(interaction.completion, Domain::Token, false, name, "completion"); !status) return status;
+        if (interaction.completion.state != Reference::State::Live) return fail(name, "completion", "must be an operation");
+        if (auto status = ownToken(interaction.completion, name); !status) return status;
+        if (auto status = reference(interaction.approach, Domain::Token, true, name, "approach"); !status) return status;
+        if (auto status = reference(interaction.arrivalRequest, Domain::MovementRequest, true, name, "arrivalRequest"); !status) {
+            return status;
+        }
+        if (auto status = reference(interaction.handler, Domain::Coroutine, true, name, "handler"); !status) return status;
+        if ((interaction.arrivalPosition && !point(*interaction.arrivalPosition)) || !point(interaction.arrivalActorPosition) ||
+            (interaction.arrivalDirection && *interaction.arrivalDirection >= room::facingCount)) {
+            return fail(name, "arrival", "out of range");
+        }
+        if (interaction.event.size() > settings.limits.maxStringLength) return fail(name, "event", "too long");
+        // The arguments were converted to the handler's parameters when the interaction began;
+        // they go to the handler when it is dispatched (then the record has none left).
+        const bool dispatchPending = interaction.handler.isNull() && snapshot.script.tokens[interaction.completion.id].state ==
+                                                                          script::CompletionToken::State::Pending;
+        std::optional<std::vector<script::TypeRef>> parameters;
+        const Reference behaviour = behaviourOf(interaction.target.reference);
+        if (dispatchPending && interaction.target.reference.state == Reference::State::Live) {
+            parameters.emplace();
+            if (!behaviour.isNull()) {
+                const auto handler = program_->findHandler(snapshot.script.behaviours[behaviour.id].behaviour, interaction.event);
+                if (handler) parameters = program_->module().functions[*handler].parameters;
+            }
+            if (parameters->size() != interaction.arguments.size()) {
+                return fail(name, "arguments", concat(interaction.arguments.size(), " arguments for ", parameters->size(), " parameters"));
+            }
+        }
+        for (std::size_t a = 0; a < interaction.arguments.size(); ++a) {
+            const auto declared = parameters ? std::optional<script::TypeRef>((*parameters)[a]) : std::nullopt;
+            if (auto status = value(interaction.arguments[a], declared, name, concat("arguments[", a, "]")); !status) return status;
+        }
+    }
+    for (std::size_t i = 0; i < operations.playbacks.size(); ++i) {
+        const PlaybackRecord& playback = operations.playbacks[i];
+        const std::string name = concat("playback ", i);
+        if (playback.entity.domain != Domain::Actor && playback.entity.domain != Domain::Object) {
+            return fail(name, "entity", "not an actor or object");
+        }
+        if (auto status = reference(playback.entity, playback.entity.domain, false, name, "entity"); !status) return status;
+        if (playback.entity.state == Reference::State::Live) {
+            const bool inInterface = playback.entity.domain == Domain::Object && world.room
+                                         ? playback.entity.id >= world.room->objects.size()
+                                         : playback.entity.domain == Domain::Object;
+            if (playback.persistent != inInterface) return fail(name, "persistent", "does not match the entity");
+        }
+        if (auto status = reference(playback.token, Domain::Token, false, name, "token"); !status) return status;
+        if (playback.token.state != Reference::State::Live) return fail(name, "token", "must be an operation");
+        if (auto status = ownToken(playback.token, name); !status) return status;
+    }
+    std::set<std::uint64_t> lines;
+    std::set<std::tuple<Domain, Reference::State, SnapshotId>> speakers;
+    bool narration = false;
+    if (operations.nextSpeechLine == 0) return fail("speech", "nextSpeechLine", "must be positive");
+    for (std::size_t i = 0; i < operations.speech.size(); ++i) {
+        const SpeechLineRecord& line = operations.speech[i];
+        const std::string name = concat("speech line ", i);
+        if (line.id == 0 || line.id >= operations.nextSpeechLine || !lines.insert(line.id).second) {
+            return fail(name, "id", "not a line number of its own");
+        }
+        if (line.speaker.type == script::ScriptType::None) {
+            if (std::exchange(narration, true)) return fail(name, "speaker", "two lines without a speaker");
+            if (line.talking) return fail(name, "talking", "a line without a speaker");
+        } else {
+            if (auto status = value(line.speaker, script::TypeRef(script::ScriptType::Entity), name, "speaker"); !status) return status;
+            if (line.speaker.reference.isNull()) return fail(name, "speaker", "a null speaker");
+            const Reference& who = line.speaker.reference;
+            if (!speakers.insert({who.domain, who.state, who.id}).second) return fail(name, "speaker", "says two lines");
+            if (line.talking && line.speaker.type != script::ScriptType::Actor) return fail(name, "talking", "not an actor");
+        }
+        if (!std::isfinite(line.remaining) || line.remaining < 0.0) return fail(name, "remaining", "out of range");
+        if (line.text.size() > settings.limits.maxStringLength) return fail(name, "text", "too long");
+        if (!fonts_->contains(line.font)) return fail(name, "font", concat("unknown font '", line.font, "'"));
+        if (line.outlineWidth < 0 || line.outlineWidth > room::maxTextOutlineWidth) return fail(name, "outlineWidth", "out of range");
+        if (auto status = pendingToken(line.token, name, "token"); !status) return status;
+        if (auto status = ownToken(line.token, name); !status) return status;
+        if (auto status = reference(line.voice, Domain::Sound, true, name, "voice"); !status) return status;
+        const snap::PauseRecord& pause = line.pause;
+        if (pause.key > snap::PauseRecord::Key::Host) return fail(name, "pause", "unknown key");
+        if (pause.key == snap::PauseRecord::Key::Host) {
+            if (auto status = reference(pause.hostKey, Domain::PauseKey, false, name, "pause"); !status) return status;
+        } else if (!pause.hostKey.isNull()) {
+            return fail(name, "pause", "a global key has no host key");
+        }
+    }
+    std::set<SnapshotId> recorded;
+    for (std::size_t i = 0; i < operations.recorded.size(); ++i) {
+        const Reference& ref = operations.recorded[i];
+        const std::string name = concat("recorded ", i);
+        if (auto status = reference(ref, Domain::Token, false, name, "token"); !status) return status;
+        if (ref.state != Reference::State::Live || !recorded.insert(ref.id).second) return fail(name, "token", "must be an outcome of its own");
+        const snap::TokenRecord& token = snapshot.script.tokens[ref.id];
+        if (token.state == script::CompletionToken::State::Pending || token.delivered) {
+            return fail(name, "token", "must be an outcome that is not yet delivered");
+        }
     }
     return {};
 }
@@ -713,8 +1011,7 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
     std::array<std::size_t, snap::domainCount> live{};
     std::array<std::size_t, snap::domainCount> stale{};
     const snap::ReferenceShape shape = shapeOf(snapshot);
-    for (const Domain domain : {Domain::Actor, Domain::Object, Domain::Item, Domain::Interface, Domain::Sound, Domain::Room,
-                                Domain::PauseKey, Domain::Owner}) {
+    for (const Domain domain : hostDomains) {
         live[index(domain)] = shape.live[index(domain)];
         stale[index(domain)] = shape.stale[index(domain)];
     }
@@ -730,6 +1027,10 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         const auto actors = room_->actors();
         for (std::size_t i = 0; i < actors.size(); ++i) {
             if (auto status = bind(Domain::Actor, i, actors[i].handle().id); !status) return status;
+            // Walk requests are unique in the process: the actor's last one gets a fresh id.
+            const Reference& request = world.room->actors[i].movementRequest;
+            if (request.isNull()) continue;
+            if (auto status = bind(Domain::MovementRequest, request.id, room::allocateMovementRequest()); !status) return status;
         }
         for (room::RoomObject& object : room_->objects()) objects.push_back(&object);
     }
@@ -812,7 +1113,12 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         room_->setPauseable(world.room->pauseable);
         auto actors = room_->actors();
         for (std::size_t i = 0; i < actors.size(); ++i) {
-            if (auto status = actors[i].restoreState(world.room->actors[i].state); !status) return status;
+            const ActorRecord& record = world.room->actors[i];
+            room::ActorInstance::State state = record.state;
+            auto request = mapper.handle(record.movementRequest, Domain::MovementRequest);
+            if (!request) return std::unexpected(request.error());
+            state.movement.request = request->id;
+            if (auto status = actors[i].restoreState(state); !status) return status;
         }
         auto roomObjects = room_->objects();
         for (std::size_t i = 0; i < roomObjects.size(); ++i) {
@@ -858,7 +1164,105 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
     }
     inventory_.restoreContents(std::move(contents), world.inventoryChanged);
 
-    // 6. Rooms, presentation and lifecycle.
+    // 6. Operations in progress, each with its abandon handler again.
+    const OperationsSnapshot& operations = snapshot.operations;
+    const auto optionalToken = [&](const Reference& reference) -> Result<script::CompletionRef> {
+        if (reference.isNull()) return script::CompletionRef{};
+        return restore.token(reference);
+    };
+    for (const WalkRecord& record : operations.walks) {
+        auto actor = mapper.handle(record.actor, Domain::Actor);
+        auto request = mapper.handle(record.request, Domain::MovementRequest);
+        auto token = restore.token(record.token);
+        if (!actor || !request || !token) return makeError(ErrorCode::InvalidData, "a walk cannot be restored");
+        std::optional<script::Value> target;
+        if (record.target) {
+            auto value = restore.value(*record.target);
+            if (!value) return std::unexpected(value.error());
+            target = std::move(*value);
+        }
+        (*token)->setAbandonHandler([&context, identity = token->get()] { context.abandonWalk(identity); });
+        context.walks_.push_back({*actor, request->id, std::move(*token), std::move(target), record.playerInteraction});
+    }
+    for (const InteractionRecord& record : operations.interactions) {
+        auto actor = mapper.handle(record.actor, Domain::Actor);
+        auto target = restore.value(record.target);
+        auto completion = restore.token(record.completion);
+        auto approach = optionalToken(record.approach);
+        auto arrivalRequest = mapper.handle(record.arrivalRequest, Domain::MovementRequest);
+        if (!actor || !target || !completion || !approach || !arrivalRequest) {
+            return makeError(ErrorCode::InvalidData, "an interaction cannot be restored");
+        }
+        std::vector<script::Value> arguments;
+        for (const ValueRecord& argument : record.arguments) {
+            auto value = restore.value(argument);
+            if (!value) return std::unexpected(value.error());
+            arguments.push_back(std::move(*value));
+        }
+        script::CoroutineHandle handler;
+        if (!record.handler.isNull()) {
+            auto coroutine = restore.coroutine(record.handler);
+            if (!coroutine) return std::unexpected(coroutine.error());
+            handler = *coroutine;
+        }
+        if ((*completion)->isPending()) {
+            (*completion)->setAbandonHandler([&context, identity = completion->get()] { context.cancelInteraction(identity, "cancelled"); });
+        }
+        AdventureContext::ApproachTarget arrival{record.arrivalPosition, std::nullopt};
+        if (record.arrivalDirection) arrival.direction = static_cast<room::Facing>(*record.arrivalDirection);
+        context.interactions_.push_back({*actor, std::move(*target), record.event, std::move(arguments), record.roomTarget,
+                                         &host_.scheduler(), std::move(*completion), std::move(*approach), arrival,
+                                         arrivalRequest->id, record.arrivalActorPosition, handler, false});
+    }
+    for (const PlaybackRecord& record : operations.playbacks) {
+        auto entity = mapper.handle(record.entity, record.entity.domain);
+        auto token = restore.token(record.token);
+        if (!entity || !token) return makeError(ErrorCode::InvalidData, "an animation operation cannot be restored");
+        context.playbacks_.push_back({*entity, record.entity.domain == Domain::Actor, record.persistent, record.generation, std::move(*token)});
+    }
+    for (const SpeechLineRecord& record : operations.speech) {
+        AdventureContext::SpeechLine line;
+        line.id = record.id;
+        if (record.speaker.type != script::ScriptType::None) {
+            auto speaker = restore.value(record.speaker);
+            if (!speaker) return std::unexpected(speaker.error());
+            line.speaker = speaker->asReference();
+            line.speakerValue = std::move(*speaker);
+        }
+        line.text = record.text;
+        line.remaining = record.remaining;
+        line.timed = record.timed;
+        auto token = restore.token(record.token);
+        if (!token) return std::unexpected(token.error());
+        (*token)->setAbandonHandler([&context, id = record.id] { context.abandonSpeech(id); });
+        line.token = std::move(*token);
+        line.font = record.font;
+        line.color = record.color;
+        line.outlineColor = record.outlineColor;
+        line.outlineWidth = record.outlineWidth;
+        line.showText = record.showText;
+        auto voice = mapper.handle(record.voice, Domain::Sound);
+        if (!voice) return std::unexpected(voice.error());
+        line.voice = *voice;
+        script::PauseKey key = record.pause.key == snap::PauseRecord::Key::GlobalUnpauseable ? script::pauseKeyGlobalUnpauseable
+                                                                                             : script::pauseKeyGlobal;
+        if (record.pause.key == snap::PauseRecord::Key::Host) {
+            auto restored = mapper.restorePauseKey(record.pause.hostKey);
+            if (!restored) return std::unexpected(restored.error());
+            key = *restored;
+        }
+        line.pause = script::PauseContext{key, record.pause.override};
+        line.talking = record.talking;
+        context.speech_.push_back(std::move(line));
+    }
+    context.nextSpeechLine_ = operations.nextSpeechLine;
+    for (const Reference& reference : operations.recorded) {
+        auto token = restore.token(reference);
+        if (!token) return std::unexpected(token.error());
+        context.recorded_.push_back(std::move(*token));
+    }
+
+    // 7. Rooms, presentation and lifecycle.
     const auto handle = [&](const Reference& reference, Domain domain) { return mapper.handle(reference, domain); };
     auto current = handle(world.currentRoom, Domain::Room);
     auto previous = handle(world.previousRoom, Domain::Room);
@@ -920,7 +1324,7 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         *target = std::move(*token);
     }
 
-    // 7. The coroutines go back into the scheduler (nothing runs), then the derived state.
+    // 8. The coroutines go back into the scheduler (nothing runs), then the derived state.
     if (auto status = restore.commit(host_.scheduler()); !status) return status;
     context.gamePaused_ = false; // Transient: a restored session starts unpaused.
     context.refreshExternals();

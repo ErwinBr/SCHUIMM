@@ -296,8 +296,8 @@ reconstructed and its actors' runtime state restored instead of the placements.
 - movement (the request, its destinations, the path and the progress along it);
 - playback (clip, elapsed ticks, status).
 
-Session snapshots ([Snapshots.md](Snapshots.md), "World state") capture all of this except the
-movement, which follows with the operations stage, together with the name, interactivity,
+Session snapshots ([Snapshots.md](Snapshots.md), "World state") capture all of this, the movement
+included (its request is remapped to a fresh id), together with the name, interactivity,
 pauseability, walk speed, the animation clock and the actor's behaviour variables. Restoring
 applies it to the actors of a freshly created room, without `init()`/`ready()` and without
 events; the flip and clip are derived again.

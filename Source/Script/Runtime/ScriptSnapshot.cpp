@@ -441,6 +441,14 @@ public:
         return {};
     }
 
+    // A value the host keeps: its references, and its type when one is declared.
+    Status checkHostValue(const ValueRecord& value, std::optional<TypeRef> declared, const std::string& record,
+                          const std::string& field) const
+    {
+        if (!declared) return checkValue(value, record, field);
+        return checkTyped(value, *declared, false, record, field);
+    }
+
 private:
     static Status fail(std::string record, std::string field, std::string message)
     {
@@ -781,6 +789,13 @@ Status validateScriptSnapshot(const ScriptSnapshot& snapshot, const Program& pro
                               const SchedulerSettings& settings)
 {
     return Validator(snapshot, program, hostShape, settings).run();
+}
+
+Status validateHostValue(const ScriptSnapshot& snapshot, const Program& program, const ReferenceShape& hostShape,
+                         const SchedulerSettings& settings, const ValueRecord& value, std::optional<TypeRef> declared,
+                         const std::string& record, const std::string& field)
+{
+    return Validator(snapshot, program, hostShape, settings).checkHostValue(value, declared, record, field);
 }
 
 // --- restoration -----------------------------------------------------------------------------------

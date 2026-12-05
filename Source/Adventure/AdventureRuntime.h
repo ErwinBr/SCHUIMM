@@ -279,6 +279,8 @@ private:
     // At a room transition's swap: every loaded non-persistent interface, newest first.
     bool destroyTemporaryScenes();
     void updateNativeCursor();
+    // Session snapshots: the operations in progress (SessionSnapshotWorld.cpp).
+    [[nodiscard]] Status validateOperations(const SessionSnapshot& snapshot, const script::snapshot::ReferenceShape& shape);
 
     script::ScriptHost& host_;
     AdventureNatives& natives_;

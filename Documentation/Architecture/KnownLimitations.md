@@ -134,9 +134,8 @@ See [Rooms.md](Rooms.md).
   not reuse it.
 * A fatal lifecycle error stops the game for good: the host restarts it (`GameSession::restart`)
   or reports it; the failed session cannot be resumed.
-* Session snapshots (Snapshots.md) cannot yet be taken while an actor walks or interacts, an
-  animation is awaited, a line is spoken, or sounds or music play (Milestone 4.8 Part II, stages
-  D and E). Only the active room is kept: rooms left earlier start from their resources when
+* Session snapshots (Snapshots.md) cannot yet be taken while sounds or music play (Milestone
+  4.8 Part II, stage E). Only the active room is kept: rooms left earlier start from their resources when
   entered again, as without a snapshot.
 * Game pausing is one flag (`pause_game`/`resume_game`), not a stack: nested pause requests
   (a menu opened from a paused cut-scene) are the game's to count.

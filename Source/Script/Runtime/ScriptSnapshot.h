@@ -236,6 +236,12 @@ private:
 // continuation and wait state (Snapshots.md, "Validation").
 [[nodiscard]] Status validateScriptSnapshot(const ScriptSnapshot& snapshot, const Program& program,
                                             const ReferenceShape& hostShape, const SchedulerSettings& settings);
+// A value the host keeps outside the script state (an operation's target or arguments), checked
+// like the snapshot's own values: its references against the snapshot and `hostShape`, and its
+// type when `declared` is given. Changes nothing.
+[[nodiscard]] Status validateHostValue(const ScriptSnapshot& snapshot, const Program& program, const ReferenceShape& hostShape,
+                                       const SchedulerSettings& settings, const ValueRecord& value,
+                                       std::optional<TypeRef> declared, const std::string& record, const std::string& field);
 
 // --- restoration -----------------------------------------------------------------------------------
 

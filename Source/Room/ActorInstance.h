@@ -190,6 +190,7 @@ public:
         std::uint64_t clockRemainder = 0;
         std::uint64_t reportedGeneration = 0;
         std::uint64_t animationSelection = 0;
+        MovementState movement; // The walk in progress, or the last one.
     };
     [[nodiscard]] State captureState() const;
     // Applies a captured state: checked first (nothing changes on failure), no events, no walk.

@@ -64,14 +64,17 @@ struct SnapshotCompatibility {
 //   interface  WorldSnapshot::interfaces (load order);
 //   item       WorldSnapshot::items (the game's items, in declaration order);
 //   room       WorldSnapshot::rooms (the game's rooms, in declaration order);
-//   pause key  WorldSnapshot::pauseKeys;  owner  WorldSnapshot::owners.
+//   pause key  WorldSnapshot::pauseKeys;  owner  WorldSnapshot::owners;
+//   movement request  the actors' last requests, in actor order (ActorRecord::movementRequest).
 // Entities are restored by authored id, so references to them are remapped to the new handles.
 
 using SnapshotReference = script::snapshot::Reference;
 
 struct ActorRecord {
     std::string id; // The placement's id in the room.
-    room::ActorInstance::State state;
+    room::ActorInstance::State state; // state.movement.request is 0: see movementRequest.
+    // The actor's last walk request (null while it never walked), remapped to a fresh id.
+    SnapshotReference movementRequest = SnapshotReference::null(script::snapshot::Domain::MovementRequest);
     SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
 };
 
@@ -185,6 +188,72 @@ struct WorldSnapshot {
     std::array<std::uint32_t, script::snapshot::domainCount> stale{};
 };
 
+// --- operations in progress (Stage D) ---------------------------------------------------------------
+
+using script::snapshot::ValueRecord;
+
+// walk_to() and walk_to_entity() (an approach: `target` set), and the approach of an interaction.
+struct WalkRecord {
+    SnapshotReference actor = SnapshotReference::null(script::snapshot::Domain::Actor);
+    SnapshotReference request = SnapshotReference::null(script::snapshot::Domain::MovementRequest);
+    SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);
+    std::optional<ValueRecord> target; // The entity approached.
+    bool playerInteraction = false;    // The approach of an interact().
+};
+
+// interact(): approaching, arrived (waiting for its dispatch at the next update), or its event
+// handler running.
+struct InteractionRecord {
+    SnapshotReference actor = SnapshotReference::null(script::snapshot::Domain::Actor);
+    ValueRecord target;
+    std::string event;
+    std::vector<ValueRecord> arguments; // Converted to the handler's parameter types.
+    bool roomTarget = true;
+    SnapshotReference completion = SnapshotReference::null(script::snapshot::Domain::Token);
+    SnapshotReference approach = SnapshotReference::null(script::snapshot::Domain::Token);
+    std::optional<Vec2> arrivalPosition;          // The pose the actor approached.
+    std::optional<std::uint8_t> arrivalDirection; // room::Facing.
+    SnapshotReference arrivalRequest = SnapshotReference::null(script::snapshot::Domain::MovementRequest);
+    Vec2 arrivalActorPosition;
+    SnapshotReference handler = SnapshotReference::null(script::snapshot::Domain::Coroutine); // Once dispatched.
+};
+
+// play_animation()'s operation of an actor or object playback.
+struct PlaybackRecord {
+    SnapshotReference entity; // An actor or object (room or interface).
+    bool persistent = false;  // An interface object's: it outlives the room.
+    std::uint64_t generation = 0;
+    SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);
+};
+
+// A line being said (say()). Its look and timing were fixed when it started.
+struct SpeechLineRecord {
+    std::uint64_t id = 0;
+    ValueRecord speaker; // None for a line without a speaker.
+    std::string text;
+    double remaining = 0.0;
+    bool timed = true;
+    SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);
+    std::string font;
+    std::uint32_t color = 0xFFFFFFFFu;
+    std::uint32_t outlineColor = 0x000000FFu;
+    int outlineWidth = 0;
+    bool showText = true;
+    SnapshotReference voice = SnapshotReference::null(script::snapshot::Domain::Sound);
+    script::snapshot::PauseRecord pause;
+    std::optional<std::uint64_t> talking; // The actor's animation selection its talking animation has.
+};
+
+struct OperationsSnapshot {
+    std::vector<WalkRecord> walks;
+    std::vector<InteractionRecord> interactions;
+    std::vector<PlaybackRecord> playbacks;
+    std::vector<SpeechLineRecord> speech;
+    std::uint64_t nextSpeechLine = 1;
+    // Outcomes recorded during the last script update, delivered at the next update, in order.
+    std::vector<SnapshotReference> recorded;
+};
+
 // The session's lifecycle: whether the game has started and the tokens of the lifecycle
 // handlers still being watched (start_game, the entered room's ready).
 struct LifecycleSnapshot {
@@ -197,6 +266,7 @@ struct SessionSnapshot {
     SnapshotCompatibility compatibility;
     script::snapshot::ScriptSnapshot script;
     WorldSnapshot world;
+    OperationsSnapshot operations;
     LifecycleSnapshot lifecycle;
 };
 

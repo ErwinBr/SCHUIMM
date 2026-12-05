@@ -79,6 +79,12 @@ public:
     // `speed` > 0 in room pixels per second; `perspective` (may be null) scales it.
     Step advance(double seconds, double speed, const ScaleMap* perspective);
 
+    // Session snapshots: replaces the state as it was captured (checked by the actor first).
+    void restore(MovementState state) { state_ = std::move(state); }
+    // Whether `state` is one a controller can be in: finite points within `maxCoordinate`, and
+    // for a moving or cancelled walk a waypoint index and distance on the path.
+    [[nodiscard]] static bool valid(const MovementState& state, float maxCoordinate) noexcept;
+
     // Where the walk is: on its current segment while moving or after a cancel, the resolved
     // destination once completed, {0, 0} before any request.
     [[nodiscard]] Vec2 position() const noexcept;

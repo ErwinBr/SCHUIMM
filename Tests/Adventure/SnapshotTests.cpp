@@ -301,14 +301,17 @@ struct WorldGame {
         write("Art/sheet.png", test::opaquePng(64, 64));
         write("Art/cook.anim.json", R"({ "version": 1, "clips": {
   "idle": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
-  "walk": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] } } })");
+  "walk": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
+  "wave": { "loop": false, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 9 },
+                                      { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 9 } ] } } })");
         write("Art/fan.anim.json", R"({ "version": 1, "clips": {
   "spin": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "duration": 6 },
                                      { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [4, 16], "duration": 6 } ] } } })");
         write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch",
   "animation_resources": { "main": "Art/cook.anim.json" },
   "animations": { "idle": { "any": { "resource": "main", "clip": "idle" } },
-                  "walk": { "any": { "resource": "main", "clip": "walk" } } },
+                  "walk": { "any": { "resource": "main", "clip": "walk" } },
+                  "wave": { "any": { "resource": "main", "clip": "wave" } } },
   "default_animation": "idle", "default_facing": "south", "perspective_scale": false,
   "movement": { "speed": 100, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false } })");
         write("Actors/Cook.sch", R"(actor:
@@ -325,7 +328,7 @@ struct WorldGame {
   "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [800, 0], [800, 600], [0, 600]] } ] },
   "objects": [
     { "id": "mug", "position": [50, 50], "sprite": "Art/sheet.png" },
-    { "id": "fan", "position": [200, 100], "animation_resources": { "main": "Art/fan.anim.json" },
+    { "id": "fan", "position": [200, 100], "interaction": {"offset": [0, 40], "direction": "north"}, "animation_resources": { "main": "Art/fan.anim.json" },
       "animations": { "spin": { "resource": "main", "clip": "spin" } }, "default_animation": "spin" },
     { "id": "label", "position": [100, 200], "text": { "value": "Hello", "font": "ui" } } ],
   "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [100, 100] },
@@ -342,10 +345,17 @@ struct WorldGame {
 		visits += 1
 		print("kitchen ready")
 		spawn kitchen_clock()
+		wait(0.15)
+		print("kitchen settled")
 
 	func exit():
 		handlers += 1
 		print("kitchen exit")
+
+object fan:
+	func inspect(times: int):
+		wait(0.2)
+		print("inspected " + str(times))
 
 object mug:
 	var looks: int = 0
@@ -429,14 +439,14 @@ func kitchen_clock():
 
 func mutate(shown: image):
 	picture = shown
-	var cook: actor = get_actor("cook")
-	cook_ref = cook
-	set_position(cook, vec2(120, 140))
-	set_direction(cook, Direction.WEST)
-	set_scale(cook, 1.5)
-	set_walk_speed(cook, 80.0)
-	set_name(cook, "Chef")
-	set_pauseable(cook, False)
+	var chef: actor = get_actor("cook")
+	cook_ref = chef
+	set_position(chef, vec2(120, 140))
+	set_direction(chef, Direction.WEST)
+	set_scale(chef, 1.5)
+	set_walk_speed(chef, 80.0)
+	set_name(chef, "Chef")
+	set_pauseable(chef, False)
 	set_visible(get_actor("cook_2"), False)
 	pause_animation(get_object("fan"))
 	set_position(get_object("mug"), vec2(60, 70))
@@ -453,7 +463,7 @@ func mutate(shown: image):
 	set_cursor_visible(False)
 	set_camera_zoom(2.0)
 	set_camera_position(vec2(300, 220))
-	set_speech_color(cook, "#80FF80")
+	set_speech_color(chef, "#80FF80")
 	set_narration_position(vec2(10, 20), SpeechSpace.SCREEN)
 	note_ref = load_interface("note")
 	set_position(note_ref, vec2(5, 6))
@@ -472,8 +482,54 @@ func report():
 	print("picture " + str(get_image_width(picture)) + " words " + str(len(words)))
 	print("paused " + str(is_game_paused()) + " cook pauseable " + str(is_pauseable(cook_ref)))
 
-func walk_away():
-	walk_to(get_actor("cook"), vec2(600, 400))
+func act():
+	var chef: actor = get_actor("cook")
+	spawn chatter()
+	spawn narrate()
+	spawn wave()
+	spawn dim()
+	spawn interrupt()
+	walk_to(chef, vec2(300, 140))
+	print("walked")
+	print(get_position(chef))
+	print("interacted " + str(interact(chef, get_object("fan"), "inspect", 2)))
+
+func chatter():
+	say(get_actor("cook_2"), "Hello there", 0.6)
+	print("chatted")
+	walk_to_entity(get_actor("cook_2"), get_object("fan"))
+	print("approached")
+	print(get_position(get_actor("cook_2")))
+
+func interrupt():
+	wait(0.25)
+	say("Another line without a speaker.", 0.2)
+	print("interrupted")
+
+func narrate():
+	say("A line without a speaker.", 0.4)
+	print("narrated")
+
+func wave():
+	wait(play_animation(get_actor("cook_2"), "wave"))
+	print("waved")
+
+func dim():
+	fade_out(get_interface("hud"), 0.5)
+	print("hud hidden")
+	fade_out(0.3)
+	print("room dark")
+	fade_in(0.3)
+	print("room light")
+
+func leave():
+	change_room(garden, Transition.IMMEDIATE)
+
+func again():
+	restart_game()
+
+func thumbnail():
+	picture = capture_thumbnail()
 
 func hold_still():
 	pause_game()
@@ -638,6 +694,15 @@ std::string describe(WorldGame& w)
     const ItemInstance* cursorItem = inventory.find(context.cursorItem());
     text += concat("cursor item ", cursorItem != nullptr ? cursorItem->resource->id : std::string("-"), "\n");
     text += concat("fade ", context.roomFade().amount, " paused ", context.isGamePaused(), "\n");
+    text += concat("operations walks ", context.pendingWalks(), " playbacks ", context.pendingPlaybacks(), " speech ",
+                   context.speechLineCount(), " undelivered ", context.undelivered(), "\n");
+    for (const auto& view : context.speechViews()) text += concat("  says '", view.text, "'\n");
+    if (room::RoomInstance* room = runtime.activeRoom()) {
+        for (const room::ActorInstance& actor : room->actors()) {
+            text += concat("  movement ", actor.id(), " ", room::movementStatusName(actor.movementStatus()), " waypoint ",
+                           actor.movement().nextWaypoint, " travelled ", actor.movement().travelled, "\n");
+        }
+    }
     text += concat("globals ticks ", w.global("ticks"), " room ", w.global("room_ticks"), " handlers ", w.global("handlers"), "\n");
     text += concat("coroutines ", w.host.activeCount(), " session ", runtime.sessionCoroutineCount(), "\n");
     return text;
@@ -651,7 +716,7 @@ SCHUIMM_TEST(World_ARestoredSessionContinuesWhereItWasCaptured)
     CHECK_EQ(w.joined(), std::string("hud init\npanel init\nstart_game\ngarden init\ngarden ready\ngarden exit\nkitchen init\n"
                                      "kitchen ready\n"));
     w.prepare();
-    CHECK_EQ(w.joined(), std::string("note init\npanel exit\ngreeting 1\n"));
+    CHECK_EQ(w.joined(), std::string("note init\npanel exit\nkitchen settled\ngreeting 1\n"));
     CHECK(!w.session->snapshotIneligibility().has_value());
     const std::string before = describe(w);
     auto snapshot = w.session->captureSnapshot();
@@ -762,13 +827,182 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
 SCHUIMM_TEST(World_OnlyStableBoundariesCanBeCaptured)
 {
     WorldGame w;
-    w.call("walk_away");
-    w.frames(2, 0.1);
+    // A thumbnail is captured when the next frame is drawn: until then the game is not at rest.
+    w.call("thumbnail");
+    w.frames(1, 0.1);
     const auto reason = w.session->snapshotIneligibility();
     REQUIRE(reason.has_value());
-    CHECK(reason->contains("walking"));
+    CHECK(reason->contains("thumbnail"));
     const auto snapshot = w.session->captureSnapshot();
     REQUIRE(!snapshot.has_value());
     CHECK(snapshot.error().code == ErrorCode::InvalidState);
     CHECK(snapshot.error().message.contains("ineligible"));
+}
+
+// --- operations in progress (Snapshots.md, "Operations") -----------------------------------------
+
+namespace {
+
+// Per frame: the world, the operations and what the scripts printed.
+std::vector<std::string> trace(WorldGame& w, int frames)
+{
+    std::vector<std::string> lines;
+    for (int i = 0; i < frames; ++i) {
+        w.frames(1, 0.1);
+        lines.push_back(describe(w) + w.joined());
+    }
+    return lines;
+}
+
+constexpr int actFrames = 36;
+
+} // namespace
+
+SCHUIMM_TEST(Operations_ARestoredGameContinuesEveryOperationExactly)
+{
+    std::vector<std::string> straight;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call("act");
+        straight = trace(w, actFrames);
+        std::string all;
+        for (const std::string& frame : straight) all += frame;
+        CHECK(!all.contains("narrated")); // Its line was replaced.
+        for (const char* line : {"chatted", "interrupted", "waved", "hud hidden", "room dark", "room light", "walked\nvec2(300.0, 140.0)",
+                                 "inspected 2", "interacted True", "approached\nvec2(200.0, 140.0)"}) {
+            if (!all.contains(line)) std::fprintf(stderr, "missing: %s\n", line);
+            CHECK(all.contains(line));
+        }
+    }
+    // Captured after every few frames and restored at once, the game goes on as if nothing happened.
+    struct {
+        bool twoWalks = false, playback = false, speech = false, recorded = false, approaching = false, handler = false;
+    } seen;
+    for (int k = 1; k < actFrames; ++k) {
+        WorldGame w;
+        (void)w.joined();
+        w.call("act");
+        (void)trace(w, k);
+        auto snapshot = w.session->captureSnapshot();
+        if (!snapshot) std::fprintf(stderr, "frame %d: %s\n", k, snapshot.error().message.c_str());
+        REQUIRE(snapshot.has_value());
+        const OperationsSnapshot& o = snapshot->operations;
+        seen.twoWalks |= o.walks.size() == 2;
+        seen.playback |= !o.playbacks.empty();
+        seen.speech |= o.speech.size() == 2;
+        seen.recorded |= !o.recorded.empty();
+        seen.approaching |= !o.interactions.empty() && o.interactions[0].handler.isNull() && !o.interactions[0].approach.isNull();
+        seen.handler |= !o.interactions.empty() && !o.interactions[0].handler.isNull();
+        const Status restored = w.session->restoreSnapshot(*snapshot);
+        if (!restored) std::fprintf(stderr, "frame %d: %s\n", k, restored.error().message.c_str());
+        REQUIRE(restored.has_value());
+        const std::vector<std::string> after = trace(w, actFrames - k);
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (after[i] != straight[static_cast<std::size_t>(k) + i]) {
+                std::fprintf(stderr, "captured after frame %d, frame %zu differs:\n--- straight\n%s--- restored\n%s", k,
+                             static_cast<std::size_t>(k) + i, straight[static_cast<std::size_t>(k) + i].c_str(), after[i].c_str());
+                CHECK(false);
+                break;
+            }
+        }
+    }
+    // Every kind of operation was in progress at some capture.
+    CHECK(seen.twoWalks);
+    CHECK(seen.playback);
+    CHECK(seen.speech);
+    CHECK(seen.recorded);
+    CHECK(seen.approaching);
+    CHECK(seen.handler);
+}
+
+SCHUIMM_TEST(Operations_RestoredOperationsEndWithTheirCallers)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("act");
+    w.frames(3, 0.1);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    CHECK(!snapshot->operations.walks.empty());
+    CHECK(!snapshot->operations.speech.empty());
+    CHECK(!snapshot->operations.playbacks.empty());
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    room::ActorInstance* cook = w.runtime().activeRoom()->actor("cook");
+    REQUIRE(cook != nullptr);
+    CHECK(cook->isWalking());
+    CHECK_EQ(w.runtime().context().speechLineCount(), 2u);
+    // The session's coroutines end: their walks stop and their lines go (abandon handlers).
+    w.host.cancelOwner(w.runtime().sessionOwner());
+    CHECK(!cook->isWalking());
+    CHECK_EQ(w.runtime().context().speechLineCount(), 0u);
+    w.frames(3, 0.1);
+    const std::string text = w.joined();
+    CHECK(!text.contains("walked"));
+    CHECK(!text.contains("chatted"));
+    CHECK(!text.contains("narrated"));
+}
+
+SCHUIMM_TEST(Operations_InconsistentOperationsAreRejected)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("act");
+    w.frames(22, 0.1); // The cook approaches the fan.
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(!snapshot->operations.interactions.empty());
+    REQUIRE(snapshot->operations.interactions[0].handler.isNull());
+    const std::string before = describe(w);
+    const auto rejects = [&](const char* what, const std::function<void(SessionSnapshot&)>& corrupt) {
+        SessionSnapshot copy = *snapshot;
+        corrupt(copy);
+        const Status status = w.session->restoreSnapshot(copy);
+        if (status) std::fprintf(stderr, "%s: not rejected\n", what);
+        CHECK(!status.has_value());
+        if (!status) CHECK(status.error().code == ErrorCode::InvalidData);
+        CHECK_EQ(describe(w), before);
+    };
+    rejects("walk actor", [](SessionSnapshot& s) { s.operations.walks.push_back({}); });
+    rejects("arguments", [](SessionSnapshot& s) { s.operations.interactions[0].arguments.clear(); });
+    rejects("argument type", [](SessionSnapshot& s) {
+        s.operations.interactions[0].arguments[0] = script::snapshot::boolRecord(true);
+    });
+    rejects("movement", [](SessionSnapshot& s) {
+        s.world.room->actors[0].state.movement.path = {Vec2{std::numeric_limits<float>::infinity(), 0.0f}};
+    });
+    rejects("request", [](SessionSnapshot& s) {
+        s.world.room->actors[0].movementRequest = SnapshotReference::null(script::snapshot::Domain::MovementRequest);
+    });
+    rejects("recorded", [](SessionSnapshot& s) { s.operations.recorded.push_back(s.operations.interactions[0].completion); });
+    rejects("speech line", [](SessionSnapshot& s) {
+        SpeechLineRecord line;
+        line.id = 999;
+        line.font = "ui";
+        s.operations.speech.push_back(line);
+    });
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+}
+
+SCHUIMM_TEST(Operations_LifecycleHandlersAreStillWatchedAfterARestore)
+{
+    WorldGame w; // The kitchen's ready() waits; start_game() has ended.
+    (void)w.joined();
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    CHECK(snapshot->lifecycle.started);
+    CHECK(!snapshot->lifecycle.ready.isNull());
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    w.frames(3, 0.1);
+    // ready() goes on where it was (once), and its end is noticed like any other.
+    CHECK_EQ(w.joined(), std::string("kitchen settled\n"));
+    CHECK(!w.session->failure().has_value());
+    // The restored game can still change rooms (the lifecycle runs normally after a restore).
+    w.call("leave");
+    w.frames(4, 0.0);
+    CHECK_EQ(w.joined(), std::string("kitchen exit\ngarden init\ngarden ready\n"));
+    // And restart and quit as before.
+    w.call("again");
+    w.frames(2, 0.0);
+    CHECK_EQ(w.session->restarts(), 1u);
 }

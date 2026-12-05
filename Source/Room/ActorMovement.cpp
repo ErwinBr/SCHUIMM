@@ -106,6 +106,31 @@ Vec2 MovementController::segmentDirection() const noexcept
     return state_.path[state_.nextWaypoint] - state_.path[state_.nextWaypoint - 1];
 }
 
+bool MovementController::valid(const MovementState& state, float maxCoordinate) noexcept
+{
+    const auto point = [maxCoordinate](Vec2 p) {
+        return std::isfinite(p.x) && std::isfinite(p.y) && std::fabs(p.x) <= maxCoordinate && std::fabs(p.y) <= maxCoordinate;
+    };
+    if (static_cast<int>(state.status) < 0 || static_cast<int>(state.status) > static_cast<int>(MovementStatus::Cancelled)) {
+        return false;
+    }
+    if (!point(state.requested) || !point(state.resolved) || !std::isfinite(state.travelled) || state.travelled < 0.0) return false;
+    for (const Vec2 p : state.path) {
+        if (!point(p)) return false;
+    }
+    switch (state.status) {
+    case MovementStatus::Idle: return state.request == 0 && state.path.empty() && state.nextWaypoint == 0 && state.travelled == 0.0;
+    case MovementStatus::Completed: return state.request != 0;
+    case MovementStatus::Moving:
+    case MovementStatus::Cancelled: break;
+    }
+    if (state.request == 0) return false;
+    if (state.status == MovementStatus::Moving && (state.path.size() < 2 || state.nextWaypoint == 0)) return false;
+    if (state.nextWaypoint == 0 || state.nextWaypoint >= state.path.size()) return state.nextWaypoint <= state.path.size();
+    const double length = distance(state.path[state.nextWaypoint - 1], state.path[state.nextWaypoint]);
+    return state.travelled <= length * (1.0 + 1e-9) + 1e-9;
+}
+
 Vec2 MovementController::position() const noexcept
 {
     switch (state_.status) {

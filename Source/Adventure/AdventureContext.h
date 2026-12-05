@@ -308,6 +308,8 @@ private:
     // Ends lines: completed (skip, timer) or cancelled (replaced, speaker gone), recorded for publish().
     void endSpeech(std::size_t index, bool completed, std::string_view reason = {});
     void endSpeechWhere(const std::function<bool(const SpeechLine&)>& predicate, bool completed, std::string_view reason);
+    // The caller of the line `id` was cancelled: the line goes (its token's abandon handler).
+    void abandonSpeech(std::uint64_t id);
     [[nodiscard]] bool persistentEntity(script::ObjectRef handle) const;
     void resetSpeech(const GameResource* game);
     // A text object and the fonts it is laid out with (TextNatives.cpp); an error for another

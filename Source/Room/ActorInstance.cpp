@@ -128,6 +128,7 @@ ActorInstance::State ActorInstance::captureState() const
     state.clockRemainder = clock_.remainder();
     state.reportedGeneration = reportedGeneration_;
     state.animationSelection = animationSelection_;
+    state.movement = movement_.state();
     return state;
 }
 
@@ -155,6 +156,8 @@ Status ActorInstance::restoreState(const State& state)
     if (!clock.restoreRemainder(state.clockRemainder)) return fail("invalid animation clock");
     animation::AnimationPlayer player;
     if (!player.restoreState(clip->clip, state.playback)) return fail("the animation state does not fit its clip");
+    if (!MovementController::valid(state.movement, maxActorCoordinate)) return fail("invalid movement");
+    if (state.movement.status == MovementStatus::Moving && !canWalk()) return fail("an actor that cannot walk is walking");
     name_ = state.name;
     position_ = state.position;
     facing_ = state.facing;
@@ -170,6 +173,7 @@ Status ActorInstance::restoreState(const State& state)
     clock_ = clock;
     reportedGeneration_ = state.reportedGeneration;
     animationSelection_ = state.animationSelection;
+    movement_.restore(state.movement);
     return {};
 }
 

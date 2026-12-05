@@ -205,9 +205,10 @@ the next `GameSession::update`. The game must be at rest there:
 * no room transition, interface unload or thumbnail capture is pending, and no restart or quit
   is requested; the session has not failed.
 
-A paused game can be captured. Until the operation and audio stages are in, the session is also
-ineligible while an actor walks or interacts, an animation is awaited, a line is spoken, an
-outcome waits for delivery, or a sound or music plays.
+A paused game can be captured, and so can a game in the middle of its operations: walks,
+interactions, animations, speech, fades and outcomes waiting for delivery (see "Operations").
+An interaction whose handler dispatch is queued within the frame cannot be at the boundary.
+Until the audio stage is in, the session is also ineligible while a sound or music plays.
 
 **Restoring** is transactional up to the point where the old game goes:
 
@@ -226,10 +227,13 @@ outcome waits for delivery, or a sound or music plays.
    2. the active room, created as on entry but without handlers;
    3. identities: every live record is bound to its new entity, stale ones get fresh handles;
    4. the script state is prepared, with the entities' behaviour instances bound;
-   5. the entities' state, the inventory, rooms, camera, cursor, room fade, speech settings and
-      the lifecycle tokens are applied (no events);
-   6. the coroutines go back into the scheduler; nothing runs;
-   7. derived state: authored identifiers, the native cursor, and the hovered entity (recorded
+   5. the entities' state (movement included), the inventory, rooms, camera, cursor, room fade,
+      speech settings and the lifecycle tokens are applied (no events);
+   6. the operations are rebuilt directly (not by replaying gameplay commands): walks,
+      interactions, animation playbacks, speech lines and recorded outcomes, each with its
+      abandon handler re-attached;
+   7. the coroutines go back into the scheduler; nothing runs;
+   8. derived state: authored identifiers, the native cursor, and the hovered entity (recorded
       silently: no `mouse_over_changed()` for the restore itself).
 
    A failure here (it can only come from running out of memory or resources after the
@@ -253,6 +257,7 @@ index in its domain:
 | item | the game's items, in declaration order |
 | pause key | the room's own key, or an entity's handle, as coroutines carry them |
 | owner | the session, the room, an actor of the room, or an interface |
+| movement request | the actors' last movement requests, in actor order |
 
 Entities are restored by authored id, so references to them are remapped to the new handles.
 A reference to an entity that no longer existed when the snapshot was taken (an actor of a room
@@ -267,8 +272,9 @@ What is recorded:
   room and the entry object.
 * **Actors:** name, position, facing, visibility, interactivity, pauseability, base scale,
   perspective scaling, walk speed, the logical animation and its selection, the playback
-  (clip, status, elapsed ticks, generation), the animation clock's remainder, and the
-  behaviour. The flip and the clip are derived again from the animation and facing.
+  (clip, status, elapsed ticks, generation), the animation clock's remainder, the movement
+  (status, request, requested and resolved destinations, the path, the next waypoint and the
+  distance travelled along its segment), and the behaviour. The flip and the clip are derived again from the animation and facing.
 * **Objects** (room and interface): name, position, visibility, interactivity, pauseability,
   flags, the text appearance, the animation and its playback, the run-time image (`set_image`:
   an image record and the display size), and the behaviour. Props have no run-time state.
@@ -287,6 +293,38 @@ What is recorded:
   `ready()` while they are watched.
 
 Text layouts, textures, hit testing and the authored-identifier tables are derived again.
+
+## Operations
+
+`OperationsSnapshot` records the engine operations in progress, so a restored game continues
+them exactly where they were; nothing is restarted, re-pathed or replayed.
+
+* **Walks** (`walk_to`, `walk_to_entity` and an interaction's approach): the actor, its
+  movement request, the token, the target entity, and whether the player started it.
+* **Interactions:** the actor, the target and event, the arguments while the handler is not yet
+  dispatched, the room target, the completion token, the approach (a walk's request and the
+  arrival pose: position, facing), and the handler coroutine once it runs.
+* **Animation playbacks** (`play_animation`): the actor or object, whether the animation is
+  persistent, the playback generation it waits for, and the token.
+* **Speech lines:** the id, the speaker (an entity or the narrator), the text, the time left,
+  whether it is timed, the style (font, colours, outline, `show_text`), the voice sound, the
+  pause context, the talking animation's generation, and the token. The text is laid out
+  again.
+* **Recorded outcomes:** tokens that natives completed during the last script update and that
+  the next update delivers, in their publish order; they are delivered exactly once after a
+  restore, as without one.
+
+Each restored operation re-attaches its abandon handler: cancelling a restored walk's caller
+stops the actor, cancelling a speech line's caller removes the line, and an interaction's
+caller cancels the interaction, as for the original operations.
+
+**Validation** checks, besides every reference: the actor exists and its movement matches the
+walk's request (an idle actor has no request, a moving one a unique live one); the path points
+are finite and inside the coordinate range, the waypoint and progress are in range, and a
+moving actor can walk; every token is pending and used by one operation only; the arguments
+match the handler's parameters; a playback's persistence matches its entity; speech line ids
+are unique and below the next id, with one narration line and one line per speaker, a known
+font and colours in range; recorded tokens are completed and not yet delivered.
 
 ## Diagnostics and limits
 
