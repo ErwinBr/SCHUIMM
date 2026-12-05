@@ -479,4 +479,28 @@ void AdventureContext::addInterfaceNatives(std::unordered_map<std::string, scrip
     };
 }
 
+InterfaceScene::State InterfaceScene::captureState() const
+{
+    return {position_, visible_, modal_, layer_, pauseable_, opacity_, fadeTarget_, fadeRate_, fadeToken_};
+}
+
+Status InterfaceScene::restoreState(State state)
+{
+    const auto unit = [](float value) { return std::isfinite(value) && value >= 0.0f && value <= 1.0f; };
+    if (!unit(state.opacity) || !unit(state.fadeTarget) || !std::isfinite(state.fadeRate) || state.fadeRate < 0.0) {
+        return makeError(ErrorCode::InvalidData, concat("interface '", id(), "': invalid fade"));
+    }
+    if (auto status = setPosition(state.position); !status) return status;
+    visible_ = state.visible;
+    modal_ = state.modal;
+    layer_ = state.layer;
+    pauseable_ = state.pauseable;
+    opacity_ = state.opacity;
+    fadeTarget_ = state.fadeTarget;
+    fadeRate_ = state.fadeRate;
+    fadeToken_ = std::move(state.fadeToken);
+    lifecycle_ = Lifecycle::Ready;
+    return {};
+}
+
 } // namespace schuimm::adventure

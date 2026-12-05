@@ -70,6 +70,21 @@ public:
     [[nodiscard]] const AnimationFrame& currentFrame() const noexcept { return clip_.clip().frames[frameIndex()]; }
     [[nodiscard]] std::uint64_t playbackGeneration() const noexcept { return generation_; }
 
+    // Session snapshots: the playback state besides the clip (which its owner identifies).
+    struct State {
+        bool hasClip = false;
+        PlaybackStatus status = PlaybackStatus::Stopped;
+        std::uint64_t elapsed = 0;
+        std::uint64_t generation = 0;
+        friend bool operator==(const State&, const State&) = default;
+    };
+    [[nodiscard]] State state() const noexcept { return {clip_.isValid(), status_, elapsed_, generation_}; }
+    // Whether `state` is one this player can be in with `clip` (an invalid clip: no clip).
+    [[nodiscard]] static bool fits(const AnimationClipRef& clip, const State& state) noexcept;
+    // Puts the player into `state` with `clip` as it was captured: no new playback starts and the
+    // generation is the captured one. False (nothing changes) if the state does not fit.
+    bool restoreState(AnimationClipRef clip, const State& state) noexcept;
+
 private:
     AnimationClipRef clip_;
     std::uint64_t elapsed_ = 0;

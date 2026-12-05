@@ -111,6 +111,68 @@ Status ActorInstance::setPosition(Vec2 position)
     return {};
 }
 
+ActorInstance::State ActorInstance::captureState() const
+{
+    State state;
+    state.name = name_;
+    state.position = position_;
+    state.facing = facing_;
+    state.visible = visible_;
+    state.interactive = interactive_;
+    state.pauseable = pauseable_;
+    state.baseScale = baseScale_;
+    state.perspectiveScaling = perspectiveScaling_;
+    state.walkSpeed = walkSpeed_;
+    state.animation = animation_;
+    state.playback = player_.state();
+    state.clockRemainder = clock_.remainder();
+    state.reportedGeneration = reportedGeneration_;
+    state.animationSelection = animationSelection_;
+    return state;
+}
+
+Status ActorInstance::restoreState(const State& state)
+{
+    const auto fail = [&](std::string message) {
+        return makeError(ErrorCode::InvalidData, concat("actor '", id_, "': ", message));
+    };
+    if (auto status = checkPosition(state.position); !status) return fail(status.error().message);
+    if (static_cast<std::size_t>(state.facing) >= facingCount) return fail("unknown facing");
+    if (auto status = checkRange(state.baseScale, minActorScale, maxActorScale, "scale"); !status) {
+        return fail(status.error().message);
+    }
+    if (canWalk()) {
+        if (auto status = checkRange(state.walkSpeed, minWalkSpeed, maxWalkSpeed, "walk speed"); !status) {
+            return fail(status.error().message);
+        }
+    } else if (state.walkSpeed != walkSpeed_) {
+        return fail("an actor that cannot walk has no walk speed of its own");
+    }
+    auto clip = resource_->resolve(state.animation, state.facing);
+    if (!clip) return fail(clip.error().message);
+    if (!state.playback.hasClip) clip->clip = {};
+    animation::AnimationClock clock;
+    if (!clock.restoreRemainder(state.clockRemainder)) return fail("invalid animation clock");
+    animation::AnimationPlayer player;
+    if (!player.restoreState(clip->clip, state.playback)) return fail("the animation state does not fit its clip");
+    name_ = state.name;
+    position_ = state.position;
+    facing_ = state.facing;
+    visible_ = state.visible;
+    interactive_ = state.interactive;
+    pauseable_ = state.pauseable;
+    baseScale_ = state.baseScale;
+    perspectiveScaling_ = state.perspectiveScaling;
+    walkSpeed_ = state.walkSpeed;
+    animation_ = state.animation;
+    flipX_ = clip->flipX;
+    player_ = std::move(player);
+    clock_ = clock;
+    reportedGeneration_ = state.reportedGeneration;
+    animationSelection_ = state.animationSelection;
+    return {};
+}
+
 Status ActorInstance::setBaseScale(float scale)
 {
     if (auto status = checkRange(scale, minActorScale, maxActorScale, "scale"); !status) return status;

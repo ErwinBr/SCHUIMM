@@ -28,6 +28,13 @@ public:
     // The carried fraction of a tick, in billionths of a tick.
     [[nodiscard]] std::uint64_t remainder() const noexcept { return remainder_; }
     void reset() noexcept { remainder_ = 0; }
+    // Session snapshots: a captured remainder (false, nothing changes, if it is not one).
+    bool restoreRemainder(std::uint64_t remainder) noexcept
+    {
+        if (remainder >= 1'000'000'000u) return false;
+        remainder_ = remainder;
+        return true;
+    }
 
 private:
     std::uint64_t remainder_ = 0; // < 1e9

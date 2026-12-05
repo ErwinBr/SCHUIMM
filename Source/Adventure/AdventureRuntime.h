@@ -37,6 +37,7 @@
 #include "Adventure/GameResource.h"
 #include "Adventure/InterfaceScene.h"
 #include "Adventure/Inventory.h"
+#include "Adventure/SessionSnapshot.h"
 #include "Core/Common/Error.h"
 #include "Graphics/Common/Camera2D.h"
 #include "GraphicsResources/DynamicTextureCache.h"
@@ -193,6 +194,8 @@ public:
     // The game's recordings and their playbacks.
     [[nodiscard]] GameAudio& audio() noexcept { return *audio_; }
     [[nodiscard]] MusicPlayer& music() noexcept { return *music_; }
+    // The game's items and the player's inventory.
+    [[nodiscard]] Inventory& inventory() noexcept { return inventory_; }
 
     // Advances the active room by `deltaSeconds` and publishes the recorded operation outcomes
     // (the step before the ScriptHost update; see the frame order above).
@@ -208,6 +211,21 @@ public:
     [[nodiscard]] script::ExecutionOwner sessionOwner() const noexcept { return owner_; }
     // Session coroutines that have not ended.
     [[nodiscard]] std::size_t sessionCoroutineCount() const { return host_.activeCount(owner_); }
+
+    // --- Session snapshots (SessionSnapshotWorld.cpp; Snapshots.md) ---
+    // Why the session cannot be captured now (between frames, at a stable boundary); nullopt
+    // when it can.
+    [[nodiscard]] std::optional<std::string> snapshotIneligibility() const;
+    // The script state, the world and the lifecycle (GameSession adds the compatibility).
+    // Changes nothing.
+    [[nodiscard]] Result<SessionSnapshot> captureSnapshot();
+    // Checks the script state and the world of `snapshot` against this session's program and
+    // content without changing the session (Invalid diagnostics).
+    [[nodiscard]] Status validateSnapshot(const SessionSnapshot& snapshot);
+    // Rebuilds a validated snapshot in this runtime, which must be fresh: created, its game not
+    // started and nothing run. No lifecycle handler runs; nothing is resumed until the next
+    // update. A failure leaves the runtime unusable (the caller treats it as fatal).
+    [[nodiscard]] Status applySnapshot(const SessionSnapshot& snapshot);
 
 private:
     using InputFunctions = std::array<std::optional<std::uint32_t>, static_cast<std::size_t>(InputHandler::Count)>;

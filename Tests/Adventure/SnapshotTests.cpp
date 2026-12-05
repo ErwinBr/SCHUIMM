@@ -1,18 +1,24 @@
-// Session snapshots (Snapshots.md). Stage A: the content manifest and snapshot compatibility.
+// Session snapshots (Snapshots.md): the content manifest and snapshot compatibility, and
+// capturing and restoring the world of a game session.
 
 #include "TestAssets.h"
 #include "TestFramework.h"
+#include "TestImage.h"
 
 #include "Adventure/GameBuild.h"
 #include "Adventure/GameManifest.h"
+#include "Adventure/GameSession.h"
 #include "Adventure/SessionSnapshot.h"
 #include "Core/Common/StringBuilder.h"
+#include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
 #include "Script/Bytecode/BytecodeWriter.h"
 #include "Script/Runtime/NativeRegistry.h"
 
 #include <algorithm>
+#include <functional>
+#include <limits>
 #include <string>
 
 using namespace schuimm;
@@ -264,4 +270,505 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     REQUIRE(extended.add({"probe", {script::ScriptType::Int}, script::ScriptType::None, implementation}).has_value());
     REQUIRE(extended.add({"extra", {}, script::ScriptType::None, implementation}).has_value());
     CHECK(rejects(currentCompatibility(content, extended), "native API"));
+}
+
+// --- the world (Snapshots.md, "World state") -----------------------------------------------------
+
+namespace {
+
+std::span<const std::byte> bytesOf(std::string_view text) { return std::as_bytes(std::span(text.data(), text.size())); }
+
+AssetPath asset(std::string_view text) { return AssetPath::parse(text).value(); }
+
+// A game with two rooms, actors with behaviours, static, animated and text objects, persistent
+// and loadable interfaces, items, a cursor and a font. Every lifecycle handler prints, so a
+// restore that ran one would show.
+struct WorldGame {
+    std::string root = test::makeScratchDirectory("snapshot-world");
+    Logger logger{LogLevel::Off};
+    script::ScriptHost host{logger};
+    std::unique_ptr<AssetLocator> locator;
+    std::optional<AdventureNatives> natives;
+    std::unique_ptr<GameSession> session;
+    std::vector<std::string> output;
+    std::vector<script::ScriptError> errors;
+
+    WorldGame()
+    {
+        auto font = fs::readFile(path::join(SCHUIMM_DEMO_ASSET_DIR, "Fonts/NotoSans-Regular.ttf"));
+        REQUIRE(font.has_value());
+        write("Fonts/Noto.ttf", *font);
+        write("Art/sheet.png", test::opaquePng(64, 64));
+        write("Art/cook.anim.json", R"({ "version": 1, "clips": {
+  "idle": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
+  "walk": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] } } })");
+        write("Art/fan.anim.json", R"({ "version": 1, "clips": {
+  "spin": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "duration": 6 },
+                                     { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [4, 16], "duration": 6 } ] } } })");
+        write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch",
+  "animation_resources": { "main": "Art/cook.anim.json" },
+  "animations": { "idle": { "any": { "resource": "main", "clip": "idle" } },
+                  "walk": { "any": { "resource": "main", "clip": "walk" } } },
+  "default_animation": "idle", "default_facing": "south", "perspective_scale": false,
+  "movement": { "speed": 100, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false } })");
+        write("Actors/Cook.sch", R"(actor:
+	var greetings: int = 0
+
+	func greet():
+		greetings += 1
+		print("greeting " + str(greetings))
+		wait(0.25)
+		print("greeted " + str(greetings))
+)");
+        write("Rooms/Kitchen.room.json", R"({ "version": 1, "id": "kitchen", "size": { "width": 800, "height": 600 },
+  "script": "Rooms/Kitchen.sch",
+  "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [800, 0], [800, 600], [0, 600]] } ] },
+  "objects": [
+    { "id": "mug", "position": [50, 50], "sprite": "Art/sheet.png" },
+    { "id": "fan", "position": [200, 100], "animation_resources": { "main": "Art/fan.anim.json" },
+      "animations": { "spin": { "resource": "main", "clip": "spin" } }, "default_animation": "spin" },
+    { "id": "label", "position": [100, 200], "text": { "value": "Hello", "font": "ui" } } ],
+  "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [100, 100] },
+              { "id": "cook_2", "actor": "Actors/Cook.actor.json", "position": [300, 200] } ] })");
+        write("Rooms/Kitchen.sch", R"(room:
+	var visits: int = 0
+
+	func init():
+		handlers += 1
+		print("kitchen init")
+
+	func ready():
+		handlers += 1
+		visits += 1
+		print("kitchen ready")
+		spawn kitchen_clock()
+
+	func exit():
+		handlers += 1
+		print("kitchen exit")
+
+object mug:
+	var looks: int = 0
+
+	func look_at():
+		looks += 1
+		wait(0.35)
+		print("looked " + str(looks))
+)");
+        write("Rooms/Garden.room.json", R"({ "version": 1, "id": "garden", "size": { "width": 400, "height": 300 },
+  "script": "Rooms/Garden.sch",
+  "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [50, 50] } ] })");
+        write("Rooms/Garden.sch", R"(room:
+	func init():
+		handlers += 1
+		print("garden init")
+
+	func ready():
+		handlers += 1
+		print("garden ready")
+
+	func exit():
+		handlers += 1
+		print("garden exit")
+)");
+        write("UI/Hud.interface.json", R"({"version":1,"persistent":true,"id":"hud","visible":true,"script":"UI/Hud.sch",
+  "objects":[{"id":"button","position":[1,1],"sprite":"Art/sheet.png"}]})");
+        write("UI/Hud.sch", R"(interface:
+	var opened: int = 0
+
+	func init():
+		handlers += 1
+		opened += 1
+		print("hud init")
+
+object button:
+	var presses: int = 0
+
+	func press():
+		presses += 1
+		wait(0.45)
+		print("pressed " + str(presses))
+)");
+        write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","visible":true,"script":"UI/Panel.sch",
+  "objects":[]})");
+        write("UI/Panel.sch", "interface:\n\tfunc init():\n\t\thandlers += 1\n\t\tprint(\"panel init\")\n\n"
+                              "\tfunc exit():\n\t\thandlers += 1\n\t\tprint(\"panel exit\")\n");
+        write("UI/Note.interface.json", R"({"version":1,"id":"note","visible":true,"script":"UI/Note.sch",
+  "objects":[{"id":"line","position":[2,2],"text":{"value":"Note","font":"ui"}}]})");
+        write("UI/Note.sch", "interface:\n\tfunc init():\n\t\thandlers += 1\n\t\tprint(\"note init\")\n");
+        write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png"})");
+        write("Items/Coin.item.json", R"({"version":1,"id":"coin","sprite":"Art/sheet.png"})");
+        write("Scripts/Global.sch", R"(var handlers: int = 0
+var ticks: int = 0
+var room_ticks: int = 0
+var old_cook: actor
+var old_cook_copy: actor
+var cook_ref: actor
+var note_ref: interface
+var picture: image
+var words: array[string] = ["a", "b"]
+
+func start_game():
+	handlers += 1
+	print("start_game")
+	change_room(garden, Transition.IMMEDIATE)
+	old_cook = get_actor("cook")
+	old_cook_copy = old_cook
+	change_room(kitchen, Transition.IMMEDIATE)
+	spawn ticker()
+
+func ticker():
+	while True:
+		wait(0.1)
+		ticks += 1
+
+func kitchen_clock():
+	while True:
+		wait(0.3)
+		room_ticks += 1
+
+func mutate(shown: image):
+	picture = shown
+	var cook: actor = get_actor("cook")
+	cook_ref = cook
+	set_position(cook, vec2(120, 140))
+	set_direction(cook, Direction.WEST)
+	set_scale(cook, 1.5)
+	set_walk_speed(cook, 80.0)
+	set_name(cook, "Chef")
+	set_pauseable(cook, False)
+	set_visible(get_actor("cook_2"), False)
+	pause_animation(get_object("fan"))
+	set_position(get_object("mug"), vec2(60, 70))
+	set_interactive(get_object("mug"), False)
+	set_image(get_object("mug"), shown, vec2(8, 4))
+	set_text(get_object("label"), "Saved")
+	set_text_max_width(get_object("label"), 90.0)
+	set_pauseable(get_current_room(), False)
+	add_inventory(get_item("coin"))
+	add_inventory(get_item("key"))
+	set_name(get_item("key"), "Brass key")
+	set_interface(get_item("key"), get_interface("hud"))
+	set_cursor(get_item("coin"))
+	set_cursor_visible(False)
+	set_camera_zoom(2.0)
+	set_camera_position(vec2(300, 220))
+	set_speech_color(cook, "#80FF80")
+	set_narration_position(vec2(10, 20), SpeechSpace.SCREEN)
+	note_ref = load_interface("note")
+	set_position(note_ref, vec2(5, 6))
+	set_layer(note_ref, 3)
+	set_pauseable(get_interface("hud"), False)
+	unload_interface(get_interface("panel"))
+	append(words, "c")
+
+func report():
+	print("old cook valid " + str(is_valid(old_cook)) + " same " + str(old_cook == old_cook_copy))
+	print("cook " + str(cook_ref == get_actor("cook")) + " " + get_name(cook_ref))
+	print("note " + str(note_ref == get_interface("note")) + " panel " + str(is_valid(get_interface("panel"))))
+	print("rooms " + str(get_current_room() == kitchen) + " " + str(get_previous_room() == garden))
+	print("inventory " + str(get_inventory_count()) + " " + get_name(get_inventory_item(1)))
+	print("cursor " + str(get_cursor_item() == get_item("coin")) + " " + str(is_cursor_visible()))
+	print("picture " + str(get_image_width(picture)) + " words " + str(len(words)))
+	print("paused " + str(is_game_paused()) + " cook pauseable " + str(is_pauseable(cook_ref)))
+
+func walk_away():
+	walk_to(get_actor("cook"), vec2(600, 400))
+
+func hold_still():
+	pause_game()
+)");
+        write("Game.game.json", R"({ "version": 1, "id": "world_game", "program": "Scripts/Game.schb",
+  "global_scripts": ["Scripts/Global.sch"],
+  "rooms": ["Rooms/Kitchen.room.json", "Rooms/Garden.room.json"],
+  "interfaces": ["UI/Hud.interface.json", "UI/Panel.interface.json", "UI/Note.interface.json"],
+  "items": ["Items/Key.item.json", "Items/Coin.item.json"],
+  "cursors": [{"id": "look", "image": "Art/sheet.png", "hotspot": [0, 0]}],
+  "fonts": [{"id": "ui", "file": "Fonts/Noto.ttf", "size": 20}] })");
+        locator = std::make_unique<AssetLocator>(AssetLocator::create(root).value());
+        auto built = compileGame(*locator, asset("Game.game.json"));
+        REQUIRE(built.has_value());
+        if (!(*built)->result.success) std::fprintf(stderr, "%s", script::formatDiagnostics((*built)->result).c_str());
+        REQUIRE((*built)->result.success);
+        auto bytes = script::writeBytecode((*built)->result.module);
+        REQUIRE(bytes.has_value());
+        write("Scripts/Game.schb", *bytes);
+        host.setOutputCallback([this](std::string_view, std::string_view text) { output.emplace_back(text); });
+        host.setEventCallback([this](const script::CoroutineEvent& event) {
+            if (event.kind == script::CoroutineEvent::Kind::Failed && event.error != nullptr) errors.push_back(*event.error);
+        });
+        auto bound = AdventureNatives::bind(host.natives());
+        REQUIRE(bound.has_value());
+        natives = std::move(*bound);
+        auto created = GameSession::create({.host = &host, .natives = &*natives, .assets = locator.get(),
+                                            .game = asset("Game.game.json"),
+                                            .presentation = {.virtualResolution = {640, 360}}});
+        if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
+        REQUIRE(created.has_value());
+        session = std::move(*created);
+        frames(4, 0.0);
+    }
+    ~WorldGame()
+    {
+        session.reset();
+        host.stopAll();
+    }
+
+    void write(std::string_view path, std::string_view text) const { write(path, bytesOf(text)); }
+    void write(std::string_view path, std::span<const std::byte> bytes) const
+    {
+        const std::string file = path::join(root, path);
+        REQUIRE(fs::createDirectories(path::parent(file)).has_value());
+        REQUIRE(fs::writeFile(file, bytes).has_value());
+    }
+    AdventureRuntime& runtime() { return session->runtime(); }
+    void frames(int count = 1, double dt = 0.1)
+    {
+        for (int i = 0; i < count; ++i) {
+            session->update(dt);
+            host.update(dt);
+        }
+    }
+    void call(std::string_view function, std::vector<script::Value> arguments = {})
+    {
+        auto started = runtime().start(function, std::move(arguments));
+        if (!started) std::fprintf(stderr, "%s\n", started.error().message.c_str());
+        REQUIRE(started.has_value());
+    }
+    [[nodiscard]] std::string joined()
+    {
+        std::string text;
+        for (const std::string& line : output) text += line + "\n";
+        for (const script::ScriptError& error : errors) text += script::describe(error) + "\n";
+        output.clear();
+        errors.clear();
+        return text;
+    }
+    [[nodiscard]] std::int64_t global(std::string_view name) const
+    {
+        return session->runtime().globals()->find(name)->asInt();
+    }
+
+    // The game into the state the tests capture: changed entities and presentation, and
+    // coroutines suspended in the session, the room, an actor, an object and an interface.
+    void prepare()
+    {
+        auto image = Image::create({3, 2});
+        REQUIRE(image.has_value());
+        call("mutate", {script::Value::fromImage(std::make_shared<const Image>(std::move(*image)))});
+        frames(3, 0.1);
+        REQUIRE(runtime().dispatchActor("cook", "greet").has_value());
+        REQUIRE(runtime().dispatchObject("mug", "look_at").has_value());
+        InterfaceScene* hud = runtime().interfaceScene("hud");
+        REQUIRE(hud != nullptr);
+        REQUIRE(hud->dispatch(hud->object("button"), "press").has_value());
+        frames(1, 0.1);
+    }
+};
+
+std::string describeObject(const room::RoomObject& object)
+{
+    std::string text = concat("  object ", object.id(), " '", object.name(), "' ", object.position().x, ",", object.position().y,
+                              " visible ", object.visible(), " interactive ", object.interactive(), " pauseable ",
+                              object.pauseable() ? (*object.pauseable() ? 1 : 0) : -1, " animation ", object.animation(),
+                              " status ", static_cast<int>(object.player().status()), " elapsed ", object.player().state().elapsed);
+    if (object.text()) text += concat(" text '", object.text()->value, "' width ", object.text()->maxWidth);
+    if (const auto* image = object.imageOverride()) {
+        text += concat(" image ", image->image->size().width, "x", image->image->size().height, " at ", image->size.x, ",", image->size.y);
+    }
+    return text + "\n";
+}
+
+std::string describeBehaviour(const std::shared_ptr<script::BehaviourInstance>& instance, std::string_view variable)
+{
+    if (!instance) return " -";
+    const script::Value* value = instance->find(variable);
+    return value != nullptr ? concat(" ", variable, "=", value->asInt()) : std::string(" ?");
+}
+
+// Everything a player could tell apart, by authored ids (handles differ after a restore).
+std::string describe(WorldGame& w)
+{
+    AdventureRuntime& runtime = w.runtime();
+    AdventureContext& context = runtime.context();
+    const auto roomId = [&](script::ObjectRef handle) -> std::string {
+        const auto* room = context.findRoom(handle);
+        return room != nullptr ? room->id : "-";
+    };
+    std::string text = concat("rooms ", roomId(context.currentRoom()), " from ", roomId(context.previousRoom()), "\n");
+    if (room::RoomInstance* room = runtime.activeRoom()) {
+        text += concat("room ", room->resource().id, " pauseable ", room->pauseable(), describeBehaviour(room->roomScript(), "visits"), "\n");
+        for (const room::ActorInstance& actor : room->actors()) {
+            text += concat("  actor ", actor.id(), " '", actor.name(), "' ", actor.position().x, ",", actor.position().y, " facing ",
+                           static_cast<int>(actor.facing()), " visible ", actor.visible(), " pauseable ", actor.pauseable(), " scale ",
+                           actor.baseScale(), " speed ", actor.walkSpeed(), " animation ", actor.animation(), " elapsed ",
+                           actor.player().state().elapsed, describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
+        }
+        for (const room::RoomObject& object : room->objects()) {
+            text += describeObject(object);
+            text += describeBehaviour(room->objectScript(object.id()), "looks") + "\n";
+        }
+    }
+    for (const char* id : {"hud", "panel", "note"}) {
+        InterfaceScene* scene = runtime.interfaceScene(id);
+        if (scene == nullptr) continue;
+        text += concat("interface ", id, " ", scene->position().x, ",", scene->position().y, " layer ", scene->layer(), " visible ", scene->visible(), " pauseable ",
+                       scene->pauseable(), " opacity ", scene->opacity(), " lifecycle ", static_cast<int>(scene->lifecycle()),
+                       describeBehaviour(scene->script(), "opened"), "\n");
+        for (const room::RoomObject& object : scene->objects()) {
+            text += describeObject(object);
+            text += describeBehaviour(scene->behaviour(&object), "presses") + "\n";
+        }
+    }
+    Inventory& inventory = runtime.inventory();
+    for (const ItemInstance& item : inventory.items()) {
+        const InterfaceScene* scene = nullptr;
+        for (const char* id : {"hud", "panel", "note"}) {
+            if (InterfaceScene* candidate = runtime.interfaceScene(id); candidate != nullptr && candidate->handle() == item.scene) scene = candidate;
+        }
+        text += concat("item ", item.resource->id, " '", item.name, "' visible ", item.visible, " pauseable ", item.pauseable,
+                       " scene ", scene != nullptr ? scene->id() : std::string("-"), "\n");
+    }
+    text += "inventory";
+    for (const script::ObjectRef handle : inventory.contents()) text += concat(" ", inventory.find(handle)->resource->id);
+    text += concat(" changed ", inventory.changePending(), "\n");
+    if (const Camera2D* camera = context.camera()) {
+        text += concat("camera ", camera->position().x, ",", camera->position().y, " zoom ", camera->zoom(), "\n");
+    }
+    const ItemInstance* cursorItem = inventory.find(context.cursorItem());
+    text += concat("cursor item ", cursorItem != nullptr ? cursorItem->resource->id : std::string("-"), "\n");
+    text += concat("fade ", context.roomFade().amount, " paused ", context.isGamePaused(), "\n");
+    text += concat("globals ticks ", w.global("ticks"), " room ", w.global("room_ticks"), " handlers ", w.global("handlers"), "\n");
+    text += concat("coroutines ", w.host.activeCount(), " session ", runtime.sessionCoroutineCount(), "\n");
+    return text;
+}
+
+} // namespace
+
+SCHUIMM_TEST(World_ARestoredSessionContinuesWhereItWasCaptured)
+{
+    WorldGame w;
+    CHECK_EQ(w.joined(), std::string("hud init\npanel init\nstart_game\ngarden init\ngarden ready\ngarden exit\nkitchen init\n"
+                                     "kitchen ready\n"));
+    w.prepare();
+    CHECK_EQ(w.joined(), std::string("note init\npanel exit\ngreeting 1\n"));
+    CHECK(!w.session->snapshotIneligibility().has_value());
+    const std::string before = describe(w);
+    auto snapshot = w.session->captureSnapshot();
+    if (!snapshot) std::fprintf(stderr, "%s\n", snapshot.error().message.c_str());
+    REQUIRE(snapshot.has_value());
+    // Capturing changes nothing; the game goes on for a while.
+    CHECK_EQ(describe(w), before);
+    w.frames(8, 0.1);
+    const std::string straight = describe(w) + w.joined();
+    CHECK(straight.contains("greeted 1") && straight.contains("looked 1") && straight.contains("pressed 1"));
+
+    // Restored: the same world, no lifecycle handler ran, nothing ran yet.
+    const Status restored = w.session->restoreSnapshot(*snapshot);
+    if (!restored) std::fprintf(stderr, "%s\n", restored.error().message.c_str());
+    REQUIRE(restored.has_value());
+    CHECK_EQ(describe(w), before);
+    CHECK_EQ(w.joined(), std::string());
+    CHECK(!w.session->failure().has_value());
+    // The same frames give the same game: every coroutine resumes where it was suspended.
+    w.frames(8, 0.1);
+    CHECK_EQ(describe(w) + w.joined(), straight);
+
+    // Restoring again (the snapshot is unchanged by use), and capturing the restored game gives
+    // the same world.
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    CHECK_EQ(describe(w), before);
+    auto again = w.session->captureSnapshot();
+    REQUIRE(again.has_value());
+    REQUIRE(w.session->restoreSnapshot(*again).has_value());
+    CHECK_EQ(describe(w), before);
+    w.frames(8, 0.1);
+    CHECK_EQ(describe(w) + w.joined(), straight);
+}
+
+SCHUIMM_TEST(World_ReferencesKeepTheirIdentity)
+{
+    WorldGame w;
+    w.prepare();
+    w.call("hold_still");
+    w.frames(1, 0.0);
+    (void)w.joined();
+    CHECK(w.runtime().context().isGamePaused());
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    // The pause is transient: a restored game runs. Pauseability is the entities' own state.
+    CHECK(!w.runtime().context().isGamePaused());
+    w.call("report");
+    w.frames(1, 0.0);
+    CHECK_EQ(w.joined(), std::string("old cook valid False same True\n"
+                                     "cook True Chef\n"
+                                     "note True panel False\n"
+                                     "rooms True True\n"
+                                     "inventory 2 Brass key\n"
+                                     "cursor True False\n"
+                                     "picture 3 words 3\n"
+                                     "paused False cook pauseable False\n"));
+    // Authored identifiers resolve to the restored entities.
+    InterfaceScene* note = w.runtime().interfaceScene("note");
+    REQUIRE(note != nullptr);
+    CHECK(note->lifecycle() == InterfaceScene::Lifecycle::Ready);
+    CHECK(w.runtime().interfaceScene("panel") == nullptr);
+}
+
+SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
+{
+    WorldGame w;
+    w.prepare();
+    (void)w.joined();
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    const script::ObjectRef kitchen = w.runtime().context().currentRoom();
+    const auto rejects = [&](const char* what, ErrorCode code, const std::function<void(SessionSnapshot&)>& corrupt) {
+        SessionSnapshot copy = *snapshot;
+        corrupt(copy);
+        const std::string before = describe(w);
+        CHECK(!w.session->validateSnapshot(copy).has_value());
+        const Status status = w.session->restoreSnapshot(copy);
+        if (status || status.error().code != code) std::fprintf(stderr, "%s: not rejected as expected\n", what);
+        CHECK(!status.has_value());
+        if (!status) CHECK(status.error().code == code);
+        // Nothing changed: the same room instance, the same world, and the game goes on.
+        CHECK(w.runtime().context().currentRoom() == kitchen);
+        CHECK_EQ(describe(w), before);
+        const std::int64_t ticks = w.global("ticks");
+        w.frames(1, 0.1);
+        CHECK_EQ(w.global("ticks"), ticks + 1);
+    };
+    rejects("compatibility", ErrorCode::Incompatible, [](SessionSnapshot& s) { s.compatibility.program[0] ^= 1; });
+    rejects("room", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->id = "garden"; });
+    rejects("actors", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors.pop_back(); });
+    rejects("facing", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[0].state.facing = static_cast<room::Facing>(99); });
+    rejects("animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[1].state.animation = "missing"; });
+    rejects("font", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[2].state.text->font = "missing"; });
+    rejects("items", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.items.pop_back(); });
+    rejects("inventory", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.inventory.push_back(s.world.inventory[0]); });
+    rejects("interface", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces.push_back(s.world.interfaces[0]); });
+    rejects("behaviour", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour); });
+    rejects("camera", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.camera->zoom = std::numeric_limits<float>::quiet_NaN(); });
+    rejects("cursor", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.cursor = 7; });
+    rejects("owner", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.owners.push_back({OwnerRecord::Kind::Actor, 9}); });
+    rejects("globals", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.script.globals.pop_back(); });
+    rejects("image", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].imageSize.x = -1.0f; });
+    // A valid snapshot still restores afterwards.
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+}
+
+SCHUIMM_TEST(World_OnlyStableBoundariesCanBeCaptured)
+{
+    WorldGame w;
+    w.call("walk_away");
+    w.frames(2, 0.1);
+    const auto reason = w.session->snapshotIneligibility();
+    REQUIRE(reason.has_value());
+    CHECK(reason->contains("walking"));
+    const auto snapshot = w.session->captureSnapshot();
+    REQUIRE(!snapshot.has_value());
+    CHECK(snapshot.error().code == ErrorCode::InvalidState);
+    CHECK(snapshot.error().message.contains("ineligible"));
 }

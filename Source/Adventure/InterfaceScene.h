@@ -59,6 +59,25 @@ public:
     }
     // Objects in resource order.
     [[nodiscard]] std::span<const room::RoomObject> objects() const noexcept { return objects_; }
+    [[nodiscard]] std::span<room::RoomObject> objects() noexcept { return objects_; }
+    // The interface's own behaviour instance (null without an "interface:" declaration).
+    [[nodiscard]] const std::shared_ptr<script::BehaviourInstance>& script() const noexcept { return script_; }
+
+    // Session snapshots (Snapshots.md): the scene's own state, without its objects.
+    struct State {
+        Vec2 position;
+        bool visible = true;
+        bool modal = false;
+        std::int64_t layer = 0;
+        bool pauseable = true;
+        float opacity = 1.0f;
+        float fadeTarget = 1.0f;
+        double fadeRate = 0.0;
+        script::CompletionRef fadeToken;
+    };
+    [[nodiscard]] State captureState() const;
+    // Applies a captured state (checked first: nothing changes on failure); the scene is Ready.
+    [[nodiscard]] Status restoreState(State state);
 
     [[nodiscard]] room::RoomObject* object(std::string_view id) noexcept;
     [[nodiscard]] room::RoomObject* object(script::ObjectRef handle) noexcept;

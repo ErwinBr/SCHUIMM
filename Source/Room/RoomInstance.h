@@ -187,6 +187,25 @@ public:
     animation::AdvanceResult advanceAnimation(double seconds) noexcept { return update(clock_.advance(seconds)); }
     [[nodiscard]] const animation::AnimationClock& animationClock() const noexcept { return clock_; }
 
+    // Session snapshots (Snapshots.md): the object's own state. The image override is set
+    // separately (setImage); the text appearance is checked by the caller (fonts).
+    struct State {
+        std::string name;
+        Vec2 position;
+        bool visible = true;
+        bool interactive = true;
+        std::optional<bool> pauseable;
+        std::vector<std::pair<std::string, bool>> flags;
+        std::optional<TextAppearance> text;
+        std::string animation;
+        animation::AnimationPlayer::State playback;
+        std::uint64_t clockRemainder = 0;
+        std::uint64_t reportedGeneration = 0;
+    };
+    [[nodiscard]] State captureState() const;
+    // Applies a captured state: checked first (nothing changes on failure), no events.
+    [[nodiscard]] Status restoreState(const State& state);
+
 private:
     friend class RoomInstance;
     RoomObject(const RoomObjectDefinition& definition, script::ObjectRef handle,
@@ -406,6 +425,8 @@ public:
     void setPauseable(bool pauseable) noexcept { pauseable_ = pauseable; }
     [[nodiscard]] bool isPauseable(const RoomObject& object) const noexcept { return object.pauseable().value_or(pauseable_); }
     [[nodiscard]] script::PauseKey pauseKey() const noexcept { return pauseKey_; }
+    // The execution owner of the room's own coroutines (and what they spawn).
+    [[nodiscard]] script::ExecutionOwner owner() const noexcept { return owner_; }
 
     // Coroutines of this instance (started by it, or spawned by those) that have not ended yet.
     [[nodiscard]] std::size_t activeCoroutineCount() const;

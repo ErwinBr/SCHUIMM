@@ -173,6 +173,28 @@ public:
     // The current frame as it is to be drawn (also when invisible: callers skip those).
     [[nodiscard]] ActorRenderState renderState() const;
 
+    // Session snapshots (Snapshots.md): the actor's own state, without its movement (restored
+    // separately). The clip and mirroring follow from the animation and facing.
+    struct State {
+        std::string name;
+        Vec2 position;
+        Facing facing = Facing::South;
+        bool visible = true;
+        bool interactive = true;
+        bool pauseable = true;
+        float baseScale = 1.0f;
+        bool perspectiveScaling = true;
+        float walkSpeed = 0.0f;
+        std::string animation;
+        animation::AnimationPlayer::State playback;
+        std::uint64_t clockRemainder = 0;
+        std::uint64_t reportedGeneration = 0;
+        std::uint64_t animationSelection = 0;
+    };
+    [[nodiscard]] State captureState() const;
+    // Applies a captured state: checked first (nothing changes on failure), no events, no walk.
+    [[nodiscard]] Status restoreState(const State& state);
+
 private:
     friend class RoomInstance;
     enum class RestartFinished { No, Yes };

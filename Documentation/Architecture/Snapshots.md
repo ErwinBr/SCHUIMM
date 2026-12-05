@@ -7,7 +7,8 @@ builds this in stages; Part III adds save files and the designer-facing `save_ga
 `load_game()` functions. Nothing in this document is visible to scripts yet.
 
 This document grows with each stage. Implemented so far: **Stage A** (compatibility, identities,
-diagnostics and limits) and **Stage B** (script state).
+diagnostics and limits), **Stage B** (script state) and **Stage C** (the world, and the
+`GameSession` API).
 
 ## Representation
 
@@ -181,6 +182,111 @@ Nothing runs during restoration:
 
 Tokens of the old session are separate objects: resolving them changes nothing in the restored
 one.
+
+## The session API
+
+`GameSession` (Adventure.md, "Game sessions and the host") offers the internal API; it is not
+visible to scripts.
+
+| Function | Effect |
+|---|---|
+| `snapshotIneligibility()` | Why the game cannot be captured now; nothing when it can. |
+| `captureSnapshot()` | A detached snapshot; changes nothing. Ineligible when not at a boundary. |
+| `validateSnapshot(s)` | Compatibility, then the script state and the world; changes nothing. |
+| `restoreSnapshot(s)` | Validates, then replaces the running game by the snapshot. |
+
+**The boundary.** A snapshot is taken between frames: after the ScriptHost update and before
+the next `GameSession::update`. The game must be at rest there:
+
+* no script is running and no synchronous invocation is in progress; the scheduler has no
+  after-update callbacks queued;
+* the persistent interfaces are initialised and every loaded interface is ready (none in its
+  `init()` or `exit()`); no room `init()` runs;
+* no room transition, interface unload or thumbnail capture is pending, and no restart or quit
+  is requested; the session has not failed.
+
+A paused game can be captured. Until the operation and audio stages are in, the session is also
+ineligible while an actor walks or interacts, an animation is awaited, a line is spoken, an
+outcome waits for delivery, or a sound or music plays.
+
+**Restoring** is transactional up to the point where the old game goes:
+
+1. **Validate.** Compatibility (every component), the script state (`validateScriptSnapshot`)
+   and the world. The world is checked against the session's content without changing it:
+   the room's and every loaded interface's records are applied to scratch instances made from
+   the same resources (positions, facings, scales, walk speeds, animation names, playback
+   positions and clocks, text and fonts, flags), and every reference, behaviour, item, owner,
+   pause key and presentation value is checked. Any failure leaves the running game as it was.
+2. **Tear down** as `restart()` does: the player's preferences are kept, every coroutine ends,
+   the old game goes.
+3. **Rebuild** in a fresh runtime, without `start_game()` and without any `init()`, `ready()`,
+   `exit()` or `inventory_changed()`:
+   1. the interfaces in load order: the persistent ones exist already, the others are created;
+      a persistent interface the snapshot does not have was unloaded and stays unloaded;
+   2. the active room, created as on entry but without handlers;
+   3. identities: every live record is bound to its new entity, stale ones get fresh handles;
+   4. the script state is prepared, with the entities' behaviour instances bound;
+   5. the entities' state, the inventory, rooms, camera, cursor, room fade, speech settings and
+      the lifecycle tokens are applied (no events);
+   6. the coroutines go back into the scheduler; nothing runs;
+   7. derived state: authored identifiers, the native cursor, and the hovered entity (recorded
+      silently: no `mouse_over_changed()` for the restore itself).
+
+   A failure here (it can only come from running out of memory or resources after the
+   validation) is **fatal**: the session has failed (`failure()`), as after a failing restart.
+
+The restored game is not paused (the global pause is transient), has no pending quit or restart,
+and continues at its next update. Input state (held keys, queued events) is not part of a
+snapshot.
+
+## World state
+
+`WorldSnapshot` records the entities in fixed orders; a live reference's id is the record's
+index in its domain:
+
+| Domain | Records |
+|---|---|
+| room | the game's rooms, in declaration order (always live while the game exists) |
+| actor | the active room's actor placements, in resource order |
+| object | the active room's objects, then each loaded interface's objects, interface by interface |
+| interface | the loaded interfaces, in load order |
+| item | the game's items, in declaration order |
+| pause key | the room's own key, or an entity's handle, as coroutines carry them |
+| owner | the session, the room, an actor of the room, or an interface |
+
+Entities are restored by authored id, so references to them are remapped to the new handles.
+A reference to an entity that no longer existed when the snapshot was taken (an actor of a room
+left earlier, an unloaded interface) is **stale**: it gets a fresh handle that nothing owns, so
+it never resolves, and two stale references to the same entity stay equal. A pause key of a
+destroyed entity restores as a fresh key (pauseable, like any unknown key); an owner nobody has
+any more as a fresh owner.
+
+What is recorded:
+
+* **Room:** the active room's id, its pauseability and behaviour; the current and previous
+  room and the entry object.
+* **Actors:** name, position, facing, visibility, interactivity, pauseability, base scale,
+  perspective scaling, walk speed, the logical animation and its selection, the playback
+  (clip, status, elapsed ticks, generation), the animation clock's remainder, and the
+  behaviour. The flip and the clip are derived again from the animation and facing.
+* **Objects** (room and interface): name, position, visibility, interactivity, pauseability,
+  flags, the text appearance, the animation and its playback, the run-time image (`set_image`:
+  an image record and the display size), and the behaviour. Props have no run-time state.
+* **Interfaces:** id, position, visibility, modality, layer, pauseability, opacity, the fade in
+  progress (target, rate, token), the behaviour and the objects.
+* **Items:** name, visibility, interactivity, pauseability, position, the interface they are
+  placed in, and the behaviour; the possessed items in possession order; whether an
+  `inventory_changed()` is still due.
+* **Camera:** position and zoom, and the actor it follows; bounds and viewport are derived
+  from the room and the host.
+* **Cursor:** the cursor or the item shown as cursor, and whether it is visible.
+* **Speech settings:** `set_speech_*()` overrides of entities that still exist (overrides of
+  destroyed entities can never apply again and are left out) and the narration position.
+* **Room fade:** amount, target, rate, colour and token.
+* **Lifecycle:** whether the game has started, and the tokens of `start_game()` and the room's
+  `ready()` while they are watched.
+
+Text layouts, textures, hit testing and the authored-identifier tables are derived again.
 
 ## Diagnostics and limits
 

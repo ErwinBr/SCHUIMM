@@ -49,6 +49,16 @@ public:
     [[nodiscard]] Status replace(std::span<const script::Value> items);
     void setName(ItemInstance& item, std::string_view name);
     [[nodiscard]] bool takeChange() noexcept;
+    // Session snapshots: every item of the game (declaration order), and restoring the
+    // possessed items and the pending change without notifying anyone.
+    [[nodiscard]] std::span<ItemInstance> items() noexcept { return items_; }
+    [[nodiscard]] std::span<const ItemInstance> items() const noexcept { return items_; }
+    [[nodiscard]] bool changePending() const noexcept { return changed_; }
+    void restoreContents(std::vector<script::ObjectRef> contents, bool changed)
+    {
+        contents_ = std::move(contents);
+        changed_ = changed;
+    }
     [[nodiscard]] std::vector<ItemInstance*> presentedItems(script::ObjectRef scene);
     // The scene `scene` is gone: its items are placed nowhere, back at their default position
     // and visible (their logical state, possession and order stay).

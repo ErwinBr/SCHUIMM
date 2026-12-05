@@ -55,6 +55,32 @@ void AnimationPlayer::resume() noexcept
     if (status_ == PlaybackStatus::Paused) status_ = PlaybackStatus::Playing;
 }
 
+bool AnimationPlayer::fits(const AnimationClipRef& clip, const State& state) noexcept
+{
+    if (state.hasClip != clip.isValid()) return false;
+    if (state.status > PlaybackStatus::Finished) return false;
+    if (!clip.isValid()) return state.status == PlaybackStatus::Stopped && state.elapsed == 0;
+    const AnimationClip& resolved = clip.clip();
+    const std::uint64_t total = resolved.totalDuration;
+    switch (state.status) {
+    case PlaybackStatus::Stopped: return state.elapsed == 0;
+    case PlaybackStatus::Finished: return !resolved.loop && state.elapsed == total;
+    case PlaybackStatus::Playing:
+    case PlaybackStatus::Paused: return state.elapsed < total;
+    }
+    return false;
+}
+
+bool AnimationPlayer::restoreState(AnimationClipRef clip, const State& state) noexcept
+{
+    if (!fits(clip, state)) return false;
+    clip_ = std::move(clip);
+    status_ = state.status;
+    elapsed_ = state.elapsed;
+    generation_ = state.generation;
+    return true;
+}
+
 AdvanceResult AnimationPlayer::advance(std::uint64_t ticks) noexcept
 {
     if (status_ != PlaybackStatus::Playing || ticks == 0) return {};

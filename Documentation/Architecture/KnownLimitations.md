@@ -130,10 +130,14 @@ See [Rooms.md](Rooms.md).
   scrolling or image transitions. A fade covers the room only, never interfaces or speech.
   Transition colours are opaque, and fades last at most 3600 seconds.
 * `AdventureRuntime::enterRoom()` (hosts and tests) builds the new room before destroying the
-  old one, unlike `change_room`; save/load (not yet supported) must define its own restoration
-  rather than reuse it.
+  old one, unlike `change_room`; snapshot restoration has its own path (Snapshots.md) and does
+  not reuse it.
 * A fatal lifecycle error stops the game for good: the host restarts it (`GameSession::restart`)
   or reports it; the failed session cannot be resumed.
+* Session snapshots (Snapshots.md) cannot yet be taken while an actor walks or interacts, an
+  animation is awaited, a line is spoken, or sounds or music play (Milestone 4.8 Part II, stages
+  D and E). Only the active room is kept: rooms left earlier start from their resources when
+  entered again, as without a snapshot.
 * Game pausing is one flag (`pause_game`/`resume_game`), not a stack: nested pause requests
   (a menu opened from a paused cut-scene) are the game's to count.
 * Props have no `pauseable`: nothing about a prop progresses on its own.
@@ -143,7 +147,8 @@ See [Rooms.md](Rooms.md).
 * A frozen coroutine keeps its remaining wait; nothing catches up after the resume, so timers
   measure unpaused time only. There is no paused-time clock for scripts.
 * `quit_game()` and `restart_game()` suspend, so a synchronous `init()` or `exit()` cannot call
-  them. A restart keeps the audio bus volumes and speech settings only; there is no save game.
+  them. A restart keeps the audio bus volumes and speech settings only. Session snapshots exist
+  in memory for hosts only (Snapshots.md); there are no save files or script save/load yet.
 * Interface fades change opacity only, linearly; there is no sliding or scaling. A fading
   interface is composited at the virtual resolution through one shared render target, so a
   fading scene costs a target switch per frame.
@@ -163,8 +168,9 @@ See [Rooms.md](Rooms.md).
 
 See [Actors.md](Actors.md) and [Animation.md](Animation.md).
 * Actor scripts run as instance-owned handlers. A fresh room instance starts actors from
-  their authored placements and initializes their script variables again. There is no
-  save and restore of actor state. See [Actor scripts](Actors.md#scripts).
+  their authored placements and initializes their script variables again. A session snapshot
+  keeps the active room's actors (Snapshots.md); there are no save files yet. See
+  [Actor scripts](Actors.md#scripts).
 * Changing to a different directional clip restarts it (the phase is not carried over), also
   when a walk turns at a waypoint.
 * Room depth is based on ground y. Rendering has no per-pixel depth or authored occlusion
@@ -214,11 +220,12 @@ Inventory supports one ordered collection per game session. Item quantities and 
 are represented in script. Each item can be placed in one interface scene at a time.
 Animated item artwork is deferred. Games author inventory layout, selection and combinations
 in script. Interface scenes and their objects are declared in resources. Modality affects
-picking; scripts decide how to handle the resulting mouse event. Save-game serialization
-and persistent snapshots across sessions are outside the current API.
+picking; scripts decide how to handle the resulting mouse event. Session snapshots keep the
+inventory in memory (Snapshots.md); save files are not supported yet.
 
 Runtime:
-* Coroutine state cannot be saved or restored (no save games of running scripts yet).
+* Coroutine state is captured and restored only in memory, by hosts (Snapshots.md); there are no
+  save files or script save/load yet.
 * A suspending **native** operation completes with no result or with a boolean (`walk_to`,
   `interact`); natives cannot return other types from a suspension. Script functions are not
   limited: a designer-written suspending function returns any type, such as the `choose()` of

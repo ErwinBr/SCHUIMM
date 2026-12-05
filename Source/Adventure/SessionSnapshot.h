@@ -5,14 +5,22 @@
 // taken from, is never changed by later gameplay or by restoring it, and can be restored any
 // number of times. Part III encodes these records field by field.
 //
-// This header grows stage by stage; Stage A holds the compatibility record.
+// This header grows stage by stage: the compatibility record (Stage A), the script state
+// (Stage B, Script/Runtime/ScriptSnapshot.h) and the world (Stage C).
 
 #include "Adventure/GameManifest.h"
 #include "Core/Common/Error.h"
+#include "Core/Common/Geometry.h"
 #include "Core/Common/Sha256.h"
+#include "Room/ActorInstance.h"
+#include "Room/RoomInstance.h"
+#include "Script/Runtime/ScriptSnapshot.h"
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace schuimm::script { class NativeRegistry; }
 
@@ -45,5 +53,151 @@ struct SnapshotCompatibility {
 // Incompatible, naming every component that differs ("snapshot incompatible: compatibility:
 // program, media: ..."), when `snapshot` was made for other content than `current`.
 [[nodiscard]] Status checkCompatibility(const SnapshotCompatibility& current, const SnapshotCompatibility& snapshot);
+
+// --- world (Stage C) ---------------------------------------------------------------------------------
+//
+// Entities are records in fixed orders, and a live reference's id is the record's index in its
+// domain (Snapshots.md, "World state"):
+//   actor      WorldSnapshot::room->actors (the room's placements, in resource order);
+//   object     the room's objects (resource order), then each interface's objects, interface by
+//              interface in WorldSnapshot::interfaces order;
+//   interface  WorldSnapshot::interfaces (load order);
+//   item       WorldSnapshot::items (the game's items, in declaration order);
+//   room       WorldSnapshot::rooms (the game's rooms, in declaration order);
+//   pause key  WorldSnapshot::pauseKeys;  owner  WorldSnapshot::owners.
+// Entities are restored by authored id, so references to them are remapped to the new handles.
+
+using SnapshotReference = script::snapshot::Reference;
+
+struct ActorRecord {
+    std::string id; // The placement's id in the room.
+    room::ActorInstance::State state;
+    SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
+};
+
+struct ObjectRecord {
+    std::string id;
+    room::RoomObject::State state;
+    SnapshotReference image = SnapshotReference::null(script::snapshot::Domain::Image); // set_image(); null: none.
+    Vec2 imageSize;
+    SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
+};
+
+struct RoomRecord {
+    std::string id; // The session room (WorldSnapshot::rooms).
+    bool pauseable = true;
+    SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
+    std::vector<ActorRecord> actors;
+    std::vector<ObjectRecord> objects;
+};
+
+struct InterfaceRecord {
+    std::string id;
+    Vec2 position;
+    bool visible = true;
+    bool modal = false;
+    std::int64_t layer = 0;
+    bool pauseable = true;
+    float opacity = 1.0f;
+    float fadeTarget = 1.0f;
+    double fadeRate = 0.0;
+    SnapshotReference fadeToken = SnapshotReference::null(script::snapshot::Domain::Token);
+    SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
+    std::vector<ObjectRecord> objects;
+};
+
+struct ItemRecord {
+    std::string id;
+    std::string name;
+    bool visible = true;
+    bool interactive = true;
+    bool pauseable = true;
+    Vec2 position;
+    SnapshotReference scene = SnapshotReference::null(script::snapshot::Domain::Interface);
+    SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
+};
+
+// What a pause key belongs to: the room (its room-wide key) or an entity (its handle).
+struct PauseKeyRecord {
+    enum class Kind : std::uint8_t { Room, Entity };
+    Kind kind = Kind::Room;
+    SnapshotReference entity; // Kind::Entity: a live actor, object, interface or item.
+};
+
+// Whose an execution owner is.
+struct OwnerRecord {
+    enum class Kind : std::uint8_t { Session, Room, Actor, Interface };
+    Kind kind = Kind::Session;
+    std::uint32_t index = 0; // Actor and Interface: the record's index.
+};
+
+struct SpeechAnchorRecord {
+    Vec2 position;
+    std::uint8_t space = 0; // AdventureContext::SpeechSpace.
+};
+
+// set_speech_*() of one entity that still exists.
+struct SpeechOverrideRecord {
+    SnapshotReference entity; // A live actor, object, item or interface.
+    std::optional<std::string> font;
+    std::optional<std::uint32_t> color;
+    std::optional<std::uint32_t> outlineColor;
+    std::optional<int> outlineWidth;
+    std::uint8_t offsetMode = 0; // AdventureContext::SpeechOverride::Offset.
+    Vec2 offset;
+    std::optional<SpeechAnchorRecord> anchor;
+};
+
+struct RoomFadeRecord {
+    float amount = 0.0f;
+    float target = 0.0f;
+    double rate = 0.0;
+    std::uint32_t color = 0x000000FFu;
+    SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);
+};
+
+struct CameraRecord {
+    Vec2 position;
+    float zoom = 1.0f;
+};
+
+struct WorldSnapshot {
+    std::vector<std::string> rooms; // The session's rooms by authored id.
+    std::optional<RoomRecord> room; // The active room.
+    SnapshotReference currentRoom = SnapshotReference::null(script::snapshot::Domain::Room);
+    SnapshotReference previousRoom = SnapshotReference::null(script::snapshot::Domain::Room);
+    SnapshotReference entryObject = SnapshotReference::null(script::snapshot::Domain::Object);
+    std::vector<InterfaceRecord> interfaces; // Loaded, in load order.
+    std::vector<ItemRecord> items;
+    std::vector<SnapshotReference> inventory; // Possessed items, in possession order.
+    bool inventoryChanged = false;            // inventory_changed() is still due.
+    std::optional<CameraRecord> camera;       // Bounds and viewport are not state.
+    SnapshotReference cameraTarget = SnapshotReference::null(script::snapshot::Domain::Actor);
+    std::optional<std::uint32_t> cursor;      // Index into the game's cursors.
+    SnapshotReference cursorItem = SnapshotReference::null(script::snapshot::Domain::Item);
+    bool cursorVisible = true;
+    RoomFadeRecord roomFade;
+    std::vector<SpeechOverrideRecord> speechOverrides;
+    std::optional<SpeechAnchorRecord> narrationAnchor;
+    std::vector<PauseKeyRecord> pauseKeys;
+    std::vector<OwnerRecord> owners;
+    // Stale identities per domain (Snapshots.md, "Identities").
+    std::array<std::uint32_t, script::snapshot::domainCount> stale{};
+};
+
+// The session's lifecycle: whether the game has started and the tokens of the lifecycle
+// handlers still being watched (start_game, the entered room's ready).
+struct LifecycleSnapshot {
+    bool started = false;
+    SnapshotReference startOutcome = SnapshotReference::null(script::snapshot::Domain::Token);
+    SnapshotReference ready = SnapshotReference::null(script::snapshot::Domain::Token);
+};
+
+struct SessionSnapshot {
+    SnapshotCompatibility compatibility;
+    script::snapshot::ScriptSnapshot script;
+    WorldSnapshot world;
+    LifecycleSnapshot lifecycle;
+};
 
 } // namespace schuimm::adventure

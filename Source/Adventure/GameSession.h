@@ -104,6 +104,22 @@ public:
     [[nodiscard]] const GameManifest& manifest() const noexcept { return manifest_; }
     [[nodiscard]] const SnapshotCompatibility& snapshotCompatibility() const noexcept { return compatibility_; }
 
+    // Session snapshots (Snapshots.md). Between frames only (not while the ScriptHost updates).
+    // Why the game cannot be captured now; nullopt when it can.
+    [[nodiscard]] std::optional<std::string> snapshotIneligibility() const;
+    // A detached copy of the whole logical state. Changes nothing. Ineligible (InvalidState)
+    // when the game is not at a stable boundary.
+    [[nodiscard]] Result<SessionSnapshot> captureSnapshot();
+    // Checks `snapshot` without changing anything: compatibility (Incompatible), then the
+    // script state and the world (InvalidData).
+    [[nodiscard]] Status validateSnapshot(const SessionSnapshot& snapshot);
+    // Replaces the running game by `snapshot`: validated first (on failure nothing changes);
+    // then the old game goes as for restart() (the player's preferences stay) and the snapshot
+    // is rebuilt without running any lifecycle handler. The restored game is not paused, has no
+    // pending quit or restart, and continues at the next update. A failure after the old game
+    // has gone is fatal: the session has failed (failure()).
+    [[nodiscard]] Status restoreSnapshot(const SessionSnapshot& snapshot);
+
 private:
     explicit GameSession(GameSessionEnvironment environment);
     [[nodiscard]] Status startRuntime();

@@ -235,6 +235,10 @@ auto session = adventure::GameSession::create({.host = app.scripts(), .natives =
 * **Content fingerprints:** `create()` hashes every file the game references once
   (`manifest()`, `snapshotCompatibility()`), for session snapshots ([Snapshots.md](Snapshots.md)).
   A missing or broken referenced resource fails the creation.
+* **Session snapshots:** `captureSnapshot()`, `validateSnapshot()` and `restoreSnapshot()`
+  copy the whole game into memory and rebuild it later, between frames, without running
+  lifecycle handlers; the player's preferences stay ([Snapshots.md](Snapshots.md), "The
+  session API").
 
 ### Room transitions
 

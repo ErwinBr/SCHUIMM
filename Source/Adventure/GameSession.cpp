@@ -83,6 +83,63 @@ Status GameSession::restart()
     return {};
 }
 
+std::optional<std::string> GameSession::snapshotIneligibility() const
+{
+    if (!runtime_) return std::string("no game is running");
+    if (quit_) return std::string("the game is quitting");
+    if (failure_) return std::string("the game has stopped");
+    return runtime_->snapshotIneligibility();
+}
+
+Result<SessionSnapshot> GameSession::captureSnapshot()
+{
+    if (auto reason = snapshotIneligibility()) {
+        return std::unexpected(script::snapshot::toError(
+            {script::snapshot::DiagnosticKind::Ineligible, "session", {}, {}, std::move(*reason)}));
+    }
+    auto snapshot = runtime_->captureSnapshot();
+    if (!snapshot) return std::unexpected(snapshot.error());
+    snapshot->compatibility = compatibility_;
+    return snapshot;
+}
+
+Status GameSession::validateSnapshot(const SessionSnapshot& snapshot)
+{
+    if (!runtime_) return makeError(ErrorCode::InvalidState, "no game is running");
+    if (auto status = checkCompatibility(compatibility_, snapshot.compatibility); !status) return status;
+    return runtime_->validateSnapshot(snapshot);
+}
+
+Status GameSession::restoreSnapshot(const SessionSnapshot& snapshot)
+{
+    if (environment_.host->isUpdating()) {
+        return makeError(ErrorCode::InvalidState, "a snapshot cannot be restored while the scripts run");
+    }
+    if (auto status = validateSnapshot(snapshot); !status) return status;
+    const AdventureRuntime::Preferences kept = runtime_->preferences();
+    // The old game goes as for a restart: every coroutine ends first, then the game.
+    environment_.host->stopAll();
+    roomTextures_.reset();
+    runtime_.reset();
+    quit_ = false;
+    failure_.reset();
+    const auto fatal = [this](const Error& error) {
+        failure_ = describe(script::snapshot::toError(
+            {script::snapshot::DiagnosticKind::Fatal, "session", {}, {}, describe(error)}));
+        environment_.host->logger().error(category, concat("restoring a snapshot failed: ", *failure_));
+        return std::unexpected(Error{ErrorCode::InvalidState, *failure_});
+    };
+    if (auto status = startRuntime(); !status) return fatal(status.error());
+    runtime_->restorePreferences(kept);
+    if (auto status = runtime_->applySnapshot(snapshot); !status) {
+        // Nothing of the half-built game may run.
+        environment_.host->stopAll();
+        return fatal(status.error());
+    }
+    environment_.host->logger().info(category, "Restored a snapshot");
+    return {};
+}
+
 void GameSession::collectInput(const WindowEvent& event)
 {
     if (runtime_) runtime_->collectInput(event);

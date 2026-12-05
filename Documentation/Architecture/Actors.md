@@ -296,14 +296,18 @@ reconstructed and its actors' runtime state restored instead of the placements.
 - movement (the request, its destinations, the path and the progress along it);
 - playback (clip, elapsed ticks, status).
 
-These are all explicit and readable, so a future save system can capture them.
+Session snapshots ([Snapshots.md](Snapshots.md), "World state") capture all of this except the
+movement, which follows with the operations stage, together with the name, interactivity,
+pauseability, walk speed, the animation clock and the actor's behaviour variables. Restoring
+applies it to the actors of a freshly created room, without `init()`/`ready()` and without
+events; the flip and clip are derived again.
 
-**What a save must not contain:**
+**What a snapshot never contains:**
 - raw pointers or GPU handles;
-- process-local `ObjectRef` values, which are never reused and mean nothing in another process.
+- process-local `ObjectRef` values, which are never reused and mean nothing in another process:
+  references are recorded as snapshot ids and remapped to the new handles.
 
-The save system will define how script references are reconstructed. None of this is implemented
-yet.
+Save files and script save/load come later (Milestone 4.8 Part III).
 
 ### Ownership, lookup and lifetime
 

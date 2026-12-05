@@ -267,6 +267,67 @@ Status RoomObject::setPosition(Vec2 position)
     return {};
 }
 
+RoomObject::State RoomObject::captureState() const
+{
+    State state;
+    state.name = name_;
+    state.position = position_;
+    state.visible = visible_;
+    state.interactive = interactive_;
+    state.pauseable = pauseable_;
+    for (const auto& [flag, value] : flags) state.flags.emplace_back(flag, value);
+    state.text = text_;
+    state.animation = animation_;
+    state.playback = player_.state();
+    state.clockRemainder = clock_.remainder();
+    state.reportedGeneration = reportedGeneration_;
+    return state;
+}
+
+Status RoomObject::restoreState(const State& state)
+{
+    const auto fail = [&](std::string_view message) {
+        return makeError(ErrorCode::InvalidData, concat("object '", id(), "': ", message));
+    };
+    const auto valid = [](float c) { return std::isfinite(c) && std::fabs(c) <= maxActorCoordinate; };
+    if (!valid(state.position.x) || !valid(state.position.y)) return fail("invalid position");
+    if (state.text.has_value() != text_.has_value()) return fail("the text appearance does not match the object");
+    animation::AnimationClipRef clip;
+    if (animations_) {
+        if (state.playback.hasClip || !state.animation.empty()) {
+            const animation::AnimationClipRef* found = animations_->find(state.animation);
+            if (found == nullptr) return fail(concat("no animation '", state.animation, "'"));
+            if (state.playback.hasClip) clip = *found;
+        }
+    } else if (!state.animation.empty() || state.playback != animation::AnimationPlayer::State{} ||
+               state.clockRemainder != 0 || state.reportedGeneration != 0) {
+        return fail("a static object has no animation state");
+    }
+    animation::AnimationClock clock;
+    if (!clock.restoreRemainder(state.clockRemainder)) return fail("invalid animation clock");
+    animation::AnimationPlayer player;
+    if (!player.restoreState(clip, state.playback)) return fail("the animation state does not fit its clip");
+    std::map<std::string, bool, std::less<>> restoredFlags;
+    for (const auto& [flag, value] : state.flags) {
+        if (!restoredFlags.emplace(flag, value).second) return fail(concat("flag '", flag, "' twice"));
+    }
+    name_ = state.name;
+    position_ = state.position;
+    visible_ = state.visible;
+    interactive_ = state.interactive;
+    pauseable_ = state.pauseable;
+    flags = std::move(restoredFlags);
+    if (text_ != state.text) {
+        text_ = state.text;
+        layout_.reset();
+    }
+    animation_ = state.animation;
+    player_ = std::move(player);
+    clock_ = clock;
+    reportedGeneration_ = state.reportedGeneration;
+    return {};
+}
+
 Status RoomObject::requireAnimated(std::string_view operation) const
 {
     if (animations_) return {};
