@@ -38,6 +38,9 @@ namespace schuimm::script {
 
 class ScriptScheduler;
 class CompletionRef;
+namespace snapshot {
+class ScriptRestore;
+} // namespace snapshot
 
 class CompletionToken {
 public:
@@ -95,6 +98,7 @@ public:
 private:
     friend class ScriptScheduler;
     friend struct Interpreter;
+    friend class snapshot::ScriptRestore;
 
     struct Waiter {
         ScriptScheduler* scheduler = nullptr;

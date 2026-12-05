@@ -291,6 +291,11 @@ the module against the registry: same qualified name, same members in the same o
   native API ([Snapshots.md](../Architecture/Snapshots.md)). `Script/Runtime/Snapshot.h` holds
   the generic snapshot identities (null, live and stale references per domain) the script
   runtime and the adventure layer share.
+- `Script/Runtime/ScriptSnapshot.h` captures the script state of a session (globals, behaviour
+  instances, arrays, images, completion tokens and suspended coroutines with their frames and
+  registers), validates it against the program and restores it into an empty scheduler
+  without running script code (`ScriptScheduler::restoreCoroutines`). See "Script state" in
+  [Snapshots.md](../Architecture/Snapshots.md).
 
 ## Behaviour handlers and dispatch
 

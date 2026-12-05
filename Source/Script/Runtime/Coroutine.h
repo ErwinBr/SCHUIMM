@@ -13,6 +13,11 @@
 
 namespace schuimm::script {
 
+namespace snapshot {
+class ScriptCapture;
+class ScriptRestore;
+} // namespace snapshot
+
 inline constexpr std::uint32_t noReturnRegister = 0xFFFFFFFFu;
 
 // One activation of a script function. Registers of all frames live in one stack owned by the
@@ -100,6 +105,8 @@ public:
 private:
     friend struct Interpreter;
     friend class ScriptScheduler;
+    friend class snapshot::ScriptCapture;
+    friend class snapshot::ScriptRestore;
 
     Suspension suspension_ = Suspension::Allowed;
     Coroutine() = default;

@@ -18,6 +18,7 @@ schuimm_add_test(ScriptTests
         ProjectTests.cpp
         VariableTests.cpp
         SchedulerTests.cpp
+        ScriptSnapshotTests.cpp
         SnapshotIdentityTests.cpp
         TypeCheckerTests.cpp
         VmTests.cpp

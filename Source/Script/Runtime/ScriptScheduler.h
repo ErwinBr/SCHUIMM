@@ -11,10 +11,16 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace schuimm::script {
+
+namespace snapshot {
+class ScriptCapture;
+class ScriptRestore;
+} // namespace snapshot
 
 // What happens when a coroutine executes more instructions in one update than its budget.
 // The outcome of a synchronous invocation (ScriptScheduler::invokeNow).
@@ -225,11 +231,42 @@ public:
     [[nodiscard]] const SchedulerSettings& settings() const noexcept { return settings_; }
 
     void setEventCallback(EventCallback callback) { callback_ = std::move(callback); }
+
+    // Snapshots (ScriptSnapshot.h). Why the scheduler is not at a boundary where its coroutines
+    // can be captured (an update or synchronous invocation runs, after-update callbacks or
+    // cancellations are queued); nullopt when it is.
+    [[nodiscard]] std::optional<std::string> snapshotIneligibility() const;
+    // A coroutine rebuilt from a snapshot, with its scheduling state (ScriptRestore::commit).
+    struct RestoredCoroutine {
+        std::unique_ptr<Coroutine> coroutine;
+        CoroutineState state = CoroutineState::Ready; // Ready or Waiting.
+        bool timedWait = false;
+        std::int64_t waitRemaining = 0;
+        PauseContext pause;
+        ExecutionOwner owner = noExecutionOwner;
+        CompletionRef awaiting;
+        std::uint32_t awaitResultRegister = noReturnRegister;
+        std::uint32_t awaitImport = 0;
+        bool abandonCancels = false;
+        CompletionRef completion;
+        bool budgetWarned = false;
+    };
+    // The handles restoreCoroutines will give `count` coroutines; nullopt unless the scheduler
+    // has no coroutines and is not updating.
+    [[nodiscard]] std::optional<std::vector<CoroutineHandle>> plannedRestoreHandles(std::size_t count) const;
+    // Inserts the coroutines, in order, into a scheduler without coroutines (their handles are
+    // plannedRestoreHandles(n)) and sets the clock. A Waiting coroutine whose token has not been
+    // delivered subscribes to it; an invocation completion cancels its coroutine when abandoned.
+    // Nothing runs. InvalidState if the scheduler has coroutines or is updating.
+    [[nodiscard]] Result<std::vector<CoroutineHandle>> restoreCoroutines(std::vector<RestoredCoroutine> coroutines,
+                                                                         std::int64_t timeNanoseconds);
+
     // Debug: called before every instruction of every coroutine (expensive; off by default).
     void setTraceCallback(TraceCallback callback) { trace_ = std::move(callback); }
 
 private:
     friend class CompletionToken;
+    friend class snapshot::ScriptCapture;
 
     struct Slot {
         std::uint32_t generation = 1;

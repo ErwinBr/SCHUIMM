@@ -495,6 +495,76 @@ void ScriptScheduler::onTokenResolved(CoroutineHandle handle, const CompletionTo
     cancel(handle);
 }
 
+std::optional<std::string> ScriptScheduler::snapshotIneligibility() const
+{
+    if (updating_) return std::string("the scheduler is updating");
+    if (invokeDepth_ > 0) return std::string("a synchronous invocation is running");
+    if (!afterUpdate_.empty()) return std::string("after-update callbacks are queued");
+    if (cancelling_ || !pendingCancellations_.empty()) return std::string("cancellations are in progress");
+    return std::nullopt;
+}
+
+std::optional<std::vector<CoroutineHandle>> ScriptScheduler::plannedRestoreHandles(std::size_t count) const
+{
+    if (updating_ || invokeDepth_ > 0 || !order_.empty() ||
+        std::any_of(slots_.begin(), slots_.end(), [](const Slot& slot) { return slot.used; })) {
+        return std::nullopt;
+    }
+    std::vector<CoroutineHandle> handles;
+    handles.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto index = static_cast<std::uint32_t>(i);
+        handles.push_back({index, i < slots_.size() ? slots_[i].generation : 1u});
+    }
+    return handles;
+}
+
+Result<std::vector<CoroutineHandle>> ScriptScheduler::restoreCoroutines(std::vector<RestoredCoroutine> coroutines,
+                                                                        std::int64_t timeNanoseconds)
+{
+    auto planned = plannedRestoreHandles(coroutines.size());
+    if (!planned) {
+        return makeError(ErrorCode::InvalidState, "Coroutines can only be restored into an idle scheduler without coroutines");
+    }
+    for (std::size_t i = 0; i < coroutines.size(); ++i) {
+        RestoredCoroutine& restored = coroutines[i];
+        if (i == slots_.size()) slots_.emplace_back();
+        Slot& slot = slots_[i];
+        slot.used = true;
+        slot.state = restored.state;
+        slot.program = restored.coroutine->program().name();
+        slot.function = restored.coroutine->entryFunction();
+        slot.coroutine = std::move(restored.coroutine);
+        slot.timedWait = restored.timedWait;
+        slot.waitRemaining = restored.waitRemaining;
+        slot.pause = restored.pause;
+        slot.startedInUpdate = 0; // Runs in the next update.
+        slot.sequence = nextSequence_++;
+        slot.budgetWarned = restored.budgetWarned;
+        slot.error.reset();
+        slot.owner = restored.owner;
+        slot.cancelRequested = false;
+        slot.completion = std::move(restored.completion);
+        slot.awaiting = std::move(restored.awaiting);
+        slot.awaitResultRegister = restored.awaitResultRegister;
+        slot.awaitImport = restored.awaitImport;
+        slot.abandonCancels = restored.abandonCancels;
+        order_.push_back(static_cast<std::uint32_t>(i));
+    }
+    for (const CoroutineHandle handle : *planned) {
+        Slot& slot = slots_[handle.index];
+        if (slot.completion) {
+            slot.completion->setAbandonHandler([this, handle] { cancel(handle); });
+        }
+        if (slot.state == CoroutineState::Waiting && slot.awaiting && !slot.awaiting->isDelivered()) {
+            slot.awaiting->addWaiter(*this, handle);
+        }
+    }
+    now_ = timeNanoseconds;
+    lastDelta_ = 0;
+    return std::move(*planned);
+}
+
 void ScriptScheduler::afterUpdate(std::function<void()> callback)
 {
     afterUpdate_.push_back(std::move(callback));
