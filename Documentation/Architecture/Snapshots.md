@@ -328,6 +328,35 @@ match the handler's parameters; a playback's persistence matches its entity; spe
 are unique and below the next id, with one narration line and one line per speaker, a known
 font and colours in range; recorded tokens are completed and not yet delivered.
 
+**Relationships.** Each record can be valid on its own and still not fit the others: a coroutine
+waiting for a token nothing will resolve, a walk driving another actor, a fade that never
+arrives. A restore refuses these too.
+
+* **Producers.** Every *pending* token has exactly one producer at the boundary: a walk, an
+  interaction, a playback, a speech line, a sound waited on, the room fade, an interface fade, or
+  a coroutine invocation (its completion: `start_game`, `ready()`, `trigger_event`, an
+  interaction's handler). An interaction and its dispatched handler, whose completion is the
+  interaction's, count as one. Resolved tokens need no producer: a recorded outcome waits only to
+  be delivered. A pending lifecycle token (`start_game`, the room's `ready()`) belongs to a
+  coroutine invocation; a token that cannot be awaited belongs to a looping animation's playback;
+  a looping sound has no token (it never ends by itself). The consumers (the coroutines waiting)
+  are checked by the script layer.
+* **Walks.** A walk's live movement request is its own actor's. A request that is no longer the
+  actor's is captured as stale and accepted.
+* **Interactions.** A live arrival request is the actor's own. A pending approach is a walk of
+  the same actor that the interaction started (`playerInteraction`). A dispatched handler is a
+  live coroutine whose invocation completion is the interaction's, running for the target's
+  behaviour instance, with the target's handler of the event as its outermost function (the
+  innermost may be anything it calls). It has no approach. A handler that has ended leaves the
+  interaction resolved, never pending.
+* **Fades** (the room, interfaces, music voices) **arrive.** A value at its target is settled.
+  Otherwise its rate is at least the distance left divided by the longest fade (3600 seconds):
+  every fade starts at distance ÷ duration and only gets closer, so a slower rate (0 included)
+  cannot come from the game. Targets are 0 or 1.
+  * The room fade moves without a token (a transition's), but a token means it has not arrived.
+  * An interface fade moves only with its pending token. One at its target with a token is
+    accepted: a fade-out of an interface already at opacity 0 completes at the next update.
+
 ## Audio
 
 `AudioSnapshot` records every playback of the session (`GameAudio`) and the music player.
@@ -356,6 +385,11 @@ by one operation only). A music voice refers to its own live playback: looping, 
 music bus, with no owner or pause context, not ended, of the voice's track, with gains in
 [0, 1] and a finite rate; an unused voice has no state; the logical track is one of the voices';
 two voices never play one track.
+
+The voices' fades must fit their roles (see "Relationships" under "Operations"): the logical
+track's voice fades to 1, every other voice to 0 (with no logical track, all of them), and a
+voice fading out has a gain above 0 (it is released when it reaches 0). Each one arrives at its
+target, so a crossfade always finishes.
 
 ## Playtime
 

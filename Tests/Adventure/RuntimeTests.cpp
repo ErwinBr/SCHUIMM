@@ -6371,13 +6371,15 @@ func none():
     g.newSession();
     REQUIRE(g.runtime->start("music", {script::Value::fromString("tune"), script::Value::fromFloat(-1.0)}).has_value());
     REQUIRE(g.runtime->start("stop", {script::Value::fromFloat(std::numeric_limits<double>::infinity())}).has_value());
+    REQUIRE(g.runtime->start("stop", {script::Value::fromFloat(3601.0)}).has_value());
     REQUIRE(g.runtime->start("unknown").has_value());
     REQUIRE(g.runtime->start("none").has_value());
     g.frames(2, 0.0);
     const std::string text = g.joined();
     CHECK(text.contains("nothing to do\n"));
-    CHECK(text.contains("Native function error in 'music': play_music(): the fade must be a finite number of seconds >= 0, not -1\n"));
-    CHECK(text.contains("in 'stop': stop_music(): the fade must be a finite number of seconds >= 0, not inf"));
+    CHECK(text.contains("Native function error in 'music': play_music(): the fade must be between 0 and 3600 seconds, not -1\n"));
+    CHECK(text.contains("in 'stop': stop_music(): the fade must be between 0 and 3600 seconds, not inf"));
+    CHECK(text.contains("in 'stop': stop_music(): the fade must be between 0 and 3600 seconds, not 3601"));
     CHECK(text.contains("in 'unknown': play_music(): unknown audio 'theme'"));
     CHECK_EQ(g.runtime->music().voiceCount(), 0);
 }

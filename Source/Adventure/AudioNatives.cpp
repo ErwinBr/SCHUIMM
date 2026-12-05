@@ -3,6 +3,7 @@
 
 #include "Adventure/AdventureContext.h"
 #include "Adventure/GameAudio.h"
+#include "Adventure/GameResource.h"
 #include "Adventure/MusicPlayer.h"
 #include "Core/Common/StringBuilder.h"
 #include "Script/Runtime/ScriptScheduler.h"
@@ -20,7 +21,8 @@ using Arguments = std::span<const Value>;
 
 std::optional<std::string> checkFade(double seconds)
 {
-    if (!std::isfinite(seconds) || seconds < 0.0) return concat("the fade must be a finite number of seconds >= 0, not ", seconds);
+    if (!std::isfinite(seconds) || seconds < 0.0 || seconds > maxFadeSeconds)
+        return concat("the fade must be between 0 and ", maxFadeSeconds, " seconds, not ", seconds);
     return std::nullopt;
 }
 

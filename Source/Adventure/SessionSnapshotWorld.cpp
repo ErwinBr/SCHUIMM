@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -226,6 +227,17 @@ snap::ReferenceShape shapeOf(const SessionSnapshot& snapshot)
 }
 
 bool finite(Vec2 v) noexcept { return std::isfinite(v.x) && std::isfinite(v.y); }
+
+// Whether a fade (room, interface, music) can arrive: settled, or moving at no less than a fade
+// of maxFadeSeconds would (the rate is fixed when it starts and the distance only shrinks).
+bool progresses(float value, float target, double rate) noexcept
+{
+    if (value == target) return true;
+    const double distance = std::fabs(static_cast<double>(target) - static_cast<double>(value));
+    return std::isfinite(rate) && rate >= distance / maxFadeSeconds * (1.0 - 1e-6);
+}
+
+bool isUnitTarget(float target) noexcept { return target == 0.0f || target == 1.0f; }
 
 Status checkText(const room::TextAppearance& text, const GameFonts& fonts, const std::string& record)
 {
@@ -730,6 +742,17 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
             return std::unexpected(worldInvalid(name, "state", status.error().message));
         }
         if (auto status = reference(record.fadeToken, Domain::Token, true, name, "fadeToken"); !status) return status;
+        // An interface fade moves only while someone may wait for it: unfinished, it has a pending
+        // token (one at its target completes at the next update).
+        const bool fading = !record.fadeToken.isNull();
+        if (fading && (record.fadeToken.state != Reference::State::Live ||
+                       snapshot.script.tokens[record.fadeToken.id].state != script::CompletionToken::State::Pending ||
+                       !isUnitTarget(record.fadeTarget))) {
+            return std::unexpected(worldInvalid(name, "fadeToken", "must be a pending fade to 0 or 1"));
+        }
+        if ((!fading && record.opacity != record.fadeTarget) || !progresses(record.opacity, record.fadeTarget, record.fadeRate)) {
+            return std::unexpected(worldInvalid(name, "fadeRate", "the fade cannot arrive at its target"));
+        }
         const snap::ValueRecord expected = self(script::ScriptType::Interface, Domain::Interface, i);
         if (auto status = behaviourOf(record.behaviour, scene.script(), &expected, name); !status) return status;
         auto objects = scene.objects();
@@ -780,6 +803,14 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         return std::unexpected(worldInvalid("room fade", {}, "out of range"));
     }
     if (auto status = reference(fade.token, Domain::Token, true, "room fade", "token"); !status) return status;
+    if (!isUnitTarget(fade.target) || !progresses(fade.amount, fade.target, fade.rate)) {
+        return std::unexpected(worldInvalid("room fade", "rate", "the fade cannot arrive at its target"));
+    }
+    if (!fade.token.isNull() &&
+        (fade.token.state != Reference::State::Live || snapshot.script.tokens[fade.token.id].state != script::CompletionToken::State::Pending ||
+         fade.amount == fade.target)) {
+        return std::unexpected(worldInvalid("room fade", "token", "only an unfinished fade has a pending token"));
+    }
     const auto anchor = [&](const std::optional<SpeechAnchorRecord>& a, std::string_view record) -> Status {
         if (a && (!finite(a->position) || a->space > static_cast<std::uint8_t>(AdventureContext::SpeechSpace::Screen))) {
             return std::unexpected(worldInvalid(std::string(record), "anchor", "out of range"));
@@ -820,11 +851,11 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         if (!valid) return std::unexpected(worldInvalid("owner", {}, "has no entity"));
     }
 
-    if (auto status = validateOperations(snapshot, shape); !status) return status;
-
     const LifecycleSnapshot& lifecycle = snapshot.lifecycle;
     if (auto status = reference(lifecycle.startOutcome, Domain::Token, true, "lifecycle", "startOutcome"); !status) return status;
     if (auto status = reference(lifecycle.ready, Domain::Token, true, "lifecycle", "ready"); !status) return status;
+
+    if (auto status = validateOperations(snapshot, shape); !status) return status;
     if (snapshot.playtimeNanoseconds < 0) return std::unexpected(worldInvalid("session", "playtime", "negative"));
     if (!lifecycle.startOutcome.isNull() && !lifecycle.started) {
         return std::unexpected(worldInvalid("lifecycle", "startOutcome", "the game has not started"));
@@ -894,10 +925,27 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         }
         return {};
     };
-    std::set<SnapshotId> tokens;
-    const auto ownToken = [&](const Reference& ref, const std::string& record) -> Status {
-        if (!tokens.insert(ref.id).second) return fail(record, "token", "belongs to two operations");
+    // Who resolves each token (Snapshots.md, "Relationships"): every pending token has exactly one
+    // producer. An interaction and its dispatched handler, whose invocation completion it is,
+    // count as one.
+    enum class Producer : std::uint8_t { Walk, Interaction, Playback, Speech, Sound, RoomFade, InterfaceFade, Invocation };
+    struct Produced {
+        Producer kind;
+        std::size_t index;
+    };
+    std::map<SnapshotId, Produced> producers;
+    const auto produce = [&](const Reference& ref, Producer kind, std::size_t index, const std::string& record) -> Status {
+        if (ref.isNull() || ref.state != Reference::State::Live) return {};
+        if (const auto [at, inserted] = producers.emplace(ref.id, Produced{kind, index}); !inserted) {
+            const bool handler = at->second.kind == Producer::Interaction && kind == Producer::Invocation &&
+                                 operations.interactions[at->second.index].handler == Reference::live(Domain::Coroutine,
+                                                                                                    static_cast<SnapshotId>(index));
+            if (!handler) return fail(record, "token", "belongs to two operations");
+        }
         return {};
+    };
+    const auto ownToken = [&](const Reference& ref, const std::string& record, Producer kind, std::size_t index) {
+        return produce(ref, kind, index, record);
     };
     for (std::size_t i = 0; i < operations.walks.size(); ++i) {
         const WalkRecord& walk = operations.walks[i];
@@ -905,7 +953,13 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         if (auto status = liveActor(walk.actor, name); !status) return status;
         if (auto status = reference(walk.request, Domain::MovementRequest, false, name, "request"); !status) return status;
         if (auto status = pendingToken(walk.token, name, "token"); !status) return status;
-        if (auto status = ownToken(walk.token, name); !status) return status;
+        if (auto status = ownToken(walk.token, name, Producer::Walk, i); !status) return status;
+        // The walk follows its actor's last request, or one replaced in this update (it ends as
+        // "replaced"); never another actor's.
+        if (walk.request.state == Reference::State::Live && walk.actor.state == Reference::State::Live &&
+            !(world.room->actors[walk.actor.id].movementRequest == walk.request)) {
+            return fail(name, "request", "is not its actor's walk");
+        }
         if (walk.target) {
             if (auto status = value(*walk.target, script::TypeRef(script::ScriptType::Entity), name, "target"); !status) return status;
         } else if (walk.playerInteraction) {
@@ -919,7 +973,7 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         if (auto status = value(interaction.target, script::TypeRef(script::ScriptType::Entity), name, "target"); !status) return status;
         if (auto status = reference(interaction.completion, Domain::Token, false, name, "completion"); !status) return status;
         if (interaction.completion.state != Reference::State::Live) return fail(name, "completion", "must be an operation");
-        if (auto status = ownToken(interaction.completion, name); !status) return status;
+        if (auto status = ownToken(interaction.completion, name, Producer::Interaction, i); !status) return status;
         if (auto status = reference(interaction.approach, Domain::Token, true, name, "approach"); !status) return status;
         if (auto status = reference(interaction.arrivalRequest, Domain::MovementRequest, true, name, "arrivalRequest"); !status) {
             return status;
@@ -966,7 +1020,7 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         }
         if (auto status = reference(playback.token, Domain::Token, false, name, "token"); !status) return status;
         if (playback.token.state != Reference::State::Live) return fail(name, "token", "must be an operation");
-        if (auto status = ownToken(playback.token, name); !status) return status;
+        if (auto status = ownToken(playback.token, name, Producer::Playback, i); !status) return status;
     }
     std::set<std::uint64_t> lines;
     std::set<std::tuple<Domain, Reference::State, SnapshotId>> speakers;
@@ -993,7 +1047,7 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         if (!fonts_->contains(line.font)) return fail(name, "font", concat("unknown font '", line.font, "'"));
         if (line.outlineWidth < 0 || line.outlineWidth > room::maxTextOutlineWidth) return fail(name, "outlineWidth", "out of range");
         if (auto status = pendingToken(line.token, name, "token"); !status) return status;
-        if (auto status = ownToken(line.token, name); !status) return status;
+        if (auto status = ownToken(line.token, name, Producer::Speech, i); !status) return status;
         if (auto status = reference(line.voice, Domain::Sound, true, name, "voice"); !status) return status;
         if (auto status = checkPause(line.pause, name); !status) return status;
     }
@@ -1019,7 +1073,8 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         }
         if (!sound.token.isNull()) {
             if (auto status = pendingToken(sound.token, name, "token"); !status) return status;
-            if (auto status = ownToken(sound.token, name); !status) return status;
+            if (auto status = ownToken(sound.token, name, Producer::Sound, i); !status) return status;
+            if (sound.loop) return fail(name, "token", "a looping sound never ends by itself, so nobody waits for it");
         }
     }
     const MusicRecord& music = audio.music;
@@ -1049,6 +1104,12 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         if (!gain(voice.gain) || !gain(voice.target) || !std::isfinite(voice.rate) || voice.rate < 0.0) {
             return fail(name, "gain", "out of range");
         }
+        // The logical track fades in (to 1), every other voice out (to 0, released at 0).
+        const bool logical = !music.track.empty() && voice.track == music.track;
+        if (voice.target != (logical ? 1.0f : 0.0f) || (!logical && voice.gain <= 0.0f) ||
+            !progresses(voice.gain, voice.target, voice.rate)) {
+            return fail(name, "rate", "the fade cannot arrive at its target");
+        }
         if (voice.track == music.track) hasTrack = true;
     }
     if (music.voices[0].active && music.voices[1].active && music.voices[0].track == music.voices[1].track) {
@@ -1056,6 +1117,81 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
     }
     if (!hasTrack) return fail("music", "track", "no voice plays the logical track");
     if (music.paused && voices == 0) return fail("music", "paused", "nothing to pause");
+
+    // The fades' tokens (their progress is checked with the world).
+    if (auto status = produce(world.roomFade.token, Producer::RoomFade, 0, "room fade"); !status) return status;
+    for (std::size_t i = 0; i < world.interfaces.size(); ++i) {
+        if (auto status = produce(world.interfaces[i].fadeToken, Producer::InterfaceFade, i, concat("interface ", i)); !status) {
+            return status;
+        }
+    }
+    // Interactions: the approach is the interaction's own walk; a dispatched handler is the
+    // target's event handler, invoked with the interaction's completion.
+    std::map<SnapshotId, std::size_t> walkTokens;
+    for (std::size_t i = 0; i < operations.walks.size(); ++i) walkTokens.emplace(operations.walks[i].token.id, i);
+    const auto pending = [&](const Reference& ref) {
+        return !ref.isNull() && ref.state == Reference::State::Live &&
+               snapshot.script.tokens[ref.id].state == script::CompletionToken::State::Pending;
+    };
+    for (std::size_t i = 0; i < operations.interactions.size(); ++i) {
+        const InteractionRecord& interaction = operations.interactions[i];
+        const std::string name = concat("interaction ", i);
+        if (interaction.arrivalRequest.state == Reference::State::Live &&
+            !(world.room->actors[interaction.actor.id].movementRequest == interaction.arrivalRequest)) {
+            return fail(name, "arrivalRequest", "is not its actor's walk");
+        }
+        if (pending(interaction.approach)) {
+            const auto walk = walkTokens.find(interaction.approach.id);
+            if (walk == walkTokens.end() || !(operations.walks[walk->second].actor == interaction.actor) ||
+                !operations.walks[walk->second].playerInteraction) {
+                return fail(name, "approach", "is not the actor's approach walk");
+            }
+        }
+        if (interaction.handler.isNull()) continue;
+        if (interaction.handler.state != Reference::State::Live) {
+            // Its handler has ended in this update: the interaction is over.
+            if (pending(interaction.completion)) return fail(name, "handler", "an ended handler leaves nothing to resolve the interaction");
+            continue;
+        }
+        if (!interaction.approach.isNull()) return fail(name, "approach", "a dispatched interaction has arrived");
+        const snap::CoroutineRecord& handler = snapshot.script.coroutines[interaction.handler.id];
+        const Reference behaviour = behaviourOf(interaction.target.reference);
+        const auto function = behaviour.isNull()
+                                  ? std::nullopt
+                                  : program_->findHandler(snapshot.script.behaviours[behaviour.id].behaviour, interaction.event);
+        if (!(handler.completion == interaction.completion) || behaviour.isNull() || !(handler.behaviour == behaviour) ||
+            !function || handler.frames.empty() || handler.frames.front().function != *function) {
+            return fail(name, "handler", "is not the target's handler of this interaction");
+        }
+    }
+    // Every coroutine invocation produces its completion; then every pending token has its producer.
+    for (std::size_t i = 0; i < snapshot.script.coroutines.size(); ++i) {
+        if (auto status = produce(snapshot.script.coroutines[i].completion, Producer::Invocation, i, concat("coroutine ", i)); !status) {
+            return status;
+        }
+    }
+    for (std::size_t i = 0; i < operations.interactions.size(); ++i) {
+        const InteractionRecord& interaction = operations.interactions[i];
+        if (interaction.handler.state == Reference::State::Live &&
+            !(snapshot.script.coroutines[interaction.handler.id].completion == interaction.completion)) {
+            return fail(concat("interaction ", i), "handler", "is not the target's handler of this interaction");
+        }
+    }
+    for (std::size_t id = 0; id < snapshot.script.tokens.size(); ++id) {
+        const snap::TokenRecord& token = snapshot.script.tokens[id];
+        if (token.state != script::CompletionToken::State::Pending) continue;
+        const auto found = producers.find(static_cast<SnapshotId>(id));
+        if (found == producers.end()) return fail(concat("token ", id), "producer", "a pending operation that nothing resolves");
+        if (!token.awaitable && found->second.kind != Producer::Playback) {
+            return fail(concat("token ", id), "awaitable", "only a looping animation's playback cannot be awaited");
+        }
+    }
+    for (const auto& [field, ref] : {std::pair{"startOutcome", snapshot.lifecycle.startOutcome}, std::pair{"ready", snapshot.lifecycle.ready}}) {
+        if (!pending(ref)) continue;
+        if (const auto found = producers.find(ref.id); found == producers.end() || found->second.kind != Producer::Invocation) {
+            return fail("lifecycle", field, "must be a lifecycle handler's invocation");
+        }
+    }
     std::set<SnapshotId> recorded;
     for (std::size_t i = 0; i < operations.recorded.size(); ++i) {
         const Reference& ref = operations.recorded[i];

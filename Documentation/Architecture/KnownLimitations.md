@@ -76,8 +76,8 @@ See [Text.md](Text.md).
 * Three fixed buses (effects, speech, music) under the master volume; no designer-defined buses,
   routing, effects or equalisers.
 * One music channel: no playlists, layers, stingers, adaptive or beat-synchronised transitions.
-  Fades are linear in volume (no equal-power curve). Music always loops, and a new track always
-  starts from its beginning.
+  Fades are linear in volume (no equal-power curve) and last at most 3600 seconds. Music always
+  loops, and a new track always starts from its beginning.
 * Resampling to the device rate is linear interpolation (adequate for effects, not mastering
   quality). There is no per-voice pitch, effects or 3D positioning; panning is a stereo balance.
 * 32 simultaneous voices, with no voice stealing or priorities. At the device level

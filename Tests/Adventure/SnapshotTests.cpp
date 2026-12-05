@@ -420,6 +420,10 @@ object fan:
 		wait(0.2)
 		print("inspected " + str(times))
 
+	func shoo():
+		walk_to(get_actor("cook"), vec2(100, 150))
+		print("shooed")
+
 object mug:
 	var looks: int = 0
 
@@ -599,6 +603,36 @@ func thumbnail():
 
 func hold_still():
 	pause_game()
+
+func stroll(to: vec2):
+	walk_to(get_actor("cook_2"), to)
+	print("strolled")
+	print(get_position(get_actor("cook_2")))
+
+func peek():
+	print("peeked " + str(interact(get_actor("cook"), get_object("fan"), "shoo")))
+
+func show_hud():
+	fade_in(get_interface("hud"), 0.5)
+	print("hud shown")
+
+func hide_hud():
+	fade_out(get_interface("hud"), 0.5)
+	print("hud gone")
+
+func darken(seconds: float):
+	fade_out(seconds)
+	print("darkened")
+
+func change_minds():
+	fade_out(get_interface("hud"), 0.0)
+	spawn stroll(vec2(300, 140))
+	spawn stroll(vec2(150, 300))
+	spawn show_hud()
+	spawn hide_hud()
+	spawn darken(0.3)
+	spawn darken(0.5)
+	spawn peek()
 
 var effect: sound
 var knock: sound
@@ -1116,6 +1150,218 @@ SCHUIMM_TEST(Operations_LifecycleHandlersAreStillWatchedAfterARestore)
     CHECK_EQ(w.session->restarts(), 1u);
 }
 
+namespace {
+
+// The first capture after a frame for which `when` holds.
+std::optional<SessionSnapshot> captureWhen(WorldGame& w, int frames, const std::function<bool(const SessionSnapshot&)>& when)
+{
+    for (int k = 0; k < frames; ++k) {
+        w.frames(1, 0.1);
+        auto snapshot = w.session->captureSnapshot();
+        if (snapshot && when(*snapshot)) return std::move(*snapshot);
+    }
+    return std::nullopt;
+}
+
+// A corrupted copy of `snapshot` is rejected as invalid, for `reason` (a part of the message,
+// unless null), and the game is unchanged.
+void expectRejected(WorldGame& w, const SessionSnapshot& snapshot, const char* what, const char* reason,
+                    const std::function<void(SessionSnapshot&)>& corrupt)
+{
+    SessionSnapshot copy = snapshot;
+    corrupt(copy);
+    const std::string before = describe(w);
+    const Status status = w.session->restoreSnapshot(copy);
+    if (status) std::fprintf(stderr, "%s: not rejected\n", what);
+    CHECK(!status.has_value());
+    if (!status) {
+        CHECK(status.error().code == ErrorCode::InvalidData);
+        if (reason != nullptr && !status.error().message.contains(reason)) {
+            std::fprintf(stderr, "%s: rejected for another reason: %s\n", what, status.error().message.c_str());
+            CHECK(false);
+        }
+    }
+    CHECK_EQ(describe(w), before);
+}
+
+std::size_t walkOf(const SessionSnapshot& s, const SnapshotReference& token)
+{
+    for (std::size_t i = 0; i < s.operations.walks.size(); ++i) {
+        if (s.operations.walks[i].token == token) return i;
+    }
+    REQUIRE(false);
+    return 0;
+}
+
+} // namespace
+
+SCHUIMM_TEST(Operations_EveryPendingOperationHasOneProducer)
+{
+    using script::snapshot::Domain;
+    WorldGame w;
+    (void)w.joined();
+    w.call("act");
+    // The cook walks; two lines are said.
+    auto snapshot = captureWhen(w, actFrames, [](const SessionSnapshot& s) {
+        return s.operations.walks.size() == 1 && s.operations.speech.size() == 2;
+    });
+    REQUIRE(snapshot.has_value());
+    const SessionSnapshot& s0 = *snapshot;
+    expectRejected(w, s0, "walk removed", "nothing resolves", [](SessionSnapshot& s) { s.operations.walks.clear(); });
+    expectRejected(w, s0, "line removed", "nothing resolves", [](SessionSnapshot& s) { s.operations.speech.pop_back(); });
+    expectRejected(w, s0, "two producers", "two operations", [](SessionSnapshot& s) {
+        s.operations.speech[0].token = s.operations.walks[0].token;
+    });
+    expectRejected(w, s0, "lifecycle", "lifecycle handler", [](SessionSnapshot& s) { s.lifecycle.ready = s.operations.walks[0].token; });
+    expectRejected(w, s0, "not awaitable", nullptr, [](SessionSnapshot& s) {
+        s.script.tokens[s.operations.walks[0].token.id].awaitable = false;
+    });
+    expectRejected(w, s0, "orphan", "nothing resolves", [](SessionSnapshot& s) { s.script.tokens.push_back({}); });
+    REQUIRE(w.session->restoreSnapshot(s0).has_value());
+}
+
+SCHUIMM_TEST(Operations_WalksAndInteractionsBelongToTheirActors)
+{
+    using script::snapshot::Domain;
+    WorldGame w;
+    (void)w.joined();
+    w.call("act");
+    // Both cooks walk: the cook to the fan, cook_2 approaching it.
+    auto both = captureWhen(w, actFrames, [](const SessionSnapshot& s) {
+        return s.operations.walks.size() == 2 && s.operations.walks[0].request.state == SnapshotReference::State::Live &&
+               s.operations.walks[1].request.state == SnapshotReference::State::Live;
+    });
+    REQUIRE(both.has_value());
+    expectRejected(w, *both, "swapped requests", "its actor's walk", [](SessionSnapshot& s) {
+        std::swap(s.operations.walks[0].request, s.operations.walks[1].request);
+    });
+    // The cook approaches the fan to interact.
+    auto approaching = captureWhen(w, actFrames, [](const SessionSnapshot& s) {
+        return !s.operations.interactions.empty() && !s.operations.interactions[0].approach.isNull();
+    });
+    REQUIRE(approaching.has_value());
+    expectRejected(w, *approaching, "approach without interaction", "approach walk", [](SessionSnapshot& s) {
+        s.operations.walks[walkOf(s, s.operations.interactions[0].approach)].playerInteraction = false;
+    });
+    expectRejected(w, *approaching, "approach of another actor", "its actor's walk", [](SessionSnapshot& s) {
+        const SnapshotReference cook = s.operations.interactions[0].actor;
+        s.operations.interactions[0].actor = SnapshotReference::live(Domain::Actor, cook.id == 0 ? 1 : 0);
+    });
+    // The fan's inspect() runs as the interaction's handler.
+    auto handling = captureWhen(w, actFrames, [](const SessionSnapshot& s) {
+        return !s.operations.interactions.empty() && s.operations.interactions[0].handler.state == SnapshotReference::State::Live;
+    });
+    REQUIRE(handling.has_value());
+    const SnapshotReference handler = handling->operations.interactions[0].handler;
+    std::optional<script::snapshot::SnapshotId> other; // Another coroutine (the kitchen clock or the ticker).
+    for (std::size_t i = 0; i < handling->script.coroutines.size(); ++i) {
+        if (i != handler.id && handling->script.coroutines[i].completion.isNull()) other = static_cast<script::snapshot::SnapshotId>(i);
+    }
+    REQUIRE(other.has_value());
+    expectRejected(w, *handling, "another coroutine", "target's handler", [&](SessionSnapshot& s) {
+        s.operations.interactions[0].handler = SnapshotReference::live(Domain::Coroutine, *other);
+    });
+    // (The script layer already refuses a behaviour function running for another behaviour.)
+    expectRejected(w, *handling, "another behaviour", nullptr, [&](SessionSnapshot& s) {
+        s.script.coroutines[handler.id].behaviour = s.world.interfaces[0].behaviour;
+    });
+    expectRejected(w, *handling, "another completion", nullptr, [&](SessionSnapshot& s) {
+        std::swap(s.script.coroutines[handler.id].completion, s.script.coroutines[*other].completion);
+    });
+    expectRejected(w, *handling, "ended handler", "ended handler", [](SessionSnapshot& s) {
+        s.script.staleCoroutines = std::max(s.script.staleCoroutines, 1u);
+        s.operations.interactions[0].handler = SnapshotReference::stale(Domain::Coroutine, 0);
+    });
+    REQUIRE(w.session->restoreSnapshot(*handling).has_value());
+}
+
+SCHUIMM_TEST(Operations_FadesMustArrive)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("act");
+    // The hud fades out; the room is not faded.
+    auto hud = captureWhen(w, actFrames, [](const SessionSnapshot& s) {
+        return !s.world.interfaces[0].fadeToken.isNull() && s.world.roomFade.token.isNull();
+    });
+    REQUIRE(hud.has_value());
+    expectRejected(w, *hud, "interface without token", "cannot arrive", [](SessionSnapshot& s) {
+        s.world.interfaces[0].fadeToken = SnapshotReference::null(script::snapshot::Domain::Token);
+    });
+    expectRejected(w, *hud, "interface stopped", "cannot arrive", [](SessionSnapshot& s) { s.world.interfaces[0].fadeRate = 0.0; });
+    expectRejected(w, *hud, "interface half way", "fade to 0 or 1", [](SessionSnapshot& s) { s.world.interfaces[0].fadeTarget = 0.5f; });
+    expectRejected(w, *hud, "settled room fade with token", "unfinished fade", [](SessionSnapshot& s) {
+        s.world.roomFade.token = s.world.interfaces[0].fadeToken;
+    });
+    // The room fades out.
+    auto room = captureWhen(w, actFrames, [](const SessionSnapshot& s) { return !s.world.roomFade.token.isNull(); });
+    REQUIRE(room.has_value());
+    REQUIRE(room->world.roomFade.amount != room->world.roomFade.target);
+    expectRejected(w, *room, "room stopped", "cannot arrive", [](SessionSnapshot& s) { s.world.roomFade.rate = 0.0; });
+    expectRejected(w, *room, "room crawling", "cannot arrive", [](SessionSnapshot& s) { s.world.roomFade.rate = 1e-300; });
+    expectRejected(w, *room, "room half way", "cannot arrive", [](SessionSnapshot& s) { s.world.roomFade.target = 0.5f; });
+    expectRejected(w, *room, "room token dropped", "nothing resolves", [](SessionSnapshot& s) {
+        s.world.roomFade.token = SnapshotReference::null(script::snapshot::Domain::Token);
+    });
+    REQUIRE(w.session->restoreSnapshot(*room).has_value());
+}
+
+// Changed minds: a walk replaced by another, an interface fading in told to fade out at opacity 0
+// (a pending fade at its target), a room fade replaced (its token recorded, not yet delivered)
+// and an interaction whose handler walks its actor on (its arrival request replaced). All of it
+// is legitimate.
+SCHUIMM_TEST(Operations_ReplacedOperationsRoundTrip)
+{
+    constexpr int frames = 30;
+    std::vector<std::string> straight;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call("change_minds");
+        straight = trace(w, frames);
+        std::string all;
+        for (const std::string& frame : straight) all += frame;
+        for (const char* line : {"strolled\nvec2(150.0, 300.0)", "hud gone", "darkened", "shooed", "peeked True"}) {
+            if (!all.contains(line)) std::fprintf(stderr, "missing: %s\n", line);
+            CHECK(all.contains(line));
+        }
+    }
+    struct {
+        bool staleRequest = false, fadeAtTarget = false, recordedFade = false;
+    } seen;
+    for (int k = 0; k < frames; ++k) {
+        WorldGame w;
+        (void)w.joined();
+        w.call("change_minds");
+        (void)trace(w, k);
+        auto snapshot = w.session->captureSnapshot();
+        if (!snapshot) std::fprintf(stderr, "frame %d: %s\n", k, snapshot.error().message.c_str());
+        REQUIRE(snapshot.has_value());
+        for (const InteractionRecord& interaction : snapshot->operations.interactions) {
+            seen.staleRequest |= interaction.arrivalRequest.state == SnapshotReference::State::Stale &&
+                                 interaction.handler.state == SnapshotReference::State::Live;
+        }
+        const InterfaceRecord& hud = snapshot->world.interfaces[0];
+        seen.fadeAtTarget |= !hud.fadeToken.isNull() && hud.opacity == hud.fadeTarget;
+        seen.recordedFade |= !snapshot->operations.recorded.empty() && !snapshot->world.roomFade.token.isNull();
+        const Status restored = w.session->restoreSnapshot(*snapshot);
+        if (!restored) std::fprintf(stderr, "frame %d: %s\n", k, restored.error().message.c_str());
+        REQUIRE(restored.has_value());
+        const std::vector<std::string> after = trace(w, frames - k);
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (after[i] != straight[static_cast<std::size_t>(k) + i]) {
+                std::fprintf(stderr, "captured after frame %d, frame %zu differs:\n--- straight\n%s--- restored\n%s", k,
+                             static_cast<std::size_t>(k) + i, straight[static_cast<std::size_t>(k) + i].c_str(), after[i].c_str());
+                CHECK(false);
+                break;
+            }
+        }
+    }
+    CHECK(seen.staleRequest);
+    CHECK(seen.fadeAtTarget);
+    CHECK(seen.recordedFade);
+}
+
 // --- audio (Snapshots.md, "Audio") -----------------------------------------------------------------
 
 namespace {
@@ -1283,6 +1529,27 @@ SCHUIMM_TEST(Audio_InconsistentAudioIsRejected)
     rejects("music gain", [](SessionSnapshot& s) { s.audio.music.voices[1].gain = 2.0f; });
     rejects("sound reference", [](SessionSnapshot& s) {
         s.audio.music.voices[1].sound = SnapshotReference::live(script::snapshot::Domain::Sound, 99);
+    });
+    // Fades that cannot arrive, and targets that do not fit the voices' roles.
+    const MusicRecord& music = snapshot->audio.music;
+    const std::size_t in = music.voices[0].track == music.track ? 0 : 1;
+    const std::size_t out = 1 - in;
+    REQUIRE(music.voices[out].gain > 0.0f);
+    REQUIRE(music.voices[out].gain != music.voices[out].target);
+    expectRejected(w, *snapshot, "music stopped", "cannot arrive", [&](SessionSnapshot& s) { s.audio.music.voices[out].rate = 0.0; });
+    expectRejected(w, *snapshot, "music crawling", "cannot arrive", [&](SessionSnapshot& s) { s.audio.music.voices[out].rate = 1e-12; });
+    expectRejected(w, *snapshot, "music half way", "cannot arrive", [&](SessionSnapshot& s) { s.audio.music.voices[out].target = 0.5f; });
+    expectRejected(w, *snapshot, "logical fading out", "cannot arrive", [&](SessionSnapshot& s) { s.audio.music.voices[in].target = 0.0f; });
+    expectRejected(w, *snapshot, "silent voice kept", "cannot arrive", [&](SessionSnapshot& s) { s.audio.music.voices[out].gain = 0.0f; });
+    // A looping sound ends only when stopped: nothing waits for it.
+    std::optional<std::size_t> loop;
+    for (std::size_t i = 0; i < snapshot->audio.sounds.size(); ++i) {
+        if (snapshot->audio.sounds[i].loop && snapshot->audio.sounds[i].owner.state == SnapshotReference::State::Live) loop = i;
+    }
+    REQUIRE(loop.has_value());
+    expectRejected(w, *snapshot, "looping sound waited", "looping sound", [&](SessionSnapshot& s) {
+        s.script.tokens.push_back({});
+        s.audio.sounds[*loop].token = SnapshotReference::live(script::snapshot::Domain::Token, static_cast<script::snapshot::SnapshotId>(s.script.tokens.size() - 1));
     });
     REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
     w.frames(30, 0.1);

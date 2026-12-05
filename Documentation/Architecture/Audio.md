@@ -216,8 +216,8 @@ func silence():
   `restart_music()`. This lets every room ask for its own music on entry: a neighbouring room
   with the same music does not interrupt it.
 * **Another track** fades in while the old one fades out, both over the given time (a crossfade).
-  Without music it simply fades in. A fade of 0 (or none) is immediate. Negative or non-finite
-  fades are errors.
+  Without music it simply fades in. A fade of 0 (or none) is immediate. A fade lasts at most
+  3600 seconds, like room and interface fades; a negative, longer or non-finite fade is an error.
 * **A track that is still fading out** (after `stop_music()` or a crossfade) is not restarted
   when it is asked for again: it fades back in from where it is.
 * **Interruptions.** At most two playbacks exist. A new track that needs one while both are in
