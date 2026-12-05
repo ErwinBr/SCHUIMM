@@ -58,6 +58,16 @@ public:
         AudioBus bus = AudioBus::Effects;
         bool loop = false; // Whole sounds only (a stream loops by its producer).
         bool paused = false;
+        std::uint32_t startFrame = 0; // Whole sounds: the first frame played (< the sound's length).
+    };
+
+    // Where a voice's playback is, as mix() last left it (packed in one lock-free word).
+    // `generation` is the playback it belongs to: a different one means mix() has not started
+    // the voice's current playback yet. `frame` is the next frame of a whole sound, or the number
+    // of device frames a stream has consumed so far (modulo 2^32).
+    struct Position {
+        std::uint32_t generation = 0;
+        std::uint32_t frame = 0;
     };
 
     // --- Main thread -----------------------------------------------------------------------
@@ -81,6 +91,12 @@ public:
         return ended_[static_cast<std::size_t>(voice)].load(std::memory_order_acquire);
     }
 
+    [[nodiscard]] Position position(int voice) const noexcept
+    {
+        const std::uint64_t packed = positions_[static_cast<std::size_t>(voice)].load(std::memory_order_acquire);
+        return {static_cast<std::uint32_t>(packed), static_cast<std::uint32_t>(packed >> 32)};
+    }
+
     // --- Audio thread ----------------------------------------------------------------------
     // Writes `frames` interleaved stereo frames to `out` (overwriting it).
     void mix(float* out, std::uint32_t frames) noexcept;
@@ -96,6 +112,7 @@ private:
         std::atomic<Control> control{Control::Stopped};
         std::atomic<float> volume{1.0f};
         std::atomic<float> pan{0.0f};
+        std::atomic<std::uint32_t> startFrame{0};
     };
 
     // Owned by mix().
@@ -103,6 +120,7 @@ private:
         const Sound* sound = nullptr;
         StreamBuffer* stream = nullptr;
         std::size_t position = 0;     // next frame (whole sounds)
+        std::uint32_t consumed = 0;   // device frames read from the stream (wraps)
         std::uint32_t generation = 0; // last playback started on this voice
         float gainLeft = 1.0f;        // gains reached at the end of the previous buffer
         float gainRight = 1.0f;
@@ -118,14 +136,17 @@ private:
     static_assert(std::atomic<AudioBus>::is_always_lock_free);
     static_assert(std::atomic<Control>::is_always_lock_free);
     static_assert(std::atomic<float>::is_always_lock_free);
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 
     void end(Voice& voice, int index) noexcept;
+    void publishPosition(const Voice& voice, int index) noexcept;
     // The left and right gain a voice is heading for: volume x bus x balance.
     [[nodiscard]] std::pair<float, float> targetGains(const Shared& shared, AudioBus bus) const noexcept;
 
     std::array<Shared, voiceCount> shared_{};
     std::array<Voice, voiceCount> voices_{};
     std::array<std::atomic<std::uint32_t>, voiceCount> ended_{}; // audio -> main
+    std::array<std::atomic<std::uint64_t>, voiceCount> positions_{}; // audio -> main (Position)
     std::array<std::atomic<float>, audioBusCount> busVolumes_{1.0f, 1.0f, 1.0f};
     std::atomic<float> masterVolume_{1.0f};
     std::atomic<bool> allPaused_{false};

@@ -210,6 +210,7 @@ snap::ReferenceShape shapeOf(const SessionSnapshot& snapshot)
     shape.live[index(Domain::Interface)] = world.interfaces.size();
     shape.live[index(Domain::Item)] = world.items.size();
     shape.live[index(Domain::Room)] = world.rooms.size();
+    shape.live[index(Domain::Sound)] = snapshot.audio.sounds.size();
     shape.live[index(Domain::PauseKey)] = world.pauseKeys.size();
     shape.live[index(Domain::Owner)] = world.owners.size();
     shape.live[index(Domain::Array)] = snapshot.script.arrays.size();
@@ -262,8 +263,6 @@ std::optional<std::string> AdventureRuntime::snapshotIneligibility() const
         // Queued dispatches run after the script update that queued them (never at a boundary).
         if (interaction.dispatchQueued && interaction.completion->isPending()) return "an interaction is being dispatched";
     }
-    // Sounds and music are captured from Stage E (audio) on.
-    if (audio_->playbackCount() > 0 || !music_->track().empty()) return "sounds or music are playing";
     return host_.scheduler().snapshotIneligibility();
 }
 
@@ -301,6 +300,8 @@ Result<SessionSnapshot> AdventureRuntime::captureSnapshot()
         for (const room::RoomObject& object : scene.objects()) mapper.addLive(Domain::Object, object.handle().id);
     }
     for (const ItemInstance& item : inventory_.items()) mapper.addLive(Domain::Item, item.handle.id);
+    const std::vector<GameAudio::Saved> sounds = audio_->capture();
+    for (const GameAudio::Saved& sound : sounds) mapper.addLive(Domain::Sound, sound.handle.id);
 
     script::snapshot::ScriptCapture capture(host_.scheduler(), globals_, mapper);
     if (!capture.status()) return std::unexpected(capture.status().error());
@@ -509,6 +510,42 @@ Result<SessionSnapshot> AdventureRuntime::captureSnapshot()
         auto reference = token(recorded);
         if (!reference) return std::unexpected(reference.error());
         operations.recorded.push_back(*reference);
+    }
+
+    // Audio: the playbacks in the order they were started, and the music player.
+    AudioSnapshot& audio = snapshot.audio;
+    for (const GameAudio::Saved& sound : sounds) {
+        SoundRecord record;
+        record.recording = sound.recording;
+        if (sound.owner != script::noExecutionOwner) {
+            auto owner = mapper.captureOwner(sound.owner);
+            if (!owner) return std::unexpected(owner.error());
+            record.owner = *owner;
+        }
+        record.bus = sound.bus;
+        record.loop = sound.loop;
+        record.stream = sound.stream;
+        record.paused = sound.paused;
+        record.ended = sound.ended;
+        record.volume = sound.volume;
+        record.pan = sound.pan;
+        record.position = sound.position;
+        if (sound.pause) {
+            auto pause = mapper.pause(*sound.pause);
+            if (!pause) return std::unexpected(pause.error());
+            record.pause = *pause;
+        }
+        auto soundToken = token(sound.token);
+        if (!soundToken) return std::unexpected(soundToken.error());
+        record.token = *soundToken;
+        audio.sounds.push_back(std::move(record));
+    }
+    const MusicPlayer::Saved music = music_->capture();
+    audio.music.track = music.track;
+    audio.music.paused = music.paused;
+    for (std::size_t i = 0; i < music.voices.size(); ++i) {
+        const MusicPlayer::SavedVoice& voice = music.voices[i];
+        audio.music.voices[i] = {voice.active, voice.track, mapper.entity(Domain::Sound, voice.sound), voice.gain, voice.target, voice.rate};
     }
 
     // The script state last: it records every coroutine, global and object reached so far.
@@ -845,6 +882,16 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         }
     };
 
+    // An engine pause context (a speech line's, a sound's).
+    const auto checkPause = [&](const snap::PauseRecord& pause, const std::string& name) -> Status {
+        if (pause.key > snap::PauseRecord::Key::Host) return fail(name, "pause", "unknown key");
+        if (pause.key == snap::PauseRecord::Key::Host) {
+            if (auto status = reference(pause.hostKey, Domain::PauseKey, false, name, "pause"); !status) return status;
+        } else if (!pause.hostKey.isNull()) {
+            return fail(name, "pause", "a global key has no host key");
+        }
+        return {};
+    };
     std::set<SnapshotId> tokens;
     const auto ownToken = [&](const Reference& ref, const std::string& record) -> Status {
         if (!tokens.insert(ref.id).second) return fail(record, "token", "belongs to two operations");
@@ -946,14 +993,67 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         if (auto status = pendingToken(line.token, name, "token"); !status) return status;
         if (auto status = ownToken(line.token, name); !status) return status;
         if (auto status = reference(line.voice, Domain::Sound, true, name, "voice"); !status) return status;
-        const snap::PauseRecord& pause = line.pause;
-        if (pause.key > snap::PauseRecord::Key::Host) return fail(name, "pause", "unknown key");
-        if (pause.key == snap::PauseRecord::Key::Host) {
-            if (auto status = reference(pause.hostKey, Domain::PauseKey, false, name, "pause"); !status) return status;
-        } else if (!pause.hostKey.isNull()) {
-            return fail(name, "pause", "a global key has no host key");
+        if (auto status = checkPause(line.pause, name); !status) return status;
+    }
+
+    // Audio: every playback's recording and position, and the music player's voices.
+    const AudioSnapshot& audio = snapshot.audio;
+    for (std::size_t i = 0; i < audio.sounds.size(); ++i) {
+        const SoundRecord& sound = audio.sounds[i];
+        const std::string name = concat("sound ", i);
+        if (sound.recording.size() > settings.limits.maxStringLength) return fail(name, "recording", "too long");
+        auto duration = audio_->recordingDuration(sound.recording);
+        if (!duration) return fail(name, "recording", duration.error().message);
+        if (auto status = reference(sound.owner, Domain::Owner, true, name, "owner"); !status) return status;
+        if (sound.bus > AudioBus::Music) return fail(name, "bus", "unknown bus");
+        if (!std::isfinite(sound.volume) || sound.volume < 0.0f || !std::isfinite(sound.pan) || std::fabs(sound.pan) > 1.0f) {
+            return fail(name, "volume", "out of range");
+        }
+        if (!std::isfinite(sound.position) || sound.position < 0.0 || sound.position > *duration + 1e-6) {
+            return fail(name, "position", concat("outside the recording (", *duration, " seconds)"));
+        }
+        if (sound.pause) {
+            if (auto status = checkPause(*sound.pause, name); !status) return status;
+        }
+        if (!sound.token.isNull()) {
+            if (auto status = pendingToken(sound.token, name, "token"); !status) return status;
+            if (auto status = ownToken(sound.token, name); !status) return status;
         }
     }
+    const MusicRecord& music = audio.music;
+    std::set<SnapshotId> musicSounds;
+    bool hasTrack = music.track.empty();
+    int voices = 0;
+    for (std::size_t i = 0; i < music.voices.size(); ++i) {
+        const MusicVoiceRecord& voice = music.voices[i];
+        const std::string name = concat("music voice ", i);
+        if (!voice.active) {
+            if (!voice.track.empty() || !voice.sound.isNull() || voice.gain != 0.0f || voice.target != 0.0f || voice.rate != 0.0) {
+                return fail(name, "active", "an unused voice has no state");
+            }
+            continue;
+        }
+        ++voices;
+        if (auto status = reference(voice.sound, Domain::Sound, false, name, "sound"); !status) return status;
+        if (voice.sound.state != Reference::State::Live || !musicSounds.insert(voice.sound.id).second) {
+            return fail(name, "sound", "must be a playback of its own");
+        }
+        const SoundRecord& sound = audio.sounds[voice.sound.id];
+        if (sound.recording != voice.track || !sound.loop || !sound.stream || sound.bus != AudioBus::Music || !sound.owner.isNull() ||
+            sound.ended || sound.pause) {
+            return fail(name, "sound", "must be the track's looping, streamed music playback");
+        }
+        const auto gain = [](float g) { return std::isfinite(g) && g >= 0.0f && g <= 1.0f; };
+        if (!gain(voice.gain) || !gain(voice.target) || !std::isfinite(voice.rate) || voice.rate < 0.0) {
+            return fail(name, "gain", "out of range");
+        }
+        if (voice.track == music.track) hasTrack = true;
+    }
+    if (music.voices[0].active && music.voices[1].active && music.voices[0].track == music.voices[1].track) {
+        return fail("music", "voices", "two voices play the same track");
+    }
+    if (!hasTrack) return fail("music", "track", "no voice plays the logical track");
+    if (music.paused && voices == 0) return fail("music", "paused", "nothing to pause");
     std::set<SnapshotId> recorded;
     for (std::size_t i = 0; i < operations.recorded.size(); ++i) {
         const Reference& ref = operations.recorded[i];
@@ -1044,6 +1144,12 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
     const auto items = inventory_.items();
     for (std::size_t i = 0; i < items.size(); ++i) {
         if (auto status = bind(Domain::Item, i, items[i].handle.id); !status) return status;
+    }
+    // Sound handles are unique in the process: every playback gets a fresh one.
+    std::vector<script::ObjectRef> soundHandles;
+    for (std::size_t i = 0; i < snapshot.audio.sounds.size(); ++i) {
+        soundHandles.push_back(script::allocateEntityHandle());
+        if (auto status = bind(Domain::Sound, i, soundHandles.back().id); !status) return status;
     }
     for (std::size_t i = 0; i < world.pauseKeys.size(); ++i) {
         const PauseKeyRecord& key = world.pauseKeys[i];
@@ -1170,6 +1276,58 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         if (reference.isNull()) return script::CompletionRef{};
         return restore.token(reference);
     };
+    const auto pauseContext = [&](const snap::PauseRecord& record) -> Result<script::PauseContext> {
+        script::PauseKey key = record.key == snap::PauseRecord::Key::GlobalUnpauseable ? script::pauseKeyGlobalUnpauseable
+                                                                                       : script::pauseKeyGlobal;
+        if (record.key == snap::PauseRecord::Key::Host) {
+            auto restored = mapper.restorePauseKey(record.hostKey);
+            if (!restored) return std::unexpected(restored.error());
+            key = *restored;
+        }
+        return script::PauseContext{key, record.override};
+    };
+    // The playbacks first (speech lines refer to their voices), started where they were.
+    const AudioSnapshot& audio = snapshot.audio;
+    for (std::size_t i = 0; i < audio.sounds.size(); ++i) {
+        const SoundRecord& record = audio.sounds[i];
+        GameAudio::Saved saved;
+        saved.handle = soundHandles[i];
+        saved.recording = record.recording;
+        if (!record.owner.isNull()) {
+            auto owner = mapper.restoreOwner(record.owner);
+            if (!owner) return std::unexpected(owner.error());
+            saved.owner = *owner;
+        }
+        saved.bus = record.bus;
+        saved.loop = record.loop;
+        saved.stream = record.stream;
+        saved.paused = record.paused;
+        saved.ended = record.ended;
+        saved.volume = record.volume;
+        saved.pan = record.pan;
+        saved.position = record.position;
+        if (record.pause) {
+            auto pause = pauseContext(*record.pause);
+            if (!pause) return std::unexpected(pause.error());
+            saved.pause = *pause;
+        }
+        auto token = optionalToken(record.token);
+        if (!token) return std::unexpected(token.error());
+        saved.token = std::move(*token);
+        if (auto status = audio_->restore(saved); !status) return status;
+    }
+    MusicPlayer::Saved music;
+    music.track = audio.music.track;
+    music.paused = audio.music.paused;
+    for (std::size_t i = 0; i < music.voices.size(); ++i) {
+        const MusicVoiceRecord& voice = audio.music.voices[i];
+        if (!voice.active) continue;
+        auto sound = mapper.handle(voice.sound, Domain::Sound);
+        if (!sound) return std::unexpected(sound.error());
+        music.voices[i] = {true, voice.track, *sound, voice.gain, voice.target, voice.rate};
+    }
+    music_->restore(music);
+
     for (const WalkRecord& record : operations.walks) {
         auto actor = mapper.handle(record.actor, Domain::Actor);
         auto request = mapper.handle(record.request, Domain::MovementRequest);
@@ -1244,14 +1402,9 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         auto voice = mapper.handle(record.voice, Domain::Sound);
         if (!voice) return std::unexpected(voice.error());
         line.voice = *voice;
-        script::PauseKey key = record.pause.key == snap::PauseRecord::Key::GlobalUnpauseable ? script::pauseKeyGlobalUnpauseable
-                                                                                             : script::pauseKeyGlobal;
-        if (record.pause.key == snap::PauseRecord::Key::Host) {
-            auto restored = mapper.restorePauseKey(record.pause.hostKey);
-            if (!restored) return std::unexpected(restored.error());
-            key = *restored;
-        }
-        line.pause = script::PauseContext{key, record.pause.override};
+        auto pause = pauseContext(record.pause);
+        if (!pause) return std::unexpected(pause.error());
+        line.pause = *pause;
         line.talking = record.talking;
         context.speech_.push_back(std::move(line));
     }

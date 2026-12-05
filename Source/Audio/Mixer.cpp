@@ -27,6 +27,7 @@ void Mixer::start(int voice, std::uint32_t generation, const Playback& playback)
     shared.volume.store(playback.volume, std::memory_order_relaxed);
     shared.pan.store(playback.pan, std::memory_order_relaxed);
     shared.control.store(playback.paused ? Control::Paused : Control::Playing, std::memory_order_relaxed);
+    shared.startFrame.store(playback.startFrame, std::memory_order_relaxed);
     // Publishes everything above: mix() reads the fields only after it has seen this value.
     shared.generation.store(generation, std::memory_order_release);
 }
@@ -55,6 +56,12 @@ void Mixer::end(Voice& voice, int index) noexcept
     voice.stream = nullptr;
     // Release: the main thread may free the sound and reuse the voice once it sees this.
     ended_[static_cast<std::size_t>(index)].store(voice.generation, std::memory_order_release);
+}
+
+void Mixer::publishPosition(const Voice& voice, int index) noexcept
+{
+    const std::uint64_t frame = voice.stream != nullptr ? voice.consumed : static_cast<std::uint32_t>(voice.position);
+    positions_[static_cast<std::size_t>(index)].store(frame << 32 | voice.generation, std::memory_order_release);
 }
 
 std::pair<float, float> Mixer::targetGains(const Shared& shared, AudioBus bus) const noexcept
@@ -92,11 +99,13 @@ void Mixer::mix(float* out, std::uint32_t frames) noexcept
             const auto [left, right] = targetGains(shared, voice.bus);
             voice.gainLeft = left;
             voice.gainRight = right;
-            voice.position = 0;
+            voice.position = voice.stream == nullptr ? shared.startFrame.load(std::memory_order_relaxed) : 0;
+            voice.consumed = 0;
             voice.active = voice.stream != nullptr || (voice.sound != nullptr && voice.sound->frameCount() > 0);
             if (!voice.active) {
                 end(voice, index);
             }
+            publishPosition(voice, index);
         }
         if (!voice.active) {
             continue;
@@ -131,8 +140,10 @@ void Mixer::mix(float* out, std::uint32_t frames) noexcept
                 const std::size_t got = voice.stream->read(scratch_.data(), want);
                 for (std::size_t i = 0; i < got; ++i) add(frame + static_cast<std::uint32_t>(i), scratch_.data() + i * 2);
                 frame += static_cast<std::uint32_t>(got);
+                voice.consumed += static_cast<std::uint32_t>(got);
                 if (got < want) break;
             }
+            publishPosition(voice, index);
             voice.gainLeft = targetLeft;
             voice.gainRight = targetRight;
             if (voice.stream->drained()) {
@@ -155,6 +166,7 @@ void Mixer::mix(float* out, std::uint32_t frames) noexcept
         }
         voice.gainLeft = targetLeft;
         voice.gainRight = targetRight;
+        publishPosition(voice, index);
         if (!voice.loop && voice.position >= length) {
             end(voice, index);
         }

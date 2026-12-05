@@ -49,6 +49,9 @@ public:
     [[nodiscard]] const std::string& name() const noexcept { return name_; }
     // Back to the first frame (for looping). False if the decoder cannot seek.
     [[nodiscard]] bool rewind();
+    // To frame `frame` (a playback that starts part-way); the next read() starts there. False if
+    // the decoder cannot seek there (past the end, damaged data).
+    [[nodiscard]] bool seek(std::size_t frame);
 
 private:
     VorbisStream() = default;
@@ -61,6 +64,7 @@ private:
     std::size_t frames_ = 0;
     std::size_t decoded_ = 0; // Frames read since the start (or the last rewind).
     bool failed_ = false;
+    bool atEnd_ = false; // Sought to the very end: nothing more to read.
 };
 
 // The duration of an Ogg Vorbis file without decoding its audio (validation, headless timing).

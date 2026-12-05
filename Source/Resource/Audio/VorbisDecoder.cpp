@@ -116,6 +116,7 @@ VorbisStream::~VorbisStream()
 
 std::size_t VorbisStream::read(float* out, std::size_t frames)
 {
+    if (atEnd_) return 0;
     std::size_t done = 0;
     while (done < frames) {
         const std::size_t want = std::min<std::size_t>(frames - done, 1u << 16);
@@ -135,7 +136,23 @@ std::size_t VorbisStream::read(float* out, std::size_t frames)
 bool VorbisStream::rewind()
 {
     decoded_ = 0;
+    atEnd_ = false;
     return stb_vorbis_seek_start(decoder_->handle) != 0;
+}
+
+bool VorbisStream::seek(std::size_t frame)
+{
+    if (frame == 0) return rewind();
+    if (frames_ > 0 && frame > frames_) return false;
+    if (frame == frames_) {
+        decoded_ = frame;
+        atEnd_ = true;
+        return true;
+    }
+    atEnd_ = false;
+    if (frame > 0xFFFFFFFFu || stb_vorbis_seek(decoder_->handle, static_cast<unsigned>(frame)) == 0) return false;
+    decoded_ = frame;
+    return true;
 }
 
 Result<double> vorbisDuration(std::span<const std::byte> data, std::string_view sourceName)

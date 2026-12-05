@@ -82,6 +82,34 @@ SCHUIMM_TEST(Vorbis_StreamsInPiecesAndRewinds)
     CHECK(chunk[19] == whole->samples()[19]);
 }
 
+SCHUIMM_TEST(Vorbis_StreamsSeekToAFrame)
+{
+    const auto bytes = oggBytes("tone_stereo_44100_2s.ogg");
+    const auto whole = decodeVorbis(bytes, "tone.ogg");
+    REQUIRE(whole.has_value());
+    auto stream = VorbisStream::open(bytes, "tone.ogg");
+    REQUIRE(stream.has_value());
+    VorbisStream& s = **stream;
+    std::vector<float> chunk(100 * 2);
+    // Anywhere in the stream: the next frames are the recording's from there.
+    for (const std::size_t frame : {std::size_t{1}, std::size_t{4410}, std::size_t{50000}, s.frameCount() - 50}) {
+        REQUIRE(s.seek(frame));
+        const std::size_t got = s.read(chunk.data(), 50);
+        CHECK_EQ(got, std::size_t{50});
+        float worst = 0.0f;
+        for (std::size_t i = 0; i < got * 2; ++i) worst = std::max(worst, std::fabs(chunk[i] - whole->samples()[frame * 2 + i]));
+        CHECK(worst < 1e-4f);
+    }
+    // The very end: nothing more to read, not a failure; past it: refused.
+    REQUIRE(s.seek(s.frameCount()));
+    CHECK_EQ(s.read(chunk.data(), 10), std::size_t{0});
+    CHECK(!s.failed());
+    CHECK(!s.seek(s.frameCount() + 1));
+    REQUIRE(s.seek(0));
+    CHECK_EQ(s.read(chunk.data(), 10), std::size_t{10});
+    CHECK(chunk[0] == whole->samples()[0]);
+}
+
 SCHUIMM_TEST(Vorbis_MalformedFilesAreRejected)
 {
     auto bytes = oggBytes("tone_stereo_44100_2s.ogg");

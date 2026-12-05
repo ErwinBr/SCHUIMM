@@ -62,6 +62,24 @@ public:
     [[nodiscard]] std::optional<VoiceState> incoming() const;
     [[nodiscard]] std::optional<VoiceState> outgoing() const;
 
+    // Session snapshots: the logical track, the pause and both voices (their playbacks are
+    // GameAudio's and are restored there first, with their volumes).
+    struct SavedVoice {
+        bool active = false;
+        std::string track;
+        script::ObjectRef sound;
+        float gain = 0.0f;
+        float target = 0.0f;
+        double rate = 0.0;
+    };
+    struct Saved {
+        std::string track;
+        bool paused = false;
+        std::array<SavedVoice, 2> voices;
+    };
+    [[nodiscard]] Saved capture() const;
+    void restore(const Saved& saved);
+
 private:
     // Plain members with a flag, not std::optional: GCC -O3 misreads moved optionals of strings
     // as uninitialised (-Wmaybe-uninitialized).

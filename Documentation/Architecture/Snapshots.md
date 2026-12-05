@@ -206,9 +206,9 @@ the next `GameSession::update`. The game must be at rest there:
   is requested; the session has not failed.
 
 A paused game can be captured, and so can a game in the middle of its operations: walks,
-interactions, animations, speech, fades and outcomes waiting for delivery (see "Operations").
-An interaction whose handler dispatch is queued within the frame cannot be at the boundary.
-Until the audio stage is in, the session is also ineligible while a sound or music plays.
+interactions, animations, speech, fades, outcomes waiting for delivery (see "Operations"),
+sounds and music (see "Audio"). An interaction whose handler dispatch is queued within the frame
+cannot be at the boundary.
 
 **Restoring** is transactional up to the point where the old game goes:
 
@@ -229,9 +229,9 @@ Until the audio stage is in, the session is also ineligible while a sound or mus
    4. the script state is prepared, with the entities' behaviour instances bound;
    5. the entities' state (movement included), the inventory, rooms, camera, cursor, room fade,
       speech settings and the lifecycle tokens are applied (no events);
-   6. the operations are rebuilt directly (not by replaying gameplay commands): walks,
-      interactions, animation playbacks, speech lines and recorded outcomes, each with its
-      abandon handler re-attached;
+   6. the operations are rebuilt directly (not by replaying gameplay commands): the sounds and
+      the music player, walks, interactions, animation playbacks, speech lines and recorded
+      outcomes, each with its abandon handler re-attached;
    7. the coroutines go back into the scheduler; nothing runs;
    8. derived state: authored identifiers, the native cursor, and the hovered entity (recorded
       silently: no `mouse_over_changed()` for the restore itself).
@@ -258,6 +258,7 @@ index in its domain:
 | pause key | the room's own key, or an entity's handle, as coroutines carry them |
 | owner | the session, the room, an actor of the room, or an interface |
 | movement request | the actors' last movement requests, in actor order |
+| sound | the session's playbacks (music included), in the order they were started |
 
 Entities are restored by authored id, so references to them are remapped to the new handles.
 A reference to an entity that no longer existed when the snapshot was taken (an actor of a room
@@ -325,6 +326,35 @@ moving actor can walk; every token is pending and used by one operation only; th
 match the handler's parameters; a playback's persistence matches its entity; speech line ids
 are unique and below the next id, with one narration line and one line per speaker, a known
 font and colours in range; recorded tokens are completed and not yet delivered.
+
+## Audio
+
+`AudioSnapshot` records every playback of the session (`GameAudio`) and the music player.
+
+* **Sounds:** the recording's id, the owner (null for music), the bus, loop, whether it streams,
+  `pause_sound()`, volume and pan, the pause context it freezes with, the token waited on, and
+  whether it has ended (stopped or played out, its waiters told at the next update). Its
+  **position** is the time into the recording, in seconds, within the loop for a looping one:
+  * an audible playback's is what has been heard (`AudioDevice::playbackPosition`, never the
+    stream's read-ahead);
+  * a simulated one (no device, or no free voice) runs on the game clock, so its position is the
+    game time it has run (loops included).
+* **Music:** the logical track, the pause, and both voices: their track, playback, gain, target
+  and rate. A crossfade is restored with both tracks at their positions and gains.
+
+Restoring starts every playback again at its position, with a fresh handle: heard when the device
+has a free voice, simulated otherwise (music too: a restore never fails for want of a voice),
+paused if it was paused; the game pause is not restored, so nothing is frozen. Speech lines find
+their voices through the sound ids. The bus volumes are the player's preferences and stay as
+they are (not part of a snapshot).
+
+**Validation** reads each recording's duration once (decoding a WAV or reading an Ogg Vorbis
+header, cached for the session) and checks: a known recording; a position inside it; a known bus;
+finite volume and pan; the pause context, owner and token references (a token pending, waited on
+by one operation only). A music voice refers to its own live playback: looping, streamed, on the
+music bus, with no owner or pause context, not ended, of the voice's track, with gains in
+[0, 1] and a finite rate; an unused voice has no state; the logical track is one of the voices';
+two voices never play one track.
 
 ## Diagnostics and limits
 

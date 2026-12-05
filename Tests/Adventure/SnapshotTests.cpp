@@ -280,6 +280,62 @@ std::span<const std::byte> bytesOf(std::string_view text) { return std::as_bytes
 
 AssetPath asset(std::string_view text) { return AssetPath::parse(text).value(); }
 
+// A 0.5 s mono WAV at 8000 Hz.
+std::vector<std::byte> halfSecondWav()
+{
+    std::vector<std::byte> out;
+    const auto u32 = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::byte>((v >> (8 * i)) & 0xFF));
+    };
+    const auto u16 = [&](std::uint16_t v) {
+        out.push_back(static_cast<std::byte>(v & 0xFF));
+        out.push_back(static_cast<std::byte>(v >> 8));
+    };
+    const auto tag = [&](const char* t) {
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::byte>(t[i]));
+    };
+    const std::uint32_t frames = 4000;
+    tag("RIFF");
+    u32(36 + frames * 2);
+    tag("WAVE");
+    tag("fmt ");
+    u32(16);
+    u16(1);
+    u16(1);
+    u32(8000);
+    u32(16000);
+    u16(2);
+    u16(16);
+    tag("data");
+    u32(frames * 2);
+    for (std::uint32_t i = 0; i < frames; ++i) u16(static_cast<std::uint16_t>((i % 40) * 400));
+    return out;
+}
+
+// Renders a device's output by hand (no real audio thread).
+class ManualAudioBackend final : public AudioBackend {
+public:
+    Status start(RenderCallback callback, void* user) override
+    {
+        callback_ = callback;
+        user_ = user;
+        return {};
+    }
+    void stop() override { callback_ = nullptr; }
+    int sampleRate() const override { return 8000; }
+    std::string backendName() const override { return "Manual"; }
+    std::string deviceName() const override { return "test"; }
+    void render(std::uint32_t frames)
+    {
+        std::vector<float> out(frames * 2);
+        if (callback_ != nullptr) callback_(user_, out.data(), frames);
+    }
+
+private:
+    RenderCallback callback_ = nullptr;
+    void* user_ = nullptr;
+};
+
 // A game with two rooms, actors with behaviours, static, animated and text objects, persistent
 // and loadable interfaces, items, a cursor and a font. Every lifecycle handler prints, so a
 // restore that ran one would show.
@@ -293,8 +349,15 @@ struct WorldGame {
     std::vector<std::string> output;
     std::vector<script::ScriptError> errors;
 
-    WorldGame()
+    explicit WorldGame(AudioDevice* device = nullptr)
     {
+        write("Audio/door.wav", halfSecondWav());
+        for (const auto& [name, file] : {std::pair{"Audio/theme.ogg", "tone_stereo_22050_quarter.ogg"},
+                                         std::pair{"Audio/tune.ogg", "tone_stereo_44100_2s.ogg"}}) {
+            auto bytes = fs::readFile(path::join(SCHUIMM_TEST_ASSET_DIR, concat("Audio/", file)));
+            REQUIRE(bytes.has_value());
+            write(name, *bytes);
+        }
         auto font = fs::readFile(path::join(SCHUIMM_DEMO_ASSET_DIR, "Fonts/NotoSans-Regular.ttf"));
         REQUIRE(font.has_value());
         write("Fonts/Noto.ttf", *font);
@@ -533,6 +596,36 @@ func thumbnail():
 
 func hold_still():
 	pause_game()
+
+var effect: sound
+var knock: sound
+
+var hum: sound
+
+func listen():
+	wait(hum)
+	print("hum over")
+
+func noise():
+	effect = play_sound("door", True)
+	hum = play_sound("tune")
+	spawn listen()
+	set_volume(effect, 0.5)
+	play_music("tune", 0.4)
+	knock = play_sound("door")
+	wait(knock)
+	print("knocked " + str(is_playing(effect)))
+	stop_sound(hum)
+	pause_sound(effect)
+	play_music("theme", 0.3)
+	wait(0.6)
+	resume_sound(effect)
+	say("Shh.", "door")
+	print("hushed")
+	stop_sound(effect)
+	stop_music(0.2)
+	wait(0.3)
+	print("quiet")
 )");
         write("Game.game.json", R"({ "version": 1, "id": "world_game", "program": "Scripts/Game.schb",
   "global_scripts": ["Scripts/Global.sch"],
@@ -540,7 +633,9 @@ func hold_still():
   "interfaces": ["UI/Hud.interface.json", "UI/Panel.interface.json", "UI/Note.interface.json"],
   "items": ["Items/Key.item.json", "Items/Coin.item.json"],
   "cursors": [{"id": "look", "image": "Art/sheet.png", "hotspot": [0, 0]}],
-  "fonts": [{"id": "ui", "file": "Fonts/Noto.ttf", "size": 20}] })");
+  "fonts": [{"id": "ui", "file": "Fonts/Noto.ttf", "size": 20}],
+  "audio": [{"id": "door", "file": "Audio/door.wav"}, {"id": "theme", "file": "Audio/theme.ogg"},
+            {"id": "tune", "file": "Audio/tune.ogg"}] })");
         locator = std::make_unique<AssetLocator>(AssetLocator::create(root).value());
         auto built = compileGame(*locator, asset("Game.game.json"));
         REQUIRE(built.has_value());
@@ -558,6 +653,7 @@ func hold_still():
         natives = std::move(*bound);
         auto created = GameSession::create({.host = &host, .natives = &*natives, .assets = locator.get(),
                                             .game = asset("Game.game.json"),
+                                            .audio = device,
                                             .presentation = {.virtualResolution = {640, 360}}});
         if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
         REQUIRE(created.has_value());
@@ -703,6 +799,16 @@ std::string describe(WorldGame& w)
                            actor.movement().nextWaypoint, " travelled ", actor.movement().travelled, "\n");
         }
     }
+    for (const GameAudio::Saved& sound : runtime.audio().capture()) {
+        text += concat("  sound ", sound.recording, " at ", sound.position, " volume ", sound.volume, " paused ", sound.paused,
+                       " ended ", sound.ended, " heard ", runtime.audio().isAudible(sound.handle), "\n");
+    }
+    const MusicPlayer::Saved music = runtime.music().capture();
+    text += concat("music '", music.track, "' paused ", music.paused);
+    for (const auto& voice : music.voices) {
+        if (voice.active) text += concat(" [", voice.track, " ", voice.gain, " -> ", voice.target, "]");
+    }
+    text += "\n";
     text += concat("globals ticks ", w.global("ticks"), " room ", w.global("room_ticks"), " handlers ", w.global("handlers"), "\n");
     text += concat("coroutines ", w.host.activeCount(), " session ", runtime.sessionCoroutineCount(), "\n");
     return text;
@@ -1005,4 +1111,177 @@ SCHUIMM_TEST(Operations_LifecycleHandlersAreStillWatchedAfterARestore)
     w.call("again");
     w.frames(2, 0.0);
     CHECK_EQ(w.session->restarts(), 1u);
+}
+
+// --- audio (Snapshots.md, "Audio") -----------------------------------------------------------------
+
+namespace {
+constexpr int noiseFrames = 26;
+} // namespace
+
+SCHUIMM_TEST(Audio_ARestoredGameContinuesItsSoundsExactly)
+{
+    std::vector<std::string> straight;
+    {
+        WorldGame w; // No device: every playback is simulated on the game clock.
+        (void)w.joined();
+        w.call("noise");
+        straight = trace(w, noiseFrames);
+        std::string all;
+        for (const std::string& frame : straight) all += frame;
+        for (const char* line : {"knocked True", "hum over", "hushed", "quiet"}) {
+            if (!all.contains(line)) std::fprintf(stderr, "missing: %s\n", line);
+            CHECK(all.contains(line));
+        }
+        CHECK(straight.back().contains("music '' paused 0\n"));
+    }
+    struct {
+        bool crossfade = false, paused = false, ended = false, voice = false, music = false;
+    } seen;
+    for (int k = 1; k < noiseFrames; ++k) {
+        WorldGame w;
+        (void)w.joined();
+        w.call("noise");
+        (void)trace(w, k);
+        auto snapshot = w.session->captureSnapshot();
+        if (!snapshot) std::fprintf(stderr, "frame %d: %s\n", k, snapshot.error().message.c_str());
+        REQUIRE(snapshot.has_value());
+        const AudioSnapshot& a = snapshot->audio;
+        seen.crossfade |= a.music.voices[0].active && a.music.voices[1].active;
+        seen.music |= !a.music.track.empty();
+        for (const SoundRecord& sound : a.sounds) {
+            seen.paused |= sound.paused;
+            seen.ended |= sound.ended && !sound.token.isNull();
+        }
+        for (const SpeechLineRecord& line : snapshot->operations.speech) seen.voice |= !line.voice.isNull();
+        const Status restored = w.session->restoreSnapshot(*snapshot);
+        if (!restored) std::fprintf(stderr, "frame %d: %s\n", k, restored.error().message.c_str());
+        REQUIRE(restored.has_value());
+        const std::vector<std::string> after = trace(w, noiseFrames - k);
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (after[i] != straight[static_cast<std::size_t>(k) + i]) {
+                std::fprintf(stderr, "captured after frame %d, frame %zu differs:\n--- straight\n%s--- restored\n%s", k,
+                             static_cast<std::size_t>(k) + i, straight[static_cast<std::size_t>(k) + i].c_str(), after[i].c_str());
+                CHECK(false);
+                break;
+            }
+        }
+    }
+    CHECK(seen.crossfade);
+    CHECK(seen.music);
+    CHECK(seen.paused);
+    CHECK(seen.ended);
+    CHECK(seen.voice);
+}
+
+SCHUIMM_TEST(Audio_AudibleSoundsStartAgainWhereTheyWereHeard)
+{
+    Logger logger{LogLevel::Off};
+    auto backend = std::make_unique<ManualAudioBackend>();
+    ManualAudioBackend& manual = *backend;
+    auto device = AudioDevice::create(std::move(backend), logger);
+    REQUIRE(device.has_value());
+    AudioDevice& audio = **device;
+    WorldGame w(&audio);
+    (void)w.joined();
+    w.call("noise");
+    w.frames(1, 0.1);
+    manual.render(800); // 0.1 s heard of every playback.
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(snapshot->audio.sounds.size() == std::size_t{4});
+    for (const SoundRecord& sound : snapshot->audio.sounds) CHECK_NEAR(sound.position, 0.1, 1e-6);
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    // New voices, at the positions heard, at their volumes.
+    GameAudio& restored = w.runtime().audio();
+    const auto sounds = restored.capture();
+    REQUIRE(sounds.size() == std::size_t{4});
+    for (const GameAudio::Saved& sound : sounds) {
+        CHECK(restored.isAudible(sound.handle));
+        const auto position = audio.playbackPosition(restored.instance(sound.handle));
+        REQUIRE(position.has_value());
+        CHECK_NEAR(*position, 0.1, 1e-6);
+    }
+    CHECK_NEAR(audio.volume(restored.instance(sounds[0].handle)), 0.5, 1e-6);
+    CHECK_EQ(w.runtime().music().track(), std::string("tune"));
+    // The knock ends when the rest of it has been heard: 0.4 s more, not 0.5 s.
+    manual.render(3000);
+    w.frames(1, 0.0);
+    CHECK_EQ(w.joined(), std::string());
+    manual.render(250);
+    w.frames(2, 0.0);
+    CHECK_EQ(w.joined(), std::string("knocked True\nhum over\n"));
+    // A paused playback is restored paused.
+    auto paused = w.session->captureSnapshot();
+    REQUIRE(paused.has_value());
+    CHECK(paused->audio.sounds[0].paused);
+    REQUIRE(w.session->restoreSnapshot(*paused).has_value());
+    const auto again = w.runtime().audio().capture();
+    CHECK(again[0].paused);
+    CHECK(audio.state(w.runtime().audio().instance(again[0].handle)) == PlaybackState::Paused);
+}
+
+SCHUIMM_TEST(Audio_ASimulatedGameIsHeardWhenRestoredWithADevice)
+{
+    WorldGame silent;
+    (void)silent.joined();
+    silent.call("noise");
+    silent.frames(3, 0.1);
+    auto snapshot = silent.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+
+    Logger logger{LogLevel::Off};
+    auto device = AudioDevice::create(std::make_unique<ManualAudioBackend>(), logger);
+    REQUIRE(device.has_value());
+    WorldGame heard(device->get());
+    (void)heard.joined();
+    const Status restored = heard.session->restoreSnapshot(*snapshot);
+    if (!restored) std::fprintf(stderr, "%s\n", restored.error().message.c_str());
+    REQUIRE(restored.has_value());
+    GameAudio& audio = heard.runtime().audio();
+    const auto sounds = audio.capture();
+    REQUIRE(sounds.size() == snapshot->audio.sounds.size());
+    for (std::size_t i = 0; i < sounds.size(); ++i) {
+        CHECK(audio.isAudible(sounds[i].handle));
+        const auto position = (*device)->playbackPosition(audio.instance(sounds[i].handle));
+        REQUIRE(position.has_value());
+        CHECK_NEAR(*position, snapshot->audio.sounds[i].position, 1e-3);
+    }
+}
+
+SCHUIMM_TEST(Audio_InconsistentAudioIsRejected)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("noise");
+    w.frames(8, 0.1); // Crossfading; the effect paused.
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(snapshot->audio.music.voices[0].active && snapshot->audio.music.voices[1].active);
+    const std::string before = describe(w);
+    const auto rejects = [&](const char* what, const std::function<void(SessionSnapshot&)>& corrupt) {
+        SessionSnapshot copy = *snapshot;
+        corrupt(copy);
+        const Status status = w.session->restoreSnapshot(copy);
+        if (status) std::fprintf(stderr, "%s: not rejected\n", what);
+        CHECK(!status.has_value());
+        if (!status) CHECK(status.error().code == ErrorCode::InvalidData);
+        CHECK_EQ(describe(w), before);
+    };
+    rejects("position", [](SessionSnapshot& s) { s.audio.sounds[0].position = 0.75; });
+    rejects("negative position", [](SessionSnapshot& s) { s.audio.sounds[0].position = -0.1; });
+    rejects("recording", [](SessionSnapshot& s) { s.audio.sounds[0].recording = "missing"; });
+    rejects("bus", [](SessionSnapshot& s) { s.audio.sounds[0].bus = static_cast<AudioBus>(7); });
+    rejects("volume", [](SessionSnapshot& s) { s.audio.sounds[0].volume = std::numeric_limits<float>::quiet_NaN(); });
+    rejects("music sound", [](SessionSnapshot& s) {
+        s.audio.music.voices[0].sound = SnapshotReference::live(script::snapshot::Domain::Sound, 0);
+    });
+    rejects("music track", [](SessionSnapshot& s) { s.audio.music.track = "door"; });
+    rejects("music gain", [](SessionSnapshot& s) { s.audio.music.voices[1].gain = 2.0f; });
+    rejects("sound reference", [](SessionSnapshot& s) {
+        s.audio.music.voices[1].sound = SnapshotReference::live(script::snapshot::Domain::Sound, 99);
+    });
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    w.frames(30, 0.1);
+    CHECK(w.joined().contains("quiet"));
 }

@@ -71,6 +71,14 @@ struct Fixture {
         device = AudioDevice::create(std::move(created), logger).value();
     }
 
+    // A sound whose frame i has the value i / 1000 (mono, so both channels).
+    std::shared_ptr<const Sound> ramp(std::size_t frames)
+    {
+        std::vector<float> samples(frames);
+        for (std::size_t i = 0; i < frames; ++i) samples[i] = static_cast<float>(i) / 1000.0f;
+        return device->createSound(SoundData::create(1, device->sampleRate(), std::move(samples)).value()).value();
+    }
+
     // A constant-valued sound of `frames` frames.
     std::shared_ptr<const Sound> constant(float value, std::size_t frames)
     {
@@ -462,6 +470,13 @@ public:
         position_ = 0;
         return true;
     }
+    bool seek(std::size_t frame) override
+    {
+        if (frame > frames_) return false;
+        position_ = frame;
+        return true;
+    }
+    std::size_t frameCount() const override { return frames_; }
     // A damaged source: its end is a decoding error, not the real end.
     bool failed() const override { return damaged && position_ == frames_; }
     std::string_view name() const override { return "counting.ogg"; }
@@ -639,4 +654,105 @@ SCHUIMM_TEST(AudioDevice_LoopingStreamsRewindTheirSourceAndConvertTheRate)
     f.device->resume(paused);
     const auto out = f.backend->render(4);
     CHECK(std::fabs(out[0] - 0.0001f) < 1e-7f);
+}
+
+SCHUIMM_TEST(AudioDevice_PlaybackPositionIsWhatWasHeard)
+{
+    Fixture f; // 1000 Hz: a frame is a millisecond.
+    const SoundInstance once = f.device->play(f.ramp(100));
+    REQUIRE(once.isValid());
+    CHECK_NEAR(*f.device->playbackPosition(once), 0.0, 1e-9); // Not mixed yet.
+    (void)f.backend->render(30);
+    CHECK_NEAR(*f.device->playbackPosition(once), 0.030, 1e-9);
+    f.device->pause(once);
+    (void)f.backend->render(30);
+    CHECK_NEAR(*f.device->playbackPosition(once), 0.030, 1e-9); // Paused: it stays.
+    f.device->resume(once);
+    (void)f.backend->render(100); // Plays out.
+    CHECK(!f.device->playbackPosition(once).has_value());
+
+    // A loop: within its current iteration.
+    const SoundInstance loop = f.device->play(f.ramp(100), {1.0f, true});
+    (void)f.backend->render(250);
+    CHECK_NEAR(*f.device->playbackPosition(loop), 0.050, 1e-9);
+    f.device->stop(loop);
+    (void)f.backend->render(10);
+    f.device->update();
+    CHECK(!f.device->playbackPosition(loop).has_value());
+    // A stale handle on a reused voice knows nothing.
+    const SoundInstance next = f.device->play(f.ramp(100));
+    CHECK_EQ(next.voice, loop.voice);
+    CHECK(!f.device->playbackPosition(loop).has_value());
+    CHECK(f.device->playbackPosition(next).has_value());
+}
+
+SCHUIMM_TEST(AudioDevice_PlaybacksStartAtAnOffset)
+{
+    Fixture f;
+    PlaybackSettings settings;
+    settings.startSeconds = 0.040;
+    const SoundInstance part = f.device->play(f.ramp(100), settings);
+    CHECK_NEAR(*f.device->playbackPosition(part), 0.040, 1e-9);
+    auto out = f.backend->render(10);
+    CHECK_NEAR(out[0], 0.040, 1e-6); // Frame 40 first.
+    CHECK_NEAR(out[18], 0.049, 1e-6);
+    CHECK_NEAR(*f.device->playbackPosition(part), 0.050, 1e-9);
+    f.device->stop(part);
+
+    // A loop starts at the same place within its loop; past the end of a single play it ends.
+    settings.loop = true;
+    settings.startSeconds = 0.250;
+    const SoundInstance loop = f.device->play(f.ramp(100), settings);
+    out = f.backend->render(1);
+    CHECK_NEAR(out[0], 0.050, 1e-6);
+    f.device->stop(loop);
+    settings.loop = false;
+    settings.startSeconds = 5.0;
+    const SoundInstance over = f.device->play(f.ramp(100), settings);
+    out = f.backend->render(4);
+    CHECK_EQ(out[0], 0.0f);
+    CHECK(f.device->state(over) == PlaybackState::Stopped);
+    // Paused at its offset until resumed.
+    settings.startSeconds = 0.010;
+    settings.startPaused = true;
+    const SoundInstance paused = f.device->play(f.ramp(100), settings);
+    (void)f.backend->render(20);
+    CHECK_NEAR(*f.device->playbackPosition(paused), 0.010, 1e-9);
+    f.device->resume(paused);
+    out = f.backend->render(1);
+    CHECK_NEAR(out[0], 0.010, 1e-6);
+}
+
+SCHUIMM_TEST(AudioDevice_AStreamsPositionCountsHeardFramesNotItsReadAhead)
+{
+    Fixture f;
+    auto source = std::make_unique<CountingSource>(9000);
+    CountingSource& counting = *source;
+    PlaybackSettings settings;
+    settings.startSeconds = 2.5;
+    const SoundInstance instance = f.device->stream(std::move(source), settings, 1.0);
+    REQUIRE(instance.isValid());
+    CHECK(counting.reads >= 1000); // A second decoded ahead,
+    CHECK_NEAR(*f.device->playbackPosition(instance), 2.5, 1e-9); // none of it heard.
+    auto out = f.backend->render(100);
+    CHECK_NEAR(out[0], 2501.0 / 10000.0, 1e-6); // Source frame 2500 first.
+    CHECK_NEAR(*f.device->playbackPosition(instance), 2.6, 1e-9);
+    f.device->update();
+    (void)f.backend->render(100);
+    CHECK_NEAR(*f.device->playbackPosition(instance), 2.7, 1e-9);
+
+    f.device->stop(instance);
+
+    // A looping stream starts within its loop, and counts on past the end (the caller wraps it).
+    auto looping = std::make_unique<CountingSource>(1000);
+    settings.loop = true;
+    settings.startSeconds = 2.9; // 2900 frames into a 1000-frame loop: frame 900.
+    const SoundInstance loop = f.device->stream(std::move(looping), settings, 0.5);
+    out = f.backend->render(2);
+    CHECK_NEAR(out[2], 902.0 / 10000.0, 1e-6); // The second frame heard is frame 901.
+    for (int i = 0; i < 4; ++i) {
+        (void)f.backend->render(100);
+        f.device->update();
+    }
+    CHECK_NEAR(*f.device->playbackPosition(loop), 0.9 + 0.402, 1e-9);
 }

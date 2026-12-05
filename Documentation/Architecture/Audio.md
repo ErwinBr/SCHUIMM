@@ -271,6 +271,17 @@ SoundInstance s = (*audio)->stream(std::move(source), {.loop = true, .bus = Audi
   `Application` calls them when it is suspended and resumed.
 * `update()` reclaims voices whose playback ended and releases their sounds. The `Application`
   calls it once per frame.
+* **Positions and offsets** (session snapshots, [Snapshots.md](Snapshots.md#audio)):
+  `playbackPosition(i)` is where the playback is in its recording, in seconds, counting what has
+  been *heard*: the mixer publishes each voice's next frame (whole sounds) or the device frames
+  it has consumed (streams) after every period. A stream's read-ahead (decoded but still in its
+  ring buffer) is never counted. A whole looping sound reports its position within the current
+  iteration; a looping stream counts on past its end, and the adventure layer wraps it by the
+  recording's duration. Empty once the playback ended, and for a stale handle.
+  `PlaybackSettings::startSeconds` starts a playback part-way: a whole sound at that frame (within
+  the loop when looping; past the end of a single play it ends at once), a stream by seeking its
+  source (`AudioStreamSource::seek`, `VorbisStream::seek` with `stb_vorbis_seek`) before the
+  first fill. A source that cannot seek plays from the start, with a warning.
 
 ## Threading model
 
@@ -290,7 +301,10 @@ They communicate without locks, through fixed state that cannot overflow:
   value simply supersedes an older one. No control call can be dropped, so `state()` and
   `volume()` always report what the next period applies.
 * **Audio → main:** per voice, an atomic "ended generation" is written when a playback finishes or
-  has been stopped.
+  has been stopped, and an atomic position: the playback's generation and frame packed into one
+  lock-free 64-bit word (so the main thread never pairs one playback's frame with another's
+  generation). A stream's frame count wraps at 2^32; `update()` extends it to 64 bits once per
+  frame.
 
 A new playback is published by writing its sound, loop flag, volume and state, and then its
 generation (release). `mix()` reads the generation (acquire) and starts a playback whenever it

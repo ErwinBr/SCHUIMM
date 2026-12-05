@@ -126,7 +126,7 @@ std::optional<std::uint32_t> AudioDevice::freeVoice()
     return static_cast<std::uint32_t>(free - slots_.begin());
 }
 
-SoundInstance AudioDevice::publish(std::uint32_t voice, const PlaybackSettings& settings)
+SoundInstance AudioDevice::publish(std::uint32_t voice, const PlaybackSettings& settings, std::uint32_t startFrame)
 {
     VoiceSlot& slot = slots_[voice];
     // The mixer starts a playback when the voice's generation changes, so the new one must
@@ -144,6 +144,7 @@ SoundInstance AudioDevice::publish(std::uint32_t voice, const PlaybackSettings& 
     slot.volume = sanitiseVolume(settings.volume);
     slot.pan = sanitisePan(settings.pan);
     slot.inUse = true;
+    slot.startFrame = startFrame;
     Mixer::Playback playback;
     playback.sound = slot.sound.get();
     playback.stream = slot.streaming ? slot.streaming->buffer.get() : nullptr;
@@ -152,6 +153,7 @@ SoundInstance AudioDevice::publish(std::uint32_t voice, const PlaybackSettings& 
     playback.bus = settings.bus;
     playback.loop = settings.loop && !slot.streaming;
     playback.paused = settings.startPaused;
+    playback.startFrame = startFrame;
     mixer_->start(static_cast<int>(voice), generation, playback);
     return {voice, generation};
 }
@@ -168,10 +170,17 @@ SoundInstance AudioDevice::play(std::shared_ptr<const Sound> sound, PlaybackSett
     }
     const auto voice = freeVoice();
     if (!voice) return {};
+    // The first frame: within the loop, or at most the end (it then ends at once).
+    std::uint32_t startFrame = 0;
+    if (std::isfinite(settings.startSeconds) && settings.startSeconds > 0.0) {
+        const auto frames = static_cast<std::uint64_t>(std::llround(std::min(settings.startSeconds, 1e9) * sampleRate_));
+        const std::uint64_t length = sound->frameCount();
+        startFrame = static_cast<std::uint32_t>(settings.loop && length > 0 ? frames % length : std::min(frames, length));
+    }
     VoiceSlot& slot = slots_[*voice];
     slot.sound = std::move(sound);
     slot.streaming.reset();
-    return publish(*voice, settings);
+    return publish(*voice, settings, startFrame);
 }
 
 SoundInstance AudioDevice::stream(std::unique_ptr<AudioStreamSource> source, PlaybackSettings settings, double bufferSeconds)
@@ -187,6 +196,17 @@ SoundInstance AudioDevice::stream(std::unique_ptr<AudioStreamSource> source, Pla
     streaming->ratio = static_cast<double>(source->sampleRate()) / sampleRate_;
     streaming->loop = settings.loop;
     streaming->source = std::move(source);
+    if (std::isfinite(settings.startSeconds) && settings.startSeconds > 0.0) {
+        AudioStreamSource& from = *streaming->source;
+        auto frame = static_cast<std::size_t>(std::llround(std::min(settings.startSeconds, 1e9) * from.sampleRate()));
+        if (const std::size_t length = from.frameCount(); length > 0) frame = settings.loop ? frame % length : std::min(frame, length);
+        if (from.seek(frame)) {
+            streaming->startSeconds = static_cast<double>(frame) / from.sampleRate();
+        } else {
+            logger_.warning(category, concat("The stream '", from.name(), "' cannot start part-way: it plays from the start"));
+            if (!from.rewind()) return {};
+        }
+    }
     const double seconds = std::isfinite(bufferSeconds) ? std::clamp(bufferSeconds, 0.05, 10.0) : 1.0;
     streaming->buffer = std::make_unique<StreamBuffer>(static_cast<std::size_t>(seconds * sampleRate_));
     fill(*streaming); // Full before the mixer sees it.
@@ -302,6 +322,22 @@ std::uint32_t AudioDevice::underruns(SoundInstance instance) const
     return slot.generation == instance.generation && slot.streaming ? slot.streaming->buffer->underruns() : 0;
 }
 
+std::optional<double> AudioDevice::playbackPosition(SoundInstance instance) const
+{
+    const VoiceSlot* slot = slotFor(instance);
+    if (slot == nullptr || mixer_->endedGeneration(static_cast<int>(instance.voice)) == instance.generation) return std::nullopt;
+    const Mixer::Position position = mixer_->position(static_cast<int>(instance.voice));
+    const bool started = position.generation == slot->generation;
+    if (slot->streaming) {
+        const Streaming& streaming = *slot->streaming;
+        // The mixer's count wraps at 2^32 frames; update() keeps the full count, so only the
+        // frames since then are added here.
+        const std::uint64_t consumed = started ? streaming.consumed + static_cast<std::uint32_t>(position.frame - streaming.lastConsumed) : 0;
+        return streaming.startSeconds + static_cast<double>(consumed) / sampleRate_;
+    }
+    return static_cast<double>(started ? position.frame : slot->startFrame) / sampleRate_;
+}
+
 void AudioDevice::setBusVolume(AudioBus bus, float volume)
 {
     busVolumes_[static_cast<std::size_t>(bus)] = sanitiseVolume(volume);
@@ -367,7 +403,12 @@ void AudioDevice::update()
             slot.sound.reset(); // main thread: freeing memory is fine here
             slot.streaming.reset();
         } else if (slot.inUse && slot.streaming && slot.state != PlaybackState::Stopped) {
-            fill(*slot.streaming); // Decoding happens here, never on the audio thread.
+            Streaming& streaming = *slot.streaming;
+            if (const Mixer::Position position = mixer_->position(static_cast<int>(voice)); position.generation == slot.generation) {
+                streaming.consumed += static_cast<std::uint32_t>(position.frame - streaming.lastConsumed);
+                streaming.lastConsumed = position.frame;
+            }
+            fill(streaming); // Decoding happens here, never on the audio thread.
         }
     }
 }

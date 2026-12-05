@@ -117,6 +117,33 @@ public:
                    std::vector<script::CompletionRef>& recorded);
 
     [[nodiscard]] std::size_t playbackCount() const noexcept { return playbacks_.size(); }
+
+    // Session snapshots (Snapshots.md, "Audio"): a playback's logical state. `position` is where
+    // it is in its recording, in seconds: what has been heard of an audible one, the game time it
+    // ran of a simulated one; within the current iteration of a loop.
+    struct Saved {
+        script::ObjectRef handle;
+        std::string recording;
+        script::ExecutionOwner owner = script::noExecutionOwner;
+        AudioBus bus = AudioBus::Effects;
+        bool loop = false;
+        bool stream = false;
+        bool paused = false;
+        bool ended = false; // Stopped or played out, its waits not yet told.
+        float volume = 1.0f;
+        float pan = 0.0f;
+        double position = 0.0;
+        std::optional<script::PauseContext> pause;
+        script::CompletionRef token;
+    };
+    // The playbacks, in the order they were started.
+    [[nodiscard]] std::vector<Saved> capture() const;
+    // A recording's duration in seconds (decoding or reading its header once); validation.
+    [[nodiscard]] Result<double> recordingDuration(std::string_view id);
+    // Starts a playback again where it was, with the handle it is given: heard at its position
+    // when a voice is free, simulated otherwise (music too); paused if it was. Frozen as the
+    // freeze predicate says now.
+    [[nodiscard]] Status restore(const Saved& saved);
     // The device instance of a playback (tests); invalid for a silent or ended one.
     [[nodiscard]] SoundInstance instance(script::ObjectRef sound) const;
 
@@ -133,7 +160,10 @@ private:
         bool ended = false;         // Stopped or played out; removed at the next update().
         float volume = 1.0f;
         float pan = 0.0f;
-        double remaining = 0.0;     // Silent playbacks: seconds left.
+        std::string recording;      // The recording's id.
+        bool stream = false;        // Settings::stream.
+        double duration = 0.0;      // The recording's, in seconds.
+        double elapsed = 0.0;       // Silent playbacks: the position, in seconds.
         script::CompletionRef token;
     };
     struct Recording {
@@ -147,6 +177,9 @@ private:
     [[nodiscard]] const Playback* find(script::ObjectRef sound) const;
     [[nodiscard]] Result<Recording*> recording(std::string_view id);
     [[nodiscard]] Result<double> duration(Recording& recording);
+    // play() and restore(): a playback of `id` with `handle`, starting at `startSeconds`.
+    [[nodiscard]] Result<script::ObjectRef> start(std::string_view id, script::ExecutionOwner owner, const Settings& settings,
+                                                  script::ObjectRef handle, double startSeconds, bool paused);
     void applyBusVolumes();
     [[nodiscard]] bool freezes(const Playback& playback) const;
 

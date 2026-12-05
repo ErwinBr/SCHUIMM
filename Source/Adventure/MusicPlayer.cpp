@@ -165,6 +165,28 @@ void MusicPlayer::update(double deltaSeconds)
     }
 }
 
+MusicPlayer::Saved MusicPlayer::capture() const
+{
+    Saved saved;
+    saved.track = track_;
+    saved.paused = paused_;
+    for (std::size_t i = 0; i < voices_.size(); ++i) {
+        const Voice& voice = voices_[i];
+        saved.voices[i] = {voice.active, voice.track, voice.sound, voice.gain, voice.target, voice.rate};
+    }
+    return saved;
+}
+
+void MusicPlayer::restore(const Saved& saved)
+{
+    track_ = saved.track;
+    paused_ = saved.paused;
+    for (std::size_t i = 0; i < voices_.size(); ++i) {
+        const SavedVoice& voice = saved.voices[i];
+        voices_[i] = voice.active ? Voice{true, voice.track, voice.sound, voice.gain, voice.target, voice.rate} : Voice{};
+    }
+}
+
 int MusicPlayer::voiceCount() const noexcept
 {
     return static_cast<int>(std::count_if(voices_.begin(), voices_.end(), [](const Voice& v) { return v.active; }));

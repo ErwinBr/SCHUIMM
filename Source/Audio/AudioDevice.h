@@ -46,6 +46,9 @@ struct PlaybackSettings {
     bool startPaused = false;
     float pan = 0.0f;    // -1 (left) .. 0 (as recorded) .. 1 (right); clamped
     AudioBus bus = AudioBus::Effects;
+    // Where in the recording the playback starts, in seconds (a restored playback). Past the end
+    // it ends at once; a looping playback starts at the same place within its loop.
+    double startSeconds = 0.0;
 };
 
 // A recording decoded a little at a time for a streaming playback (AudioDevice::stream). Main
@@ -59,6 +62,10 @@ public:
     [[nodiscard]] virtual std::size_t read(float* out, std::size_t frames) = 0;
     // Back to the start (for looping); false if impossible (the stream then ends).
     [[nodiscard]] virtual bool rewind() = 0;
+    // To source frame `frame` (a playback that starts part-way); false if impossible.
+    [[nodiscard]] virtual bool seek(std::size_t frame) { return frame == 0 && rewind(); }
+    // Frames in the whole recording; 0 if unknown.
+    [[nodiscard]] virtual std::size_t frameCount() const { return 0; }
     // Whether the source ended because its data is damaged (not at its real end). A damaged
     // stream ends, without looping, and the device logs a warning naming it.
     [[nodiscard]] virtual bool failed() const { return false; }
@@ -125,6 +132,11 @@ public:
     [[nodiscard]] float pan(SoundInstance instance) const;
     // How often a streaming playback found its buffer empty before its end (diagnostics, tests).
     [[nodiscard]] std::uint32_t underruns(SoundInstance instance) const;
+    // Where the playback is in its recording, in seconds: what has been heard, never what a
+    // stream has decoded ahead. Within the current iteration of a looping whole sound; a
+    // looping stream counts on past its end (the caller wraps it by the recording's duration).
+    // Empty for a playback that ended (or a stale handle).
+    [[nodiscard]] std::optional<double> playbackPosition(SoundInstance instance) const;
 
     void setBusVolume(AudioBus bus, float volume);
     [[nodiscard]] float busVolume(AudioBus bus) const noexcept { return busVolumes_[static_cast<std::size_t>(bus)]; }
@@ -154,6 +166,9 @@ private:
         std::vector<float> converted; // once they have grown to their working size.
         double position = 0.0;      // In `pending`, in source frames.
         double ratio = 1.0;         // Source frames per device frame.
+        double startSeconds = 0.0;  // Where in the recording the playback started.
+        std::uint64_t consumed = 0; // Device frames the mixer had read at the last update(),
+        std::uint32_t lastConsumed = 0; // extended from its wrapping 32-bit count.
         bool loop = false;
         bool sourceEnded = false;
     };
@@ -162,6 +177,7 @@ private:
         std::shared_ptr<const Sound> sound; // keeps the sound alive while the mixer may read it
         std::unique_ptr<Streaming> streaming; // the same for a streaming playback
         std::uint32_t generation = 0;
+        std::uint32_t startFrame = 0; // A whole sound's first frame.
         PlaybackState state = PlaybackState::Stopped;
         float volume = 1.0f;
         float pan = 0.0f;
@@ -172,7 +188,7 @@ private:
     static void render(void* user, float* out, std::uint32_t frames);
     VoiceSlot* slotFor(SoundInstance instance);
     [[nodiscard]] std::optional<std::uint32_t> freeVoice();
-    SoundInstance publish(std::uint32_t voice, const PlaybackSettings& settings);
+    SoundInstance publish(std::uint32_t voice, const PlaybackSettings& settings, std::uint32_t startFrame = 0);
     void fill(Streaming& streaming);
     [[nodiscard]] const VoiceSlot* slotFor(SoundInstance instance) const;
 

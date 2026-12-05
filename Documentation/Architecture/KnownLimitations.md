@@ -90,6 +90,11 @@ See [Text.md](Text.md).
 * The output device is chosen once (the system default). Device changes (headphones plugged in)
   are handled by the OS or miniaudio's default-device routing, not by the engine; a device that
   disappears is not re-opened.
+* A restored snapshot's sounds start again within an audio period of where they were heard
+  (positions are exact to the frame for the mixer, but the period being played when the snapshot
+  was taken is lost or repeated). Restoring right after another restore can briefly need twice
+  the voices: the old game's voices are freed only once the audio thread has stopped them, so a
+  restore with more than 16 sounds playing may run some silently (with a warning).
 * Playback control is state, applied once per audio period (about 10 ms): a pause and resume
   within the same period cancel out, and only the last volume set in a period is ramped to.
   Nothing is lost, but changes faster than one period are not individually audible.
@@ -134,8 +139,7 @@ See [Rooms.md](Rooms.md).
   not reuse it.
 * A fatal lifecycle error stops the game for good: the host restarts it (`GameSession::restart`)
   or reports it; the failed session cannot be resumed.
-* Session snapshots (Snapshots.md) cannot yet be taken while sounds or music play (Milestone
-  4.8 Part II, stage E). Only the active room is kept: rooms left earlier start from their resources when
+* Session snapshots (Snapshots.md) keep only the active room: rooms left earlier start from their resources when
   entered again, as without a snapshot.
 * Game pausing is one flag (`pause_game`/`resume_game`), not a stack: nested pause requests
   (a menu opened from a paused cut-scene) are the game's to count.

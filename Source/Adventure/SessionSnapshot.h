@@ -9,6 +9,7 @@
 // (Stage B, Script/Runtime/ScriptSnapshot.h) and the world (Stage C).
 
 #include "Adventure/GameManifest.h"
+#include "Audio/Mixer.h"
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
 #include "Core/Common/Sha256.h"
@@ -254,6 +255,44 @@ struct OperationsSnapshot {
     std::vector<SnapshotReference> recorded;
 };
 
+// A playback of a recording (live sound ids are their order here, which is the order they were
+// started in). `position` is where it is in the recording, in seconds, within the loop for a
+// looping one.
+struct SoundRecord {
+    std::string recording; // The audio id.
+    SnapshotReference owner = SnapshotReference::null(script::snapshot::Domain::Owner); // Null: music.
+    AudioBus bus = AudioBus::Effects;
+    bool loop = false;
+    bool stream = false;
+    bool paused = false; // pause_sound()
+    bool ended = false;  // Stopped or played out; its waits are told at the next update.
+    float volume = 1.0f;
+    float pan = 0.0f;
+    double position = 0.0;
+    std::optional<script::snapshot::PauseRecord> pause; // None: never frozen (music).
+    SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token); // Waited on.
+};
+
+struct MusicVoiceRecord {
+    bool active = false;
+    std::string track;
+    SnapshotReference sound = SnapshotReference::null(script::snapshot::Domain::Sound);
+    float gain = 0.0f;
+    float target = 0.0f;
+    double rate = 0.0; // Gain per second towards the target.
+};
+
+struct MusicRecord {
+    std::string track; // The logical track; "" without one.
+    bool paused = false;
+    std::array<MusicVoiceRecord, 2> voices;
+};
+
+struct AudioSnapshot {
+    std::vector<SoundRecord> sounds;
+    MusicRecord music;
+};
+
 // The session's lifecycle: whether the game has started and the tokens of the lifecycle
 // handlers still being watched (start_game, the entered room's ready).
 struct LifecycleSnapshot {
@@ -267,6 +306,7 @@ struct SessionSnapshot {
     script::snapshot::ScriptSnapshot script;
     WorldSnapshot world;
     OperationsSnapshot operations;
+    AudioSnapshot audio;
     LifecycleSnapshot lifecycle;
 };
 
