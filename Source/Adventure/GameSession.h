@@ -99,6 +99,8 @@ public:
     [[nodiscard]] const std::optional<std::string>& failure() const noexcept { return failure_; }
     // How many times the game has been restarted.
     [[nodiscard]] std::uint32_t restarts() const noexcept { return restarts_; }
+    // The game time played (AdventureRuntime::playtimeNanoseconds); 0 without a game.
+    [[nodiscard]] std::int64_t playtimeNanoseconds() const noexcept { return runtime_ ? runtime_->playtimeNanoseconds() : 0; }
     // The game's content manifest and the compatibility of its snapshots, computed once when the
     // session is created (Snapshots.md, "Compatibility") and kept across restarts.
     [[nodiscard]] const GameManifest& manifest() const noexcept { return manifest_; }

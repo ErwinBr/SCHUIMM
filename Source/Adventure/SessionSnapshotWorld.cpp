@@ -423,6 +423,7 @@ Result<SessionSnapshot> AdventureRuntime::captureSnapshot()
     }
 
     snapshot.lifecycle.started = started_;
+    snapshot.playtimeNanoseconds = playtime_;
     auto startOutcome = token(startOutcome_);
     if (!startOutcome) return std::unexpected(startOutcome.error());
     snapshot.lifecycle.startOutcome = *startOutcome;
@@ -824,6 +825,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
     const LifecycleSnapshot& lifecycle = snapshot.lifecycle;
     if (auto status = reference(lifecycle.startOutcome, Domain::Token, true, "lifecycle", "startOutcome"); !status) return status;
     if (auto status = reference(lifecycle.ready, Domain::Token, true, "lifecycle", "ready"); !status) return status;
+    if (snapshot.playtimeNanoseconds < 0) return std::unexpected(worldInvalid("session", "playtime", "negative"));
     if (!lifecycle.startOutcome.isNull() && !lifecycle.started) {
         return std::unexpected(worldInvalid("lifecycle", "startOutcome", "the game has not started"));
     }
@@ -1469,6 +1471,7 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
                                                                   static_cast<AdventureContext::SpeechSpace>(world.narrationAnchor->space)};
     }
     started_ = snapshot.lifecycle.started;
+    playtime_ = snapshot.playtimeNanoseconds;
     for (auto [reference, target] : {std::pair{&snapshot.lifecycle.startOutcome, &startOutcome_}, std::pair{&snapshot.lifecycle.ready, &ready_}}) {
         *target = {};
         if (reference->isNull()) continue;

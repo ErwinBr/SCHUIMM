@@ -98,7 +98,7 @@ Status ActorDemoListener::onInitialize(Application& app)
     app.logger().info(category, "Kitchen and speech: A: automatic/manual speech   K: skip speech   T: text/voice   "
                                 "N/E: music/effects volume   X: pause music");
     app.logger().info(category, "Debugging: G: overlay   1-9: select actor   arrows: facing   Space: pause animation   "
-                                "V: visibility   =/-: scale");
+                                "V: visibility   =/-: scale   F5/F9: capture/restore a snapshot (in memory)");
     updateTitle(app);
     return {};
 }
@@ -167,10 +167,42 @@ void ActorDemoListener::setFacing(Application& app, Facing facing)
     updateTitle(app);
 }
 
+void ActorDemoListener::captureSnapshot(Application& app)
+{
+    if (!session_) return;
+    auto snapshot = session_->captureSnapshot();
+    if (!snapshot) {
+        app.logger().warning(category, concat("No snapshot: ", snapshot.error().message));
+        return;
+    }
+    snapshot_ = std::move(*snapshot);
+    app.logger().info(category, concat("Snapshot captured (", snapshot_->audio.sounds.size(), " sounds, ",
+                                       snapshot_->script.coroutines.size(), " coroutines, playtime ",
+                                       static_cast<double>(snapshot_->playtimeNanoseconds) / 1e9, " s)"));
+}
+
+bool ActorDemoListener::restoreSnapshot(Application& app)
+{
+    if (!session_ || !snapshot_) {
+        app.logger().warning(category, "No snapshot to restore (F5 captures one)");
+        return false;
+    }
+    if (auto status = session_->restoreSnapshot(*snapshot_); !status) {
+        // Rejected: the game goes on unchanged; after a fatal failure the session has stopped.
+        app.logger().warning(category, concat("Snapshot not restored: ", status.error().message));
+        return false;
+    }
+    app.logger().info(category, "Snapshot restored");
+    updateTitle(app);
+    return true;
+}
+
 void ActorDemoListener::handleKeys(Application& app)
 {
     // Engine debugging only: the game's own keys are handled by its scripts (key_pressed).
     const InputState& input = app.input();
+    if (input.wasPressed(Key::F5)) captureSnapshot(app);
+    if (input.wasPressed(Key::F9)) (void)restoreSnapshot(app);
     if (input.wasPressed(Key::G)) {
         debug_ = !debug_;
         app.logger().info(category, debug_ ? "Debug overlay on" : "Debug overlay off");
@@ -214,6 +246,20 @@ void ActorDemoListener::onUpdate(Application& app, double deltaSeconds)
     // The safe boundary: a restart or quit the scripts asked for, then movement and animation
     // advance and the adventure API publishes outcomes, which the ScriptHost update (after
     // onUpdate) resumes. Drawing only reads.
+    if (session_ && options_.automatic) {
+        // The smoke run captures and restores the game every two seconds wherever it is (walking,
+        // speaking, crossfading music); a moment that is not a boundary is simply skipped.
+        autoSnapshotTimer_ -= deltaSeconds;
+        if (autoSnapshotTimer_ <= 0.0 && !session_->snapshotIneligibility()) {
+            autoSnapshotTimer_ = 2.0;
+            captureSnapshot(app);
+            if (restoreSnapshot(app)) {
+                ++autoRestores_;
+            } else {
+                exitCode_ = 1;
+            }
+        }
+    }
     if (session_) {
         session_->update(deltaSeconds);
         if (session_->quitRequested()) app.requestQuit();
@@ -330,6 +376,10 @@ void ActorDemoListener::onShutdown(Application& app)
     // The game ends (its scripts stop, then its session) before the textures and the graphics
     // device go.
     if (app.scripts() != nullptr && options_.automatic && app.scripts()->statistics().failed != 0) exitCode_ = 1;
+    if (options_.automatic) {
+        app.logger().info(category, concat("Snapshots restored during the tour: ", autoRestores_));
+        if (autoRestores_ == 0) exitCode_ = 1;
+    }
     if (session_) session_->releaseGraphics();
     session_.reset();
     textures_.reset();

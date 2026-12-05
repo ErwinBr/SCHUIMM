@@ -3,12 +3,13 @@
 A **session snapshot** is a detached, typed, in-memory copy of the logical state of a running
 game session. The engine can capture one, destroy the session, rebuild it from the snapshot
 without running lifecycle handlers, and continue exactly where it was. Milestone 4.8 Part II
-builds this in stages; Part III adds save files and the designer-facing `save_game()` /
-`load_game()` functions. Nothing in this document is visible to scripts yet.
+built this; Part III adds save files and the designer-facing `save_game()` / `load_game()`
+functions. Nothing in this document is visible to scripts yet: hosts use it (the ActorDemo's
+F5 and F9, see [ManualTesting.md](ManualTesting.md#actordemo)).
 
-This document grows with each stage. Implemented so far: **Stage A** (compatibility, identities,
-diagnostics and limits), **Stage B** (script state) and **Stage C** (the world, and the
-`GameSession` API).
+A snapshot covers compatibility, identities, the script state, the world, the operations in
+progress, audio, the lifecycle and the playtime. It does not cover the player's preferences
+(bus volumes, speech settings), input state (held keys, queued events) or the global pause.
 
 ## Representation
 
@@ -355,6 +356,13 @@ by one operation only). A music voice refers to its own live playback: looping, 
 music bus, with no owner or pause context, not ended, of the voice's track, with gains in
 [0, 1] and a finite rate; an unused voice has no state; the logical track is one of the voices';
 two voices never play one track.
+
+## Playtime
+
+`SessionSnapshot::playtimeNanoseconds` is the game time played: `AdventureRuntime::update` adds
+each update's time while the game is not paused (the same rule as the scheduler's clocks), from
+0 for a new or restarted game. A restore sets it to the snapshot's; validation rejects a negative
+one. `GameSession::playtimeNanoseconds()` reports it (for a save slot in Part III).
 
 ## Diagnostics and limits
 

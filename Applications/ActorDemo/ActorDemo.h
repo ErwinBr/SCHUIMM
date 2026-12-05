@@ -58,6 +58,9 @@ private:
     void perform(Application& app, Action action);
     void setFacing(Application& app, room::Facing facing);
     void handleKeys(Application& app);
+    // F5 / F9: a session snapshot in memory (Snapshots.md); also every few seconds of --auto.
+    void captureSnapshot(Application& app);
+    [[nodiscard]] bool restoreSnapshot(Application& app);
     void updateTitle(Application& app);
     void drawDebug(Renderer2D& renderer);
     [[nodiscard]] room::RoomInstance* room() const;
@@ -76,6 +79,9 @@ private:
     std::unique_ptr<adventure::GameSession> session_;
     bool debug_ = false;
     std::string title_;
+    std::optional<adventure::SessionSnapshot> snapshot_;
+    double autoSnapshotTimer_ = 0.0; // --auto: seconds until the next capture and restore.
+    int autoRestores_ = 0;
 
     bool captureRequested_ = false;
     bool captured_ = false;

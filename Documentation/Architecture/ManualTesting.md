@@ -189,7 +189,9 @@ sound.
 courtyard's and kitchen's smoke callbacks, both doors, the inventory, the hall and the pause menu,
 with two thumbnail captures shown in the preview while paused (the tour runs in a coroutine that
 is not pauseable); it ends with `quit_game()`, so the run lasts as long as the tour (about 17
-seconds).
+seconds). Every two seconds of the tour the host captures a session snapshot and restores it at
+once (walking, with sounds and crossfading music, in the pause menu); a rejected restore, or a
+tour without any restore, fails the run.
 `Adventure_TheDemoLifecycleIsScripted` drives the menus, doors, entry points, Tab/R, the
 inventory, the pause menu (the game paused, the lamp frozen, the beacon flickering), restart and
 quit headlessly through a `GameSession`.
@@ -228,6 +230,7 @@ that the cursor and camera align to whole virtual pixels.
 | **−** / **=** | scale | The figure scales around its feet. |
 | **Esc** | pause menu (scripted) | The game pauses behind it; Quit is in the menu; closing the window quits too. |
 | **I** / **Shift+I** | thumbnail preview (scripted) | A capture of the game without the cursor, large and small; also while paused. |
+| **F5** / **F9** | capture / restore a session snapshot (host, in memory) | [Snapshots.md](Snapshots.md). F5 logs what it captured (or why it cannot: a room transition, an interface loading). F9 puts the game back where F5 was: actors mid-walk, the cook mid-line with its voice at the same word, the music where it was (a crossfade too), the inventory and the menus. No `init()`/`ready()` output appears, the game is not paused afterwards, and the volumes set with N/E stay as they are now. F9 works again and again. |
 
 The lamps flicker (a whole-image clip with no source rectangles) and share one texture per image
 with each other and across rooms.

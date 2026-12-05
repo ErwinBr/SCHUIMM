@@ -591,6 +591,9 @@ func leave():
 func again():
 	restart_game()
 
+func leave_game():
+	quit_game()
+
 func thumbnail():
 	picture = capture_thumbnail()
 
@@ -1284,4 +1287,85 @@ SCHUIMM_TEST(Audio_InconsistentAudioIsRejected)
     REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
     w.frames(30, 0.1);
     CHECK(w.joined().contains("quiet"));
+}
+
+// --- the session (Snapshots.md, "The session API", "Playtime") -------------------------------------
+
+SCHUIMM_TEST(Session_UnevenFrameTimesRoundTrip)
+{
+    // Real frame times leave fractions on every animation clock, static objects' included.
+    std::vector<std::string> straight;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.frames(7, 0.0173);
+        for (int i = 0; i < 6; ++i) {
+            w.frames(1, 0.0291);
+            straight.push_back(describe(w) + w.joined());
+        }
+    }
+    WorldGame w;
+    (void)w.joined();
+    w.frames(7, 0.0173);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    const Status restored = w.session->restoreSnapshot(*snapshot);
+    if (!restored) std::fprintf(stderr, "%s\n", restored.error().message.c_str());
+    REQUIRE(restored.has_value());
+    for (int i = 0; i < 6; ++i) {
+        w.frames(1, 0.0291);
+        CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+    }
+}
+
+SCHUIMM_TEST(Session_PlaytimeCountsTheUnpausedGameAndIsRestored)
+{
+    WorldGame w;
+    (void)w.joined();
+    CHECK_EQ(w.session->playtimeNanoseconds(), std::int64_t{0}); // Frames of 0 s so far.
+    w.frames(5, 0.1);
+    CHECK_EQ(w.session->playtimeNanoseconds(), std::int64_t{500'000'000});
+    w.call("hold_still"); // pause_game()
+    w.frames(3, 0.1);
+    const std::int64_t paused = w.session->playtimeNanoseconds();
+    CHECK(paused <= std::int64_t{600'000'000}); // At most the frame in which it paused.
+    w.frames(3, 0.1);
+    CHECK_EQ(w.session->playtimeNanoseconds(), paused);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    CHECK_EQ(snapshot->playtimeNanoseconds, paused);
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    CHECK_EQ(w.session->playtimeNanoseconds(), paused);
+    // Restored unpaused: it counts again.
+    w.frames(2, 0.1);
+    CHECK_EQ(w.session->playtimeNanoseconds(), paused + 200'000'000);
+    SessionSnapshot negative = *snapshot;
+    negative.playtimeNanoseconds = -1;
+    CHECK(!w.session->restoreSnapshot(negative).has_value());
+    // A restart starts a new game at 0.
+    w.call("again");
+    w.frames(2, 0.0);
+    CHECK_EQ(w.session->restarts(), 1u);
+    CHECK_EQ(w.session->playtimeNanoseconds(), std::int64_t{0});
+}
+
+SCHUIMM_TEST(Session_PreferencesStayAndTheGameCanQuitAfterARestore)
+{
+    WorldGame w;
+    (void)w.joined();
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    // The player's settings are not part of the game: a restore keeps what they are now.
+    w.runtime().audio().setBusVolume(ScriptAudioBus::Music, 0.25f);
+    w.runtime().audio().setBusVolume(ScriptAudioBus::Master, 0.5f);
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    CHECK_EQ(w.runtime().audio().busVolume(ScriptAudioBus::Music), 0.25f);
+    CHECK_EQ(w.runtime().audio().busVolume(ScriptAudioBus::Master), 0.5f);
+    // The same snapshot restores again and again; the restored game can quit.
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    w.call("leave_game");
+    w.frames(2, 0.0);
+    CHECK(w.session->quitRequested());
+    CHECK(w.session->snapshotIneligibility().has_value());
+    CHECK(!w.session->captureSnapshot().has_value());
 }

@@ -8,6 +8,7 @@
 #include "RoomGraphics/RoomRenderer.h"
 #include "Script/Runtime/EntityHandles.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace schuimm::adventure {
@@ -570,6 +571,11 @@ void AdventureRuntime::update(double deltaSeconds)
     // Game pausing (Adventure.md, "Game pausing"): each system skips what is frozen; the clocks
     // and everything unpauseable go on.
     const bool paused = context().isGamePaused();
+    // Playtime counts like the game clock: not while the game is paused (the scheduler charges
+    // waits at the same boundary).
+    if (!paused && std::isfinite(deltaSeconds) && deltaSeconds > 0.0) {
+        playtime_ += static_cast<std::int64_t>(std::llround(std::min(deltaSeconds, 3600.0) * 1e9));
+    }
     const bool roomFrozen = context().frozen(context().roomPauseKey());
     context().prepareApproaches();
     if (room_) room_->update(deltaSeconds, paused);

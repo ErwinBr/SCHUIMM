@@ -19,7 +19,7 @@ Drawing is in `Source/RoomGraphics`.
 - **Actor instances hold temporary, room-scoped runtime state.**
 - **Room instances own their actors and control their lifetime.**
 - **Global variables provide designer-controlled gameplay continuity** across rooms.
-- **Saved games will restore runtime state** rather than perform ordinary room initialisation.
+- **Session snapshots (and later saved games) restore runtime state** rather than perform ordinary room initialisation.
 
 ## Separate concepts
 

@@ -559,8 +559,8 @@ independent of its execution owner, which decides when it is destroyed.
 - `invokeNow` runs to completion whether or not the game is paused (a lifecycle handler is never
   left half done); its context is what its spawns inherit.
 - Inspection: `pauseContext`, `isPauseable(handle)`, `isFrozen(handle)` and
-  `remainingWait(handle)` (nanoseconds of a timed wait) report the state Part II of save/load
-  will serialize.
+  `remainingWait(handle)` (nanoseconds of a timed wait) report the state session snapshots
+  capture ([Snapshots.md](../Architecture/Snapshots.md)).
 
 ### Time
 

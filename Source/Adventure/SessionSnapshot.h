@@ -308,6 +308,7 @@ struct SessionSnapshot {
     OperationsSnapshot operations;
     AudioSnapshot audio;
     LifecycleSnapshot lifecycle;
+    std::int64_t playtimeNanoseconds = 0; // The game time played (not while paused).
 };
 
 } // namespace schuimm::adventure

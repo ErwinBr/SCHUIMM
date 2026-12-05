@@ -355,7 +355,7 @@ it suspended is caught as surely as one that fails at once.
 themselves; they dispatch no handler automatically. `enterRoom()` is transactional: it builds the
 new room before it destroys the old one, so a failing room leaves the previous one in place, and
 for a moment two room instances exist. `change_room` instead guarantees at most one live room.
-A future save/load should decide its own restoration semantics rather than reuse `enterRoom()`.
+Session snapshots restore a room their own way, without handlers ([Snapshots.md](Snapshots.md)).
 
 ### Room fades
 
@@ -742,7 +742,7 @@ func close_pause_menu():
 | `is_pauseable(target) -> bool` | immediate | the **effective** pauseability (not whether it is frozen now); False for a coroutine that has ended |
 
 Every session starts unpaused, a restarted one too: the pause state is transient session control
-(saved games will load unpaused).
+(a restored session snapshot is unpaused too).
 
 **Pauseability.** Rooms, actors, interfaces and items are pauseable by default; room objects and
 interface objects inherit their room or interface unless they say otherwise

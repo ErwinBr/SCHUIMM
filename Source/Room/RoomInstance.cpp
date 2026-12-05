@@ -299,8 +299,8 @@ Status RoomObject::restoreState(const State& state)
             if (found == nullptr) return fail(concat("no animation '", state.animation, "'"));
             if (state.playback.hasClip) clip = *found;
         }
-    } else if (!state.animation.empty() || state.playback != animation::AnimationPlayer::State{} ||
-               state.clockRemainder != 0 || state.reportedGeneration != 0) {
+    } else if (!state.animation.empty() || state.playback != animation::AnimationPlayer::State{} || state.reportedGeneration != 0) {
+        // (Its clock runs with the room all the same: the remainder is kept.)
         return fail("a static object has no animation state");
     }
     animation::AnimationClock clock;

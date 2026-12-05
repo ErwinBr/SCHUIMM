@@ -155,6 +155,9 @@ public:
     // (hosts prepare the room's textures when it changes).
     [[nodiscard]] const std::optional<AssetPath>& activeRoomPath() const noexcept { return roomPath_; }
     [[nodiscard]] std::uint64_t roomGeneration() const noexcept { return roomGeneration_; }
+    // The game time played, in nanoseconds: every update's time while the game is not paused
+    // (Snapshots.md, "Playtime"). A new or restarted game starts at 0; a restore sets it.
+    [[nodiscard]] std::int64_t playtimeNanoseconds() const noexcept { return playtime_; }
     // A lifecycle handler failed (start_game, a room's init, ready or exit): the session stopped.
     // Hosts report it and end or restart the game.
     [[nodiscard]] const std::optional<std::string>& failure() const noexcept { return failure_; }
@@ -312,6 +315,7 @@ private:
     std::unique_ptr<room::RoomInstance> room_;
     std::optional<AssetPath> roomPath_; // The active room's (set while one is active).
     std::uint64_t roomGeneration_ = 0;
+    std::int64_t playtime_ = 0; // Nanoseconds; see playtimeNanoseconds().
     Window* cursorWindow_ = nullptr;
     std::unique_ptr<RenderTarget> fadeTarget_; // For fading interfaces (drawFadingScene).
     Renderer2D* fadeTargetRenderer_ = nullptr;
