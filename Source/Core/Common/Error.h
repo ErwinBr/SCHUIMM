@@ -20,6 +20,7 @@ enum class ErrorCode {
     PlatformFailure,
     GraphicsFailure,
     ShaderCompilation,
+    Incompatible, // Data made for other content or another engine (e.g. a session snapshot of another game).
 };
 
 [[nodiscard]] const char* toString(ErrorCode code) noexcept;

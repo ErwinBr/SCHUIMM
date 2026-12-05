@@ -29,7 +29,11 @@ Result<std::unique_ptr<GameSession>> GameSession::create(GameSessionEnvironment 
         !environment.game) {
         return makeError(ErrorCode::InvalidArgument, "a game session needs a script host, natives, assets and a game");
     }
+    auto manifest = buildGameManifest(*environment.assets, *environment.game);
+    if (!manifest) return std::unexpected(manifest.error());
     std::unique_ptr<GameSession> session(new GameSession(std::move(environment)));
+    session->compatibility_ = currentCompatibility(manifest->fingerprints, session->environment_.host->natives());
+    session->manifest_ = std::move(*manifest);
     if (auto status = session->startRuntime(); !status) return std::unexpected(status.error());
     if (auto started = session->runtime_->startGame(); !started) return std::unexpected(started.error());
     return session;

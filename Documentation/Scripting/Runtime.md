@@ -285,6 +285,12 @@ the module against the registry: same qualified name, same members in the same o
   resolver does not know.
 - A different signature, or an enum with other members, fails with `InvalidData` ("recompile the
   script from its source").
+- `NativeRegistry::describeApi()` gives a canonical text of the registered API: one sorted line
+  per function signature and category, per enum with its members and per external resolver
+  type. Session snapshots hash it, so a snapshot only restores into an engine with the same
+  native API ([Snapshots.md](../Architecture/Snapshots.md)). `Script/Runtime/Snapshot.h` holds
+  the generic snapshot identities (null, live and stale references per domain) the script
+  runtime and the adventure layer share.
 
 ## Behaviour handlers and dispatch
 

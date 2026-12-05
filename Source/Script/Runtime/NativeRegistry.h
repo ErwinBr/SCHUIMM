@@ -157,6 +157,11 @@ public:
     // The members of a registered enum, by qualified name; nullptr if unknown.
     [[nodiscard]] const std::vector<std::string>* findEnum(std::string_view qualifiedName) const;
     [[nodiscard]] std::vector<std::string> names() const;
+    // A canonical text of everything a compiled program and its saved state depend on: one line
+    // per function ("name(types) -> type [category]", variadic marked), one per enum with its
+    // members, one per type with an external resolver; sorted, so registration order does not
+    // matter. Session snapshots hash it (Snapshots.md, "Compatibility").
+    [[nodiscard]] std::string describeApi() const;
 
 private:
     std::unordered_map<std::string, std::vector<std::shared_ptr<const NativeFunction>>> functions_;

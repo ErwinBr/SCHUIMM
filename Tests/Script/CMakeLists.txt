@@ -18,6 +18,7 @@ schuimm_add_test(ScriptTests
         ProjectTests.cpp
         VariableTests.cpp
         SchedulerTests.cpp
+        SnapshotIdentityTests.cpp
         TypeCheckerTests.cpp
         VmTests.cpp
     LIBRARIES Schuimm::ScriptCompiler Schuimm::ScriptRuntime Schuimm::FileSystem

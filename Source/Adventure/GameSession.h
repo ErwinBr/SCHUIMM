@@ -12,12 +12,15 @@
 //   * restart: keeps the player's preferences (AdventureRuntime::Preferences), stops every
 //     coroutine, destroys the runtime and creates a fresh one with the same window, renderer,
 //     audio device and resource caches, then starts the game again;
-//   * a lifecycle failure (AdventureRuntime::failure) is logged once and the game stops.
+//   * a lifecycle failure (AdventureRuntime::failure) is logged once and the game stops;
+//   * when created, it hashes the game's content once (GameManifest), for session snapshots.
 //
 // The window, graphics, audio and caches are the host's; everything is optional for headless use
 // (no textures: nothing is drawn; no window: no cursor display).
 
 #include "Adventure/AdventureRuntime.h"
+#include "Adventure/GameManifest.h"
+#include "Adventure/SessionSnapshot.h"
 #include "Core/Common/Error.h"
 #include "Graphics/Common/Camera2D.h"
 #include "Graphics/Interface/Presentation.h"
@@ -96,6 +99,10 @@ public:
     [[nodiscard]] const std::optional<std::string>& failure() const noexcept { return failure_; }
     // How many times the game has been restarted.
     [[nodiscard]] std::uint32_t restarts() const noexcept { return restarts_; }
+    // The game's content manifest and the compatibility of its snapshots, computed once when the
+    // session is created (Snapshots.md, "Compatibility") and kept across restarts.
+    [[nodiscard]] const GameManifest& manifest() const noexcept { return manifest_; }
+    [[nodiscard]] const SnapshotCompatibility& snapshotCompatibility() const noexcept { return compatibility_; }
 
 private:
     explicit GameSession(GameSessionEnvironment environment);
@@ -124,6 +131,8 @@ private:
     bool quit_ = false;
     std::optional<std::string> failure_;
     std::uint32_t restarts_ = 0;
+    GameManifest manifest_;
+    SnapshotCompatibility compatibility_;
 };
 
 } // namespace schuimm::adventure

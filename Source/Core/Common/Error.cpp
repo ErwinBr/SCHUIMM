@@ -17,6 +17,7 @@ const char* toString(ErrorCode code) noexcept
     case ErrorCode::PlatformFailure: return "PlatformFailure";
     case ErrorCode::GraphicsFailure: return "GraphicsFailure";
     case ErrorCode::ShaderCompilation: return "ShaderCompilation";
+    case ErrorCode::Incompatible: return "Incompatible";
     }
     return "Unknown";
 }

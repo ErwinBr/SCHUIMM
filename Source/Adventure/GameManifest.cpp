@@ -1,0 +1,149 @@
+#include "Adventure/GameManifest.h"
+
+#include "Adventure/GameResource.h"
+#include "Adventure/ItemResource.h"
+#include "Core/Common/StringBuilder.h"
+#include "Room/ActorLibrary.h"
+#include "Room/ActorResourceLoader.h"
+#include "Room/InterfaceResource.h"
+#include "Room/RoomResourceLoader.h"
+
+#include <algorithm>
+#include <map>
+
+namespace schuimm::adventure {
+
+namespace {
+
+// Media files can be large (music); a game file larger than this is not a supported asset.
+constexpr std::uint64_t maxHashedFileBytes = 1ull << 30;
+
+class Collector {
+public:
+    Collector(const AssetLocator& locator)
+        : locator_(locator)
+        , actors_(locator)
+    {
+    }
+
+    void add(const AssetPath& path, ManifestRole role) { roles_.try_emplace(path, role); }
+
+    Status animation(const AssetPath& path)
+    {
+        if (roles_.contains(path)) return {};
+        add(path, ManifestRole::Resource);
+        auto resource = actors_.loadAnimation(path);
+        if (!resource) return std::unexpected(resource.error());
+        for (const auto& clip : (*resource)->clips) {
+            for (const auto& frame : clip.frames) add(frame.image, ManifestRole::Media);
+        }
+        return {};
+    }
+
+    Status scene(std::span<const room::RoomProp> props, std::span<const room::RoomObjectDefinition> objects)
+    {
+        for (const auto& prop : props) add(prop.sprite, ManifestRole::Media);
+        for (const auto& object : objects) {
+            if (object.sprite) add(*object.sprite, ManifestRole::Media);
+            if (object.animation) {
+                for (const auto& [name, path] : object.animation->resources) {
+                    if (auto status = animation(path); !status) return status;
+                }
+            }
+        }
+        return {};
+    }
+
+    Status actor(const AssetPath& path)
+    {
+        if (roles_.contains(path)) return {};
+        add(path, ManifestRole::Resource);
+        auto resource = actors_.load(path);
+        if (!resource) return std::unexpected(resource.error());
+        for (const auto& [name, animationResource] : (*resource)->animationResources) {
+            if (auto status = animation(animationResource.path); !status) return status;
+        }
+        return {};
+    }
+
+    Result<GameManifest> finish(const std::string& gameId)
+    {
+        GameManifest manifest;
+        manifest.fingerprints.gameId = gameId;
+        Sha256 resources;
+        Sha256 media;
+        for (const auto& [path, role] : roles_) { // std::map: sorted by path.
+            auto bytes = locator_.readBytes(path, maxHashedFileBytes);
+            if (!bytes) return std::unexpected(bytes.error());
+            ManifestEntry entry{path, role, Sha256::of(*bytes)};
+            if (role == ManifestRole::Program) {
+                manifest.fingerprints.program = programFingerprint(*bytes);
+            } else {
+                Sha256& component = role == ManifestRole::Resource ? resources : media;
+                component.update(path.view());
+                component.update(std::string_view("\0", 1));
+                component.update(toHex(entry.digest));
+                component.update("\n");
+            }
+            manifest.entries.push_back(std::move(entry));
+        }
+        manifest.fingerprints.resources = resources.finish();
+        manifest.fingerprints.media = media.finish();
+        return manifest;
+    }
+
+private:
+    const AssetLocator& locator_;
+    room::ActorLibrary actors_;
+    std::map<AssetPath, ManifestRole> roles_;
+};
+
+} // namespace
+
+Sha256Digest programFingerprint(std::span<const std::byte> bytecode) noexcept
+{
+    constexpr std::size_t headerSize = 32;
+    if (bytecode.size() < headerSize) return Sha256::of(bytecode);
+    Sha256 hash;
+    hash.update(bytecode.subspan(0, 12));  // Magic, format and language versions.
+    hash.update(bytecode.subspan(16, 12)); // Flags, file size, section count.
+    hash.update(bytecode.subspan(headerSize));
+    return hash.finish();
+}
+
+Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetPath& game)
+{
+    auto resource = loadGameResource(locator, game);
+    if (!resource) return std::unexpected(resource.error());
+    Collector collector(locator);
+    collector.add(game, ManifestRole::Resource);
+    collector.add(resource->program, ManifestRole::Program);
+    for (const auto& cursor : resource->cursors) collector.add(cursor.image, ManifestRole::Media);
+    for (const auto& font : resource->fonts) collector.add(font.file, ManifestRole::Media);
+    for (const auto& audio : resource->audio) collector.add(audio.file, ManifestRole::Media);
+    for (const AssetPath& roomPath : resource->rooms) {
+        auto room = room::loadRoomResource(locator, roomPath);
+        if (!room) return std::unexpected(room.error());
+        collector.add(roomPath, ManifestRole::Resource);
+        if (room->background) collector.add(*room->background, ManifestRole::Media);
+        if (auto status = collector.scene(room->props, room->objects); !status) return std::unexpected(status.error());
+        for (const auto& placement : room->actors) {
+            if (auto status = collector.actor(placement.actor); !status) return std::unexpected(status.error());
+        }
+    }
+    for (const AssetPath& interfacePath : resource->interfaces) {
+        auto scene = room::loadInterfaceResource(locator, interfacePath);
+        if (!scene) return std::unexpected(scene.error());
+        collector.add(interfacePath, ManifestRole::Resource);
+        if (auto status = collector.scene(scene->props, scene->objects); !status) return std::unexpected(status.error());
+    }
+    auto items = loadGameItems(locator, resource->items);
+    if (!items) return std::unexpected(items.error());
+    for (std::size_t i = 0; i < resource->items.size(); ++i) {
+        collector.add(resource->items[i], ManifestRole::Resource);
+        collector.add((*items)[i]->sprite, ManifestRole::Media);
+    }
+    return collector.finish(resource->id);
+}
+
+} // namespace schuimm::adventure

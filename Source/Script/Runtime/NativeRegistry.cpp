@@ -78,6 +78,28 @@ std::string formatSignature(const NativeFunction& function)
     return concat(text, ") -> ", formatNativeType(function.returnType));
 }
 
+std::string NativeRegistry::describeApi() const
+{
+    std::vector<std::string> lines;
+    for (const auto& [name, overloads] : functions_) {
+        for (const auto& function : overloads) {
+            lines.push_back(concat("function ", formatSignature(*function), " [", toString(function->category), "]"));
+        }
+    }
+    for (const auto& [name, members] : enums_) {
+        std::string line = concat("enum ", name, ":");
+        for (const std::string& member : members) line += concat(" ", member);
+        lines.push_back(std::move(line));
+    }
+    for (const auto& [type, resolver] : externals_) {
+        lines.push_back(concat("externals ", static_cast<int>(type)));
+    }
+    std::sort(lines.begin(), lines.end());
+    std::string text;
+    for (const std::string& line : lines) text += line + "\n";
+    return text;
+}
+
 Status NativeRegistry::add(NativeFunction function)
 {
     const auto invalid = [&](const char* reason) {

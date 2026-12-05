@@ -8,6 +8,7 @@ schuimm_add_test(CoreTests
         InputStateTests.cpp
         LoggerTests.cpp
         PresentationTests.cpp
+        Sha256Tests.cpp
         Transform2DTests.cpp
         Utf8Tests.cpp
     LIBRARIES Schuimm::Application

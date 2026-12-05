@@ -3,6 +3,7 @@ add_library(schuimm_core STATIC
     Common/Assert.cpp
     Common/Error.cpp
     Common/GeometryPredicates.cpp
+    Common/Sha256.cpp
     Common/StringBuilder.cpp
     Text/ColorCode.cpp
     Text/TextBlock.cpp

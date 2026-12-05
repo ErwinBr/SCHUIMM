@@ -232,6 +232,9 @@ auto session = adventure::GameSession::create({.host = app.scripts(), .natives =
   host restart the game itself (after a failure, for instance).
 * **A lifecycle failure** (`AdventureRuntime::failure`) is logged once; the game stops advancing
   and `failure()` reports it.
+* **Content fingerprints:** `create()` hashes every file the game references once
+  (`manifest()`, `snapshotCompatibility()`), for session snapshots ([Snapshots.md](Snapshots.md)).
+  A missing or broken referenced resource fails the creation.
 
 ### Room transitions
 
