@@ -69,15 +69,16 @@ struct SaveHeader {
 
 // The header from the file's first saveHeaderSize bytes, checked against the file's size:
 // InvalidData when it is damaged or its sections do not fit the file, Incompatible when it was
-// written by another container, encoding or snapshot schema version.
+// written by another container version. The snapshot encoding and schema versions are checked by
+// readSaveSnapshot only, so saves made by other builds still list with their metadata.
 [[nodiscard]] Result<SaveHeader> readSaveHeader(std::span<const std::byte> headerBytes, std::uint64_t fileSize);
 
 // One section's bytes (exactly header.<section>.length of them).
 [[nodiscard]] Result<SaveMetadata> readSaveMetadata(const SaveHeader& header, std::span<const std::byte> section);
 // NotFound without a thumbnail; InvalidData when it is damaged or too large.
 [[nodiscard]] Result<Image> readSaveThumbnail(const SaveHeader& header, std::span<const std::byte> section);
-// The decompressed, decoded snapshot; InvalidData when the payload is damaged or does not match
-// the metadata's compatibility record. Not validated against a game: GameSession does that.
+// The decompressed, decoded snapshot; Incompatible for another encoding or schema version,
+// InvalidData when the payload is damaged or does not match the metadata's compatibility record. Not validated against a game: GameSession does that.
 [[nodiscard]] Result<SessionSnapshot> readSaveSnapshot(const SaveHeader& header, std::span<const std::byte> section,
                                                        const SaveMetadata& metadata);
 

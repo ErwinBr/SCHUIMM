@@ -17,6 +17,7 @@ target_link_libraries(schuimm_filesystem PUBLIC Schuimm::Core)
 schuimm_configure_target(schuimm_filesystem)
 if(SCHUIMM_PLATFORM STREQUAL "Windows")
     target_sources(schuimm_filesystem PRIVATE FileSystem/Windows/Win32FileSystem.cpp)
+    target_link_libraries(schuimm_filesystem PRIVATE shell32 ole32 uuid) # SHGetKnownFolderPath, CoTaskMemFree.
     target_compile_definitions(schuimm_filesystem PRIVATE
         _WIN32_WINNT=0x0601 WINVER=0x0601 WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 else()

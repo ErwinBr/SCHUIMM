@@ -5,7 +5,13 @@
 #include "Platform/FileSystem/Path.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 using namespace schuimm;
 
@@ -224,4 +230,153 @@ SCHUIMM_TEST(FileSystem_PathsLongerThanMaxPath)
     for (auto it = levels.rbegin(); it != levels.rend(); ++it) {
         CHECK(fs::remove(*it).has_value());
     }
+}
+
+// --- links, ranges, atomic replacement, the user data directory -------------------------------------
+
+namespace {
+
+std::vector<std::string> namesIn(const std::string& directory)
+{
+    std::vector<std::string> names;
+    if (auto entries = fs::listDirectory(directory)) {
+        for (const auto& entry : *entries) names.push_back(entry.name);
+    }
+    return names;
+}
+
+} // namespace
+
+SCHUIMM_TEST(FileSystem_LinkInfoAndRanges)
+{
+    TempDirectory directory("linkinfo");
+    REQUIRE(directory.created());
+    const std::string file = directory.file("data.bin");
+    REQUIRE(fs::writeFile(file, bytesOf("0123456789")).has_value());
+    auto info = fs::linkInfo(file);
+    REQUIRE(info.has_value());
+    CHECK(info->type == fs::FileType::Regular);
+    CHECK_EQ(info->size, std::uint64_t{10});
+    CHECK(fs::linkInfo(directory.path())->type == fs::FileType::Directory);
+    CHECK(fs::linkInfo(directory.file("missing")).error().code == ErrorCode::NotFound);
+
+    CHECK_EQ(asString(*fs::readFileRange(file, 0, 4)), std::string("0123"));
+    CHECK_EQ(asString(*fs::readFileRange(file, 6, 100)), std::string("6789"));
+    CHECK(fs::readFileRange(file, 10, 5)->empty());
+    CHECK(fs::readFileRange(file, ~std::uint64_t{0}, 5)->empty());
+    CHECK(fs::readFileRange(directory.file("missing"), 0, 1).error().code == ErrorCode::NotFound);
+    CHECK(!fs::readFileRange(directory.path(), 0, 1).has_value());
+
+#if !defined(_WIN32)
+    const std::string link = directory.file("link.bin");
+    REQUIRE(::symlink(file.c_str(), link.c_str()) == 0);
+    CHECK(fs::linkInfo(link)->type == fs::FileType::Link);
+    CHECK(fs::fileInfo(link)->type == fs::FileType::Regular); // fileInfo follows.
+    CHECK(fs::remove(link).has_value());
+    CHECK(fs::fileInfo(file).has_value()); // Removing the link leaves its target.
+#endif
+    CHECK(fs::remove(file).has_value());
+}
+
+SCHUIMM_TEST(FileSystem_AtomicWriteReplaces)
+{
+    TempDirectory directory("atomic");
+    REQUIRE(directory.created());
+    const std::string file = directory.file("save.sav");
+    fs::AtomicWriteOptions options;
+    options.temporaryPrefix = ".save.sav.tmp-";
+    int verified = 0;
+    options.verify = [&](std::string_view temporary) -> Status {
+        ++verified;
+        CHECK(path::fileName(temporary).starts_with(".save.sav.tmp-"));
+        CHECK_EQ(path::parent(temporary), path::normalise(directory.path()));
+        CHECK(fs::fileInfo(temporary).has_value());
+        return {};
+    };
+    auto first = fs::writeFileAtomically(file, bytesOf("first"), options);
+    REQUIRE(first.has_value());
+    CHECK(!first->durabilityWarning.has_value());
+    CHECK_EQ(asString(*fs::readFile(file)), std::string("first"));
+    auto second = fs::writeFileAtomically(file, bytesOf("second, longer"), options);
+    REQUIRE(second.has_value());
+    CHECK_EQ(asString(*fs::readFile(file)), std::string("second, longer"));
+    CHECK_EQ(verified, 2);
+    CHECK(fs::writeFileAtomically(file, {}, options).has_value());
+    CHECK(fs::readFile(file)->empty());
+    CHECK(namesIn(directory.path()) == std::vector<std::string>{"save.sav"});
+    // A missing directory is an error, not created.
+    CHECK(fs::writeFileAtomically(directory.file("no/such.sav"), bytesOf("x")).error().code == ErrorCode::NotFound);
+    CHECK(fs::remove(file).has_value());
+}
+
+SCHUIMM_TEST(FileSystem_AtomicWriteFailuresKeepTheOldFile)
+{
+    TempDirectory directory("atomicfail");
+    REQUIRE(directory.created());
+    const std::string file = directory.file("save.sav");
+    REQUIRE(fs::writeFile(file, bytesOf("old contents")).has_value());
+    for (const auto failing : {fs::AtomicWriteStep::Create, fs::AtomicWriteStep::Write, fs::AtomicWriteStep::Flush, fs::AtomicWriteStep::Close,
+                               fs::AtomicWriteStep::Verify, fs::AtomicWriteStep::Rename}) {
+        fs::AtomicWriteOptions options;
+        options.beforeStep = [failing](fs::AtomicWriteStep step) -> Status {
+            if (step == failing) return makeError(ErrorCode::IoFailure, "injected");
+            return {};
+        };
+        auto result = fs::writeFileAtomically(file, bytesOf("new contents"), options);
+        CHECK(!result.has_value() && result.error().message == "injected");
+        CHECK_EQ(asString(*fs::readFile(file)), std::string("old contents"));
+        CHECK(namesIn(directory.path()) == std::vector<std::string>{"save.sav"}); // No temporary left.
+    }
+    // A failing verification is a failure too.
+    {
+        fs::AtomicWriteOptions options;
+        options.verify = [](std::string_view) -> Status { return makeError(ErrorCode::InvalidData, "not what was written"); };
+        auto result = fs::writeFileAtomically(file, bytesOf("new contents"), options);
+        CHECK(!result.has_value() && result.error().code == ErrorCode::InvalidData);
+        CHECK_EQ(asString(*fs::readFile(file)), std::string("old contents"));
+        CHECK(namesIn(directory.path()) == std::vector<std::string>{"save.sav"});
+    }
+    // After the rename the write has happened; a failing directory sync is only a warning.
+    {
+        fs::AtomicWriteOptions options;
+        options.beforeStep = [](fs::AtomicWriteStep step) -> Status {
+            if (step == fs::AtomicWriteStep::SyncDirectory) return makeError(ErrorCode::IoFailure, "injected");
+            return {};
+        };
+        auto result = fs::writeFileAtomically(file, bytesOf("new contents"), options);
+        REQUIRE(result.has_value());
+        CHECK(result->durabilityWarning.has_value());
+        CHECK_EQ(asString(*fs::readFile(file)), std::string("new contents"));
+    }
+#if !defined(_WIN32)
+    // A directory the user may not write to: refused, the old file kept (root ignores modes).
+    if (::geteuid() != 0) {
+        REQUIRE(::chmod(directory.path().c_str(), 0500) == 0);
+        auto result = fs::writeFileAtomically(file, bytesOf("blocked"));
+        CHECK(!result.has_value() && result.error().code == ErrorCode::PermissionDenied);
+        REQUIRE(::chmod(directory.path().c_str(), 0700) == 0);
+        CHECK_EQ(asString(*fs::readFile(file)), std::string("new contents"));
+    }
+#endif
+    CHECK(fs::remove(file).has_value());
+}
+
+SCHUIMM_TEST(FileSystem_UserDataDirectory)
+{
+    auto directory = fs::userDataDirectory();
+    REQUIRE(directory.has_value());
+    CHECK(path::isAbsolute(*directory));
+#if defined(__APPLE__)
+    CHECK(directory->ends_with("/Library/Application Support"));
+#elif !defined(_WIN32)
+    const char* previous = std::getenv("XDG_DATA_HOME");
+    const std::string saved = previous != nullptr ? previous : "";
+    ::setenv("XDG_DATA_HOME", "/data/home/", 1);
+    CHECK(fs::userDataDirectory() == std::string("/data/home"));
+    ::setenv("XDG_DATA_HOME", "relative/ignored", 1);
+    CHECK(fs::userDataDirectory()->ends_with("/.local/share"));
+    ::unsetenv("XDG_DATA_HOME");
+    CHECK(fs::userDataDirectory()->ends_with("/.local/share"));
+    if (previous != nullptr) ::setenv("XDG_DATA_HOME", saved.c_str(), 1);
+#endif
 }

@@ -7,8 +7,12 @@
 #include "Platform/FileSystem/Path.h"
 
 #include <algorithm>
+#include <random>
 
 #include <windows.h>
+
+#include <knownfolders.h>
+#include <shlobj.h>
 
 namespace schuimm::fs {
 
@@ -127,7 +131,194 @@ private:
     HANDLE handle_;
 };
 
+Status writeAll(HANDLE file, std::span<const std::byte> data, std::string_view path)
+{
+    std::size_t offset = 0;
+    while (offset < data.size()) {
+        const DWORD request = static_cast<DWORD>(std::min<std::size_t>(data.size() - offset, 1u << 30));
+        DWORD count = 0;
+        if (!WriteFile(file, data.data() + offset, request, &count, nullptr)) {
+            return std::unexpected(systemError(GetLastError(), "cannot write", path));
+        }
+        offset += count;
+    }
+    return {};
+}
+
+std::string randomName(std::size_t length)
+{
+    static constexpr char alphabet[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    std::random_device device;
+    std::string name(length, 'x');
+    for (char& c : name) {
+        c = alphabet[device() % (sizeof(alphabet) - 1)];
+    }
+    return name;
+}
+
 } // namespace
+
+Result<FileInfo> linkInfo(std::string_view path)
+{
+    auto native = nativePath(path);
+    if (!native) {
+        return std::unexpected(native.error());
+    }
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(native->c_str(), GetFileExInfoStandard, &data)) {
+        return std::unexpected(systemError(GetLastError(), "cannot inspect", path));
+    }
+    FileInfo info;
+    // Symbolic links, junctions and other reparse points: never followed by the caller.
+    info.type = (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ? FileType::Link : typeOf(data.dwFileAttributes);
+    if (info.type == FileType::Regular) {
+        info.size = (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+    }
+    return info;
+}
+
+Result<std::vector<std::byte>> readFileRange(std::string_view path, std::uint64_t offset, std::uint64_t length)
+{
+    auto native = nativePath(path);
+    if (!native) {
+        return std::unexpected(native.error());
+    }
+    const DWORD attributes = GetFileAttributesW(native->c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return makeError(ErrorCode::InvalidArgument, concat("cannot read '", path, "': not a regular file"));
+    }
+    const Handle file(CreateFileW(native->c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (file.get() == INVALID_HANDLE_VALUE) {
+        return std::unexpected(systemError(GetLastError(), "cannot open file", path));
+    }
+    LARGE_INTEGER fileSize{};
+    if (!GetFileSizeEx(file.get(), &fileSize)) {
+        return std::unexpected(systemError(GetLastError(), "cannot inspect", path));
+    }
+    const auto size = static_cast<std::uint64_t>(fileSize.QuadPart);
+    if (offset >= size) {
+        return std::vector<std::byte>();
+    }
+    LARGE_INTEGER position{};
+    position.QuadPart = static_cast<LONGLONG>(offset);
+    if (!SetFilePointerEx(file.get(), position, nullptr, FILE_BEGIN)) {
+        return std::unexpected(systemError(GetLastError(), "cannot seek", path));
+    }
+    std::vector<std::byte> data(static_cast<std::size_t>(std::min(length, size - offset)));
+    std::size_t done = 0;
+    while (done < data.size()) {
+        const DWORD request = static_cast<DWORD>(std::min<std::size_t>(data.size() - done, 1u << 30));
+        DWORD count = 0;
+        if (!ReadFile(file.get(), data.data() + done, request, &count, nullptr)) {
+            return std::unexpected(systemError(GetLastError(), "cannot read", path));
+        }
+        if (count == 0) {
+            break; // The file shrank while being read.
+        }
+        done += count;
+    }
+    data.resize(done);
+    return data;
+}
+
+Result<AtomicWriteOutcome> writeFileAtomically(std::string_view path, std::span<const std::byte> data,
+                                               const AtomicWriteOptions& options)
+{
+    const auto step = [&](AtomicWriteStep s) -> Status { return options.beforeStep ? options.beforeStep(s) : Status{}; };
+    const std::string target = path::normalise(path, path::PathStyle::Windows);
+    auto nativeTarget = nativePath(target);
+    if (!nativeTarget) {
+        return std::unexpected(nativeTarget.error());
+    }
+    const std::string directory = path::parent(target);
+
+    // Create: CREATE_NEW never opens an existing file or follows a link; retried on a name clash.
+    if (auto status = step(AtomicWriteStep::Create); !status) {
+        return std::unexpected(status.error());
+    }
+    std::string temporary;
+    std::wstring nativeTemporary;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; file == INVALID_HANDLE_VALUE; ++attempt) {
+        temporary = path::join(directory, options.temporaryPrefix + randomName(12), path::PathStyle::Windows);
+        auto native = nativePath(temporary);
+        if (!native) {
+            return std::unexpected(native.error());
+        }
+        nativeTemporary = std::move(*native);
+        file = CreateFileW(nativeTemporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            const DWORD error = GetLastError();
+            if ((error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) || attempt == 16) {
+                return std::unexpected(systemError(error, "cannot create file", temporary));
+            }
+        }
+    }
+    const auto abandon = [&](Error error) -> Result<AtomicWriteOutcome> {
+        if (file != INVALID_HANDLE_VALUE) {
+            CloseHandle(file);
+        }
+        DeleteFileW(nativeTemporary.c_str());
+        return std::unexpected(std::move(error));
+    };
+
+    if (auto status = step(AtomicWriteStep::Write); !status) {
+        return abandon(status.error());
+    }
+    if (auto status = writeAll(file, data, temporary); !status) {
+        return abandon(status.error());
+    }
+    if (auto status = step(AtomicWriteStep::Flush); !status) {
+        return abandon(status.error());
+    }
+    if (!FlushFileBuffers(file)) {
+        return abandon(systemError(GetLastError(), "cannot flush", temporary));
+    }
+    if (auto status = step(AtomicWriteStep::Close); !status) {
+        return abandon(status.error());
+    }
+    const BOOL closed = CloseHandle(file);
+    file = INVALID_HANDLE_VALUE;
+    if (!closed) {
+        return abandon(systemError(GetLastError(), "cannot close", temporary));
+    }
+    if (auto status = step(AtomicWriteStep::Verify); !status) {
+        return abandon(status.error());
+    }
+    if (options.verify) {
+        if (auto status = options.verify(temporary); !status) {
+            return abandon(status.error());
+        }
+    }
+    if (auto status = step(AtomicWriteStep::Rename); !status) {
+        return abandon(status.error());
+    }
+    // WRITE_THROUGH: MoveFileExW returns once the rename is on the device. Windows has no
+    // separate directory sync.
+    if (!MoveFileExW(nativeTemporary.c_str(), nativeTarget->c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        return abandon(systemError(GetLastError(), "cannot replace", target));
+    }
+    AtomicWriteOutcome outcome;
+    if (auto status = step(AtomicWriteStep::SyncDirectory); !status) {
+        outcome.durabilityWarning = status.error();
+    }
+    return outcome;
+}
+
+Result<std::string> userDataDirectory()
+{
+    PWSTR found = nullptr;
+    const HRESULT result = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &found);
+    if (FAILED(result) || found == nullptr) {
+        if (found != nullptr) {
+            CoTaskMemFree(found);
+        }
+        return makeError(ErrorCode::NotFound, concat("cannot find the Local AppData folder (HRESULT ", static_cast<long>(result), ")"));
+    }
+    std::string utf8 = toUtf8(found);
+    CoTaskMemFree(found);
+    return path::normalise(utf8, path::PathStyle::Windows);
+}
 
 Result<FileInfo> fileInfo(std::string_view path)
 {
@@ -244,16 +435,7 @@ Status writeFile(std::string_view path, std::span<const std::byte> data)
     if (file.get() == INVALID_HANDLE_VALUE) {
         return std::unexpected(systemError(GetLastError(), "cannot create file", path));
     }
-    std::size_t offset = 0;
-    while (offset < data.size()) {
-        const DWORD request = static_cast<DWORD>(std::min<std::size_t>(data.size() - offset, 1u << 30));
-        DWORD count = 0;
-        if (!WriteFile(file.get(), data.data() + offset, request, &count, nullptr)) {
-            return std::unexpected(systemError(GetLastError(), "cannot write", path));
-        }
-        offset += count;
-    }
-    return {};
+    return writeAll(file.get(), data, path);
 }
 
 Status createDirectory(std::string_view path)

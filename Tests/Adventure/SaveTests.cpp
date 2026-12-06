@@ -4,6 +4,10 @@
 #include "WorldGame.h"
 
 #include "Adventure/SaveContainer.h"
+#include "Adventure/SaveRepository.h"
+#include "Core/Common/StringBuilder.h"
+#include "Platform/FileSystem/FileSystem.h"
+#include "Platform/FileSystem/Path.h"
 #include "Adventure/SessionSnapshotCodec.h"
 #include "Resource/Image/ImageDecoder.h"
 #include "Resource/Image/ImageEncoder.h"
@@ -11,8 +15,15 @@
 #include "Script/Runtime/ScriptSnapshotCodec.h"
 
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <tuple>
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 using namespace schuimm;
 using namespace schuimm::adventure;
@@ -504,8 +515,13 @@ SCHUIMM_TEST(Container_HeaderDamageIsRefused)
     // Versions from elsewhere are incompatible, not damaged.
     CHECK(failsWith(headerOf(edited([](auto& b) { b[atVersion] = std::byte{2}; resealHeader(b); })), ErrorCode::Incompatible,
                     "container version 2"));
-    CHECK(failsWith(headerOf(edited([](auto& b) { putU32(b, atEncoding, 9); resealHeader(b); })), ErrorCode::Incompatible, "encoding 9"));
-    CHECK(failsWith(headerOf(edited([](auto& b) { putU32(b, atSchema, 7); resealHeader(b); })), ErrorCode::Incompatible, "schema 7"));
+    // Another encoding or schema: the metadata still reads (a catalogue lists it), the snapshot not.
+    for (const auto& [at, value, reason] : {std::tuple{atEncoding, 9u, "encoding 9"}, std::tuple{atSchema, 7u, "schema 7"}}) {
+        const auto file = edited([&](auto& b) { putU32(b, at, value); resealHeader(b); });
+        CHECK(readSaveMetadata(file).has_value());
+        auto snapshot = readSaveSnapshot(file);
+        CHECK(!snapshot && snapshot.error().code == ErrorCode::Incompatible && snapshot.error().message.contains(reason));
+    }
     // Fields the header CRC covers, each judged on its own.
     const auto damagedBy = [&](auto edit, const char* reason) {
         return failsWith(headerOf(edited([&](auto& b) { edit(b); resealHeader(b); })), ErrorCode::InvalidData, reason);
@@ -685,4 +701,260 @@ SCHUIMM_TEST(Container_SaveIdentifiers)
         CHECK(!isValidSaveId(id));
     }
     CHECK(!isValidSaveId(std::string(maxSaveIdLength + 1, 'x')));
+}
+
+// --- the save repository -----------------------------------------------------------------------------
+
+namespace {
+
+void removeTree(const std::string& directory)
+{
+    if (auto entries = fs::listDirectory(directory)) {
+        for (const auto& entry : *entries) {
+            const std::string path = path::join(directory, entry.name);
+            auto info = fs::linkInfo(path);
+            if (info && info->type == fs::FileType::Directory) {
+                removeTree(path);
+            } else {
+                (void)fs::remove(path);
+            }
+        }
+    }
+    (void)fs::remove(directory);
+}
+
+// A fresh directory below the build tree for one test, removed with everything in it.
+class ScratchDirectory {
+public:
+    explicit ScratchDirectory(const char* name)
+        : path_(path::join(SCHUIMM_TEST_OUTPUT_DIR, concat("saves-", name, "-", std::chrono::steady_clock::now().time_since_epoch().count())))
+    {
+    }
+    ~ScratchDirectory() { removeTree(path_); }
+    ScratchDirectory(const ScratchDirectory&) = delete;
+    ScratchDirectory& operator=(const ScratchDirectory&) = delete;
+    [[nodiscard]] const std::string& path() const { return path_; }
+    [[nodiscard]] std::string file(std::string_view name) const { return path::join(path_, name); }
+
+private:
+    std::string path_;
+};
+
+std::vector<std::string> namesIn(const std::string& directory)
+{
+    std::vector<std::string> names;
+    if (auto entries = fs::listDirectory(directory)) {
+        for (const auto& entry : *entries) names.push_back(entry.name);
+    }
+    return names;
+}
+
+std::vector<std::string> idsOf(const SaveCatalogue& catalogue)
+{
+    std::vector<std::string> ids;
+    for (const auto& save : catalogue.saves) ids.push_back(save.id);
+    return ids;
+}
+
+SaveMetadata metadataFor(const ContainerFixture& f, std::string id, std::int64_t timestamp, std::string name = "A save")
+{
+    SaveMetadata metadata = f.metadata;
+    metadata.id = std::move(id);
+    metadata.name = std::move(name);
+    metadata.timestampNanoseconds = timestamp;
+    return metadata;
+}
+
+} // namespace
+
+SCHUIMM_TEST(Repository_WritesReadsListsAndDeletes)
+{
+    ContainerFixture f;
+    ScratchDirectory scratch("basic");
+    SaveRepository saves(path::join(scratch.path(), "Game/Saves")); // Created by the first write.
+    CHECK(saves.list()->saves.empty());
+    CHECK(!saves.exists("first"));
+    const auto thumbnailPng = png(testThumbnail());
+    REQUIRE(saves.write(metadataFor(f, "first", 100), thumbnailPng, f.snapshot).has_value());
+    REQUIRE(saves.write(metadataFor(f, "second", 300), {}, f.snapshot).has_value());
+    REQUIRE(saves.write(metadataFor(f, "b_same", 200), {}, f.snapshot).has_value());
+    REQUIRE(saves.write(metadataFor(f, "a_same", 200), {}, f.snapshot).has_value());
+    CHECK_EQ(saves.pathOf("first"), path::join(scratch.path(), "Game/Saves/first.sav"));
+    CHECK(namesIn(saves.directory()) == (std::vector<std::string>{"a_same.sav", "b_same.sav", "first.sav", "second.sav"}));
+
+    // Newest first, equal times by id.
+    auto catalogue = saves.list();
+    REQUIRE(catalogue.has_value());
+    CHECK(idsOf(*catalogue) == (std::vector<std::string>{"second", "a_same", "b_same", "first"}));
+    CHECK(catalogue->skipped.empty());
+
+    CHECK(saves.exists("first"));
+    CHECK(saves.readMetadata("first")->timestampNanoseconds == 100);
+    CHECK(saves.readThumbnail("first").has_value());
+    CHECK(saves.readThumbnail("second").error().code == ErrorCode::NotFound);
+    auto snapshot = saves.readSnapshot("second");
+    REQUIRE(snapshot.has_value());
+    CHECK(encodeSessionSnapshot(*snapshot) == encodeSessionSnapshot(f.snapshot));
+    CHECK(saves.readMetadata("missing").error().code == ErrorCode::NotFound);
+    CHECK(saves.readSnapshot("missing").error().code == ErrorCode::NotFound);
+
+    // Overwriting replaces the whole save.
+    REQUIRE(saves.write(metadataFor(f, "first", 400, "Renamed"), {}, f.snapshot).has_value());
+    CHECK(saves.readMetadata("first")->name == "Renamed");
+    CHECK(saves.readThumbnail("first").error().code == ErrorCode::NotFound);
+    CHECK(saves.list()->saves.front().id == "first");
+
+    CHECK(*saves.remove("first"));
+    CHECK(!*saves.remove("first"));
+    CHECK(!saves.exists("first"));
+    CHECK(saves.list()->saves.size() == 3);
+}
+
+SCHUIMM_TEST(Repository_RefusesInvalidIdentifiers)
+{
+    ContainerFixture f;
+    ScratchDirectory scratch("ids");
+    SaveRepository saves(scratch.path());
+    for (const char* id : {"", "Slot", "../escape", "a/b", "nul", "com3", "x.sav"}) {
+        CHECK(saves.write(metadataFor(f, id, 1), {}, f.snapshot).error().code == ErrorCode::InvalidArgument);
+        CHECK(saves.readMetadata(id).error().code == ErrorCode::InvalidArgument);
+        CHECK(saves.readSnapshot(id).error().code == ErrorCode::InvalidArgument);
+        CHECK(saves.remove(id).error().code == ErrorCode::InvalidArgument);
+        CHECK(!saves.exists(id));
+    }
+    CHECK(namesIn(scratch.path()).empty());
+}
+
+SCHUIMM_TEST(Repository_FailedWritesKeepTheOldSave)
+{
+    ContainerFixture f;
+    ScratchDirectory scratch("failures");
+    std::optional<fs::AtomicWriteStep> failing;
+    SaveRepository::Hooks hooks;
+    hooks.beforeWriteStep = [&](fs::AtomicWriteStep step) -> Status {
+        if (failing == step) return makeError(ErrorCode::IoFailure, "injected");
+        return {};
+    };
+    SaveRepository saves(scratch.path(), hooks);
+    REQUIRE(saves.write(metadataFor(f, "slot", 1, "Old"), {}, f.snapshot).has_value());
+    const auto old = fs::readFile(saves.pathOf("slot"));
+    REQUIRE(old.has_value());
+    for (const auto step : {fs::AtomicWriteStep::Create, fs::AtomicWriteStep::Write, fs::AtomicWriteStep::Flush, fs::AtomicWriteStep::Close,
+                            fs::AtomicWriteStep::Verify, fs::AtomicWriteStep::Rename}) {
+        failing = step;
+        auto written = saves.write(metadataFor(f, "slot", 2, "New"), {}, f.snapshot);
+        CHECK(!written.has_value() && written.error().message.contains("injected") && written.error().message.contains("save 'slot'"));
+        CHECK(*fs::readFile(saves.pathOf("slot")) == *old);
+        CHECK(namesIn(scratch.path()) == std::vector<std::string>{"slot.sav"});
+    }
+    failing = fs::AtomicWriteStep::SyncDirectory;
+    auto written = saves.write(metadataFor(f, "slot", 2, "New"), {}, f.snapshot);
+    REQUIRE(written.has_value());
+    CHECK(written->durabilityWarning.has_value());
+    CHECK(saves.readMetadata("slot")->name == "New");
+#if !defined(_WIN32)
+    // A directory the user may not write to (root ignores modes).
+    failing.reset();
+    if (::geteuid() != 0) {
+        const auto current = *fs::readFile(saves.pathOf("slot"));
+        REQUIRE(::chmod(scratch.path().c_str(), 0500) == 0);
+        auto refused = saves.write(metadataFor(f, "slot", 3, "Blocked"), {}, f.snapshot);
+        CHECK(!refused.has_value() && refused.error().code == ErrorCode::PermissionDenied);
+        REQUIRE(::chmod(scratch.path().c_str(), 0700) == 0);
+        CHECK(*fs::readFile(saves.pathOf("slot")) == current);
+    }
+#endif
+}
+
+SCHUIMM_TEST(Repository_CatalogueRules)
+{
+    ContainerFixture f;
+    ScratchDirectory scratch("catalogue");
+    SaveRepository saves(scratch.path());
+    REQUIRE(saves.write(metadataFor(f, "good", 50), {}, f.snapshot).has_value());
+    // A damaged snapshot and another snapshot encoding still list (and fail to load).
+    REQUIRE(saves.write(metadataFor(f, "broken", 40), {}, f.snapshot).has_value());
+    {
+        auto bytes = *fs::readFile(saves.pathOf("broken"));
+        bytes[bytes.size() - 5] ^= std::byte{0x20};
+        REQUIRE(fs::writeFile(saves.pathOf("broken"), bytes).has_value());
+        CHECK(saves.readSnapshot("broken").error().code == ErrorCode::InvalidData);
+    }
+    REQUIRE(saves.write(metadataFor(f, "older", 30), {}, f.snapshot).has_value());
+    {
+        auto bytes = *fs::readFile(saves.pathOf("older"));
+        putU32(bytes, atEncoding, snapshotEncodingVersion + 1);
+        resealHeader(bytes);
+        REQUIRE(fs::writeFile(saves.pathOf("older"), bytes).has_value());
+        CHECK(saves.readSnapshot("older").error().code == ErrorCode::Incompatible);
+    }
+    // Skipped quietly: names that are not <id>.sav, temporary files, directories named like saves.
+    REQUIRE(fs::writeFile(scratch.file("notes.txt"), bytesOf("x")).has_value());
+    REQUIRE(fs::writeFile(scratch.file("Upper.sav"), bytesOf("x")).has_value());
+    REQUIRE(fs::writeFile(scratch.file(".good.sav.tmp-abc123"), bytesOf("x")).has_value());
+    REQUIRE(fs::createDirectory(scratch.file("folder.sav")).has_value());
+    // Skipped with a reason: unreadable metadata, a file holding another id.
+    REQUIRE(fs::writeFile(scratch.file("junk.sav"), bytesOf("not a save at all")).has_value());
+    REQUIRE(fs::writeFile(scratch.file("moved.sav"), *fs::readFile(saves.pathOf("good"))).has_value());
+#if !defined(_WIN32)
+    // A link, even to a valid save.
+    REQUIRE(::symlink(saves.pathOf("good").c_str(), scratch.file("linked.sav").c_str()) == 0);
+#endif
+    auto catalogue = saves.list();
+    REQUIRE(catalogue.has_value());
+    CHECK(idsOf(*catalogue) == (std::vector<std::string>{"good", "broken", "older"}));
+    std::string skipped;
+    for (const auto& error : catalogue->skipped) skipped += error.message + "\n";
+#if !defined(_WIN32)
+    CHECK_EQ(catalogue->skipped.size(), std::size_t{4});
+    CHECK(skipped.contains("save 'linked'"));
+#else
+    CHECK_EQ(catalogue->skipped.size(), std::size_t{3});
+#endif
+    CHECK(skipped.contains("save 'folder'"));
+    CHECK(skipped.contains("save 'junk'"));
+    CHECK(skipped.contains("holds the save 'good'"));
+}
+
+SCHUIMM_TEST(Repository_DeletionRules)
+{
+    ContainerFixture f;
+    ScratchDirectory scratch("delete");
+    SaveRepository saves(path::join(scratch.path(), "Saves"));
+    CHECK(!*saves.remove("never")); // Not even a directory yet.
+    REQUIRE(saves.write(metadataFor(f, "keep", 1), {}, f.snapshot).has_value());
+    // A directory named like a save is refused and kept.
+    REQUIRE(fs::createDirectory(saves.pathOf("folder")).has_value());
+    CHECK(saves.remove("folder").error().code == ErrorCode::InvalidArgument);
+    CHECK(fs::linkInfo(saves.pathOf("folder"))->type == fs::FileType::Directory);
+    // A damaged file is deleted without being read.
+    REQUIRE(fs::writeFile(saves.pathOf("garbage"), bytesOf("garbage")).has_value());
+    CHECK(*saves.remove("garbage"));
+#if !defined(_WIN32)
+    // A link to a file outside the directory: refused for every operation; the target stays.
+    const std::string outside = scratch.file("outside.sav");
+    REQUIRE(fs::writeFile(outside, *fs::readFile(saves.pathOf("keep"))).has_value());
+    REQUIRE(::symlink(outside.c_str(), saves.pathOf("evil").c_str()) == 0);
+    CHECK(saves.remove("evil").error().code == ErrorCode::InvalidArgument);
+    CHECK(saves.readMetadata("evil").error().code == ErrorCode::InvalidArgument);
+    CHECK(saves.readSnapshot("evil").error().code == ErrorCode::InvalidArgument);
+    CHECK(!saves.exists("evil"));
+    CHECK(saves.write(metadataFor(f, "evil", 2), {}, f.snapshot).error().code == ErrorCode::InvalidArgument);
+    CHECK(fs::fileInfo(outside).has_value());
+    CHECK(*fs::readFile(outside) == *fs::readFile(saves.pathOf("keep")));
+#endif
+    CHECK(saves.exists("keep"));
+}
+
+SCHUIMM_TEST(Repository_DefaultDirectory)
+{
+    auto base = fs::userDataDirectory();
+    REQUIRE(base.has_value());
+    auto directory = SaveRepository::defaultDirectory("ActorDemo");
+    REQUIRE(directory.has_value());
+    CHECK_EQ(*directory, path::join(*base, "ActorDemo/Saves"));
+    for (const char* id : {"CON", "nul", "Lpt1", "", "with space"}) {
+        CHECK(SaveRepository::defaultDirectory(id).error().code == ErrorCode::InvalidArgument);
+    }
+    CHECK(!SaveRepository::defaultDirectory(std::string(65, 'g')).has_value());
 }

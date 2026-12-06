@@ -169,9 +169,9 @@ from the windowing backend, so tools and headless tests can link it without a di
 | File | Contents |
 |---|---|
 | `Path.h/.cpp` | Pure UTF-8 string functions, no I/O: `normalise`, `join`, `parent`, `fileName`, `extension`, `isAbsolute`, `rootOf`, `makeAbsolute(path, base)`. Results use `/` on every platform. A `PathStyle` (`Posix` / `Windows`, default: host) selects the root syntax (`/` versus `C:/` and `//server/share/`), so the Windows rules are unit-tested on every OS. |
-| `FileSystem.h` | Operations: `fileInfo`, `listDirectory` (sorted, without `.`/`..`), `readFile` (with a size limit), `writeFile`, `createDirectory`, `createDirectories`, `remove`, `executablePath`, `executableDirectory`. |
-| `Posix/PosixFileSystem.cpp` | macOS and Linux: `stat`, `opendir`/`readdir`, `open`/`read`/`write`, `mkdir`, `rmdir`/`unlink`. Executable path from `_NSGetExecutablePath` + `realpath` (macOS) or `/proc/self/exe` (Linux). |
-| `Windows/Win32FileSystem.cpp` | Wide-character Win32 APIs (`GetFileAttributesExW`, `FindFirstFileExW`, `CreateFileW`, `CreateDirectoryW`, `GetModuleFileNameW`, …). UTF-8 is converted to UTF-16 (invalid UTF-8 is an `InvalidArgument` error, not replaced), `/` to `\`, and absolute paths longer than 247 characters get the `\?\` prefix. |
+| `FileSystem.h` | Operations: `fileInfo`, `linkInfo` (does not follow links: reports `Link`), `listDirectory` (sorted, without `.`/`..`), `readFile` (with a size limit), `readFileRange`, `writeFile`, `writeFileAtomically`, `createDirectory`, `createDirectories`, `remove`, `executablePath`, `executableDirectory`, `userDataDirectory`. |
+| `Posix/PosixFileSystem.cpp` | macOS and Linux: `stat`/`lstat`, `opendir`/`readdir`, `open`/`read`/`pread`/`write`, `fsync` (`F_FULLFSYNC` on macOS), `rename`, `mkdir`, `rmdir`/`unlink`. Executable path from `_NSGetExecutablePath` + `realpath` (macOS) or `/proc/self/exe` (Linux). User data: `sysdir` Application Support (macOS), `$XDG_DATA_HOME` or `~/.local/share` (Linux). |
+| `Windows/Win32FileSystem.cpp` | Wide-character Win32 APIs (`GetFileAttributesExW`, `FindFirstFileExW`, `CreateFileW`, `FlushFileBuffers`, `MoveFileExW`, `CreateDirectoryW`, `GetModuleFileNameW`, `SHGetKnownFolderPath(FOLDERID_LocalAppData)`, …). UTF-8 is converted to UTF-16 (invalid UTF-8 is an `InvalidArgument` error, not replaced), `/` to `\`, and absolute paths longer than 247 characters get the `\?\` prefix. |
 
 Every operation returns `Result`/`Status`. The same situation gives the same `ErrorCode` on every
 platform (`NotFound`, `PermissionDenied`, `AlreadyExists`, `InvalidArgument`, otherwise
@@ -179,6 +179,19 @@ platform (`NotFound`, `PermissionDenied`, `AlreadyExists`, `InvalidArgument`, ot
 paths are passed to the OS unchanged and therefore resolve against the current directory. Engine
 code avoids that by building absolute paths with `path::makeAbsolute` from an explicit base
 (see [Resources.md](Resources.md)).
+
+**Atomic replacement.** `writeFileAtomically(path, data, options)` writes a new temporary file in
+the target's directory (`options.temporaryPrefix` plus 12 random characters; created exclusively
+and never through a link: `O_EXCL | O_NOFOLLOW`, `CREATE_NEW`), writes all of `data`, flushes it to
+the device, closes it, runs the optional `verify` callback on it and renames it over the target.
+Until the rename the old file is untouched, and every failure removes the temporary file. The
+rename is the commit point: `rename` on POSIX, `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` on
+Windows. On POSIX the directory is then `fsync`ed so the rename itself survives a power loss; a
+failure there cannot be undone and is returned as `durabilityWarning` with the write counted as
+done. Windows has no directory sync; `WRITE_THROUGH` makes the rename reach the device before
+`MoveFileExW` returns. `F_FULLFSYNC` (macOS) asks the drive to empty its cache; file systems that
+refuse it get `fsync`. A test seam, `options.beforeStep`, can fail any step
+(`AtomicWriteStep`).
 
 ## Adding a Wayland backend
 

@@ -207,12 +207,6 @@ Result<SaveHeader> readSaveHeader(std::span<const std::byte> headerBytes, std::u
         return makeError(ErrorCode::Incompatible, concat("save file container version ", header.containerVersion, " is not supported"));
     }
     if (headerSize != saveHeaderSize || crcOf(headerBytes.first(saveHeaderSize - 4)) != headerCrc) return damaged("the header");
-    if (header.encodingVersion != snapshotEncodingVersion) {
-        return makeError(ErrorCode::Incompatible, concat("save file snapshot encoding ", header.encodingVersion, " is not supported"));
-    }
-    if (header.schemaVersion != snapshotSchemaVersion) {
-        return makeError(ErrorCode::Incompatible, concat("save file snapshot schema ", header.schemaVersion, " is not supported"));
-    }
     if (compression > static_cast<std::uint8_t>(SaveCompression::Deflate)) return damaged("an unknown compression method");
     header.compression = static_cast<SaveCompression>(compression);
     if ((flags & ~flagThumbnail) != 0 || reserved != 0) return damaged("unknown header flags");
@@ -279,6 +273,13 @@ Result<Image> readSaveThumbnail(const SaveHeader& header, std::span<const std::b
 
 Result<SessionSnapshot> readSaveSnapshot(const SaveHeader& header, std::span<const std::byte> section, const SaveMetadata& metadata)
 {
+    // Checked here, not with the header: a catalogue still lists saves made by other builds.
+    if (header.encodingVersion != snapshotEncodingVersion) {
+        return makeError(ErrorCode::Incompatible, concat("save file snapshot encoding ", header.encodingVersion, " is not supported"));
+    }
+    if (header.schemaVersion != snapshotSchemaVersion) {
+        return makeError(ErrorCode::Incompatible, concat("save file snapshot schema ", header.schemaVersion, " is not supported"));
+    }
     if (section.size() != header.snapshot.length) return damaged("the snapshot section is truncated");
     if (crcOf(section) != header.snapshot.crc) return damaged("the snapshot checksum");
     std::vector<std::byte> inflated;

@@ -11,7 +11,7 @@ Persistence has four parts, each with one job:
 |---|---|---|
 | Snapshot encoding | `Script/Runtime/ScriptSnapshotCodec`, `Adventure/SessionSnapshotCodec` | `SessionSnapshot` ⇄ bytes; no live objects |
 | Save container | `Adventure/SaveContainer`, `Resource/Image/PngEncoder` | header, metadata, thumbnail, compressed snapshot, checksums |
-| Save repository | (Stage C) | save directory, file names, atomic replacement, catalogue, deletion |
+| Save repository | `Adventure/SaveRepository`, `fs::writeFileAtomically` | save directory, file names, atomic replacement, catalogue, deletion |
 | Coordinator and natives | (Stages D, E) | requests from scripts, safe boundaries, session replacement |
 
 The snapshot validator of Part II stays the judge of whether a snapshot can be restored: the
@@ -129,13 +129,14 @@ a failure to compress is a failure to save.
 
 | Read | Checks | Untouched |
 |---|---|---|
-| `readSaveHeader` | magic, versions, header CRC, layout against the file size | all sections |
+| `readSaveHeader` | magic, container version, header CRC, layout against the file size | all sections |
 | `readSaveMetadata` | header, metadata CRC and values | thumbnail, snapshot |
 | `readSaveThumbnail` | header, thumbnail CRC, PNG size, PNG decode | metadata, snapshot |
-| `readSaveSnapshot` | header, metadata, snapshot CRC, decompression, decoding, compatibility | thumbnail |
+| `readSaveSnapshot` | header, metadata, encoding and schema versions, snapshot CRC, decompression, decoding, compatibility | thumbnail |
 
-A container, encoding or schema version other than this build's is `Incompatible`; everything
-else wrong is `InvalidData` ("save file damaged: …"). The sections are independent: a damaged
+A container version other than this build's is `Incompatible` for every read; another snapshot
+encoding or schema version is `Incompatible` for `readSaveSnapshot` only, so such a save still
+lists with its metadata. Everything else wrong is `InvalidData` ("save file damaged: …"). The sections are independent: a damaged
 snapshot still lists with its name, date and thumbnail (and fails to load); a damaged thumbnail
 reads as unavailable and affects nothing else; damaged metadata makes the whole save unreadable,
 since it says what the save is.
@@ -144,3 +145,55 @@ Decompression never trusts the declared length for allocation. The output grows 
 as the stream really produces data, up to the declared length (itself at most 768 MiB); a stream
 that would produce more, stops short, lacks its end or leaves input over is refused. A full read
 also refuses a snapshot whose compatibility record or playtime differs from the metadata's.
+
+## Save repository
+
+`SaveRepository` keeps one save per file in one directory. It knows nothing about a live game.
+
+**Directory.** A host may name the directory; otherwise it is
+`SaveRepository::defaultDirectory(gameId)`, `<user data>/<game id>/Saves`:
+
+| Platform | User data directory |
+|---|---|
+| Windows | the Local AppData known folder (`%LOCALAPPDATA%`) |
+| macOS | `~/Library/Application Support` |
+| Linux | `$XDG_DATA_HOME` when it is an absolute path, else `~/.local/share` |
+
+The game id names a directory, so it must follow the save identifier rules below, case aside (a
+game called `Con` is refused). The directory is created by the first save.
+
+**Identifiers and file names.** A save identifier is 1 to 64 characters of `a`–`z`, `0`–`9`, `_`
+and `-`, and none of the names Windows reserves for devices (`con`, `prn`, `aux`, `nul`,
+`com1`–`com9`, `lpt1`–`lpt9`), refused on every platform so that saves move between systems. The
+file is `<id>.sav`. Lowercase only, so two saves never differ by case alone on a case-insensitive
+file system. Every operation refuses an invalid identifier (`InvalidArgument`) before touching the
+disk.
+
+**Writing.** `write` builds the container in memory, then replaces `<id>.sav` atomically
+(`fs::writeFileAtomically`, [Platform.md](Platform.md)): a temporary `.<id>.sav.tmp-<random>` in
+the same directory is written, flushed to the device, closed, read back and compared byte for
+byte, and renamed over the old file. Any failure before the rename leaves the previous save
+byte-identical and removes the temporary file; the save then fails with the reason. A failed
+directory sync after the rename is reported as a warning; the save counts as written. `write`
+refuses to replace a link, directory or device named `<id>.sav`.
+
+**Reading.** `readMetadata`, `readThumbnail` and `readSnapshot` check that `<id>.sav` is a regular
+file of its own (links are never followed), read the header and then only the sections they need
+(`fs::readFileRange`), and check that the metadata names the same id as the file. A snapshot is
+not validated against the running game here: that is the session's job.
+
+**Catalogue.** `list` reads the directory and returns the saves newest first (by save time; equal
+times by id) plus the files it skipped, with reasons:
+
+| Entry | Result |
+|---|---|
+| not `<valid id>.sav` (other files, temporary files, upper case) | ignored |
+| `<id>.sav` that is a link, directory or device | skipped, with a reason |
+| unreadable header or metadata, or metadata naming another id | skipped, with a reason |
+| readable metadata, damaged snapshot | listed (loading it fails) |
+| readable metadata, another snapshot encoding, schema or game content | listed (loading it fails) |
+
+A missing directory is an empty catalogue.
+
+**Deleting.** `remove` deletes `<id>.sav` without reading it: `true` when deleted, `false` when
+there was none. A link, directory or device of that name is refused and left alone.
