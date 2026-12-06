@@ -47,6 +47,7 @@ add_library(schuimm_script_runtime STATIC
     Runtime/ScriptHost.cpp
     Runtime/ScriptScheduler.cpp
     Runtime/ScriptSnapshot.cpp
+    Runtime/ScriptSnapshotCodec.cpp
     Runtime/Snapshot.cpp
     Runtime/StandardNatives.cpp
     Runtime/EntityHandles.cpp

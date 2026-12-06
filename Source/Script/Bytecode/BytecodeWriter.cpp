@@ -1,5 +1,6 @@
 #include "Script/Bytecode/BytecodeWriter.h"
 
+#include "Core/Common/BinaryIO.h"
 #include "Core/Common/StringBuilder.h"
 #include "Script/Bytecode/BytecodeFormat.h"
 #include "Script/Bytecode/Crc32.h"
@@ -10,45 +11,6 @@
 namespace schuimm::script {
 
 namespace {
-
-class ByteWriter {
-public:
-    void u8(std::uint8_t value) { bytes_.push_back(static_cast<std::byte>(value)); }
-    void u16(std::uint16_t value)
-    {
-        u8(static_cast<std::uint8_t>(value & 0xFFu));
-        u8(static_cast<std::uint8_t>(value >> 8));
-    }
-    void u32(std::uint32_t value)
-    {
-        for (int shift = 0; shift < 32; shift += 8) {
-            u8(static_cast<std::uint8_t>((value >> shift) & 0xFFu));
-        }
-    }
-    void u64(std::uint64_t value)
-    {
-        for (int shift = 0; shift < 64; shift += 8) {
-            u8(static_cast<std::uint8_t>((value >> shift) & 0xFFu));
-        }
-    }
-    void bytes(const std::string& text)
-    {
-        for (const char ch : text) {
-            u8(static_cast<std::uint8_t>(ch));
-        }
-    }
-    void patchU32(std::size_t offset, std::uint32_t value)
-    {
-        for (int i = 0; i < 4; ++i) {
-            bytes_[offset + static_cast<std::size_t>(i)] = static_cast<std::byte>((value >> (8 * i)) & 0xFFu);
-        }
-    }
-    [[nodiscard]] std::size_t size() const noexcept { return bytes_.size(); }
-    [[nodiscard]] std::vector<std::byte>& data() noexcept { return bytes_; }
-
-private:
-    std::vector<std::byte> bytes_;
-};
 
 bool fitsU32(std::size_t value) noexcept { return value <= std::numeric_limits<std::uint32_t>::max(); }
 

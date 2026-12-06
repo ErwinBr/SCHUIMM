@@ -1,8 +1,10 @@
 #include "Script/Bytecode/BytecodeReader.h"
 
+#include "Core/Common/BinaryIO.h"
 #include "Core/Common/CheckedMath.h"
 #include "Core/Common/StringBuilder.h"
 #include "Script/Bytecode/BytecodeFormat.h"
+#include "Core/Text/Utf8.h"
 #include "Script/Bytecode/Crc32.h"
 
 #include <algorithm>
@@ -22,67 +24,6 @@ std::unexpected<Error> invalid(std::string message)
     return makeError(ErrorCode::InvalidData, concat("Invalid bytecode: ", message));
 }
 
-// Bounds-checked little-endian reader over one section. Every read fails cleanly at the end.
-class ByteReader {
-public:
-    ByteReader(std::span<const std::byte> data, std::size_t baseOffset)
-        : data_(data)
-        , base_(baseOffset)
-    {
-    }
-
-    [[nodiscard]] std::size_t remaining() const noexcept { return data_.size() - position_; }
-    [[nodiscard]] std::size_t offset() const noexcept { return base_ + position_; }
-    [[nodiscard]] bool atEnd() const noexcept { return position_ == data_.size(); }
-
-    bool u8(std::uint8_t& value)
-    {
-        if (remaining() < 1) return false;
-        value = static_cast<std::uint8_t>(data_[position_++]);
-        return true;
-    }
-    bool u16(std::uint16_t& value)
-    {
-        if (remaining() < 2) return false;
-        value = static_cast<std::uint16_t>(static_cast<unsigned>(data_[position_]) |
-                                           (static_cast<unsigned>(data_[position_ + 1]) << 8));
-        position_ += 2;
-        return true;
-    }
-    bool u32(std::uint32_t& value)
-    {
-        if (remaining() < 4) return false;
-        value = 0;
-        for (std::size_t i = 0; i < 4; ++i) {
-            value |= static_cast<std::uint32_t>(data_[position_ + i]) << (8 * i);
-        }
-        position_ += 4;
-        return true;
-    }
-    bool u64(std::uint64_t& value)
-    {
-        if (remaining() < 8) return false;
-        value = 0;
-        for (std::size_t i = 0; i < 8; ++i) {
-            value |= static_cast<std::uint64_t>(data_[position_ + i]) << (8 * i);
-        }
-        position_ += 8;
-        return true;
-    }
-    bool text(std::size_t length, std::string& out)
-    {
-        if (remaining() < length) return false;
-        out.assign(reinterpret_cast<const char*>(data_.data() + position_), length);
-        position_ += length;
-        return true;
-    }
-
-private:
-    std::span<const std::byte> data_;
-    std::size_t base_;
-    std::size_t position_ = 0;
-};
-
 std::unexpected<Error> bad(std::string message)
 {
     return makeError(ErrorCode::InvalidData, std::move(message));
@@ -100,52 +41,6 @@ std::uint32_t loadU32(std::span<const std::byte> data, std::size_t offset)
         value |= static_cast<std::uint32_t>(data[offset + i]) << (8 * i);
     }
     return value;
-}
-
-// Strict UTF-8 check (no overlong forms, surrogates or values above U+10FFFF).
-bool isValidUtf8(std::string_view text) noexcept
-{
-    std::size_t i = 0;
-    while (i < text.size()) {
-        const auto lead = static_cast<unsigned char>(text[i]);
-        std::size_t length = 0;
-        char32_t minimum = 0;
-        char32_t codepoint = 0;
-        if (lead < 0x80) {
-            ++i;
-            continue;
-        }
-        if ((lead & 0xE0) == 0xC0) {
-            length = 2;
-            minimum = 0x80;
-            codepoint = lead & 0x1F;
-        } else if ((lead & 0xF0) == 0xE0) {
-            length = 3;
-            minimum = 0x800;
-            codepoint = lead & 0x0F;
-        } else if ((lead & 0xF8) == 0xF0) {
-            length = 4;
-            minimum = 0x10000;
-            codepoint = lead & 0x07;
-        } else {
-            return false;
-        }
-        if (text.size() - i < length) {
-            return false;
-        }
-        for (std::size_t k = 1; k < length; ++k) {
-            const auto continuation = static_cast<unsigned char>(text[i + k]);
-            if ((continuation & 0xC0) != 0x80) {
-                return false;
-            }
-            codepoint = (codepoint << 6) | (continuation & 0x3F);
-        }
-        if (codepoint < minimum || codepoint > 0x10FFFF || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
-            return false;
-        }
-        i += length;
-    }
-    return true;
 }
 
 // Reads `count` element-of-at-least-`minimumSize` entries: rejects counts the data cannot hold
@@ -524,7 +419,7 @@ struct Validator {
     Status run()
     {
         for (std::size_t i = 0; i < module.strings.size(); ++i) {
-            if (!isValidUtf8(module.strings[i])) {
+            if (!utf8::isValid(module.strings[i])) {
                 return invalid(concat("string ", i, " is not valid UTF-8"));
             }
         }

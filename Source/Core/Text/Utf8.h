@@ -22,6 +22,9 @@ inline constexpr char32_t maxCodepoint = 0x10FFFF;
 // stray continuation bytes and truncated sequences.
 bool decodeNext(std::string_view& text, char32_t& codepoint) noexcept;
 
+// Whether `text` is well-formed UTF-8: no overlong forms, surrogates or values above U+10FFFF.
+[[nodiscard]] bool isValid(std::string_view text) noexcept;
+
 // Number of code points decodeNext() would produce for `text`.
 [[nodiscard]] std::size_t codepointCount(std::string_view text) noexcept;
 

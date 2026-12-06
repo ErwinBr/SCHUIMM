@@ -3,8 +3,8 @@
 A **session snapshot** is a detached, typed, in-memory copy of the logical state of a running
 game session. The engine can capture one, destroy the session, rebuild it from the snapshot
 without running lifecycle handlers, and continue exactly where it was. Milestone 4.8 Part II
-built this; Part III adds save files and the designer-facing `save_game()` / `load_game()`
-functions. Nothing in this document is visible to scripts yet: hosts use it (the ActorDemo's
+built this; Part III adds save files ([SaveFiles.md](SaveFiles.md)) and the designer-facing
+`save_game()` / `load_game()` functions. Nothing in this document is visible to scripts yet: hosts use it (the ActorDemo's
 F5 and F9, see [ManualTesting.md](ManualTesting.md#actordemo)).
 
 A snapshot covers compatibility, identities, the script state, the world, the operations in
@@ -16,8 +16,8 @@ progress, audio, the lifecycle and the playtime. It does not cover the player's 
 `SessionSnapshot` (`Adventure/SessionSnapshot.h`) holds plain values only: no runtime pointers,
 handles, callbacks, caches, GPU textures, audio voices or decoder state. A snapshot is never
 changed by later gameplay or by being restored, so it can be restored any number of times, and
-it stays valid after its session is gone. Part III encodes the records field by field; there is
-no reflection or general persistence framework.
+it stays valid after its session is gone. Save files encode the records field by field
+([SaveFiles.md](SaveFiles.md)); there is no reflection or general persistence framework.
 
 ## Compatibility
 
