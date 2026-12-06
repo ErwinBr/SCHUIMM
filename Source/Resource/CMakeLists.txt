@@ -11,7 +11,8 @@ add_library(schuimm_resource STATIC
     Font/FontFace.cpp
     Image/ImageDecoder.cpp
     Image/ImageLoader.cpp
-    Image/PngDecoder.cpp)
+    Image/PngDecoder.cpp
+    Image/PngEncoder.cpp)
 add_library(Schuimm::Resource ALIAS schuimm_resource)
 target_link_libraries(schuimm_resource
     PUBLIC Schuimm::Core Schuimm::FileSystem
