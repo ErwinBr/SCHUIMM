@@ -28,6 +28,7 @@
 #include "Graphics/Interface/Presentation.h"
 #include "Resource/AssetPath.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -52,9 +53,13 @@ struct GameSessionEnvironment {
     PresentationSettings presentation{};     // The virtual resolution, for the camera and input.
     // Where save_game() writes (absolute); unset: SaveRepository::defaultDirectory(game id).
     std::optional<std::string> saveDirectory = std::nullopt;
-    // Called after a save or load so the time it took does not count as game time: the host
-    // drops the elapsed time of the next frame (Application::discardElapsedTime). Optional.
-    std::function<void()> discardElapsedTime = nullptr;
+    // Told how long each save operation took (a save or load, and the immediate save natives:
+    // listing, metadata, thumbnails, deletion), so that time does not count as game time: the
+    // host takes it off the next frame (Application::discardElapsedTime). Optional.
+    std::function<void(std::chrono::nanoseconds)> discardElapsedTime = nullptr;
+    // The save directory's hooks; `now` also times the saves and loads. Tests only, except the
+    // default time source.
+    SaveRepository::Hooks saveHooks{};
 };
 
 class GameSession {
@@ -155,7 +160,20 @@ private:
     // The waiting save_game(), when the game can be captured; `framed`: the thumbnail captured
     // at this boundary, if any.
     void processSave(std::optional<Image> framed);
-    void discardElapsedTime();
+    // A save or load from start to end: its time is discarded as one (the repository's own
+    // reports are muted meanwhile).
+    class SaveOperation {
+    public:
+        explicit SaveOperation(GameSession& session);
+        ~SaveOperation();
+        SaveOperation(const SaveOperation&) = delete;
+        SaveOperation& operator=(const SaveOperation&) = delete;
+
+    private:
+        GameSession& session_;
+        std::chrono::nanoseconds start_{};
+    };
+    void discardElapsedTime(std::chrono::nanoseconds elapsed);
     // The snapshot (taken at this boundary) written with its metadata as the save `id`.
     [[nodiscard]] Status writeSnapshot(std::string_view id, std::string_view name, std::span<const std::byte> thumbnailPng,
                                        const SessionSnapshot& snapshot);
@@ -181,6 +199,7 @@ private:
     GameManifest manifest_;
     SnapshotCompatibility compatibility_;
     std::optional<SaveRepository> saves_;
+    int saveOperations_ = 0; // Open SaveOperations.
     std::optional<Error> savesUnavailable_;
     std::uint64_t updates_ = 0; // update() calls: what a frame's automatic thumbnail belongs to.
     std::optional<Image> saveThumbnail_; // Drawn for the waiting save at the boundary `saveThumbnailAt_`.

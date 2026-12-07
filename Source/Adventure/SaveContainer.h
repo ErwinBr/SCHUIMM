@@ -62,11 +62,20 @@ struct SaveHeader {
     std::uint64_t snapshotSize = 0; // The encoding's size after decompression.
 };
 
-// The whole file. `thumbnailPng` empty: no thumbnail. Errors: InvalidArgument for metadata that
-// cannot be stored (an invalid id, a long or malformed name), IoFailure when compression fails.
+// The whole file. `thumbnailPng` empty: no thumbnail. A successful write is always a container
+// the structural readers accept: a snapshot DEFLATE cannot shrink is stored uncompressed, every
+// section is held to the reader's limits (a thumbnail of 1 to maxThumbnailSize pixels a side),
+// and the finished header and metadata are read back before the bytes are returned. Errors:
+// InvalidArgument for what cannot be stored (an invalid id, a long or malformed name, a
+// thumbnail or snapshot over the limits), IoFailure when compression fails, InvalidState if the
+// result would not read back (a bug).
 [[nodiscard]] Result<std::vector<std::byte>> writeSaveContainer(const SaveMetadata& metadata, std::span<const std::byte> thumbnailPng,
                                                                 const SessionSnapshot& snapshot,
                                                                 SaveCompression compression = SaveCompression::Deflate);
+
+// The snapshot encoding and schema versions of `header`: Incompatible when this build cannot
+// decode the snapshot. Cheap; readSaveSnapshot calls it first.
+[[nodiscard]] Status checkSaveVersions(const SaveHeader& header);
 
 // The header from the file's first saveHeaderSize bytes, checked against the file's size:
 // InvalidData when it is damaged or its sections do not fit the file, Incompatible when it was
@@ -92,5 +101,13 @@ struct SaveHeader {
 // must be exactly reached at the end of the stream, with no input left over.
 [[nodiscard]] Result<std::vector<std::byte>> deflateBytes(std::span<const std::byte> data);
 [[nodiscard]] Result<std::vector<std::byte>> inflateBytes(std::span<const std::byte> data, std::uint64_t expectedSize);
+
+// The snapshot section of an encoding: DEFLATE when asked for and it makes the bytes smaller,
+// otherwise the encoding itself (Stored), so the section is never larger than the encoding.
+struct StoredSnapshot {
+    SaveCompression compression = SaveCompression::Stored;
+    std::vector<std::byte> bytes;
+};
+[[nodiscard]] Result<StoredSnapshot> storeSnapshot(std::span<const std::byte> encoded, SaveCompression compression);
 
 } // namespace schuimm::adventure

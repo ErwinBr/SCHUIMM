@@ -44,6 +44,9 @@ Created ──run()──► Running ◄──────► Suspended
 * **Suspension.** While minimised (or occluded on macOS) the loop neither updates nor renders and
   blocks in `Platform::waitEvents(0.1 s)` instead of spinning. On resume `Clock::resetDelta()`
   makes the next delta 0, so the time spent suspended never appears as one huge step.
+* **Discarded time.** `Application::discardElapsedTime(duration)` (`Clock::discard`) takes that
+  much off the next delta, never more than has passed: for work that stalls the loop on purpose,
+  such as saving and loading a game (SaveFiles.md, "Time"), while the frame's own time counts.
 * **Focus loss** releases all keys and buttons (`InputState::releaseAll`), because their
   key-up events will be delivered to another application.
 

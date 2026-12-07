@@ -188,7 +188,7 @@ sound.
 ### Saving and loading
 
 Everything here except Shift+F5/Shift+F9 is ActorDemo's own policy, written in
-`Scripts/Saves.sch` with the ordinary save functions ([SaveFiles.md](SaveFiles.md)): three save
+`Scripts/Saves.sch` with the ordinary save functions ([SaveFiles.md](SaveFiles.md)): four save
 slots, a load list of every save four to a page, quicksave, quickload and one autosave. The
 engine has no save menu, slots or quicksave of its own; another game lays them out as it likes.
 
@@ -197,7 +197,7 @@ engine has no save menu, slots or quicksave of its own; another game lays them o
   on Linux `$XDG_DATA_HOME/actor_demo/Saves` or `~/.local/share/actor_demo/Saves`. The log says
   `Saves: <folder>` at start. `--save-dir PATH` (absolute) uses another folder; `--load ID`
   loads a save right after starting.
-* **Save menu.** Esc, then **Save game**. The pause menu goes and the save menu shows the three
+* **Save menu.** Esc, then **Save game**. The pause menu goes and the save menu shows the four
   slots, each with its thumbnail, name (the room), date and playtime, or `empty`. Click a slot:
   the menu closes, the game resumes and `Saved in slot N.` shows at the top. A used slot is
   overwritten without asking. The thumbnail is the game as it was when Esc was pressed (taken

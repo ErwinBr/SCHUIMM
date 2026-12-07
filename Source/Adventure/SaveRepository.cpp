@@ -79,13 +79,30 @@ Result<std::string> SaveRepository::defaultDirectory(std::string_view gameId)
     return path::join(*base, concat(gameId, "/Saves"));
 }
 
-SaveRepository::SaveRepository(std::string directory, Hooks hooks) : directory_(path::normalise(directory)), hooks_(std::move(hooks)) {}
+SaveRepository::SaveRepository(std::string directory, Hooks hooks) : directory_(path::normalise(directory)), hooks_(std::move(hooks))
+{
+    if (!hooks_.now) hooks_.now = steadyNow;
+}
+
+SaveRepository::Timed::Timed(const SaveRepository& repository) : repository_(repository)
+{
+    if (repository_.depth_++ == 0) start_ = repository_.hooks_.now();
+    if (repository_.hooks_.duringOperation) repository_.hooks_.duringOperation();
+}
+
+SaveRepository::Timed::~Timed()
+{
+    if (--repository_.depth_ != 0 || !repository_.observer_) return;
+    const std::chrono::nanoseconds spent = repository_.hooks_.now() - start_;
+    repository_.observer_(std::max(spent, std::chrono::nanoseconds{0}));
+}
 
 std::string SaveRepository::pathOf(std::string_view id) const { return path::join(directory_, concat(id, saveFileExtension)); }
 
 Result<SaveRepository::Written> SaveRepository::write(const SaveMetadata& metadata, std::span<const std::byte> thumbnailPng,
                                                       const SessionSnapshot& snapshot)
 {
+    const Timed timed(*this);
     if (auto status = checkId(metadata.id); !status) return std::unexpected(status.error());
     const std::string path = pathOf(metadata.id);
     // Never replace a link (whose target may lie elsewhere) or anything that is not a save file.
@@ -113,6 +130,7 @@ Result<SaveRepository::Written> SaveRepository::write(const SaveMetadata& metada
 
 Result<SaveMetadata> SaveRepository::readMetadata(std::string_view id) const
 {
+    const Timed timed(*this);
     if (auto status = checkId(id); !status) return std::unexpected(status.error());
     auto opened = open(pathOf(id), id);
     if (!opened) return about(id, opened.error());
@@ -121,6 +139,7 @@ Result<SaveMetadata> SaveRepository::readMetadata(std::string_view id) const
 
 Result<std::optional<Image>> SaveRepository::readThumbnail(std::string_view id) const
 {
+    const Timed timed(*this);
     if (auto status = checkId(id); !status) return std::unexpected(status.error());
     const std::string path = pathOf(id);
     auto opened = open(path, id);
@@ -133,12 +152,25 @@ Result<std::optional<Image>> SaveRepository::readThumbnail(std::string_view id) 
     return std::optional<Image>(std::move(*image));
 }
 
-Result<SessionSnapshot> SaveRepository::readSnapshot(std::string_view id) const
+Result<SessionSnapshot> SaveRepository::readSnapshot(std::string_view id) const { return readSnapshotChecked(id, nullptr); }
+
+Result<SessionSnapshot> SaveRepository::readSnapshot(std::string_view id, const SnapshotCompatibility& expected) const
 {
+    return readSnapshotChecked(id, &expected);
+}
+
+Result<SessionSnapshot> SaveRepository::readSnapshotChecked(std::string_view id, const SnapshotCompatibility* expected) const
+{
+    const Timed timed(*this);
     if (auto status = checkId(id); !status) return std::unexpected(status.error());
     const std::string path = pathOf(id);
     auto opened = open(path, id);
     if (!opened) return about(id, opened.error());
+    if (expected != nullptr) {
+        // Before anything large is read: the header's versions, then the game the save is for.
+        if (auto versions = checkSaveVersions(opened->header); !versions) return about(id, versions.error());
+        if (auto status = checkCompatibility(*expected, opened->metadata.compatibility); !status) return about(id, status.error());
+    }
     auto section = readSection(path, opened->header.snapshot);
     if (!section) return about(id, section.error());
     auto snapshot = readSaveSnapshot(opened->header, *section, opened->metadata);
@@ -148,6 +180,7 @@ Result<SessionSnapshot> SaveRepository::readSnapshot(std::string_view id) const
 
 Result<SaveCatalogue> SaveRepository::list() const
 {
+    const Timed timed(*this);
     SaveCatalogue catalogue;
     auto entries = fs::listDirectory(directory_);
     if (!entries) {
@@ -179,6 +212,7 @@ Result<SaveCatalogue> SaveRepository::list() const
 
 bool SaveRepository::exists(std::string_view id) const
 {
+    const Timed timed(*this);
     if (!isValidSaveId(id)) return false;
     auto info = fs::linkInfo(pathOf(id));
     return info && info->type == fs::FileType::Regular;
@@ -186,6 +220,7 @@ bool SaveRepository::exists(std::string_view id) const
 
 Result<bool> SaveRepository::remove(std::string_view id)
 {
+    const Timed timed(*this);
     if (auto status = checkId(id); !status) return std::unexpected(status.error());
     const std::string path = pathOf(id);
     auto info = fs::linkInfo(path);

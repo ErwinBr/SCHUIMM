@@ -109,3 +109,23 @@ SCHUIMM_TEST(Clock_SteadyTimeIsMonotonic)
     const auto b = steadyNow();
     CHECK(b >= a);
 }
+
+SCHUIMM_TEST(Clock_DiscardRemovesOnlyTheStall)
+{
+    FakeTime time;
+    Clock clock(time.function());
+    clock.tick();
+    time.now += 16ms; // The frame's own time.
+    time.now += 2s;   // A save stalls it.
+    clock.discard(2s);
+    CHECK_NEAR(clock.tick(), 0.016, 1e-9);
+    // Never more than has passed, and nothing before the first tick.
+    time.now += 10ms;
+    clock.discard(5s);
+    CHECK_EQ(clock.tick(), 0.0);
+    time.now += 10ms;
+    CHECK_NEAR(clock.tick(), 0.010, 1e-9);
+    Clock fresh(time.function());
+    fresh.discard(1s);
+    CHECK_EQ(fresh.tick(), 0.0);
+}

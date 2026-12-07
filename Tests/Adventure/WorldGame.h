@@ -19,6 +19,7 @@
 #include "Script/Bytecode/BytecodeWriter.h"
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -101,8 +102,14 @@ struct WorldGame {
     std::vector<std::string> output;
     std::vector<script::ScriptError> errors;
 
-    int discarded = 0;          // GameSessionEnvironment::discardElapsedTime calls.
-    bool discardNext = false;   // As Application::discardElapsedTime: the next frame's delta is 0.
+    // A wall clock of its own: each frame takes its dt, and each save operation (the coordinated
+    // ones and the immediate natives) takes `stall` more. GameSessionEnvironment::discardElapsedTime
+    // takes time off the next frame, as Application::discardElapsedTime does.
+    std::chrono::nanoseconds stall{0};
+    std::chrono::nanoseconds wallClock{0};
+    std::chrono::nanoseconds stalled{0};       // Since the last frame.
+    std::chrono::nanoseconds discardedTime{0}; // Since the last frame.
+    int discarded = 0;                         // discardElapsedTime calls.
     std::string saveDirectory;
 
     // Saves go to `saves` (default: a directory of this game's own).
@@ -381,6 +388,9 @@ func save_picture(id: string):
 	var shot: image = capture_thumbnail(8, 6)
 	print("saved picture " + str(save_game(id, "Pictured", shot)))
 
+func save_with(id: string, shot: image):
+	print("saved with " + str(save_game(id, shot)))
+
 func save_deeply(id: string):
 	print("deep " + str(deeper(id)) + " " + str(saves))
 
@@ -562,10 +572,18 @@ func noise():
                                             .audio = device,
                                             .presentation = {.virtualResolution = {640, 360}},
                                             .saveDirectory = saveDirectory,
-                                            .discardElapsedTime = [this] {
-                                                ++discarded;
-                                                discardNext = true;
-                                            }});
+                                            .discardElapsedTime =
+                                                [this](std::chrono::nanoseconds spent) {
+                                                    ++discarded;
+                                                    discardedTime += spent;
+                                                },
+                                            .saveHooks = {.beforeWriteStep = nullptr,
+                                                          .duringOperation =
+                                                              [this] {
+                                                                  wallClock += stall;
+                                                                  stalled += stall;
+                                                              },
+                                                          .now = [this] { return wallClock; }}});
         if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
         REQUIRE(created.has_value());
         session = std::move(*created);
@@ -587,10 +605,14 @@ func noise():
     AdventureRuntime& runtime() { return session->runtime(); }
     void frames(int count = 1, double dt = 0.1)
     {
-        // As the application does: one delta for the session and the scripts; a frame after a
-        // save or load measures nothing (the stall is not game time).
+        // As the application does: one delta for the session and the scripts, its own time plus
+        // whatever stalled it, minus what was discarded (the stall of a save is not game time).
         for (int i = 0; i < count; ++i) {
-            const double step = std::exchange(discardNext, false) ? 0.0 : dt;
+            const std::chrono::nanoseconds extra = std::exchange(stalled, {}) - std::exchange(discardedTime, {});
+            const double step = extra == std::chrono::nanoseconds{0}
+                                    ? dt
+                                    : std::max(0.0, dt + std::chrono::duration<double>(extra).count());
+            wallClock += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(dt));
             session->update(step);
             host.update(step);
         }

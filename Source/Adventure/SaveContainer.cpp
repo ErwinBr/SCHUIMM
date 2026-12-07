@@ -74,6 +74,17 @@ Result<std::vector<std::byte>> deflateBytes(std::span<const std::byte> data)
     return out;
 }
 
+Result<StoredSnapshot> storeSnapshot(std::span<const std::byte> encoded, SaveCompression compression)
+{
+    if (compression == SaveCompression::Deflate) {
+        auto compressed = deflateBytes(encoded);
+        if (!compressed) return std::unexpected(compressed.error());
+        // Incompressible bytes only grow under DEFLATE (and could pass the reader's limit).
+        if (compressed->size() < encoded.size()) return StoredSnapshot{SaveCompression::Deflate, std::move(*compressed)};
+    }
+    return StoredSnapshot{SaveCompression::Stored, std::vector<std::byte>(encoded.begin(), encoded.end())};
+}
+
 Result<std::vector<std::byte>> inflateBytes(std::span<const std::byte> data, std::uint64_t expectedSize)
 {
     if (expectedSize > maxSaveSnapshotBytes) return damaged("the snapshot is larger than any save may be");
@@ -140,17 +151,24 @@ Result<std::vector<std::byte>> writeSaveContainer(const SaveMetadata& metadata, 
         return makeError(ErrorCode::InvalidArgument, "the metadata's compatibility differs from the snapshot's");
     }
     if (thumbnailPng.size() > maxSaveThumbnailBytes) return makeError(ErrorCode::InvalidArgument, "the thumbnail is too large");
+    if (!thumbnailPng.empty()) {
+        // The reader's limits: a thumbnail it would refuse is not written.
+        auto info = readImageInfo(thumbnailPng, "save thumbnail");
+        if (!info) return makeError(ErrorCode::InvalidArgument, concat("the thumbnail: ", info.error().message));
+        if (info->size.width < 1 || info->size.height < 1 || info->size.width > maxThumbnailSize || info->size.height > maxThumbnailSize) {
+            return makeError(ErrorCode::InvalidArgument, concat("the thumbnail is ", info->size.width, " x ", info->size.height,
+                                                                " pixels: at most ", maxThumbnailSize, " x ", maxThumbnailSize));
+        }
+    }
     const std::vector<std::byte> meta = encodeMetadata(metadata);
+    if (meta.size() > maxSaveMetadataBytes) return makeError(ErrorCode::InvalidArgument, "the save metadata is too large");
     const std::vector<std::byte> encoded = encodeSessionSnapshot(snapshot);
     if (encoded.size() > maxSaveSnapshotBytes) return makeError(ErrorCode::InvalidArgument, "the snapshot is too large to save");
-    std::vector<std::byte> stored;
-    if (compression == SaveCompression::Deflate) {
-        auto compressed = deflateBytes(encoded);
-        if (!compressed) return std::unexpected(compressed.error());
-        stored = std::move(*compressed);
-    } else {
-        stored = encoded;
-    }
+    auto section = storeSnapshot(encoded, compression);
+    if (!section) return std::unexpected(section.error());
+    compression = section->compression;
+    const std::vector<std::byte>& stored = section->bytes;
+    if (stored.size() > maxSaveSnapshotBytes) return makeError(ErrorCode::InvalidArgument, "the snapshot is too large to save");
 
     const std::uint64_t metadataOffset = saveHeaderSize;
     const std::uint64_t thumbnailOffset = thumbnailPng.empty() ? 0 : metadataOffset + meta.size();
@@ -178,7 +196,16 @@ Result<std::vector<std::byte>> writeSaveContainer(const SaveMetadata& metadata, 
     out.bytes(meta);
     out.bytes(thumbnailPng);
     out.bytes(stored);
-    return out.take();
+    std::vector<std::byte> file = out.take();
+
+    // A container this writer produces is one its structural reader accepts (the snapshot itself
+    // is not inflated again: it is the encoding just made, or its DEFLATE stream).
+    auto header = readSaveHeader(file, file.size());
+    if (!header) return makeError(ErrorCode::InvalidState, concat("the save would not be readable: ", header.error().message));
+    auto check = readSaveMetadata(*header, std::span<const std::byte>(file).subspan(static_cast<std::size_t>(header->metadata.offset),
+                                                                                    static_cast<std::size_t>(header->metadata.length)));
+    if (!check) return makeError(ErrorCode::InvalidState, concat("the save would not be readable: ", check.error().message));
+    return file;
 }
 
 // --- reading -----------------------------------------------------------------------------------------
@@ -271,7 +298,7 @@ Result<Image> readSaveThumbnail(const SaveHeader& header, std::span<const std::b
     return image;
 }
 
-Result<SessionSnapshot> readSaveSnapshot(const SaveHeader& header, std::span<const std::byte> section, const SaveMetadata& metadata)
+Status checkSaveVersions(const SaveHeader& header)
 {
     // Checked here, not with the header: a catalogue still lists saves made by other builds.
     if (header.encodingVersion != snapshotEncodingVersion) {
@@ -280,6 +307,12 @@ Result<SessionSnapshot> readSaveSnapshot(const SaveHeader& header, std::span<con
     if (header.schemaVersion != snapshotSchemaVersion) {
         return makeError(ErrorCode::Incompatible, concat("save file snapshot schema ", header.schemaVersion, " is not supported"));
     }
+    return {};
+}
+
+Result<SessionSnapshot> readSaveSnapshot(const SaveHeader& header, std::span<const std::byte> section, const SaveMetadata& metadata)
+{
+    if (auto versions = checkSaveVersions(header); !versions) return std::unexpected(versions.error());
     if (section.size() != header.snapshot.length) return damaged("the snapshot section is truncated");
     if (crcOf(section) != header.snapshot.crc) return damaged("the snapshot checksum");
     std::vector<std::byte> inflated;

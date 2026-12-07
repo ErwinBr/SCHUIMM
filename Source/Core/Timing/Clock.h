@@ -43,6 +43,10 @@ public:
     // Discards the time elapsed since the last tick, e.g. after the application was suspended.
     void resetDelta();
 
+    // Discards `elapsed` of the time since the last tick (never more than has passed): the next
+    // delta is shorter by that much, e.g. the time a save took.
+    void discard(std::chrono::nanoseconds elapsed);
+
     [[nodiscard]] double lastDeltaSeconds() const noexcept { return lastClampedDelta_; }
     [[nodiscard]] double secondsSinceStart() const;
     [[nodiscard]] const FrameStatistics& statistics() const noexcept { return statistics_; }

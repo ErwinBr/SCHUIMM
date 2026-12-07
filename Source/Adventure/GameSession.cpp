@@ -43,13 +43,21 @@ Result<std::unique_ptr<GameSession>> GameSession::create(GameSessionEnvironment 
     std::unique_ptr<GameSession> session(new GameSession(std::move(environment)));
     session->compatibility_ = currentCompatibility(manifest->fingerprints, session->environment_.host->natives());
     session->manifest_ = std::move(*manifest);
+    if (!session->environment_.saveHooks.now) session->environment_.saveHooks.now = steadyNow;
     if (session->environment_.saveDirectory) {
-        session->saves_.emplace(*session->environment_.saveDirectory);
+        session->saves_.emplace(*session->environment_.saveDirectory, session->environment_.saveHooks);
     } else if (auto directory = SaveRepository::defaultDirectory(session->compatibility_.gameId)) {
-        session->saves_.emplace(std::move(*directory));
+        session->saves_.emplace(std::move(*directory), session->environment_.saveHooks);
     } else {
         session->savesUnavailable_ = directory.error();
         session->environment_.host->logger().warning(category, concat("saving is not available: ", directory.error().message));
+    }
+    if (session->saves_) {
+        // The immediate save natives' disk work is not game time either.
+        GameSession* self = session.get();
+        session->saves_->setTimeObserver([self](std::chrono::nanoseconds spent) {
+            if (self->saveOperations_ == 0 && spent > std::chrono::nanoseconds{0}) self->discardElapsedTime(spent);
+        });
     }
     if (auto status = session->startRuntime(); !status) return std::unexpected(status.error());
     if (auto started = session->runtime_->startGame(); !started) return std::unexpected(started.error());
@@ -214,9 +222,20 @@ Error unavailable(const Error& reason) { return {ErrorCode::Unsupported, concat(
 
 } // namespace
 
-void GameSession::discardElapsedTime()
+void GameSession::discardElapsedTime(std::chrono::nanoseconds elapsed)
 {
-    if (environment_.discardElapsedTime) environment_.discardElapsedTime();
+    if (environment_.discardElapsedTime) environment_.discardElapsedTime(elapsed);
+}
+
+GameSession::SaveOperation::SaveOperation(GameSession& session) : session_(session)
+{
+    if (session_.saveOperations_++ == 0) start_ = session_.environment_.saveHooks.now();
+}
+
+GameSession::SaveOperation::~SaveOperation()
+{
+    if (--session_.saveOperations_ != 0) return;
+    session_.discardElapsedTime(session_.environment_.saveHooks.now() - start_);
 }
 
 bool GameSession::processLoad()
@@ -240,10 +259,11 @@ Status GameSession::loadSave(std::string_view id)
     if (environment_.host->isUpdating()) return makeError(ErrorCode::InvalidState, "a save cannot be loaded while the scripts run");
     Status loaded = savesUnavailable_ ? Status(std::unexpected(unavailable(*savesUnavailable_))) : Status{};
     if (loaded) {
-        auto snapshot = saves_->readSnapshot(id);
+        const SaveOperation operation(*this);
+        // A save of another game build is refused from its metadata, before its snapshot is read.
+        auto snapshot = saves_->readSnapshot(id, compatibility_);
         loaded = snapshot ? restoreSnapshot(*snapshot) : Status(std::unexpected(snapshot.error()));
     }
-    discardElapsedTime();
     if (!loaded) return loaded;
     saveThumbnail_.reset();
     environment_.host->logger().info(category, concat("Loaded the save '", id, "'"));
@@ -258,11 +278,10 @@ Status GameSession::writeSave(std::string_view id, std::string_view name)
         return makeError(ErrorCode::InvalidArgument, concat("the save name must be at most ", maxSaveNameBytes, " bytes of UTF-8"));
     }
     if (savesUnavailable_) return std::unexpected(unavailable(*savesUnavailable_));
+    const SaveOperation operation(*this);
     auto snapshot = captureSnapshot();
     if (!snapshot) return std::unexpected(snapshot.error());
-    const Status written = writeSnapshot(id, name, {}, *snapshot);
-    discardElapsedTime();
-    return written;
+    return writeSnapshot(id, name, {}, *snapshot);
 }
 
 Status GameSession::writeSnapshot(std::string_view id, std::string_view name, std::span<const std::byte> thumbnailPng,
@@ -291,18 +310,22 @@ void GameSession::processSave(std::optional<Image> framed)
     const AdventureContext::SaveRequest& request = *context.saveRequest();
     const std::string id = request.id;
     Logger& logger = environment_.host->logger();
+    const SaveOperation operation(*this);
     const auto fail = [&](const Error& error) {
         logger.warning(category, concat("saving '", id, "' failed: ", error.message));
         context.completeSave(false, error);
-        discardElapsedTime();
     };
     if (savesUnavailable_) return fail(unavailable(*savesUnavailable_));
 
-    // The thumbnail is optional: without one (or when it cannot be encoded) the save goes on.
+    // The thumbnail is optional: without one (or when it cannot be encoded, or its PNG is larger
+    // than a save may hold) the save goes on.
     std::vector<std::byte> thumbnail;
     const Image* image = request.thumbnail ? request.thumbnail.get() : (framed ? &*framed : nullptr);
     if (image != nullptr) {
-        if (auto png = encodePng(*image)) {
+        if (auto png = encodePng(*image); png && png->size() > maxSaveThumbnailBytes) {
+            logger.warning(category, concat("saving '", id, "' without a thumbnail: its PNG is ", png->size(), " bytes, more than ",
+                                            maxSaveThumbnailBytes));
+        } else if (png) {
             thumbnail = std::move(*png);
         } else {
             logger.warning(category, concat("saving '", id, "' without a thumbnail: ", png.error().message));
@@ -316,7 +339,6 @@ void GameSession::processSave(std::optional<Image> framed)
     snapshot->compatibility = compatibility_;
     if (auto written = writeSnapshot(id, request.name, thumbnail, *snapshot); !written) return fail(written.error());
     context.completeSave(true, std::nullopt);
-    discardElapsedTime();
 }
 
 Status GameSession::prepareRoomTextures()

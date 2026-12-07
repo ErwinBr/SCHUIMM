@@ -122,8 +122,17 @@ must be read exactly to its end and is at most 64 KiB.
 Its size is read from the PNG header first and must be 1 to `maxThumbnailSize` (4096) pixels a
 side before anything is decoded.
 
-**Snapshot.** The snapshot encoding, DEFLATE-compressed by default. Saves are written compressed;
-a failure to compress is a failure to save.
+**Snapshot.** The snapshot encoding, DEFLATE-compressed by default; a failure to compress is a
+failure to save. When DEFLATE would not make the encoding smaller (incompressible bytes only
+grow), the encoding is stored as it is (compression 0), so the section is never larger than the
+encoding and never past the reader's 768 MiB limit (`storeSnapshot`).
+
+**The writer only writes what the reader accepts.** `writeSaveContainer` holds every section to
+the readers' limits before it builds the file: a valid id and name, metadata of at most 64 KiB,
+a thumbnail that is a PNG of 1 to 4096 pixels a side and at most 16 MiB, a snapshot of at most
+768 MiB stored. It then reads the finished header and metadata back with the structural readers;
+a container they would refuse is an internal error and is never written. (The snapshot section is
+not inflated again: it is the encoding just made, or its DEFLATE stream.)
 
 ### Reading and damage
 
@@ -133,6 +142,7 @@ a failure to compress is a failure to save.
 | `readSaveMetadata` | header, metadata CRC and values | thumbnail, snapshot |
 | `readSaveThumbnail` | header, thumbnail CRC, PNG size, PNG decode | metadata, snapshot |
 | `readSaveSnapshot` | header, metadata, encoding and schema versions, snapshot CRC, decompression, decoding, compatibility | thumbnail |
+| `SaveRepository::readSnapshot(id, expected)` | as `readSaveSnapshot`, but the versions and the game's compatibility (`checkCompatibility`) right after the metadata, before the snapshot section is even read | thumbnail |
 
 A container version other than this build's is `Incompatible` for every read; another snapshot
 encoding or schema version is `Incompatible` for `readSaveSnapshot` only, so such a save still
@@ -292,9 +302,18 @@ prepared copy is dropped.
 
 ### Loading
 
-The save is read, checked and validated completely before the running game is touched
-(container, metadata, checksums, decompression, decoding, compatibility, then the snapshot
-validator); then it replaces the game as `restoreSnapshot()` does ([Snapshots.md](Snapshots.md),
+The save is read, checked and validated completely before the running game is touched, cheapest
+first:
+
+1. the header and the metadata;
+2. the snapshot encoding and schema versions, and the metadata's compatibility record against the
+   running game (`checkCompatibility`: game, engine, native API, program, resources, media). A
+   save of another build is refused here, before its snapshot is read, inflated or decoded;
+3. the snapshot section: checksum, decompression, decoding;
+4. the decoded snapshot against its metadata (compatibility and playtime);
+5. the snapshot validator, which checks compatibility once more with everything else.
+
+Then it replaces the game as `restoreSnapshot()` does ([Snapshots.md](Snapshots.md),
 "Restoring"). A load that works never returns to its caller: the loaded game continues with its
 own coroutines in the same update (the restored runtime is updated with that frame's time, as
 after a `restoreSnapshot()` between frames), without `start_game()`, `init()`, `ready()`,
@@ -307,7 +326,9 @@ transition or while the game is paused; it does not wait for them.
 ### Thumbnails of saves
 
 * `save_game(id, thumbnail)` keeps the given image as it is (for instance a
-  `capture_thumbnail()` taken before a save menu opened).
+  `capture_thumbnail()` taken before a save menu opened). It is never resized: an image wider
+  or taller than 4096 pixels (`maxThumbnailSize`, the reader's limit) is an error of the caller
+  and nothing is saved.
 * Otherwise the save gets the frame at the moment of saving. When a save is waiting and the game
   can be saved, `serviceCaptures()` (called by `draw()`) renders the game as `capture_thumbnail()`
   does (room, interfaces, speech and fades; no cursor, nothing the host draws on top), fitted in
@@ -319,16 +340,27 @@ transition or while the game is paused; it does not wait for them.
   before it calls `save_game()` and passes the picture it took before it opened (ActorDemo does
   both).
 * A save made without a frame drawn at its boundary (a headless session, or a minimised window)
-  has no thumbnail. So has a save whose frame or PNG encoding fails; that is logged and the
-  save itself still succeeds.
+  has no thumbnail. So has a save whose frame or PNG encoding fails, or whose PNG is larger than
+  16 MiB; that is logged and the save itself still succeeds.
 
 ### Time
 
-Saving and loading run synchronously inside `GameSession::update`. Afterwards the session calls
-the host's `GameSessionEnvironment::discardElapsedTime` (ActorDemo: `Application::
-discardElapsedTime`, which makes the next frame's delta 0), so the time the save or load took
-does not move actors, expire waits, finish fades or add playtime. Audio keeps playing on its
-own thread meanwhile, so a sound may be a little further along than the game after a long save.
+Every save operation runs synchronously: a save or load inside `GameSession::update`, the
+immediate natives (`get_saves()`, `has_save()`, the metadata, `get_save_thumbnail()`,
+`set_save_thumbnail()`, `delete_save()`) while their script runs. None of that time is game time.
+Each operation is measured and its duration handed to the host's
+`GameSessionEnvironment::discardElapsedTime` (ActorDemo: `Application::discardElapsedTime`, which
+calls `Clock::discard`), which takes exactly that much off the next frame's delta: the stall does not move actors, expire waits, finish fades
+or add playtime, and the frame's own time still counts. A script that reads saves every frame
+therefore does not freeze the game.
+
+There is one point where this is measured: `SaveRepository` reports the time of each operation
+(write, the readers, the listing, deletion; once per outermost call) to an observer the session
+sets. A save or load is measured as a whole (capture, encoding, PNG, file; or file, decoding,
+restore), and the repository's own reports are muted meanwhile, so nothing counts twice. Tests
+give the repository a fake time source and a hook that makes each operation take time
+(`SaveRepository::Hooks`). Audio keeps playing on its own thread meanwhile, so a sound may be a
+little further along than the game after a long save.
 
 ### Errors
 
@@ -372,8 +404,8 @@ a debug key) save and load directly, outside scripts. Both run at once and must 
 between frames, where `captureSnapshot()` and `restoreSnapshot()` are called; `writeSave` needs
 the same safe boundary a script's save waits for (otherwise it fails with the reason), saves
 without a thumbnail and without a continuation (no script asked), and `loadSave` validates first
-and changes nothing when it fails. Both call `discardElapsedTime` afterwards, like a script's
-save or load. A `GameSessionEnvironment::saveDirectory` must be absolute; `create()` refuses a
+and changes nothing when it fails. Both hand their duration to `discardElapsedTime`, like a
+script's save or load. A `GameSessionEnvironment::saveDirectory` must be absolute; `create()` refuses a
 relative one.
 
 ActorDemo uses them for `--auto` (every five seconds the tour is saved to disk, the session is

@@ -114,7 +114,7 @@ Status ActorDemoListener::createSession(Application& app)
                                                    .presentation = app.graphics().presentation(),
                                                    .saveDirectory = std::move(saves),
                                                    // A save or load stalls the frame; that time is not game time.
-                                                   .discardElapsedTime = [&app] { app.discardElapsedTime(); }});
+                                                   .discardElapsedTime = [&app](std::chrono::nanoseconds spent) { app.discardElapsedTime(spent); }});
     if (!session) return std::unexpected(session.error());
     session_ = std::move(*session);
     return {};

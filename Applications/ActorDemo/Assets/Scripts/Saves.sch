@@ -1,6 +1,6 @@
 # Saving and loading in this game: a save menu and a load menu (from the pause menu and the main
 # menu), quicksave (F5), quickload (F9) and one autosave. Everything here is this game's own
-# policy, written with the ordinary save functions: three save slots, saves listed four to a page,
+# policy, written with the ordinary save functions: four save slots, saves listed four to a page,
 # newest first. The engine has no save menu, no slots and no save policy of its own.
 #
 # What a save keeps is the whole game as it is: walking actors, speech, music, waiting scripts,
@@ -118,7 +118,7 @@ func fill_saves_menu():
 		set_visible(saves_older, first + 4 < len(all))
 	else:
 		set_text(saves_title, "Save game")
-		saves_shown = ["slot_1", "slot_2", "slot_3"]
+		saves_shown = ["slot_1", "slot_2", "slot_3", "slot_4"]
 		set_visible(saves_newer, False)
 		set_visible(saves_older, False)
 	set_visible(saves_load, saves_loading)

@@ -145,6 +145,12 @@ void AdventureContext::addSaveNatives(std::unordered_map<std::string, script::Na
             } else {
                 const script::ImageObject* image = a[i].asImage();
                 if (image == nullptr) return NativeResult::error("the thumbnail is None");
+                // Kept as it is, never resized: an image a save could not hold is the caller's error.
+                const Extent2D size = image->shared()->size();
+                if (size.width > maxThumbnailSize || size.height > maxThumbnailSize) {
+                    return NativeResult::error(concat("the thumbnail is ", size.width, " x ", size.height, " pixels: at most ",
+                                                      maxThumbnailSize, " x ", maxThumbnailSize));
+                }
                 thumbnail = image->shared();
             }
         }

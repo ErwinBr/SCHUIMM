@@ -121,7 +121,7 @@ SCHUIMM_TEST(Application_DiscardedTimeIsNotTheNextFrames)
     f.listener.onEachUpdate = [&](Application& app) {
         if (f.listener.updates == 2) {
             f.now += 2s;
-            app.discardElapsedTime();
+            app.discardElapsedTime(2s);
         }
     };
     f.listener.quitAfterUpdates = 4;
@@ -129,7 +129,7 @@ SCHUIMM_TEST(Application_DiscardedTimeIsNotTheNextFrames)
     REQUIRE(app->run().has_value());
     REQUIRE(f.listener.deltas.size() == 4);
     CHECK_NEAR(f.listener.deltas[1], 0.016667, 1e-6); // The stalled frame keeps its own delta.
-    CHECK_EQ(f.listener.deltas[2], 0.0);              // Not 0.25 s (the clamped stall).
+    CHECK_NEAR(f.listener.deltas[2], 0.016667, 1e-6); // Its own time only: not 0.25 s (the clamped stall).
     CHECK_NEAR(f.listener.deltas[3], 0.016667, 1e-6);
 }
 

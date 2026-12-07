@@ -599,17 +599,41 @@ SCHUIMM_TEST(Container_SectionsAreReadIndependently)
     CHECK(!readSaveMetadata(*header, std::span(good).subspan(96, 3)).has_value());
 }
 
+namespace {
+
+// A file of `f` with `thumbnail` spliced in as its thumbnail section, checksums and header sealed:
+// a thumbnail the writer itself refuses to store.
+std::vector<std::byte> withForeignThumbnail(const ContainerFixture& f, std::span<const std::byte> thumbnail)
+{
+    const std::vector<std::byte> plain = f.file();
+    const std::size_t metaEnd = static_cast<std::size_t>(96 + getU64(plain, atMetadataLength));
+    std::vector<std::byte> file(plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(metaEnd));
+    file.insert(file.end(), thumbnail.begin(), thumbnail.end());
+    file.insert(file.end(), plain.begin() + static_cast<std::ptrdiff_t>(metaEnd), plain.end());
+    file[atFlags] = std::byte{1};
+    putU64(file, atThumbnailOffset, metaEnd);
+    putU64(file, atThumbnailLength, thumbnail.size());
+    putU64(file, atSnapshotOffset, metaEnd + thumbnail.size());
+    putU32(file, atThumbnailCrc, script::crc32(thumbnail));
+    resealHeader(file);
+    return file;
+}
+
+} // namespace
+
 SCHUIMM_TEST(Container_SealedDamageInsideSectionsIsRefused)
 {
     ContainerFixture f;
     // A thumbnail with valid CRCs that is not a PNG, or one larger than any thumbnail may be.
+    // The writer stores neither (Container_TheWriterOnlyWritesWhatTheReaderAccepts).
     {
         const std::vector<std::byte> notPng(40, std::byte{0x42});
-        auto image = readSaveThumbnail(f.file(notPng));
+        CHECK(!writeSaveContainer(f.metadata, notPng, f.snapshot).has_value());
+        auto image = readSaveThumbnail(withForeignThumbnail(f, notPng));
         CHECK(!image && image.error().code == ErrorCode::InvalidData);
         auto huge = Image::create({maxThumbnailSize + 1, 1});
         REQUIRE(huge.has_value());
-        auto big = readSaveThumbnail(f.file(png(*huge)));
+        auto big = readSaveThumbnail(withForeignThumbnail(f, png(*huge)));
         CHECK(!big && big.error().message.contains("4097 x 1"));
     }
     // A metadata section that describes another game than its snapshot (CRCs resealed).
@@ -643,6 +667,84 @@ SCHUIMM_TEST(Container_SealedDamageInsideSectionsIsRefused)
         CHECK(!writeSaveContainer(g.metadata, {}, g.snapshot).has_value());
     }
     (void)atThumbnailCrc;
+}
+
+SCHUIMM_TEST(Container_TheWriterOnlyWritesWhatTheReaderAccepts)
+{
+    ContainerFixture f;
+    // Incompressible bytes: DEFLATE would make them larger, so they are stored as they are. (A
+    // whole snapshot always has enough redundancy for DEFLATE; the rule is checked directly.)
+    std::vector<std::byte> noise(std::size_t{1} << 16);
+    std::uint32_t x = 2463534242u;
+    for (std::byte& value : noise) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        value = static_cast<std::byte>(x >> 24);
+    }
+    REQUIRE(deflateBytes(noise)->size() > noise.size());
+    auto section = storeSnapshot(noise, SaveCompression::Deflate);
+    REQUIRE(section.has_value());
+    CHECK(section->compression == SaveCompression::Stored);
+    CHECK(section->bytes == noise);
+    const std::vector<std::byte> zeros(4096);
+    CHECK(storeSnapshot(zeros, SaveCompression::Deflate)->compression == SaveCompression::Deflate);
+    CHECK(storeSnapshot(zeros, SaveCompression::Stored)->compression == SaveCompression::Stored);
+    CHECK(headerOf(f.file())->compression == SaveCompression::Deflate);
+    // A snapshot of noise pixels compresses barely; it reads back either way.
+    ContainerFixture noisy;
+    script::snapshot::ImageRecord pixels{.width = 256, .height = 256, .pixels = {}};
+    pixels.pixels.resize(std::size_t{256} * 256 * 4);
+    for (std::uint8_t& value : pixels.pixels) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        value = static_cast<std::uint8_t>(x >> 24);
+    }
+    noisy.snapshot.script.images.push_back(std::move(pixels));
+    CHECK(headerOf(noisy.file(std::span<const std::byte>{}, SaveCompression::Stored))->compression == SaveCompression::Stored);
+
+    // Every file the writer makes reads back completely: snapshots that compress and that do
+    // not, without a thumbnail and with thumbnails at the limits.
+    auto tiny = Image::create({1, 1});
+    auto wide = Image::create({maxThumbnailSize, 1});
+    REQUIRE(tiny.has_value());
+    REQUIRE(wide.has_value());
+    for (const ContainerFixture* fixture : {&f, &noisy}) {
+        for (const std::vector<std::byte>& thumbnail : {std::vector<std::byte>{}, png(*tiny), png(*wide)}) {
+            const std::vector<std::byte> file = fixture->file(thumbnail);
+            CHECK(headerOf(file).has_value());
+            CHECK(readSaveMetadata(file).has_value());
+            CHECK(readSaveSnapshot(file).has_value());
+            if (!thumbnail.empty()) CHECK(readSaveThumbnail(file).has_value());
+        }
+    }
+    // A thumbnail the reader would refuse is not written.
+    auto huge = Image::create({maxThumbnailSize + 1, 1});
+    REQUIRE(huge.has_value());
+    auto refused = writeSaveContainer(f.metadata, png(*huge), f.snapshot);
+    CHECK(!refused && refused.error().code == ErrorCode::InvalidArgument && refused.error().message.contains("4097 x 1"));
+}
+
+SCHUIMM_TEST(Natives_AnExplicitThumbnailMustFitASave)
+{
+    WorldGame w;
+    (void)w.joined();
+    auto huge = Image::create({maxThumbnailSize + 1, 2});
+    REQUIRE(huge.has_value());
+    w.call("save_with", {script::Value::fromString("too_big"), script::Value::fromImage(std::make_shared<const Image>(std::move(*huge)))});
+    w.frames(3, 0.1);
+    const std::string refused = w.joined();
+    CHECK(refused.contains("4097 x 2 pixels: at most 4096 x 4096")); // The caller's error; nothing resized.
+    CHECK(!w.session->saves()->exists("too_big"));
+    auto fits = Image::create({maxThumbnailSize, 2});
+    REQUIRE(fits.has_value());
+    w.call("save_with", {script::Value::fromString("fits"), script::Value::fromImage(std::make_shared<const Image>(std::move(*fits)))});
+    w.frames(3, 0.1);
+    CHECK(w.joined().contains("saved with True"));
+    auto thumbnail = w.session->saves()->readThumbnail("fits");
+    REQUIRE(thumbnail.has_value() && thumbnail->has_value());
+    CHECK((**thumbnail).size() == (Extent2D{maxThumbnailSize, 2}));
 }
 
 SCHUIMM_TEST(Container_CompressedStreamsAreChecked)
@@ -1474,7 +1576,6 @@ std::vector<std::string> continuedFromDisk(const std::function<void(WorldGame&)>
     if (!loaded) std::fprintf(stderr, "frame %d: %s\n", k, loaded.error().message.c_str());
     REQUIRE(loaded.has_value());
     CHECK_EQ(v.joined(), std::string()); // No lifecycle handler ran.
-    v.discardNext = false;              // No stall here: the frames are compared with the straight run's.
     return trace(v, frames - k);
 }
 
@@ -1521,6 +1622,42 @@ SCHUIMM_TEST(Disk_AudioAndChangedWorldsContinueAfterARelaunch)
     expectTheSameContinuation("prepared", [](WorldGame& w) { w.prepare(); }, 12);
 }
 
+SCHUIMM_TEST(Disk_AnotherBuildIsRefusedBeforeItsSnapshotIsRead)
+{
+    WorldGame w;
+    (void)w.joined();
+    REQUIRE(w.session->writeSave("good", "Good").has_value());
+    // A save of another build of the game (another compiled program), whose snapshot section is
+    // also damaged: the load must refuse it for the build, from the metadata alone.
+    auto snapshot = w.session->saves()->readSnapshot("good");
+    REQUIRE(snapshot.has_value());
+    SaveMetadata other = w.session->saves()->readMetadata("good").value();
+    other.id = "other";
+    other.compatibility.program[0] ^= 1;
+    snapshot->compatibility = other.compatibility;
+    REQUIRE(w.session->saves()->write(other, {}, *snapshot).has_value());
+    auto bytes = fs::readFile(w.session->saves()->pathOf("other"));
+    REQUIRE(bytes.has_value());
+    auto header = readSaveHeader(*bytes, bytes->size());
+    REQUIRE(header.has_value());
+    (*bytes)[static_cast<std::size_t>(header->snapshot.offset + header->snapshot.length / 2)] ^= std::byte{0x5A};
+    REQUIRE(fs::writeFile(w.session->saves()->pathOf("other"), *bytes).has_value());
+    // The repository on its own reads the snapshot and finds the damage...
+    auto damaged = w.session->saves()->readSnapshot("other");
+    CHECK(!damaged && damaged.error().code == ErrorCode::InvalidData);
+    // ...the game's load stops at the metadata.
+    const std::string before = describe(w);
+    const Status status = w.session->loadSave("other");
+    REQUIRE(!status.has_value());
+    CHECK(status.error().code == ErrorCode::Incompatible);
+    CHECK(status.error().message.contains("compiled program"));
+    CHECK_EQ(describe(w), before);
+    auto direct = w.session->saves()->readSnapshot("other", w.session->snapshotCompatibility());
+    CHECK(!direct && direct.error().code == ErrorCode::Incompatible);
+    // A save of this build still loads through the same path.
+    CHECK(w.session->saves()->readSnapshot("good", w.session->snapshotCompatibility()).has_value());
+}
+
 SCHUIMM_TEST(Disk_RejectedFilesLeaveTheGameAsItWas)
 {
     WorldGame w;
@@ -1554,7 +1691,6 @@ SCHUIMM_TEST(Disk_RejectedFilesLeaveTheGameAsItWas)
         CHECK(!w.session->failure().has_value());
         CHECK_EQ(describe(w), before);
         CHECK_EQ(w.session->playtimeNanoseconds(), playtime);
-        w.discardNext = false;
         // The game goes on as before: its coroutines run, its clock advances.
         w.frames(3, 0.1);
         CHECK(w.global("ticks") > ticks);
@@ -1575,49 +1711,100 @@ SCHUIMM_TEST(Disk_RejectedFilesLeaveTheGameAsItWas)
     REQUIRE(w.session->loadSave("good").has_value());
 }
 
+namespace {
+
+// Two copies of the same game, played the same way; in `slow` every save operation takes two
+// seconds of wall time. The time is discarded, so the two must stay in step.
+struct TwinGames {
+    WorldGame plain;
+    WorldGame slow;
+    TwinGames()
+    {
+        slow.stall = std::chrono::seconds(2);
+        (void)plain.joined();
+        (void)slow.joined();
+    }
+    template <typename Step> void both(Step&& step)
+    {
+        step(plain);
+        step(slow);
+    }
+    void frames(int count)
+    {
+        both([&](WorldGame& w) { w.frames(count, 0.1); });
+    }
+    void call(std::string_view function, std::initializer_list<std::string_view> arguments = {})
+    {
+        both([&](WorldGame& w) { start(w, function, arguments); });
+    }
+    // Same positions, waits, playtime; and since the last check `slow` stalled and discarded it.
+    void inStep(bool stalled)
+    {
+        CHECK(plain.runtime().activeRoom()->actor("cook")->position() == slow.runtime().activeRoom()->actor("cook")->position());
+        CHECK_EQ(plain.global("ticks"), slow.global("ticks"));
+        CHECK_EQ(plain.session->playtimeNanoseconds(), slow.session->playtimeNanoseconds());
+        if (stalled) CHECK(slow.discarded > discardedBefore);
+        discardedBefore = slow.discarded;
+    }
+    int discardedBefore = 0;
+};
+
+} // namespace
+
 SCHUIMM_TEST(Time_ASaveOrLoadIsNotGameTime)
 {
-    WorldGame w;
-    (void)w.joined();
-    w.call("act"); // The cook walks, lines are spoken, the room fades.
-    w.frames(3, 0.1);
-    const auto cookAt = [&] { return w.runtime().activeRoom()->actor("cook")->position(); };
-    // Immediate save natives take ordinary frame time.
-    w.call("list_saves");
-    w.frames(1, 0.1);
-    CHECK_EQ(w.discarded, 0);
+    TwinGames t;
+    t.call("act"); // The cook walks, lines are spoken, the room fades.
+    t.frames(3);
+    t.inStep(false);
 
-    start(w, "save_here", {"timed"});
-    w.frames(1, 0.1); // Asked for.
-    const std::int64_t asked = w.session->playtimeNanoseconds();
-    w.frames(1, 0.1); // Saved at the boundary, then this frame's update.
-    CHECK_EQ(w.discarded, 1);
-    CHECK(w.session->saves()->exists("timed"));
-    const std::int64_t saved = w.session->playtimeNanoseconds();
-    CHECK_EQ(saved - asked, std::int64_t{100'000'000});
-    // The next frame measures nothing: no walking, no waits, no playtime.
-    const Vec2 position = cookAt();
-    const std::int64_t ticks = w.global("ticks");
-    w.frames(1, 0.1);
-    CHECK(cookAt() == position);
-    CHECK_EQ(w.global("ticks"), ticks);
-    CHECK_EQ(w.session->playtimeNanoseconds(), saved);
-    // Then time goes on.
-    w.frames(1, 0.1);
-    CHECK(cookAt() != position);
-    CHECK_EQ(w.session->playtimeNanoseconds(), saved + 100'000'000);
+    t.call("save_here", {"timed"});
+    t.frames(1); // Asked for.
+    t.frames(1); // Saved at the boundary, then this frame's update.
+    CHECK(t.slow.session->saves()->exists("timed"));
+    CHECK(t.slow.discardedTime >= std::chrono::seconds(2)); // Not yet taken off a frame.
+    for (int i = 0; i < 4; ++i) {
+        t.frames(1);
+        t.inStep(i == 0);
+    }
 
-    // A load: the loaded game's frame runs with the frame's own time, the next with none.
-    start(w, "load_here", {"timed"});
-    w.frames(1, 0.1); // Asked for.
-    w.frames(1, 0.1); // Loaded, then the loaded game's update.
-    CHECK_EQ(w.discarded, 2);
-    const std::int64_t loaded = w.session->playtimeNanoseconds();
-    CHECK_EQ(loaded, saved); // The save's playtime (its boundary) plus this frame's update.
-    const std::int64_t loadedTicks = w.global("ticks");
-    w.frames(1, 0.1);
-    CHECK_EQ(w.session->playtimeNanoseconds(), loaded);
-    CHECK_EQ(w.global("ticks"), loadedTicks);
-    w.frames(1, 0.1);
-    CHECK_EQ(w.session->playtimeNanoseconds(), loaded + 100'000'000);
+    // A load: the loaded game's frame runs with the frame's own time, and so does the next.
+    t.call("load_here", {"timed"});
+    t.frames(1); // Asked for.
+    t.frames(1); // Loaded, then the loaded game's update.
+    for (int i = 0; i < 4; ++i) {
+        t.frames(1);
+        t.inStep(i == 0);
+    }
+    // Host saves and loads are measured the same way.
+    t.both([](WorldGame& w) { REQUIRE(w.session->writeSave("host", "Host").has_value()); });
+    t.frames(2);
+    t.inStep(true);
+    t.both([](WorldGame& w) { REQUIRE(w.session->loadSave("host").has_value()); });
+    t.frames(2);
+    t.inStep(true);
+}
+
+SCHUIMM_TEST(Time_ImmediateSaveFunctionsAreNotGameTime)
+{
+    TwinGames t;
+    t.call("act");
+    t.call("save_here", {"facts"});
+    t.frames(3);
+    t.inStep(true);
+    // has_save, the metadata, get_save_thumbnail and set_save_thumbnail; get_saves; delete_save:
+    // each of them two seconds on the slow game's disk.
+    for (const std::string_view function : {"save_facts", "list_saves", "delete_here"}) {
+        if (function == "list_saves") {
+            t.call(function);
+        } else {
+            t.call(function, {"facts"});
+        }
+        t.frames(1);
+        t.frames(1);
+        t.inStep(true);
+        CHECK(t.slow.errors.empty());
+    }
+    t.frames(5);
+    t.inStep(false);
 }

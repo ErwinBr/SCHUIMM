@@ -46,6 +46,12 @@ void Clock::resetDelta()
     hasPreviousTick_ = false;
 }
 
+void Clock::discard(std::chrono::nanoseconds elapsed)
+{
+    if (!hasPreviousTick_ || elapsed <= std::chrono::nanoseconds{0}) return;
+    previousTick_ = std::min(previousTick_ + elapsed, timeFunction_());
+}
+
 double Clock::secondsSinceStart() const
 {
     return std::chrono::duration<double>(timeFunction_() - startTime_).count();
