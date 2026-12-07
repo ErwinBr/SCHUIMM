@@ -441,6 +441,10 @@ void encodeOperations(ByteWriter& out, const OperationsSnapshot& operations)
     });
     out.u64(operations.nextSpeechLine);
     encodeVector(out, operations.recorded, encodeReference);
+    encodeVector(out, operations.saveErrors, [](ByteWriter& o, const SaveErrorRecord& error) {
+        encodeReference(o, error.coroutine);
+        o.string(error.message);
+    });
 }
 
 bool decodeOptionalValue(SnapshotDecoder& in, std::optional<ValueRecord>& value, std::string_view what)
@@ -491,7 +495,11 @@ bool decodeOperations(SnapshotDecoder& in, OperationsSnapshot& operations)
                             return ok;
                         }) &&
            in.u64(operations.nextSpeechLine, "the next line id") &&
-           decodeVector(in, operations.recorded, maxRecordsPerDomain, 6, 8, "recorded outcomes", decodeReference);
+           decodeVector(in, operations.recorded, maxRecordsPerDomain, 6, 8, "recorded outcomes", decodeReference) &&
+           decodeVector(in, operations.saveErrors, maxRecordsPerDomain, 10, recordCost, "save errors",
+                        [](SnapshotDecoder& d, SaveErrorRecord& error) {
+                            return decodeReference(d, error.coroutine) && d.string(error.message, "a save error");
+                        });
 }
 
 // --- audio, lifecycle --------------------------------------------------------------------------------

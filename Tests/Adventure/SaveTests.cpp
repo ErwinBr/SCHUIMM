@@ -790,8 +790,8 @@ SCHUIMM_TEST(Repository_WritesReadsListsAndDeletes)
 
     CHECK(saves.exists("first"));
     CHECK(saves.readMetadata("first")->timestampNanoseconds == 100);
-    CHECK(saves.readThumbnail("first").has_value());
-    CHECK(saves.readThumbnail("second").error().code == ErrorCode::NotFound);
+    CHECK(saves.readThumbnail("first").value().has_value());
+    CHECK(!saves.readThumbnail("second").value().has_value()); // Saved without one.
     auto snapshot = saves.readSnapshot("second");
     REQUIRE(snapshot.has_value());
     CHECK(encodeSessionSnapshot(*snapshot) == encodeSessionSnapshot(f.snapshot));
@@ -801,7 +801,7 @@ SCHUIMM_TEST(Repository_WritesReadsListsAndDeletes)
     // Overwriting replaces the whole save.
     REQUIRE(saves.write(metadataFor(f, "first", 400, "Renamed"), {}, f.snapshot).has_value());
     CHECK(saves.readMetadata("first")->name == "Renamed");
-    CHECK(saves.readThumbnail("first").error().code == ErrorCode::NotFound);
+    CHECK(!saves.readThumbnail("first").value().has_value());
     CHECK(saves.list()->saves.front().id == "first");
 
     CHECK(*saves.remove("first"));
@@ -1009,7 +1009,7 @@ SCHUIMM_TEST(Persist_SaveContinuesWithTrueAndTheLoadedGameDoesToo)
     CHECK(metadata->playtimeNanoseconds > 0);
     CHECK(metadata->compatibility == w.session->snapshotCompatibility());
     // Headless: nothing is drawn, so the save has no thumbnail.
-    CHECK(w.session->saves()->readThumbnail("one").error().code == ErrorCode::NotFound);
+    CHECK(!w.session->saves()->readThumbnail("one").value().has_value());
 
     w.frames(5, 0.1);
     start(w, "load_here", {"one"});
@@ -1036,8 +1036,9 @@ SCHUIMM_TEST(Persist_FailuresReturnFalseAndKeepTheGame)
     const std::int64_t handlers = w.global("handlers");
     start(w, "save_here", {"one"});
     w.frames(2, 0.1);
-    CHECK(w.joined().contains("saved one False 1"));
-    REQUIRE(w.runtime().context().lastPersistenceError().has_value());
+    const std::string failed = w.joined();
+    CHECK(failed.contains("saved one False 1"));
+    CHECK(failed.contains("save error: Could not save 'one': "));
     CHECK(!w.session->failure().has_value());
     start(w, "load_here", {"one"});
     w.frames(3, 0.1);
@@ -1051,8 +1052,9 @@ SCHUIMM_TEST(Persist_FailuresReturnFalseAndKeepTheGame)
     (void)v.joined();
     start(v, "load_here", {"never"});
     v.frames(3, 0.1);
-    CHECK(v.joined().contains("loaded never False"));
-    CHECK(v.runtime().context().lastPersistenceError()->code == ErrorCode::NotFound);
+    const std::string never = v.joined();
+    CHECK(never.contains("loaded never False"));
+    CHECK(never.contains("load error: There is no save 'never'."));
 }
 
 SCHUIMM_TEST(Persist_OneSaveAndOneLoadAtATime)
@@ -1061,8 +1063,9 @@ SCHUIMM_TEST(Persist_OneSaveAndOneLoadAtATime)
     (void)w.joined();
     w.call("save_twice");
     w.frames(2, 0.1); // The spawned savers run at the next update.
-    CHECK(w.joined().contains("saved second False 2")); // At once: the first is waiting.
-    CHECK(w.runtime().context().lastPersistenceError()->message.contains("already being saved ('first')"));
+    const std::string busy = w.joined();
+    CHECK(busy.contains("saved second False 2")); // At once: the first is waiting.
+    CHECK(busy.contains("save error: Another save is already in progress."));
     w.frames(1, 0.1);
     CHECK(w.joined().contains("saved first True 2"));
     CHECK(!w.session->saves()->exists("second"));
@@ -1180,8 +1183,8 @@ SCHUIMM_TEST(Persist_SavesWaitForASafeMoment)
     v.frames(3, 0.1);
     CHECK(v.joined().contains("saved picture True"));
     auto thumbnail = v.session->saves()->readThumbnail("pictured");
-    REQUIRE(thumbnail.has_value());
-    CHECK(thumbnail->size() == (Extent2D{8, 5})); // 16 x 9 fitted in 8 x 6, as captured: not fitted again.
+    REQUIRE((thumbnail.has_value() && thumbnail->has_value()));
+    CHECK((*thumbnail)->size() == (Extent2D{8, 5})); // 16 x 9 fitted in 8 x 6, as captured: not fitted again.
     CHECK(v.session->saves()->readMetadata("pictured")->name == "Pictured");
 }
 
@@ -1248,5 +1251,200 @@ SCHUIMM_TEST(Persist_ArgumentsAreChecked)
     w.frames(2, 0.1);
     CHECK(w.joined().contains("saved named True"));
     CHECK(w.session->saves()->readMetadata("named")->name == "In de keuken \xE2\x80\x94 ochtend");
+    for (const char* function : {"delete_here", "save_facts", "report_error"}) {
+        if (std::string_view(function) == "report_error") continue; // Takes no id.
+        start(w, function, {"../escape"});
+        w.frames(1, 0.1);
+        CHECK(w.joined().contains("is not a save id"));
+    }
 }
 
+
+// --- Stage E: the immediate natives and get_save_error() ------------------------------------------
+
+namespace {
+
+const room::RoomObject* objectNamed(WorldGame& w, std::string_view id)
+{
+    for (const room::RoomObject& object : w.runtime().activeRoom()->objects()) {
+        if (object.id() == id) return &object;
+    }
+    return nullptr;
+}
+
+// The size of the image the object shows instead of its artwork, if any.
+std::optional<Extent2D> shownImageSize(const room::RoomObject& object)
+{
+    const room::ImageOverride* shown = object.imageOverride();
+    if (shown == nullptr) return std::nullopt;
+    const Image* image = shown->image.get();
+    if (image == nullptr) return std::nullopt;
+    return image->size();
+}
+
+std::string displayed(double value) { return script::toDisplayString(script::Value::fromFloat(value)); }
+
+} // namespace
+
+SCHUIMM_TEST(Natives_AnswerFromTheMetadataOrFailNeutrally)
+{
+    WorldGame w;
+    (void)w.joined();
+    start(w, "save_picture", {"facts"});
+    w.frames(1, 0.1);
+    auto frame = Image::create({16, 9});
+    REQUIRE(frame.has_value());
+    w.runtime().context().completeCaptures(*frame); // Headless: the frame capture_thumbnail() waits for.
+    REQUIRE(framesUntil(w, [&] { return w.session->saves()->exists("facts"); }) > 0);
+    w.frames(2, 0.1);
+    auto metadata = w.session->saves()->readMetadata("facts");
+    REQUIRE(metadata.has_value());
+    (void)w.joined();
+    start(w, "save_facts", {"facts"});
+    w.frames(1, 0.1);
+    std::string facts = w.joined();
+    CHECK(facts.contains("has True []"));
+    CHECK(facts.contains("name [Pictured] []"));
+    CHECK(facts.contains(concat("timestamp ", metadata->timestampNanoseconds / 1'000'000'000, "\n")));
+    CHECK(facts.contains(concat("playtime ", displayed(static_cast<double>(metadata->playtimeNanoseconds) / 1e9), "\n")));
+    CHECK(facts.contains("thumbnail True []"));
+    CHECK(facts.contains("shown True []"));
+    // YYYY-MM-DD HH:MM, local time.
+    const std::size_t date = facts.find("date [");
+    REQUIRE(date != std::string::npos);
+    const std::string shown = facts.substr(date + 6, 17);
+    CHECK(shown.size() == 17 && shown[4] == '-' && shown[7] == '-' && shown[10] == ' ' && shown[13] == ':' && shown[16] == ']');
+    const room::RoomObject* mug = objectNamed(w, "mug");
+    REQUIRE(mug != nullptr);
+    CHECK(shownImageSize(*mug) == std::optional<Extent2D>(Extent2D{8, 5}));
+
+    // Without a thumbnail: None and False, and the mug keeps what it shows.
+    start(w, "save_here", {"plain"});
+    REQUIRE(framesUntil(w, [&] { return w.session->saves()->exists("plain"); }) > 0);
+    w.frames(2, 0.1);
+    (void)w.joined();
+    start(w, "save_facts", {"plain"});
+    w.frames(1, 0.1);
+    facts = w.joined();
+    CHECK(facts.contains("has True []"));
+    CHECK(facts.contains("name [plain] []"));
+    CHECK(facts.contains("thumbnail False [The save 'plain' has no thumbnail.]"));
+    CHECK(facts.contains("shown False [The save 'plain' has no thumbnail.]"));
+    CHECK(shownImageSize(*mug) == std::optional<Extent2D>(Extent2D{8, 5}));
+
+    // A save that is not there: every neutral value. Not being there is an answer for has_save().
+    start(w, "save_facts", {"absent"});
+    w.frames(1, 0.1);
+    facts = w.joined();
+    CHECK(facts.contains("has False []"));
+    CHECK(facts.contains("name [] [There is no save 'absent'.]"));
+    CHECK(facts.contains("date []"));
+    CHECK(facts.contains("timestamp 0\n"));
+    CHECK(facts.contains(concat("playtime ", displayed(0.0), "\n")));
+    CHECK(facts.contains("thumbnail False [There is no save 'absent'.]"));
+    CHECK(facts.contains("shown False [There is no save 'absent'.]"));
+
+    // A damaged file: not recognised, not listed, but deletable.
+    REQUIRE(fs::writeFile(path::join(w.saveDirectory, "broken.sav"), bytesOf("not a save at all")).has_value());
+    start(w, "save_facts", {"broken"});
+    w.frames(1, 0.1);
+    facts = w.joined();
+    CHECK(facts.contains("has False [The save 'broken' is damaged.]"));
+    CHECK(facts.contains("name [] [The save 'broken' is damaged.]"));
+
+    // get_saves(): newest first, a new array each time.
+    w.call("list_saves");
+    w.frames(1, 0.1);
+    CHECK(w.joined().contains("saves plain facts []"));
+
+    start(w, "delete_here", {"plain"});
+    start(w, "delete_here", {"broken"});
+    w.frames(1, 0.1);
+    start(w, "delete_here", {"plain"});
+    w.frames(1, 0.1);
+    const std::string deleted = w.joined();
+    CHECK(deleted.contains("deleted plain True []"));
+    CHECK(deleted.contains("deleted broken True []"));
+    CHECK(deleted.contains("deleted plain False [There is no save 'plain'.]"));
+    CHECK(!w.session->saves()->exists("plain"));
+    CHECK(!w.session->saves()->exists("broken"));
+
+    // A directory that cannot be listed: an empty array and the reason.
+    WorldGame u;
+    REQUIRE(fs::writeFile(u.saveDirectory, bytesOf("a file where the directory should be")).has_value());
+    (void)u.joined();
+    u.call("list_saves");
+    u.frames(1, 0.1);
+    const std::string listed = u.joined();
+    CHECK(listed.contains("saves [Could not list the saves: "));
+}
+
+SCHUIMM_TEST(Natives_ErrorsBelongToTheirCoroutine)
+{
+    WorldGame w;
+    (void)w.joined();
+    const std::string missing = "[There is no save 'missing'.]";
+    w.call("errors_apart");
+    w.frames(4, 0.1);
+    const std::string output = w.joined();
+    CHECK(output.contains("nested " + missing)); // A function call shares its caller's error.
+    CHECK(output.contains("again " + missing));  // Reading it does not clear it, nor do other natives.
+    CHECK(output.contains("spawned []"));         // A spawned coroutine has its own.
+    CHECK(output.contains("later " + missing));
+    CHECK(output.contains("cleared []")); // An operation that worked.
+
+    // A coroutine that ended with an error leaves nothing behind for the next one.
+    start(w, "delete_here", {"missing"});
+    w.frames(1, 0.1);
+    CHECK(w.joined().contains("deleted missing False " + missing));
+    start(w, "report_error", {"fresh"});
+    w.frames(1, 0.1);
+    CHECK(w.joined().contains("fresh []"));
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    CHECK(snapshot->operations.saveErrors.empty());
+}
+
+SCHUIMM_TEST(Natives_ErrorsAreSavedAndLoadedWithTheirCoroutine)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("attempt_load");
+    w.frames(3, 0.1); // The load fails at the boundary; its caller waits.
+    start(w, "fail_then_save", {"during"});
+    REQUIRE(framesUntil(w, [&] { return w.joined().contains("continued True []"); }, 10) > 0);
+
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(snapshot->operations.saveErrors.size() == 1u);
+    CHECK(snapshot->operations.saveErrors[0].message == "There is no save 'slot_missing'.");
+    auto decoded = decodeSessionSnapshot(encodeSessionSnapshot(*snapshot));
+    REQUIRE(decoded.has_value());
+    REQUIRE(decoded->operations.saveErrors.size() == 1u);
+    CHECK(decoded->operations.saveErrors[0].coroutine == snapshot->operations.saveErrors[0].coroutine);
+    CHECK(decoded->operations.saveErrors[0].message == snapshot->operations.saveErrors[0].message);
+    CHECK(w.session->validateSnapshot(*decoded).has_value());
+    const auto rejected = [&](const std::function<void(SessionSnapshot&)>& corrupt) {
+        SessionSnapshot copy = *snapshot;
+        corrupt(copy);
+        const Status status = w.session->validateSnapshot(copy);
+        return !status && status.error().message.contains("save error");
+    };
+    CHECK(rejected([](SessionSnapshot& s) { s.operations.saveErrors.push_back(s.operations.saveErrors[0]); }));
+    CHECK(rejected([](SessionSnapshot& s) { s.operations.saveErrors[0].message.clear(); }));
+    CHECK(rejected([](SessionSnapshot& s) { s.operations.saveErrors[0].message = std::string(2000, 'x'); }));
+    CHECK(rejected([](SessionSnapshot& s) {
+        s.script.staleCoroutines = 1;
+        s.operations.saveErrors[0].coroutine = snap::Reference::stale(snap::Domain::Coroutine, 0);
+    }));
+
+    // Another game loads the save: the waiting caller still knows why its load failed, and the
+    // save's own caller continues without the error it had before saving.
+    WorldGame v(nullptr, w.saveDirectory);
+    (void)v.joined();
+    start(v, "load_here", {"during"});
+    v.frames(30, 0.1);
+    const std::string loaded = v.joined();
+    CHECK(loaded.contains("continued True []"));
+    CHECK(loaded.contains("attempt False [There is no save 'slot_missing'.]"));
+}

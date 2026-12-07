@@ -150,6 +150,18 @@ const script::NativeInterface& adventureInterface()
         add("save_game", {String, String, Image}, Bool, NativeCategory::Suspending, "The same, with a display name and a thumbnail.");
         add("load_game", {String}, Bool, NativeCategory::Suspending,
             "Replaces the running game by the save; returns (False) only when it cannot be loaded.");
+        add("delete_save", {String}, Bool, immediate, "Deletes the save; False when there is none or it cannot be deleted.");
+        add("has_save", {String}, Bool, immediate, "Whether the save exists and its details can be read (not whether it loads).");
+        add("get_saves", {}, NativeType::arrayOf(String), immediate, "The ids of the saves, newest first, in a new array.");
+        add("get_save_name", {String}, String, immediate, "The save's display name (\"\" when it cannot be read).");
+        add("get_save_date", {String}, String, immediate, "When the save was made, as YYYY-MM-DD HH:MM in local time.");
+        add("get_save_timestamp", {String}, Int, immediate, "When the save was made, in seconds since 1970-01-01 UTC.");
+        add("get_save_playtime", {String}, Float, immediate, "How long the saved game had been played, in seconds.");
+        add("get_save_thumbnail", {String}, Image, immediate, "The save's thumbnail, or None.");
+        add("set_save_thumbnail", {Object, String}, Bool, immediate,
+            "Shows the save's thumbnail on the object (as set_image); False, and the object unchanged, without one.");
+        add("get_save_error", {}, String, immediate,
+            "Why this coroutine's last save operation failed; \"\" after one that worked.");
         add("quit_game", {}, None, NativeCategory::Suspending, "Asks the host to end the game; the caller does not continue.");
         add("restart_game", {}, None, NativeCategory::Suspending,
             "Asks the host to start the game again from the beginning; the caller does not continue.");

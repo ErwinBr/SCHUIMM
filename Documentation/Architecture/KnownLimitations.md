@@ -150,8 +150,9 @@ See [Rooms.md](Rooms.md).
 * A frozen coroutine keeps its remaining wait; nothing catches up after the resume, so timers
   measure unpaused time only. There is no paused-time clock for scripts.
 * `quit_game()` and `restart_game()` suspend, so a synchronous `init()` or `exit()` cannot call
-  them. A restart keeps the audio bus volumes and speech settings only. Session snapshots exist
-  in memory for hosts only (Snapshots.md); there are no save files or script save/load yet.
+  them. A restart keeps the audio bus volumes and speech settings only. Scripts save and load
+  with `save_game()` and `load_game()` (SaveFiles.md); saves of one development build may not
+  load in the next.
 * Interface fades change opacity only, linearly; there is no sliding or scaling. A fading
   interface is composited at the virtual resolution through one shared render target, so a
   fading scene costs a target switch per frame.
@@ -172,7 +173,7 @@ See [Rooms.md](Rooms.md).
 See [Actors.md](Actors.md) and [Animation.md](Animation.md).
 * Actor scripts run as instance-owned handlers. A fresh room instance starts actors from
   their authored placements and initializes their script variables again. A session snapshot
-  keeps the active room's actors (Snapshots.md); there are no save files yet. See
+  keeps the active room's actors (Snapshots.md), also in save files (SaveFiles.md). See
   [Actor scripts](Actors.md#scripts).
 * Changing to a different directional clip restarts it (the phase is not carried over), also
   when a walk turns at a waypoint.
@@ -224,11 +225,15 @@ are represented in script. Each item can be placed in one interface scene at a t
 Animated item artwork is deferred. Games author inventory layout, selection and combinations
 in script. Interface scenes and their objects are declared in resources. Modality affects
 picking; scripts decide how to handle the resulting mouse event. Session snapshots keep the
-inventory in memory (Snapshots.md); save files are not supported yet.
+inventory (Snapshots.md), also in save files (SaveFiles.md).
 
 Runtime:
-* Coroutine state is captured and restored only in memory, by hosts (Snapshots.md); there are no
-  save files or script save/load yet.
+* Coroutine state is captured and restored as part of a session snapshot (Snapshots.md), in
+  memory or in a save file (SaveFiles.md).
+* The save natives other than `save_game()` and `load_game()` read or delete files
+  synchronously, during the script update; a slow disk shows as a longer frame. Their error
+  texts (`get_save_error()`) are English; `get_save_date()` formats the time one way
+  (`YYYY-MM-DD HH:MM`, local time).
 * A suspending **native** operation completes with no result or with a boolean (`walk_to`,
   `interact`); natives cannot return other types from a suspension. Script functions are not
   limited: a designer-written suspending function returns any type, such as the `choose()` of

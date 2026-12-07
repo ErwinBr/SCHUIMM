@@ -848,6 +848,10 @@ update delivers the image and the caller continues. So the picture shows the gam
 the end of the update that asked for it; a change the caller makes after the call is not in it.
 Several requests in one frame share one render, and their callers continue in request order.
 
+**Saves.** A save keeps a thumbnail of its own ([SaveFiles.md](SaveFiles.md), "Thumbnails of
+saves"); `get_save_thumbnail(id)` returns it as an `image` and `set_save_thumbnail(object, id)`
+shows it like `set_image()`.
+
 **Pausing.** Capturing happens while the game is paused. A caller that is frozen gets its image
 when the game resumes.
 

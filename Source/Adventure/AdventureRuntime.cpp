@@ -143,7 +143,10 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     // Waiting saves and loads belong to the game that asked: a new game starts without them.
     natives.context().saveRequest_.reset();
     natives.context().loadRequest_.reset();
-    natives.context().lastPersistenceError_.reset();
+    natives.context().saveErrors_.clear();
+    natives.context().scheduler_ = &host.scheduler();
+    natives.context().saves_ = nullptr; // GameSession gives its save directory.
+    natives.context().savesUnavailable_ = Error{ErrorCode::Unsupported, "this game has no save directory"};
     natives.context().gamePaused_ = false; // A new session (also a restart's) starts unpaused.
     host.scheduler().setPauseResolver(&natives.context().pauseResolver());
     natives.state_->session = true;
@@ -186,6 +189,10 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().sessionRequest_ = AdventureContext::SessionRequest::None;
     natives_.context().saveRequest_.reset();
     natives_.context().loadRequest_.reset();
+    natives_.context().saveErrors_.clear();
+    natives_.context().scheduler_ = nullptr;
+    natives_.context().saves_ = nullptr;
+    natives_.context().savesUnavailable_.reset();
     natives_.context().gamePaused_ = false;
     if (host_.scheduler().pauseResolver() == &natives_.context().pauseResolver()) host_.scheduler().setPauseResolver(nullptr);
     natives_.context().inRoomInit_ = false;

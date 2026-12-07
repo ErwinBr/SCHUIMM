@@ -180,7 +180,8 @@ refuses to replace a link, directory or device named `<id>.sav`.
 **Reading.** `readMetadata`, `readThumbnail` and `readSnapshot` check that `<id>.sav` is a regular
 file of its own (links are never followed), read the header and then only the sections they need
 (`fs::readFileRange`), and check that the metadata names the same id as the file. A snapshot is
-not validated against the running game here: that is the session's job.
+not validated against the running game here: that is the session's job. `readThumbnail` gives
+no image (not an error) for a save made without one.
 
 **Catalogue.** `list` reads the directory and returns the saves newest first (by save time; equal
 times by id) plus the files it skipped, with reasons:
@@ -193,7 +194,7 @@ times by id) plus the files it skipped, with reasons:
 | readable metadata, damaged snapshot | listed (loading it fails) |
 | readable metadata, another snapshot encoding, schema or game content | listed (loading it fails) |
 
-A missing directory is an empty catalogue.
+A missing directory is an empty catalogue; a file or anything else in its place is an error.
 
 **Deleting.** `remove` deletes `<id>.sav` without reading it: `true` when deleted, `false` when
 there was none. A link, directory or device of that name is refused and left alone.
@@ -201,7 +202,7 @@ there was none. A link, directory or device of that name is refused and left alo
 ## Saving and loading during play
 
 Scripts save and load with two suspending natives; the session (`GameSession`) carries the
-requests out between frames.
+requests out between frames. The other save natives (`SaveNatives.cpp`) answer at once.
 
 | Function | Category | Notes |
 |---|---|---|
@@ -210,19 +211,35 @@ requests out between frames.
 | `save_game(id: string, thumbnail: image) -> bool` | suspending | with this image as the thumbnail |
 | `save_game(id: string, name: string, thumbnail: image) -> bool` | suspending | both |
 | `load_game(id: string) -> bool` | suspending | replaces the game by the save; returns (`False`) only when it fails |
+| `delete_save(id: string) -> bool` | immediate | `True` when deleted; also deletes a damaged save |
+| `has_save(id: string) -> bool` | immediate | whether the save is there with readable metadata (not whether it loads) |
+| `get_saves() -> array[string]` | immediate | the ids of the listed saves (see "Catalogue"), newest first, in a new array |
+| `get_save_name(id: string) -> string` | immediate | the display name |
+| `get_save_date(id: string) -> string` | immediate | when it was saved, `YYYY-MM-DD HH:MM` in the player's time zone |
+| `get_save_timestamp(id: string) -> int` | immediate | when it was saved, in seconds since 1970-01-01 UTC |
+| `get_save_playtime(id: string) -> float` | immediate | seconds of unpaused play when it was saved |
+| `get_save_thumbnail(id: string) -> image` | immediate | the thumbnail, or `None` |
+| `set_save_thumbnail(target: object, id: string) -> bool` | immediate | `set_image(target, thumbnail)`; `False`, and the object unchanged, without one |
+| `get_save_error() -> string` | immediate | why this coroutine's last save operation failed (see "Errors") |
 
 ```python
 func quicksave():
-	if save_game("quicksave", "Quicksave"):
-		say("Saved.")
+	if not save_game("quicksave", "Quicksave"):
+		say(get_save_error())
 
 func quickload():
-	if not load_game("quicksave"):
-		say("There is nothing to load.")
+	if has_save("quicksave"):
+		if not load_game("quicksave"):
+			say(get_save_error())
 ```
 
-An invalid id (see "Identifiers and file names"), a name over 256 bytes or a `None` thumbnail
-is an error of the caller. Both suspend, so a synchronous `init()` or `exit()` cannot call them.
+An invalid id (see "Identifiers and file names"), a name over 256 bytes, a `None` thumbnail or
+an invalid object is an error of the caller, in every save native. `save_game()` and
+`load_game()` suspend, so a synchronous `init()` or `exit()` cannot call them.
+
+The metadata natives read only the header and metadata, never the snapshot, so they answer for
+saves of another game version too (which then fail to load). `get_save_thumbnail()` decodes the
+PNG into an ordinary `image` (no texture until something shows it).
 
 ### Requests
 
@@ -305,6 +322,35 @@ own thread meanwhile, so a sound may be a little further along than the game aft
 
 ### Errors
 
-The reason of the last failure is kept as `AdventureContext::lastPersistenceError()` and logged
-by the session. (Per-coroutine errors for scripts, `get_save_error()`, come with the immediate
-natives.)
+A failure the game can expect (no such save, a damaged or incompatible file, a full disk, no
+permission, a busy request) is never a script error: the native returns its neutral value and
+records why.
+
+| Function | On failure |
+|---|---|
+| `save_game()`, `load_game()`, `delete_save()`, `has_save()`, `set_save_thumbnail()` | `False` |
+| `get_saves()` | an empty array |
+| `get_save_name()`, `get_save_date()` | `""` |
+| `get_save_timestamp()` | `0` |
+| `get_save_playtime()` | `0.0` |
+| `get_save_thumbnail()` | `None` |
+
+`has_save()` of a save that is not there is an answer (`False`) and not a failure; so is an
+empty `get_saves()`. `delete_save()` of a save that is not there and a save without a thumbnail
+are failures.
+
+`get_save_error()` belongs to the calling coroutine. Functions it calls share it; a coroutine
+started with `spawn` starts with none. Every save native sets it when it fails and clears it when
+it works; `get_save_error()` and all other natives leave it alone. It is short and meant for the
+player, for instance `There is no save 'slot_1'.`, `The save 'slot_1' is damaged.`, `The save
+'slot_1' was made by another version of the game.`, `Another save is already in progress.`; the
+details go to the log (category `Saves`).
+
+The errors are kept in the adventure context (`AdventureContext::saveErrors`), keyed by coroutine
+handle and generation, so the generic VM knows nothing of them. A save or load that finishes
+later sets the error of the coroutine that asked, if it still runs (a reused scheduler slot has
+another generation). Errors of coroutines that have ended are dropped. They are part of a
+snapshot (`OperationsSnapshot::saveErrors`: a live coroutine and its text, at most one per
+coroutine, 1 to 1024 bytes of UTF-8), so a coroutine that failed to load and is still waiting
+knows why after a load of a save made meanwhile. In the save's own copy, the caller of
+`save_game()` has no error: its save worked.

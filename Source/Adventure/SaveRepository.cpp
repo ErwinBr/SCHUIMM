@@ -119,18 +119,18 @@ Result<SaveMetadata> SaveRepository::readMetadata(std::string_view id) const
     return std::move(opened->metadata);
 }
 
-Result<Image> SaveRepository::readThumbnail(std::string_view id) const
+Result<std::optional<Image>> SaveRepository::readThumbnail(std::string_view id) const
 {
     if (auto status = checkId(id); !status) return std::unexpected(status.error());
     const std::string path = pathOf(id);
     auto opened = open(path, id);
     if (!opened) return about(id, opened.error());
-    if (!opened->header.hasThumbnail) return about(id, Error{ErrorCode::NotFound, "the save has no thumbnail"});
+    if (!opened->header.hasThumbnail) return std::optional<Image>{};
     auto section = readSection(path, opened->header.thumbnail);
     if (!section) return about(id, section.error());
     auto image = readSaveThumbnail(opened->header, *section);
     if (!image) return about(id, image.error());
-    return image;
+    return std::optional<Image>(std::move(*image));
 }
 
 Result<SessionSnapshot> SaveRepository::readSnapshot(std::string_view id) const
@@ -151,7 +151,11 @@ Result<SaveCatalogue> SaveRepository::list() const
     SaveCatalogue catalogue;
     auto entries = fs::listDirectory(directory_);
     if (!entries) {
-        if (entries.error().code == ErrorCode::NotFound) return catalogue;
+        // No directory yet: no saves. Something else in its place is an error.
+        if (entries.error().code == ErrorCode::NotFound && !fs::linkInfo(directory_)) return catalogue;
+        if (entries.error().code == ErrorCode::NotFound) {
+            return makeError(ErrorCode::InvalidState, concat("'", directory_, "' is not a directory"));
+        }
         return std::unexpected(entries.error());
     }
     for (const fs::DirectoryEntry& entry : *entries) {

@@ -7984,15 +7984,15 @@ SCHUIMM_TEST(Capture_ASaveGetsTheFrameDrawnAtItsBoundary)
     s.frames(1, 0.0);
     CHECK_EQ(c.g.joined(), std::string("saved True\n"));
     auto thumbnail = saves.readThumbnail("auto");
-    REQUIRE(thumbnail.has_value());
-    CHECK(thumbnail->size() == (Extent2D{160, 90}));
-    CHECK(thumbnail->pixel(0, 0)[2] == 128); // The fake renderer's frame.
+    REQUIRE((thumbnail.has_value() && thumbnail->has_value()));
+    CHECK((*thumbnail)->size() == (Extent2D{160, 90}));
+    CHECK((*thumbnail)->pixel(0, 0)[2] == 128); // The fake renderer's frame.
     // No frame drawn in between: saved without a thumbnail, not delayed.
     REQUIRE(saves.remove("auto").has_value());
     s.start("save_auto");
     s.frames(2, 0.0);
     CHECK_EQ(c.g.joined(), std::string("saved True\n"));
-    CHECK(saves.readThumbnail("auto").error().code == ErrorCode::NotFound);
+    CHECK(!saves.readThumbnail("auto").value().has_value());
     // A frame that cannot be read back: saved without a thumbnail.
     c.renderer.readPixelsFailure = Error{ErrorCode::GraphicsFailure, "the GPU said no"};
     s.start("save_auto");
@@ -8000,7 +8000,7 @@ SCHUIMM_TEST(Capture_ASaveGetsTheFrameDrawnAtItsBoundary)
     c.draw();
     s.frames(1, 0.0);
     CHECK_EQ(c.g.joined(), std::string("saved True\n"));
-    CHECK(saves.readThumbnail("auto").error().code == ErrorCode::NotFound);
+    CHECK(!saves.readThumbnail("auto").value().has_value());
     c.renderer.readPixelsFailure.reset();
     // An image of the caller's own is the thumbnail as it is (no frame of the save's own).
     const int reads = c.renderer.readPixelsCalls;
@@ -8011,6 +8011,6 @@ SCHUIMM_TEST(Capture_ASaveGetsTheFrameDrawnAtItsBoundary)
     s.frames(2, 0.0);
     CHECK_EQ(c.g.joined(), std::string("saved True\n"));
     auto given = saves.readThumbnail("given");
-    REQUIRE(given.has_value());
-    CHECK(given->size() == (Extent2D{40, 23})); // The caller's image, not the game's bounds.
+    REQUIRE((given.has_value() && given->has_value()));
+    CHECK((*given)->size() == (Extent2D{40, 23})); // The caller's image, not the game's bounds.
 }

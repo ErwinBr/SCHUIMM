@@ -25,6 +25,7 @@ inline constexpr std::uint16_t saveContainerVersion = 1;
 inline constexpr std::size_t saveHeaderSize = 96;
 inline constexpr std::size_t maxSaveIdLength = 64;
 inline constexpr std::size_t maxSaveNameBytes = 256;           // UTF-8 bytes of a display name.
+inline constexpr std::size_t maxSaveErrorBytes = 1024;         // UTF-8 bytes of a get_save_error() text.
 inline constexpr std::uint64_t maxSaveMetadataBytes = 64u << 10;
 inline constexpr std::uint64_t maxSaveThumbnailBytes = 16u << 20;
 inline constexpr std::uint64_t maxSaveSnapshotBytes = 768ull << 20; // Encoded, before or after compression.

@@ -370,6 +370,8 @@ func save_here(id: string):
 	saves += 1
 	var ok: bool = save_game(id)
 	print("saved " + id + " " + str(ok) + " " + str(saves))
+	if not ok:
+		print("save error: " + get_save_error())
 
 func save_named(id: string, name: string):
 	print("saved named " + str(save_game(id, name)))
@@ -397,6 +399,8 @@ func load_here(id: string):
 	print("loading " + id)
 	var ok: bool = load_game(id)
 	print("loaded " + id + " " + str(ok))
+	if not ok:
+		print("load error: " + get_save_error())
 
 func load_twice():
 	spawn load_here("one")
@@ -422,6 +426,51 @@ func save_and_load(saving: string, loading: string):
 func load_and_restart(id: string):
 	spawn load_here(id)
 	restart_game()
+
+func save_facts(id: string):
+	print("has " + str(has_save(id)) + " [" + get_save_error() + "]")
+	print("name [" + get_save_name(id) + "] [" + get_save_error() + "]")
+	print("date [" + get_save_date(id) + "]")
+	print("timestamp " + str(get_save_timestamp(id)))
+	print("playtime " + str(get_save_playtime(id)))
+	var shot: image = get_save_thumbnail(id)
+	print("thumbnail " + str(shot != None) + " [" + get_save_error() + "]")
+	print("shown " + str(set_save_thumbnail(get_object("mug"), id)) + " [" + get_save_error() + "]")
+
+func list_saves():
+	var ids: array[string] = get_saves()
+	append(ids, "extra")
+	var line: string = "saves"
+	for id in get_saves():
+		line += " " + id
+	print(line + " [" + get_save_error() + "]")
+
+func delete_here(id: string):
+	print("deleted " + id + " " + str(delete_save(id)) + " [" + get_save_error() + "]")
+
+func report_error(who: string):
+	print(who + " [" + get_save_error() + "]")
+
+func errors_apart():
+	var gone: bool = delete_save("missing")
+	spawn report_error("spawned")
+	report_error("nested")
+	print("again [" + get_save_error() + "]")
+	var position: vec2 = get_position(get_actor("cook"))
+	wait(0.1)
+	report_error("later")
+	var listed: array[string] = get_saves()
+	report_error("cleared")
+
+func attempt_load():
+	var ok: bool = load_game("slot_missing")
+	wait(2.0)
+	print("attempt " + str(ok) + " [" + get_save_error() + "]")
+
+func fail_then_save(id: string):
+	var gone: bool = delete_save("missing")
+	var ok: bool = save_game(id)
+	print("continued " + str(ok) + " [" + get_save_error() + "]")
 
 func stroll(to: vec2):
 	walk_to(get_actor("cook_2"), to)

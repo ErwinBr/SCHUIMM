@@ -55,7 +55,8 @@ public:
     // an invalid id, or <id>.sav is a link, directory or device. InvalidData / Incompatible: as
     // the container's readers, and when the file holds another id than its name.
     [[nodiscard]] Result<SaveMetadata> readMetadata(std::string_view id) const;
-    [[nodiscard]] Result<Image> readThumbnail(std::string_view id) const;
+    // readThumbnail: nullopt when the save has none.
+    [[nodiscard]] Result<std::optional<Image>> readThumbnail(std::string_view id) const;
     [[nodiscard]] Result<SessionSnapshot> readSnapshot(std::string_view id) const;
 
     // The directory's saves. A missing directory is an empty catalogue.

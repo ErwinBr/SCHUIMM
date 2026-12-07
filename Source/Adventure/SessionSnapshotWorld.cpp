@@ -3,8 +3,10 @@
 // content, and rebuilding it in a fresh runtime without running any lifecycle handler.
 
 #include "Adventure/AdventureRuntime.h"
+#include "Adventure/SaveContainer.h"
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
+#include "Core/Text/Utf8.h"
 #include "Room/RoomScript.h"
 #include "Script/Runtime/EntityHandles.h"
 
@@ -535,6 +537,14 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         auto reference = token(recorded);
         if (!reference) return std::unexpected(reference.error());
         operations.recorded.push_back(*reference);
+    }
+    // Save errors of the coroutines still running. The save's continuation starts without one:
+    // its save worked.
+    for (const AdventureContext::SaveError& error : context.saveErrors_) {
+        const auto state = host_.scheduler().state(error.coroutine);
+        if (!state || script::isTerminal(*state)) continue;
+        if (saveToken != nullptr && error.coroutine == context.saveRequest_->requester) continue;
+        operations.saveErrors.push_back({capture.coroutine(error.coroutine), error.message});
     }
 
     // Audio: the playbacks in the order they were started, and the music player.
@@ -1228,6 +1238,18 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
             return fail(name, "token", "must be an outcome that is not yet delivered");
         }
     }
+    std::set<SnapshotId> erring;
+    for (std::size_t i = 0; i < operations.saveErrors.size(); ++i) {
+        const SaveErrorRecord& error = operations.saveErrors[i];
+        const std::string name = concat("save error ", i);
+        if (auto status = reference(error.coroutine, Domain::Coroutine, false, name, "coroutine"); !status) return status;
+        if (error.coroutine.state != Reference::State::Live || !erring.insert(error.coroutine.id).second) {
+            return fail(name, "coroutine", "must be a running coroutine with no other save error");
+        }
+        if (error.message.empty() || error.message.size() > maxSaveErrorBytes || !utf8::isValid(error.message)) {
+            return fail(name, "message", concat("must be 1 to ", maxSaveErrorBytes, " bytes of UTF-8"));
+        }
+    }
     return {};
 }
 
@@ -1576,6 +1598,11 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         auto token = restore.token(reference);
         if (!token) return std::unexpected(token.error());
         context.recorded_.push_back(std::move(*token));
+    }
+    for (const SaveErrorRecord& record : operations.saveErrors) {
+        auto coroutine = restore.coroutine(record.coroutine);
+        if (!coroutine) return std::unexpected(coroutine.error());
+        context.saveErrors_.push_back({*coroutine, record.message});
     }
 
     // 7. Rooms, presentation and lifecycle.

@@ -245,6 +245,13 @@ struct SpeechLineRecord {
     std::optional<std::uint64_t> talking; // The actor's animation selection its talking animation has.
 };
 
+// get_save_error() of a live coroutine (SaveFiles.md, "Errors"): the reason its last save,
+// load or other save operation failed.
+struct SaveErrorRecord {
+    SnapshotReference coroutine = SnapshotReference::null(script::snapshot::Domain::Coroutine);
+    std::string message;
+};
+
 struct OperationsSnapshot {
     std::vector<WalkRecord> walks;
     std::vector<InteractionRecord> interactions;
@@ -253,6 +260,7 @@ struct OperationsSnapshot {
     std::uint64_t nextSpeechLine = 1;
     // Outcomes recorded during the last script update, delivered at the next update, in order.
     std::vector<SnapshotReference> recorded;
+    std::vector<SaveErrorRecord> saveErrors; // At most one per coroutine.
 };
 
 // A playback of a recording (live sound ids are their order here, which is the order they were

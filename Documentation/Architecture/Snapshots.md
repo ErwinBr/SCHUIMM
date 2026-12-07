@@ -318,6 +318,9 @@ them exactly where they were; nothing is restarted, re-pathed or replayed.
 * **Recorded outcomes:** tokens that natives completed during the last script update and that
   the next update delivers, in their publish order; they are delivered exactly once after a
   restore, as without one.
+* **Save errors** (`get_save_error()`, [SaveFiles.md](SaveFiles.md), "Errors"): per running
+  coroutine, the text of its last failed save operation. Errors of coroutines that have ended
+  are not recorded.
 
 Each restored operation re-attaches its abandon handler: cancelling a restored walk's caller
 stops the actor, cancelling a speech line's caller removes the line, and an interaction's
@@ -329,7 +332,8 @@ are finite and inside the coordinate range, the waypoint and progress are in ran
 moving actor can walk; every token is pending and used by one operation only; the arguments
 match the handler's parameters; a playback's persistence matches its entity; speech line ids
 are unique and below the next id, with one narration line and one line per speaker, a known
-font and colours in range; recorded tokens are completed and not yet delivered.
+font and colours in range; recorded tokens are completed and not yet delivered; a save error
+belongs to a live coroutine with no other one and is 1 to 1024 bytes of UTF-8.
 
 **Relationships.** Each record can be valid on its own and still not fit the others: a coroutine
 waiting for a token nothing will resolve, a walk driving another actor, a fade that never

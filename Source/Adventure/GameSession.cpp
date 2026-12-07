@@ -58,6 +58,7 @@ Status GameSession::startRuntime()
     auto created = AdventureRuntime::create(*e.host, *e.natives, *e.assets, *e.game, &camera_, e.images, e.audio);
     if (!created) return std::unexpected(created.error());
     runtime_ = std::move(*created);
+    runtime_->context().setSaves(saves_ ? &*saves_ : nullptr, savesUnavailable_);
     texturedRoom_ = 0;
     if (e.window != nullptr && e.textures != nullptr) {
         if (auto status = runtime_->attachCursorDisplay(*e.window, *e.textures, e.presentation); !status) return status;
@@ -199,6 +200,13 @@ void GameSession::update(double deltaSeconds)
     checkFailure();
 }
 
+namespace {
+
+// A missing save directory, as the scripts hear it (whatever made it unavailable).
+Error unavailable(const Error& reason) { return {ErrorCode::Unsupported, concat("saving is not available (", reason.message, ")")}; }
+
+} // namespace
+
 void GameSession::discardElapsedTime()
 {
     if (environment_.discardElapsedTime) environment_.discardElapsedTime();
@@ -212,7 +220,7 @@ bool GameSession::processLoad()
     Logger& logger = environment_.host->logger();
     // Everything that can be checked is, before the running game is touched; only a failure
     // after the old game has gone is fatal (restoreSnapshot).
-    Status loaded = savesUnavailable_ ? Status(std::unexpected(*savesUnavailable_)) : Status{};
+    Status loaded = savesUnavailable_ ? Status(std::unexpected(unavailable(*savesUnavailable_))) : Status{};
     if (loaded) {
         auto snapshot = saves_->readSnapshot(id);
         loaded = snapshot ? restoreSnapshot(*snapshot) : Status(std::unexpected(snapshot.error()));
@@ -240,7 +248,7 @@ void GameSession::processSave(std::optional<Image> framed)
         context.completeSave(false, error);
         discardElapsedTime();
     };
-    if (savesUnavailable_) return fail(*savesUnavailable_);
+    if (savesUnavailable_) return fail(unavailable(*savesUnavailable_));
 
     // The thumbnail is optional: without one (or when it cannot be encoded) the save goes on.
     std::vector<std::byte> thumbnail;

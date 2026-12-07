@@ -71,6 +71,7 @@ class GameAudio;
 class MusicPlayer;
 class Inventory;
 class InterfaceScene;
+class SaveRepository;
 struct ItemInstance;
 
 // The script enum adventure.Direction and the engine's Facing, mapped by an explicit table (not
@@ -163,11 +164,28 @@ public:
     };
     [[nodiscard]] const std::optional<SaveRequest>& saveRequest() const noexcept { return saveRequest_; }
     [[nodiscard]] const std::optional<LoadRequest>& loadRequest() const noexcept { return loadRequest_; }
-    // Ends the waiting request: its caller hears `succeeded` at the next publish(). A failure's
-    // reason is kept for the requester (lastPersistenceError until per-coroutine errors exist).
+    // Ends the waiting request: its caller hears `succeeded` at the next publish(), and its save
+    // error is cleared or becomes the failure (if the caller still runs).
     void completeSave(bool succeeded, std::optional<Error> failure);
     void completeLoad(std::optional<Error> failure); // Only failures: a load that works replaces the session.
-    [[nodiscard]] const std::optional<Error>& lastPersistenceError() const noexcept { return lastPersistenceError_; }
+
+    // The save directory of the session (GameSession), or why there is none.
+    void setSaves(SaveRepository* saves, std::optional<Error> unavailable) noexcept
+    {
+        saves_ = saves;
+        savesUnavailable_ = std::move(unavailable);
+    }
+
+    // get_save_error() (SaveFiles.md, "Errors"): per coroutine, the designer-facing reason its
+    // last save operation failed; a successful one clears it. Only live coroutines keep one.
+    struct SaveError {
+        script::CoroutineHandle coroutine;
+        std::string message;
+    };
+    [[nodiscard]] const std::vector<SaveError>& saveErrors() const noexcept { return saveErrors_; }
+    [[nodiscard]] std::string_view saveError(script::CoroutineHandle coroutine) const noexcept;
+    // Sets (non-empty) or clears the coroutine's error; nothing for a coroutine that has ended.
+    void setSaveError(script::CoroutineHandle coroutine, std::string message);
     // The size capture_thumbnail() fits its image in: the game's "thumbnail" setting.
     [[nodiscard]] Extent2D thumbnailBounds() const noexcept;
 
@@ -473,7 +491,10 @@ private:
     std::vector<CaptureRequest> captures_; // capture_thumbnail() requests, oldest first.
     std::optional<SaveRequest> saveRequest_;
     std::optional<LoadRequest> loadRequest_;
-    std::optional<Error> lastPersistenceError_;
+    SaveRepository* saves_ = nullptr;
+    std::optional<Error> savesUnavailable_;
+    std::vector<SaveError> saveErrors_; // In the order they were first set.
+    const script::ScriptScheduler* scheduler_ = nullptr; // The session's: who is still running.
 
     struct ExternalTable {
         std::vector<std::string> ids;                       // Per slot.
