@@ -255,12 +255,15 @@ Status checkText(const room::TextAppearance& text, const GameFonts& fonts, const
 
 // --- eligibility ------------------------------------------------------------------------------------
 
-std::optional<std::string> AdventureRuntime::snapshotIneligibility() const
+std::optional<std::string> AdventureRuntime::snapshotIneligibility(bool forSave) const
 {
     const AdventureContext& context = natives_.context();
     if (host_.isUpdating()) return "the scripts are running (capture between frames)";
     if (failure_ || pendingFailure_) return "the game session has stopped";
     if (context.sessionRequest_ != AdventureContext::SessionRequest::None) return "a restart or quit is pending";
+    // A waiting request has no record: only its own controlled capture may see it.
+    if (context.loadRequest_) return "a saved game is waiting to be loaded";
+    if (context.saveRequest_ && !forSave) return "the game is waiting to be saved";
     if (!interfacesInitialized_) return "the persistent interfaces have not been initialised yet";
     for (const auto& scene : interfaces_) {
         if (scene->lifecycle() != InterfaceScene::Lifecycle::Ready) {
@@ -280,9 +283,18 @@ std::optional<std::string> AdventureRuntime::snapshotIneligibility() const
 
 // --- capture -----------------------------------------------------------------------------------------
 
-Result<SessionSnapshot> AdventureRuntime::captureSnapshot()
+Result<SessionSnapshot> AdventureRuntime::captureSnapshot() { return captureWith(nullptr); }
+
+Result<SessionSnapshot> AdventureRuntime::captureSaveSnapshot()
 {
-    if (auto reason = snapshotIneligibility()) return std::unexpected(ineligible(std::move(*reason)));
+    const auto& request = natives_.context().saveRequest_;
+    if (!request) return std::unexpected(ineligible("no save is waiting"));
+    return captureWith(request->token.get());
+}
+
+Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionToken* saveToken)
+{
+    if (auto reason = snapshotIneligibility(saveToken != nullptr)) return std::unexpected(ineligible(std::move(*reason)));
     AdventureContext& context = natives_.context();
     SessionSnapshot snapshot;
     WorldSnapshot& world = snapshot.world;
@@ -565,6 +577,19 @@ Result<SessionSnapshot> AdventureRuntime::captureSnapshot()
     auto script = capture.finish();
     if (!script) return std::unexpected(script.error());
     snapshot.script = std::move(*script);
+    // The save's continuation: its caller (if anything still waits on it) hears True at the
+    // first update after a restore, delivered like every other recorded outcome.
+    if (saveToken != nullptr) {
+        if (const auto id = capture.capturedToken(saveToken)) {
+            script::snapshot::TokenRecord& record = snapshot.script.tokens[*id];
+            record.state = script::CompletionToken::State::Completed;
+            record.delivered = false;
+            record.result = script::snapshot::boolRecord(true);
+            record.error.reset();
+            record.cancelReason.clear();
+            snapshot.operations.recorded.push_back(Reference::live(Domain::Token, *id));
+        }
+    }
     world.pauseKeys = std::move(mapper.pauseKeys);
     world.owners = std::move(mapper.owners);
     for (const Domain domain : hostDomains) {

@@ -7,7 +7,8 @@
 //   * start: creates the runtime, attaches the cursor display, starts the game (the persistent
 //     interfaces' init() handlers, then start_game());
 //   * update: at the safe boundary (the application's onUpdate, before the ScriptHost update)
-//     it carries out a restart_game() or quit_game() request, then advances the game;
+//     it carries out a quit_game(), restart_game(), load_game() or save_game() request, in that
+//     order of precedence, then advances the game (SaveFiles.md, "Saving and loading during play");
 //   * draw: the room (camera view), the room fade, the interfaces, speech and the cursor;
 //   * restart: keeps the player's preferences (AdventureRuntime::Preferences), stops every
 //     coroutine, destroys the runtime and creates a fresh one with the same window, renderer,
@@ -20,6 +21,7 @@
 
 #include "Adventure/AdventureRuntime.h"
 #include "Adventure/GameManifest.h"
+#include "Adventure/SaveRepository.h"
 #include "Adventure/SessionSnapshot.h"
 #include "Core/Common/Error.h"
 #include "Graphics/Common/Camera2D.h"
@@ -27,6 +29,7 @@
 #include "Resource/AssetPath.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -47,6 +50,11 @@ struct GameSessionEnvironment {
     AudioDevice* audio = nullptr;            // Optional: without it sounds run silently.
     Window* window = nullptr;                // Optional: the cursor display (with textures).
     PresentationSettings presentation{};     // The virtual resolution, for the camera and input.
+    // Where save_game() writes (absolute); unset: SaveRepository::defaultDirectory(game id).
+    std::optional<std::string> saveDirectory = std::nullopt;
+    // Called after a save or load so the time it took does not count as game time: the host
+    // drops the elapsed time of the next frame (Application::discardElapsedTime). Optional.
+    std::function<void()> discardElapsedTime = nullptr;
 };
 
 class GameSession {
@@ -105,6 +113,10 @@ public:
     // session is created (Snapshots.md, "Compatibility") and kept across restarts.
     [[nodiscard]] const GameManifest& manifest() const noexcept { return manifest_; }
     [[nodiscard]] const SnapshotCompatibility& snapshotCompatibility() const noexcept { return compatibility_; }
+    // The save directory (SaveFiles.md); null when the game id cannot name one (saves then fail
+    // with savesUnavailable()).
+    [[nodiscard]] SaveRepository* saves() noexcept { return saves_ ? &*saves_ : nullptr; }
+    [[nodiscard]] const std::optional<Error>& savesUnavailable() const noexcept { return savesUnavailable_; }
 
     // Session snapshots (Snapshots.md). Between frames only (not while the ScriptHost updates).
     // Why the game cannot be captured now; nullopt when it can.
@@ -130,6 +142,12 @@ private:
     [[nodiscard]] Status drawGameOverlay(Renderer2D& renderer);
     [[nodiscard]] Result<Image> renderCapture(Renderer2D& renderer);
     void checkFailure();
+    // The waiting load_game(): true when it replaced the session.
+    bool processLoad();
+    // The waiting save_game(), when the game can be captured; `framed`: the thumbnail captured
+    // at this boundary, if any.
+    void processSave(std::optional<Image> framed);
+    void discardElapsedTime();
 
     struct InputConfiguration {
         Extent2D window;
@@ -151,6 +169,11 @@ private:
     std::uint32_t restarts_ = 0;
     GameManifest manifest_;
     SnapshotCompatibility compatibility_;
+    std::optional<SaveRepository> saves_;
+    std::optional<Error> savesUnavailable_;
+    std::uint64_t updates_ = 0; // update() calls: what a frame's automatic thumbnail belongs to.
+    std::optional<Image> saveThumbnail_; // Drawn for the waiting save at the boundary `saveThumbnailAt_`.
+    std::uint64_t saveThumbnailAt_ = 0;
 };
 
 } // namespace schuimm::adventure

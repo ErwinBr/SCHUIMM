@@ -220,13 +220,17 @@ auto session = adventure::GameSession::create({.host = app.scripts(), .natives =
 // onShutdown:     the session goes before the textures and the graphics device.
 ```
 
-* `update()` runs at the safe boundary (before the ScriptHost update): a restart or quit request
-  first, then `AdventureRuntime::update`.
+* `update()` runs at the safe boundary (before the ScriptHost update): a quit, restart, load or
+  save request first (in that order, [SaveFiles.md](SaveFiles.md), "Saving and loading during
+  play"), then `AdventureRuntime::update`.
+* **Saves** go to `GameSessionEnvironment::saveDirectory`, or by default to
+  `<user data>/<game id>/Saves` (`saves()`); `discardElapsedTime` lets the host drop the time a
+  save or load took.
 * **Draw order:** the room through the camera, the room fade, the interfaces, speech, the cursor.
   Room textures are prepared when the room changes; `releaseGraphics()` lets go of everything
   that belongs to the graphics device (the capture target included).
 * **Thumbnails:** `serviceCaptures()` carries out waiting `capture_thumbnail()` requests before
-  the frame is drawn ([Thumbnails](#thumbnails)). `draw()` calls it; a host that draws the game
+  the frame is drawn ([Thumbnails](#thumbnails)), and draws the thumbnail of a waiting save. `draw()` calls it; a host that draws the game
   itself calls it first.
 * **Restart** keeps the window, renderer, audio device and resource caches; `restart()` lets a
   host restart the game itself (after a failure, for instance).

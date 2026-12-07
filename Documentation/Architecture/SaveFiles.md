@@ -12,7 +12,7 @@ Persistence has four parts, each with one job:
 | Snapshot encoding | `Script/Runtime/ScriptSnapshotCodec`, `Adventure/SessionSnapshotCodec` | `SessionSnapshot` ⇄ bytes; no live objects |
 | Save container | `Adventure/SaveContainer`, `Resource/Image/PngEncoder` | header, metadata, thumbnail, compressed snapshot, checksums |
 | Save repository | `Adventure/SaveRepository`, `fs::writeFileAtomically` | save directory, file names, atomic replacement, catalogue, deletion |
-| Coordinator and natives | (Stages D, E) | requests from scripts, safe boundaries, session replacement |
+| Coordinator and natives | `GameSession`, `Adventure/SaveNatives` | requests from scripts, safe boundaries, session replacement |
 
 The snapshot validator of Part II stays the judge of whether a snapshot can be restored: the
 encoding only guarantees that the bytes describe well-formed records.
@@ -197,3 +197,114 @@ A missing directory is an empty catalogue.
 
 **Deleting.** `remove` deletes `<id>.sav` without reading it: `true` when deleted, `false` when
 there was none. A link, directory or device of that name is refused and left alone.
+
+## Saving and loading during play
+
+Scripts save and load with two suspending natives; the session (`GameSession`) carries the
+requests out between frames.
+
+| Function | Category | Notes |
+|---|---|---|
+| `save_game(id: string) -> bool` | suspending | saves as `id`, named `id`; `True` once the save is on disk |
+| `save_game(id: string, name: string) -> bool` | suspending | with a display name (UTF-8, at most 256 bytes) |
+| `save_game(id: string, thumbnail: image) -> bool` | suspending | with this image as the thumbnail |
+| `save_game(id: string, name: string, thumbnail: image) -> bool` | suspending | both |
+| `load_game(id: string) -> bool` | suspending | replaces the game by the save; returns (`False`) only when it fails |
+
+```python
+func quicksave():
+	if save_game("quicksave", "Quicksave"):
+		say("Saved.")
+
+func quickload():
+	if not load_game("quicksave"):
+		say("There is nothing to load.")
+```
+
+An invalid id (see "Identifiers and file names"), a name over 256 bytes or a `None` thumbnail
+is an error of the caller. Both suspend, so a synchronous `init()` or `exit()` cannot call them.
+
+### Requests
+
+* **One of each.** At most one save and one load wait at a time. A second `save_game()` (or
+  `load_game()`) while one waits returns `False` at once and leaves the first alone: there is no
+  queue.
+* **They belong to the session.** Cancelling or destroying the caller (a room change destroys
+  its room's coroutines) does not withdraw the request: the save is still made, without a
+  caller to tell. A restart, a quit or a load that works ends the old game together with any
+  request still waiting in it; requests are never part of a save.
+* **Precedence.** At each update the session looks at the requests in this order: quit, restart,
+  load, save. A load that fails is answered (`False`) before a waiting save is carried out; the
+  save then goes ahead.
+
+### When the game is saved
+
+A save waits for the first safe moment, the same boundary a snapshot needs
+([Snapshots.md](Snapshots.md), "The session API"). It is made at once in ordinary play, while
+actors walk, animations play, speech runs, interactions and fades go on, during cutscenes and
+while the game is paused. It waits while a room transition (or its fade) runs, an interface
+unloads, a `capture_thumbnail()` waits for its frame, or a lifecycle handler runs
+synchronously. A paused transition keeps the save waiting until the game resumes: saving never
+resumes the game. The save shows the state at the moment it is made, not when it was asked
+for; its time and playtime are that moment's.
+
+### Save continuation
+
+A save holds the successful continuation of its own `save_game()` call. In the copy that is
+saved, the caller's call has completed with `True` but not yet been told; when the save is
+loaded, the caller continues as after a successful save:
+
+```python
+func save_progress():
+	if save_game("slot_1"):
+		say("Game saved.")   # Runs after saving, and again after loading slot_1.
+```
+
+This is the whole execution state being restored, not a special case: whatever follows the call
+runs after the save and again after each load of it. There is no `game_loaded()` event and no
+flag to tell the two apart. The copy is made through a capture of its own
+(`AdventureRuntime::captureSaveSnapshot`): the save's completion token is recorded as completed
+and undelivered, like any outcome waiting for delivery, so the snapshot passes the usual
+validation (every pending token has a producer) without exceptions. A caller that is gone by the
+time of the save has no continuation in it. The live caller hears the real outcome only after the
+file is written: `True`, or `False` when anything failed; a failed save writes nothing and the
+prepared copy is dropped.
+
+### Loading
+
+The save is read, checked and validated completely before the running game is touched
+(container, metadata, checksums, decompression, decoding, compatibility, then the snapshot
+validator); then it replaces the game as `restoreSnapshot()` does ([Snapshots.md](Snapshots.md),
+"Restoring"). A load that works never returns to its caller: the loaded game continues with its
+own coroutines at the next update, without `start_game()`, `init()`, `ready()`, `exit()` or any
+other event, unpaused, with the player's preferences kept. A load that fails returns `False` and
+changes nothing else: no restart, no handler, nothing cancelled. A load may happen during a room
+transition or while the game is paused; it does not wait for them.
+
+### Thumbnails of saves
+
+* `save_game(id, thumbnail)` keeps the given image as it is (for instance a
+  `capture_thumbnail()` taken before a save menu opened).
+* Otherwise the save gets the frame at the moment of saving. When a save is waiting and the game
+  can be saved, `serviceCaptures()` (called by `draw()`) renders the game as `capture_thumbnail()`
+  does (room, interfaces, speech and fades; no cursor, nothing the host draws on top), fitted in
+  the game's `"thumbnail"` size; the next update saves with it. Nothing changes between that
+  render and the next update, so the picture shows exactly the saved state. Interfaces are not
+  hidden for it: the designer decides what is visible.
+* A save made without a frame drawn at its boundary (a headless session, or a minimised window)
+  has no thumbnail. So has a save whose frame or PNG encoding fails; that is logged and the
+  save itself still succeeds.
+
+### Time
+
+Saving and loading run synchronously inside `GameSession::update`. Afterwards the session calls
+the host's `GameSessionEnvironment::discardElapsedTime` (ActorDemo: `Application::
+discardElapsedTime`, which makes the next frame's delta 0), so the time the save or load took
+does not move actors, expire waits, finish fades or add playtime. Audio keeps playing on its
+own thread meanwhile, so a sound may be a little further along than the game after a long save.
+
+### Errors
+
+The reason of the last failure is kept as `AdventureContext::lastPersistenceError()` and logged
+by the session. (Per-coroutine errors for scripts, `get_save_error()`, come with the immediate
+natives.)

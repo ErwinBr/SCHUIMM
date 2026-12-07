@@ -91,6 +91,9 @@ public:
     [[nodiscard]] script::ScriptHost* scripts() noexcept { return services_.scripts; }
     [[nodiscard]] const InputState& input() const noexcept { return input_; }
     [[nodiscard]] const Clock& clock() const noexcept { return clock_; }
+    // The time since the last frame does not count: the next frame's delta is 0. For work that
+    // stalls the loop on purpose (saving and loading a game), so it does not become game time.
+    void discardElapsedTime() noexcept { clock_.resetDelta(); }
 
 private:
     void runFrame();

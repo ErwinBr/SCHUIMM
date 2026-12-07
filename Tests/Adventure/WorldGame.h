@@ -101,8 +101,13 @@ struct WorldGame {
     std::vector<std::string> output;
     std::vector<script::ScriptError> errors;
 
-    explicit WorldGame(AudioDevice* device = nullptr)
+    int discarded = 0; // GameSessionEnvironment::discardElapsedTime calls.
+    std::string saveDirectory;
+
+    // Saves go to `saves` (default: a directory of this game's own).
+    explicit WorldGame(AudioDevice* device = nullptr, std::optional<std::string> saves = std::nullopt)
     {
+        saveDirectory = saves ? *saves : path::join(root, "Saves");
         write("Audio/door.wav", halfSecondWav());
         for (const auto& [name, file] : {std::pair{"Audio/theme.ogg", "tone_stereo_22050_quarter.ogg"},
                                          std::pair{"Audio/tune.ogg", "tone_stereo_44100_2s.ogg"}}) {
@@ -183,6 +188,9 @@ object mug:
 		looks += 1
 		wait(0.35)
 		print("looked " + str(looks))
+
+	func stash():
+		print("stashed " + str(save_game("mug")))
 )");
         write("Rooms/Garden.room.json", R"({ "version": 1, "id": "garden", "size": { "width": 400, "height": 300 },
   "script": "Rooms/Garden.sch",
@@ -356,6 +364,65 @@ func thumbnail():
 func hold_still():
 	pause_game()
 
+var saves: int = 0
+
+func save_here(id: string):
+	saves += 1
+	var ok: bool = save_game(id)
+	print("saved " + id + " " + str(ok) + " " + str(saves))
+
+func save_named(id: string, name: string):
+	print("saved named " + str(save_game(id, name)))
+
+func save_picture(id: string):
+	var shot: image = capture_thumbnail(8, 6)
+	print("saved picture " + str(save_game(id, "Pictured", shot)))
+
+func save_deeply(id: string):
+	print("deep " + str(deeper(id)) + " " + str(saves))
+
+func deeper(id: string) -> bool:
+	saves += 10
+	return save_game(id)
+
+func save_twice():
+	spawn save_here("first")
+	spawn save_here("second")
+
+func save_spawned(id: string):
+	spawn save_game(id)
+	print("spawned a save")
+
+func load_here(id: string):
+	print("loading " + id)
+	var ok: bool = load_game(id)
+	print("loaded " + id + " " + str(ok))
+
+func load_twice():
+	spawn load_here("one")
+	spawn load_here("two")
+
+func save_and_leave(id: string):
+	spawn save_here(id)
+	change_room(garden, Transition.FADE, 0.5)
+	print("left")
+
+func save_and_restart(id: string):
+	spawn save_here(id)
+	restart_game()
+
+func save_and_quit(id: string):
+	spawn save_here(id)
+	quit_game()
+
+func save_and_load(saving: string, loading: string):
+	spawn save_here(saving)
+	spawn load_here(loading)
+
+func load_and_restart(id: string):
+	spawn load_here(id)
+	restart_game()
+
 func stroll(to: vec2):
 	walk_to(get_actor("cook_2"), to)
 	print("strolled")
@@ -443,7 +510,9 @@ func noise():
         auto created = GameSession::create({.host = &host, .natives = &*natives, .assets = locator.get(),
                                             .game = asset("Game.game.json"),
                                             .audio = device,
-                                            .presentation = {.virtualResolution = {640, 360}}});
+                                            .presentation = {.virtualResolution = {640, 360}},
+                                            .saveDirectory = saveDirectory,
+                                            .discardElapsedTime = [this] { ++discarded; }});
         if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
         REQUIRE(created.has_value());
         session = std::move(*created);

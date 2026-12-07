@@ -84,7 +84,9 @@ Status ActorDemoListener::onInitialize(Application& app)
                                                    .textures = textures_.get(),
                                                    .audio = app.audio(),
                                                    .window = &app.window(),
-                                                   .presentation = app.graphics().presentation()});
+                                                   .presentation = app.graphics().presentation(),
+                                                   // A save or load stalls the frame; that time is not game time.
+                                                   .discardElapsedTime = [&app] { app.discardElapsedTime(); }});
     if (!session) return std::unexpected(session.error());
     session_ = std::move(*session);
     // The graphical smoke run: the game's own tour, a coroutine of the game session.

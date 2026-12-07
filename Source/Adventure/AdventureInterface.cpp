@@ -141,6 +141,15 @@ const script::NativeInterface& adventureInterface()
         add("set_image", {Object, Image, Vec2}, None, immediate,
             "Shows the image instead of the object's artwork, scaled to this size (virtual pixels).");
         add("reset_image", {Object}, None, immediate, "Shows the object's own artwork or text again.");
+        // Save files (SaveFiles.md): carried out at the next safe moment between frames.
+        add("save_game", {String}, Bool, NativeCategory::Suspending,
+            "Saves the game as this save id (1 to 64 of a-z, 0-9, _ and -), named by the id; True once it is on disk.");
+        add("save_game", {String, String}, Bool, NativeCategory::Suspending, "The same, with a display name (at most 256 bytes).");
+        add("save_game", {String, Image}, Bool, NativeCategory::Suspending,
+            "The same, with this image as its thumbnail (otherwise the frame at the moment of saving).");
+        add("save_game", {String, String, Image}, Bool, NativeCategory::Suspending, "The same, with a display name and a thumbnail.");
+        add("load_game", {String}, Bool, NativeCategory::Suspending,
+            "Replaces the running game by the save; returns (False) only when it cannot be loaded.");
         add("quit_game", {}, None, NativeCategory::Suspending, "Asks the host to end the game; the caller does not continue.");
         add("restart_game", {}, None, NativeCategory::Suspending,
             "Asks the host to start the game again from the beginning; the caller does not continue.");

@@ -1,8 +1,12 @@
 #include "Adventure/GameSession.h"
 
 #include "Core/Common/StringBuilder.h"
+#include "Core/Image/ImageOperations.h"
+#include "Resource/Image/ImageEncoder.h"
 #include "RoomGraphics/RoomRenderer.h"
 #include "RoomGraphics/RoomTextures.h"
+
+#include <chrono>
 
 namespace schuimm::adventure {
 
@@ -34,6 +38,14 @@ Result<std::unique_ptr<GameSession>> GameSession::create(GameSessionEnvironment 
     std::unique_ptr<GameSession> session(new GameSession(std::move(environment)));
     session->compatibility_ = currentCompatibility(manifest->fingerprints, session->environment_.host->natives());
     session->manifest_ = std::move(*manifest);
+    if (session->environment_.saveDirectory) {
+        session->saves_.emplace(*session->environment_.saveDirectory);
+    } else if (auto directory = SaveRepository::defaultDirectory(session->compatibility_.gameId)) {
+        session->saves_.emplace(std::move(*directory));
+    } else {
+        session->savesUnavailable_ = directory.error();
+        session->environment_.host->logger().warning(category, concat("saving is not available: ", directory.error().message));
+    }
     if (auto status = session->startRuntime(); !status) return std::unexpected(status.error());
     if (auto started = session->runtime_->startGame(); !started) return std::unexpected(started.error());
     return session;
@@ -67,6 +79,7 @@ Status GameSession::restart()
     runtime_.reset();
     quit_ = false;
     failure_.reset();
+    saveThumbnail_.reset();
     ++restarts_;
     if (auto status = startRuntime(); !status) {
         failure_ = describe(status.error());
@@ -162,18 +175,104 @@ void GameSession::checkFailure()
 void GameSession::update(double deltaSeconds)
 {
     if (!runtime_ || quit_) return;
+    // A thumbnail drawn since the last update shows exactly this boundary.
+    std::optional<Image> framed;
+    if (saveThumbnail_ && saveThumbnailAt_ == updates_) framed = std::move(saveThumbnail_);
+    saveThumbnail_.reset();
+    ++updates_;
+    // Precedence: quit, restart, load, save. A restart or a load that works ends the old game
+    // with every request still waiting in it.
     switch (runtime_->sessionRequest()) {
     case AdventureContext::SessionRequest::Quit:
         quit_ = true;
         environment_.host->logger().info(category, "The game asked to quit");
         return;
     case AdventureContext::SessionRequest::Restart: (void)restart(); break;
-    case AdventureContext::SessionRequest::None: break;
+    case AdventureContext::SessionRequest::None:
+        if (processLoad()) return; // The loaded game continues at the next update.
+        if (runtime_->context().saveRequest() && !runtime_->snapshotIneligibility(true)) processSave(std::move(framed));
+        break;
     }
     checkFailure();
     if (failure_) return;
     runtime_->update(deltaSeconds);
     checkFailure();
+}
+
+void GameSession::discardElapsedTime()
+{
+    if (environment_.discardElapsedTime) environment_.discardElapsedTime();
+}
+
+bool GameSession::processLoad()
+{
+    AdventureContext& context = runtime_->context();
+    if (!context.loadRequest()) return false;
+    const std::string id = context.loadRequest()->id;
+    Logger& logger = environment_.host->logger();
+    // Everything that can be checked is, before the running game is touched; only a failure
+    // after the old game has gone is fatal (restoreSnapshot).
+    Status loaded = savesUnavailable_ ? Status(std::unexpected(*savesUnavailable_)) : Status{};
+    if (loaded) {
+        auto snapshot = saves_->readSnapshot(id);
+        loaded = snapshot ? restoreSnapshot(*snapshot) : Status(std::unexpected(snapshot.error()));
+    }
+    discardElapsedTime();
+    if (loaded) {
+        saveThumbnail_.reset();
+        logger.info(category, concat("Loaded the save '", id, "'"));
+        return true;
+    }
+    if (failure_ || !runtime_) return true; // Failed after the old game had gone: the session has stopped.
+    logger.warning(category, concat("loading '", id, "' failed: ", loaded.error().message));
+    runtime_->context().completeLoad(loaded.error());
+    return false;
+}
+
+void GameSession::processSave(std::optional<Image> framed)
+{
+    AdventureContext& context = runtime_->context();
+    const AdventureContext::SaveRequest& request = *context.saveRequest();
+    const std::string id = request.id;
+    Logger& logger = environment_.host->logger();
+    const auto fail = [&](const Error& error) {
+        logger.warning(category, concat("saving '", id, "' failed: ", error.message));
+        context.completeSave(false, error);
+        discardElapsedTime();
+    };
+    if (savesUnavailable_) return fail(*savesUnavailable_);
+
+    // The thumbnail is optional: without one (or when it cannot be encoded) the save goes on.
+    std::vector<std::byte> thumbnail;
+    const Image* image = request.thumbnail ? request.thumbnail.get() : (framed ? &*framed : nullptr);
+    if (image != nullptr) {
+        if (auto png = encodePng(*image)) {
+            thumbnail = std::move(*png);
+        } else {
+            logger.warning(category, concat("saving '", id, "' without a thumbnail: ", png.error().message));
+        }
+    } else {
+        logger.info(category, concat("saving '", id, "' without a thumbnail: no frame was drawn at the moment of saving"));
+    }
+
+    auto snapshot = runtime_->captureSaveSnapshot();
+    if (!snapshot) return fail(snapshot.error());
+    snapshot->compatibility = compatibility_;
+    SaveMetadata metadata;
+    metadata.id = id;
+    metadata.name = request.name;
+    metadata.timestampNanoseconds =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    metadata.playtimeNanoseconds = snapshot->playtimeNanoseconds;
+    metadata.compatibility = compatibility_;
+    auto written = saves_->write(metadata, thumbnail, *snapshot);
+    if (!written) return fail(written.error());
+    if (written->durabilityWarning) {
+        logger.warning(category, concat("saved '", id, "', but it may not survive a power loss: ", written->durabilityWarning->message));
+    }
+    logger.info(category, concat("Saved '", id, "'"));
+    context.completeSave(true, std::nullopt);
+    discardElapsedTime();
 }
 
 Status GameSession::prepareRoomTextures()
@@ -235,8 +334,25 @@ Status GameSession::draw(Renderer2D& renderer)
 
 void GameSession::serviceCaptures(Renderer2D& renderer)
 {
-    if (!runtime_ || runtime_->context().pendingCaptures() == 0) return;
-    runtime_->context().completeCaptures(renderCapture(renderer));
+    if (!runtime_) return;
+    AdventureContext& context = runtime_->context();
+    if (context.pendingCaptures() != 0) context.completeCaptures(renderCapture(renderer));
+    // A waiting save without a thumbnail of its own gets this frame, when it can be saved at
+    // this boundary: nothing changes between here and the next update.
+    const auto& save = context.saveRequest();
+    if (!save || save->thumbnail || runtime_->snapshotIneligibility(true)) return;
+    auto frame = renderCapture(renderer);
+    if (!frame) {
+        environment_.host->logger().warning(category, concat("no thumbnail for the save '", save->id, "': ", frame.error().message));
+        return;
+    }
+    auto fitted = resizeImageArea(*frame, thumbnailSize(frame->size(), context.thumbnailBounds()));
+    if (!fitted) {
+        environment_.host->logger().warning(category, concat("no thumbnail for the save '", save->id, "': ", fitted.error().message));
+        return;
+    }
+    saveThumbnail_ = std::move(*fitted);
+    saveThumbnailAt_ = updates_;
 }
 
 Result<Image> GameSession::renderCapture(Renderer2D& renderer)

@@ -217,11 +217,17 @@ public:
 
     // --- Session snapshots (SessionSnapshotWorld.cpp; Snapshots.md) ---
     // Why the session cannot be captured now (between frames, at a stable boundary); nullopt
-    // when it can.
-    [[nodiscard]] std::optional<std::string> snapshotIneligibility() const;
+    // when it can. A waiting save_game() or load_game() makes it ineligible, except for the
+    // controlled capture of the waiting save itself (`forSave`).
+    [[nodiscard]] std::optional<std::string> snapshotIneligibility(bool forSave = false) const;
     // The script state, the world and the lifecycle (GameSession adds the compatibility).
     // Changes nothing.
     [[nodiscard]] Result<SessionSnapshot> captureSnapshot();
+    // The capture of the waiting save_game() (SaveFiles.md, "Save continuation"): as
+    // captureSnapshot, but in the copy the save's token has completed with True, not yet
+    // delivered, so the restored caller continues as after a successful save. A token nothing
+    // reaches any more (its caller is gone) is not captured.
+    [[nodiscard]] Result<SessionSnapshot> captureSaveSnapshot();
     // Checks the script state and the world of `snapshot` against this session's program and
     // content without changing the session (Invalid diagnostics).
     [[nodiscard]] Status validateSnapshot(const SessionSnapshot& snapshot);
@@ -231,6 +237,7 @@ public:
     [[nodiscard]] Status applySnapshot(const SessionSnapshot& snapshot);
 
 private:
+    [[nodiscard]] Result<SessionSnapshot> captureWith(const script::CompletionToken* saveToken);
     using InputFunctions = std::array<std::optional<std::uint32_t>, static_cast<std::size_t>(InputHandler::Count)>;
     AdventureRuntime(script::ScriptHost& host, AdventureNatives& natives, const AssetLocator& locator, GameResource game,
                      std::shared_ptr<const script::Program> program, InputFunctions inputFunctions);

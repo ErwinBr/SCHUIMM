@@ -204,6 +204,8 @@ public:
     [[nodiscard]] Result<Reference> image(const std::shared_ptr<const Image>& image); // Null: a null reference.
     [[nodiscard]] Result<Reference> behaviour(const std::shared_ptr<BehaviourInstance>& instance);
     [[nodiscard]] Reference coroutine(CoroutineHandle handle);
+    // The id `token` was given by this capture, if anything reached it (it does not add it).
+    [[nodiscard]] std::optional<SnapshotId> capturedToken(const CompletionToken* token) const;
 
     // Records the coroutines, the globals and every object reached from them.
     [[nodiscard]] Result<ScriptSnapshot> finish();

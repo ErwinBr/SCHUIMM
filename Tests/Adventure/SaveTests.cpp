@@ -958,3 +958,295 @@ SCHUIMM_TEST(Repository_DefaultDirectory)
     }
     CHECK(!SaveRepository::defaultDirectory(std::string(65, 'g')).has_value());
 }
+
+// --- saving and loading during play (GameSession) -----------------------------------------------------
+
+namespace {
+
+using script::Value;
+
+void start(WorldGame& w, std::string_view function, std::initializer_list<std::string_view> arguments = {})
+{
+    std::vector<Value> values;
+    for (const std::string_view argument : arguments) values.push_back(Value::fromString(std::string(argument)));
+    w.call(function, std::move(values));
+}
+
+// Frames until `done` (at most `limit`); how many it took.
+int framesUntil(WorldGame& w, const std::function<bool()>& done, int limit = 40)
+{
+    for (int i = 1; i <= limit; ++i) {
+        w.frames(1, 0.1);
+        if (done()) return i;
+    }
+    return -1;
+}
+
+bool noLifecycleHandlers(const std::string& output)
+{
+    for (const char* handler : {"start_game", " init", " ready", " exit"}) {
+        if (output.contains(handler)) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+SCHUIMM_TEST(Persist_SaveContinuesWithTrueAndTheLoadedGameDoesToo)
+{
+    WorldGame w;
+    (void)w.joined();
+    start(w, "save_here", {"one"});
+    w.frames(1, 0.1); // The request.
+    CHECK(!w.session->saves()->exists("one"));
+    const int discarded = w.discarded;
+    w.frames(1, 0.1); // Saved at the boundary; the caller hears True in the same frame.
+    CHECK_EQ(w.discarded, discarded + 1);
+    CHECK(w.joined().contains("saved one True 1"));
+    auto metadata = w.session->saves()->readMetadata("one");
+    REQUIRE(metadata.has_value());
+    CHECK(metadata->name == "one");
+    CHECK(metadata->playtimeNanoseconds > 0);
+    CHECK(metadata->compatibility == w.session->snapshotCompatibility());
+    // Headless: nothing is drawn, so the save has no thumbnail.
+    CHECK(w.session->saves()->readThumbnail("one").error().code == ErrorCode::NotFound);
+
+    w.frames(5, 0.1);
+    start(w, "load_here", {"one"});
+    w.frames(1, 0.1);
+    CHECK(w.joined().contains("loading one"));
+    w.frames(1, 0.1); // Loaded: the restored game continues at the next update.
+    CHECK_EQ(w.discarded, discarded + 2);
+    w.frames(1, 0.1);
+    const std::string after = w.joined();
+    CHECK(after.contains("saved one True 1"));    // The save's continuation, once more.
+    CHECK(!after.contains("loaded one"));         // A load that works never returns.
+    CHECK(noLifecycleHandlers(after));
+    CHECK_EQ(w.global("saves"), std::int64_t{1});
+    // The continuation did not save again.
+    CHECK(w.session->saves()->readMetadata("one")->timestampNanoseconds == metadata->timestampNanoseconds);
+    CHECK(w.errors.empty());
+}
+
+SCHUIMM_TEST(Persist_FailuresReturnFalseAndKeepTheGame)
+{
+    WorldGame w;
+    REQUIRE(fs::writeFile(w.saveDirectory, bytesOf("a file where the directory should be")).has_value());
+    (void)w.joined();
+    const std::int64_t handlers = w.global("handlers");
+    start(w, "save_here", {"one"});
+    w.frames(2, 0.1);
+    CHECK(w.joined().contains("saved one False 1"));
+    REQUIRE(w.runtime().context().lastPersistenceError().has_value());
+    CHECK(!w.session->failure().has_value());
+    start(w, "load_here", {"one"});
+    w.frames(3, 0.1);
+    const std::string output = w.joined();
+    CHECK(output.contains("loaded one False"));
+    CHECK(noLifecycleHandlers(output));
+    CHECK_EQ(w.global("handlers"), handlers);
+    CHECK(w.runtime().context().findRoom(w.runtime().context().currentRoom())->id == "kitchen");
+    // A save that is not there.
+    WorldGame v;
+    (void)v.joined();
+    start(v, "load_here", {"never"});
+    v.frames(3, 0.1);
+    CHECK(v.joined().contains("loaded never False"));
+    CHECK(v.runtime().context().lastPersistenceError()->code == ErrorCode::NotFound);
+}
+
+SCHUIMM_TEST(Persist_OneSaveAndOneLoadAtATime)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("save_twice");
+    w.frames(2, 0.1); // The spawned savers run at the next update.
+    CHECK(w.joined().contains("saved second False 2")); // At once: the first is waiting.
+    CHECK(w.runtime().context().lastPersistenceError()->message.contains("already being saved ('first')"));
+    w.frames(1, 0.1);
+    CHECK(w.joined().contains("saved first True 2"));
+    CHECK(!w.session->saves()->exists("second"));
+    w.call("load_twice");
+    w.frames(4, 0.1);
+    const std::string output = w.joined();
+    CHECK(output.contains("loaded two False"));
+    CHECK(output.contains("loaded one False"));
+    CHECK(output.find("loaded two False") < output.find("loaded one False"));
+}
+
+SCHUIMM_TEST(Persist_TheSaveBelongsToTheSession)
+{
+    // A cancelled caller: the save still happens; the loaded game has no caller to continue.
+    WorldGame w;
+    (void)w.joined();
+    auto handle = w.runtime().start("save_here", {Value::fromString("gone")});
+    REQUIRE(handle.has_value());
+    w.frames(1, 0.1);
+    CHECK(w.host.cancel(*handle));
+    w.frames(2, 0.1);
+    CHECK(w.session->saves()->exists("gone"));
+    CHECK(!w.joined().contains("saved gone"));
+    start(w, "load_here", {"gone"});
+    w.frames(4, 0.1);
+    CHECK(!w.joined().contains("saved gone"));
+    CHECK(w.errors.empty());
+
+    // A caller that belongs to the room, which a room change destroys before the save.
+    WorldGame v;
+    (void)v.joined();
+    REQUIRE(v.runtime().dispatchObject("mug", "stash").has_value());
+    v.call("leave");
+    CHECK(framesUntil(v, [&] { return v.session->saves()->exists("mug"); }) > 0);
+    CHECK(!v.joined().contains("stashed"));
+    start(v, "load_here", {"mug"});
+    v.frames(4, 0.1);
+    const std::string loaded = v.joined();
+    CHECK(!loaded.contains("stashed"));
+    CHECK(v.runtime().context().findRoom(v.runtime().context().currentRoom())->id == "garden");
+    CHECK(v.errors.empty());
+}
+
+SCHUIMM_TEST(Persist_ContinuationsOfNestedSpawnedAndFrozenCallers)
+{
+    WorldGame w;
+    (void)w.joined();
+    start(w, "save_deeply", {"deep"});
+    w.frames(2, 0.1);
+    CHECK(w.joined().contains("deep True 10"));
+    start(w, "save_spawned", {"spawned"});
+    CHECK(framesUntil(w, [&] { return w.session->saves()->exists("spawned"); }) > 0);
+    CHECK(w.joined().contains("spawned a save"));
+    // Saving while the game is paused works; a frozen caller hears the outcome when it may run.
+    start(w, "save_here", {"paused"});
+    w.call("hold_still");
+    w.frames(2, 0.1);
+    CHECK(w.session->saves()->exists("paused"));
+    CHECK(!w.joined().contains("saved paused"));
+    w.runtime().context().setGamePaused(false);
+    w.frames(1, 0.1);
+    CHECK(w.joined().contains("saved paused True"));
+
+    // Each continues after a load: through the nested call, and unpaused (a loaded game is).
+    start(w, "load_here", {"deep"});
+    w.frames(3, 0.1);
+    CHECK(w.joined().contains("deep True 10"));
+    start(w, "load_here", {"spawned"});
+    w.frames(3, 0.1);
+    CHECK(w.errors.empty());
+    (void)w.joined();
+    start(w, "load_here", {"paused"});
+    w.frames(3, 0.1);
+    CHECK(!w.runtime().context().isGamePaused());
+    CHECK(w.joined().contains("saved paused True"));
+    CHECK(w.errors.empty());
+}
+
+SCHUIMM_TEST(Persist_SavesWaitForASafeMoment)
+{
+    // A room transition: the save waits until the new room is entered and shows it.
+    WorldGame w;
+    (void)w.joined();
+    start(w, "save_and_leave", {"trip"});
+    const int waited = framesUntil(w, [&] { return w.session->saves()->exists("trip"); });
+    CHECK(waited > 2);
+    CHECK(w.joined().contains("saved trip True 1"));
+    start(w, "load_here", {"trip"});
+    w.frames(3, 0.1);
+    CHECK(w.runtime().context().findRoom(w.runtime().context().currentRoom())->id == "garden");
+    CHECK(noLifecycleHandlers(w.joined()));
+
+    // A capture_thumbnail() waiting for a frame (none is drawn headless): the save waits, and an
+    // ordinary capture is refused, since the waiting save has no record.
+    WorldGame v;
+    (void)v.joined();
+    v.call("thumbnail");
+    start(v, "save_here", {"later"});
+    v.frames(3, 0.1);
+    CHECK(!v.session->saves()->exists("later"));
+    auto refused = v.session->captureSnapshot();
+    CHECK(!refused && refused.error().message.contains("waiting to be saved"));
+    auto frame = Image::create({16, 9});
+    REQUIRE(frame.has_value());
+    v.runtime().context().completeCaptures(*frame);
+    v.frames(2, 0.1);
+    CHECK(v.session->saves()->exists("later"));
+    CHECK(v.joined().contains("saved later True 1"));
+    CHECK(v.session->captureSnapshot().has_value());
+
+    // An explicit thumbnail is the save's.
+    start(v, "save_picture", {"pictured"});
+    v.frames(1, 0.1);
+    v.runtime().context().completeCaptures(*frame);
+    v.frames(3, 0.1);
+    CHECK(v.joined().contains("saved picture True"));
+    auto thumbnail = v.session->saves()->readThumbnail("pictured");
+    REQUIRE(thumbnail.has_value());
+    CHECK(thumbnail->size() == (Extent2D{8, 5})); // 16 x 9 fitted in 8 x 6, as captured: not fitted again.
+    CHECK(v.session->saves()->readMetadata("pictured")->name == "Pictured");
+}
+
+SCHUIMM_TEST(Persist_QuitRestartLoadSave)
+{
+    {
+        WorldGame w;
+        start(w, "save_and_quit", {"q"});
+        w.frames(3, 0.1);
+        CHECK(w.session->quitRequested());
+        CHECK(!w.session->saves()->exists("q"));
+    }
+    {
+        WorldGame w;
+        (void)w.joined();
+        start(w, "save_and_restart", {"r"});
+        w.frames(3, 0.1);
+        CHECK_EQ(w.session->restarts(), std::uint32_t{1});
+        CHECK(!w.session->saves()->exists("r"));
+        CHECK(w.joined().contains("start_game"));
+    }
+    WorldGame w;
+    (void)w.joined();
+    start(w, "save_here", {"base"});
+    w.frames(2, 0.1);
+    REQUIRE(w.session->saves()->exists("base"));
+    (void)w.joined();
+    // A load that fails first, then the waiting save.
+    start(w, "save_and_load", {"kept", "missing"});
+    w.frames(5, 0.1); // Spawned at the next update, carried out at the one after.
+    std::string output = w.joined();
+    CHECK(output.contains("loaded missing False"));
+    CHECK(output.contains("saved kept True"));
+    // A load that works replaces the game with the save still waiting in it.
+    start(w, "save_and_load", {"dropped", "base"});
+    w.frames(5, 0.1);
+    CHECK(!w.session->saves()->exists("dropped"));
+    output = w.joined();
+    CHECK(output.contains("saved base True 1"));
+    CHECK(!output.contains("saved dropped"));
+    // A restart wins over a load.
+    start(w, "load_and_restart", {"base"});
+    w.frames(5, 0.1);
+    output = w.joined();
+    CHECK(output.contains("start_game"));
+    CHECK(!output.contains("saved base"));
+    CHECK_EQ(w.session->restarts(), std::uint32_t{1});
+}
+
+SCHUIMM_TEST(Persist_ArgumentsAreChecked)
+{
+    WorldGame w;
+    (void)w.joined();
+    start(w, "save_here", {"Not An Id"});
+    w.frames(1, 0.1);
+    CHECK(w.joined().contains("is not a save id"));
+    start(w, "load_here", {"con"});
+    w.frames(1, 0.1);
+    CHECK(w.joined().contains("is not a save id"));
+    start(w, "save_named", {"named", std::string(300, 'n')});
+    w.frames(1, 0.1);
+    CHECK(w.joined().contains("at most 256"));
+    start(w, "save_named", {"named", "In de keuken \xE2\x80\x94 ochtend"});
+    w.frames(2, 0.1);
+    CHECK(w.joined().contains("saved named True"));
+    CHECK(w.session->saves()->readMetadata("named")->name == "In de keuken \xE2\x80\x94 ochtend");
+}
+

@@ -41,6 +41,7 @@
 
 #include "Adventure/AdventureInput.h"
 #include "Core/Common/Error.h"
+#include "Core/Image/Image.h"
 #include "Core/Text/TextBlock.h"
 #include "Graphics/Common/Camera2D.h"
 #include "Graphics/Interface/Renderer2D.h"
@@ -53,6 +54,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -143,6 +145,31 @@ public:
     // Resolves every pending request with `frame` (resized to each request's size), or fails them
     // with its error.
     void completeCaptures(const Result<Image>& frame);
+
+    // save_game() and load_game() (SaveFiles.md, "Saving and loading during play"): at most one
+    // of each is waiting; GameSession carries them out between script updates. They belong to
+    // the session: cancelling the caller does not withdraw them.
+    struct SaveRequest {
+        std::string id;
+        std::string name;
+        std::shared_ptr<const Image> thumbnail; // Given by the script; null: the frame at the boundary.
+        script::CompletionRef token;
+        script::CoroutineHandle requester;
+    };
+    struct LoadRequest {
+        std::string id;
+        script::CompletionRef token;
+        script::CoroutineHandle requester;
+    };
+    [[nodiscard]] const std::optional<SaveRequest>& saveRequest() const noexcept { return saveRequest_; }
+    [[nodiscard]] const std::optional<LoadRequest>& loadRequest() const noexcept { return loadRequest_; }
+    // Ends the waiting request: its caller hears `succeeded` at the next publish(). A failure's
+    // reason is kept for the requester (lastPersistenceError until per-coroutine errors exist).
+    void completeSave(bool succeeded, std::optional<Error> failure);
+    void completeLoad(std::optional<Error> failure); // Only failures: a load that works replaces the session.
+    [[nodiscard]] const std::optional<Error>& lastPersistenceError() const noexcept { return lastPersistenceError_; }
+    // The size capture_thumbnail() fits its image in: the game's "thumbnail" setting.
+    [[nodiscard]] Extent2D thumbnailBounds() const noexcept;
 
     // quit_game() and restart_game() (Adventure.md, "Quitting and restarting"): a request the
     // host carries out between script updates. Quitting wins over restarting.
@@ -250,6 +277,7 @@ private:
     void addPauseNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addCaptureNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addImageNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addSaveNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     // isPauseable, also for the reserved global keys.
     [[nodiscard]] bool keyPauseable(script::PauseKey key) const;
     // fade_in()/fade_out() of the room: a completion token, or null when it is already done.
@@ -443,6 +471,9 @@ private:
         Extent2D size;
     };
     std::vector<CaptureRequest> captures_; // capture_thumbnail() requests, oldest first.
+    std::optional<SaveRequest> saveRequest_;
+    std::optional<LoadRequest> loadRequest_;
+    std::optional<Error> lastPersistenceError_;
 
     struct ExternalTable {
         std::vector<std::string> ids;                       // Per slot.

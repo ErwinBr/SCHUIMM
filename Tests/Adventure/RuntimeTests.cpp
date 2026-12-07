@@ -4725,7 +4725,8 @@ struct Session {
     {
         auto created = GameSession::create({.host = &g.host, .natives = &*g.natives, .assets = g.locator.get(),
                                             .game = asset("Game.game.json"), .images = images, .textures = textures,
-                                            .window = window, .presentation = {.virtualResolution = {640, 360}}});
+                                            .window = window, .presentation = {.virtualResolution = {640, 360}},
+                                            .saveDirectory = path::join(owner.root, "Saves")});
         if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
         REQUIRE(created.has_value());
         session = std::move(*created);
@@ -7485,6 +7486,12 @@ func snap_too_many():
 func snap_invalid():
 	snap("invalid", 1, -2)
 	print("never: invalid")
+
+func save_auto():
+	print("saved " + str(save_game("auto")))
+
+func save_given():
+	print("saved " + str(save_game("given", capture_thumbnail(40, 40))))
 )";
 
 // A drawing session: the kitchen entered, a cursor over the screen.
@@ -7957,4 +7964,53 @@ SCHUIMM_TEST(Images_ImagesLiveWithTheObjectsShowingThemAndShareATexture)
     }
     textures.unloadAll();
     CHECK_EQ(renderer.liveTextures, 0);
+}
+
+// --- Automatic save thumbnails (SaveFiles.md, "Thumbnails of saves") ---------------------------------
+
+SCHUIMM_TEST(Capture_ASaveGetsTheFrameDrawnAtItsBoundary)
+{
+    CaptureSession c;
+    Session& s = *c.s;
+    SaveRepository& saves = *s.session->saves();
+    // The frame drawn after the request shows the moment of saving: the game, without the cursor,
+    // fitted in the game's thumbnail bounds (160 x 160, so 160 x 90).
+    s.start("save_auto");
+    s.frames(1, 0.0);
+    CHECK(s.runtime().context().saveRequest().has_value());
+    c.draw();
+    CHECK_EQ(c.renderer.readPixelsCalls, 1);
+    CHECK(!saves.exists("auto")); // Saved at the next update, not while drawing.
+    s.frames(1, 0.0);
+    CHECK_EQ(c.g.joined(), std::string("saved True\n"));
+    auto thumbnail = saves.readThumbnail("auto");
+    REQUIRE(thumbnail.has_value());
+    CHECK(thumbnail->size() == (Extent2D{160, 90}));
+    CHECK(thumbnail->pixel(0, 0)[2] == 128); // The fake renderer's frame.
+    // No frame drawn in between: saved without a thumbnail, not delayed.
+    REQUIRE(saves.remove("auto").has_value());
+    s.start("save_auto");
+    s.frames(2, 0.0);
+    CHECK_EQ(c.g.joined(), std::string("saved True\n"));
+    CHECK(saves.readThumbnail("auto").error().code == ErrorCode::NotFound);
+    // A frame that cannot be read back: saved without a thumbnail.
+    c.renderer.readPixelsFailure = Error{ErrorCode::GraphicsFailure, "the GPU said no"};
+    s.start("save_auto");
+    s.frames(1, 0.0);
+    c.draw();
+    s.frames(1, 0.0);
+    CHECK_EQ(c.g.joined(), std::string("saved True\n"));
+    CHECK(saves.readThumbnail("auto").error().code == ErrorCode::NotFound);
+    c.renderer.readPixelsFailure.reset();
+    // An image of the caller's own is the thumbnail as it is (no frame of the save's own).
+    const int reads = c.renderer.readPixelsCalls;
+    s.start("save_given");
+    s.frames(1, 0.0);
+    c.draw(); // Serves capture_thumbnail(); the save still waits for its caller's image.
+    CHECK_EQ(c.renderer.readPixelsCalls, reads + 1);
+    s.frames(2, 0.0);
+    CHECK_EQ(c.g.joined(), std::string("saved True\n"));
+    auto given = saves.readThumbnail("given");
+    REQUIRE(given.has_value());
+    CHECK(given->size() == (Extent2D{40, 23})); // The caller's image, not the game's bounds.
 }

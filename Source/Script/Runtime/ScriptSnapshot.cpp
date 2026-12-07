@@ -134,6 +134,13 @@ Result<Reference> ScriptCapture::token(const CompletionToken* token)
     return Reference::live(Domain::Token, id);
 }
 
+std::optional<SnapshotId> ScriptCapture::capturedToken(const CompletionToken* token) const
+{
+    const auto found = tokens_.find(static_cast<const void*>(token));
+    if (found == tokens_.end()) return std::nullopt;
+    return found->second;
+}
+
 Result<Reference> ScriptCapture::image(const std::shared_ptr<const Image>& image)
 {
     if (!image) return Reference::null(Domain::Image);

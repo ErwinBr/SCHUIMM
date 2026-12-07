@@ -830,7 +830,8 @@ SCHUIMM_TEST(Adventure_TheDemoLifecycleIsScripted)
     auto natives = AdventureNatives::bind(host.natives());
     REQUIRE(natives.has_value());
     auto created = GameSession::create({.host = &host, .natives = &*natives, .assets = &locator, .game = gamePath,
-                                        .presentation = {.virtualResolution = {640, 360}}});
+                                        .presentation = {.virtualResolution = {640, 360}},
+                                        .saveDirectory = test::makeScratchDirectory("actor-demo-saves")});
     if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
     REQUIRE(created.has_value());
     GameSession& session = **created;

@@ -204,7 +204,10 @@ the next `GameSession::update`. The game must be at rest there:
 * the persistent interfaces are initialised and every loaded interface is ready (none in its
   `init()` or `exit()`); no room `init()` runs;
 * no room transition, interface unload or thumbnail capture is pending, and no restart or quit
-  is requested; the session has not failed.
+  is requested; the session has not failed;
+* no `save_game()` or `load_game()` is waiting: a waiting request has no record of its own. The
+  save itself is captured through its own controlled path ([SaveFiles.md](SaveFiles.md),
+  "Save continuation").
 
 A paused game can be captured, and so can a game in the middle of its operations: walks,
 interactions, animations, speech, fades, outcomes waiting for delivery (see "Operations"),

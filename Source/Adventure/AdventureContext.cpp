@@ -600,6 +600,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     addPauseNatives(natives);
     addCaptureNatives(natives);
     addImageNatives(natives);
+    addSaveNatives(natives);
 
 
     // --- Lookup ---
