@@ -6,7 +6,10 @@
 //
 // The game is Assets/ActorDemo.game.json: its scripts are compiled into one program at build time
 // (schuimmc --game). start_game() opens the main menu; rooms, transitions, the inventory and the
-// pause menu are the scripts' business. See Documentation/Architecture/ManualTesting.md for the keys.
+// pause menu are the scripts' business, and so are the save and load menus, quicksave (F5),
+// quickload (F9) and the autosave (Scripts/Saves.sch). The host adds an in-memory snapshot for
+// debugging (Shift+F5/Shift+F9), --save-dir and --load, and for --auto a relaunch from disk every
+// five seconds. See Documentation/Architecture/ManualTesting.md for the keys.
 
 #include "Adventure/AdventureRuntime.h"
 #include "Adventure/GameSession.h"
@@ -31,6 +34,8 @@ struct Options {
     bool audio = true;        // --no-audio: no output device (sounds run silently).
     std::string assetRoot;
     std::string screenshotPath; // With frames: the last frame as a PPM image.
+    std::string saveDirectory;  // --save-dir: where the game's saves go (default: the user's data directory).
+    std::string loadSave;       // --load: a save to load right after starting (as after a relaunch).
     bool showHelp = false;
 };
 
@@ -58,9 +63,15 @@ private:
     void perform(Application& app, Action action);
     void setFacing(Application& app, room::Facing facing);
     void handleKeys(Application& app);
-    // F5 / F9: a session snapshot in memory (Snapshots.md); also every few seconds of --auto.
+    // Shift+F5 / Shift+F9: a session snapshot in memory (Snapshots.md); also every few seconds
+    // of --auto. (F5 and F9 alone are the game's quicksave and quickload.)
     void captureSnapshot(Application& app);
     [[nodiscard]] bool restoreSnapshot(Application& app);
+    // A new game session (start_game() runs).
+    [[nodiscard]] Status createSession(Application& app);
+    // --auto: the game written to disk, the session destroyed, a new one created and the save
+    // loaded, as after closing and reopening the application.
+    [[nodiscard]] bool relaunchFromDisk(Application& app);
     void updateTitle(Application& app);
     void drawDebug(Renderer2D& renderer);
     [[nodiscard]] room::RoomInstance* room() const;
@@ -82,6 +93,8 @@ private:
     std::optional<adventure::SessionSnapshot> snapshot_;
     double autoSnapshotTimer_ = 0.0; // --auto: seconds until the next capture and restore.
     int autoRestores_ = 0;
+    double autoRelaunchTimer_ = 5.0; // --auto: seconds until the next relaunch from disk.
+    int autoRelaunches_ = 0;
 
     bool captureRequested_ = false;
     bool captured_ = false;

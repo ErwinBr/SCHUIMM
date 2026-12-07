@@ -9,6 +9,7 @@
 #include "Core/Logging/StandardSinks.h"
 #include "Graphics/OpenGL/OpenGLGraphicsDevice.h"
 #include "Platform/FileSystem/FileSystem.h"
+#include "Platform/FileSystem/Path.h"
 #include "Platform/NativePlatform.h"
 #include "Resource/AssetLocator.h"
 #include "Script/Runtime/ScriptHost.h"
@@ -29,6 +30,8 @@ constexpr const char* usage =
     "  --assets PATH   asset root (default: next to the executable)\n"
     "  --screenshot F  with --frames: save the last frame as a PPM image\n"
     "  --no-audio      run without opening an audio device\n"
+    "  --save-dir PATH where the game's saves go (default: the user's data directory)\n"
+    "  --load ID       load this save right after starting\n"
     "  --help          show this text\n";
 
 Result<actordemo::Options> parseOptions(int argc, char** argv)
@@ -42,6 +45,11 @@ Result<actordemo::Options> parseOptions(int argc, char** argv)
             options.automatic = true;
         } else if (argument == "--no-audio") {
             options.audio = false;
+        } else if ((argument == "--save-dir" || argument == "--load") && i + 1 < argc) {
+            (argument == "--save-dir" ? options.saveDirectory : options.loadSave) = argv[++i];
+            if (argument == "--save-dir" && !path::isAbsolute(options.saveDirectory)) {
+                return makeError(ErrorCode::InvalidArgument, "--save-dir needs an absolute path");
+            }
         } else if ((argument == "--frames" || argument == "--assets" || argument == "--screenshot") && i + 1 < argc) {
             const std::string_view value = argv[++i];
             if (argument == "--assets") {

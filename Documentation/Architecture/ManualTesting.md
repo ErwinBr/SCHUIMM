@@ -185,13 +185,63 @@ sound.
 
 `Adventure_TheDemoKitchenConversations` drives the same scripts headlessly.
 
+### Saving and loading
+
+Everything here except Shift+F5/Shift+F9 is ActorDemo's own policy, written in
+`Scripts/Saves.sch` with the ordinary save functions ([SaveFiles.md](SaveFiles.md)): three save
+slots, a load list of every save four to a page, quicksave, quickload and one autosave. The
+engine has no save menu, slots or quicksave of its own; another game lays them out as it likes.
+
+* **Where the saves go.** By default `<user data>/actor_demo/Saves`: on macOS
+  `~/Library/Application Support/actor_demo/Saves`, on Windows `%LOCALAPPDATA%\actor_demo\Saves`,
+  on Linux `$XDG_DATA_HOME/actor_demo/Saves` or `~/.local/share/actor_demo/Saves`. The log says
+  `Saves: <folder>` at start. `--save-dir PATH` (absolute) uses another folder; `--load ID`
+  loads a save right after starting.
+* **Save menu.** Esc, then **Save game**. The pause menu goes and the save menu shows the three
+  slots, each with its thumbnail, name (the room), date and playtime, or `empty`. Click a slot:
+  the menu closes, the game resumes and `Saved in slot N.` shows at the top. A used slot is
+  overwritten without asking. The thumbnail is the game as it was when Esc was pressed (taken
+  with `capture_thumbnail()` before the menu opened), so no menu is in it.
+* **Load menu.** Esc, then **Load game** (also on the main menu). Every save, newest first,
+  four to a page (**Newer**/**Older**). Click a row to choose it, then **Load** or **Delete**.
+  A save without a thumbnail says `(no preview)`. Loading replaces the game at once, menus and
+  all; the game is not paused afterwards. **Close** or Esc goes back (to the game, or to the
+  main menu).
+* **Errors.** A damaged save, one made by another build of the game, or one that has gone
+  shows the text of `get_save_error()` in the menu's status line (`The save 'slot_1' is
+  damaged.`) and nothing else changes. To try it, overwrite a `.sav` file in the save folder
+  with a few bytes, or cut one short, and load it.
+* **Quicksave and quickload.** **F5** during play saves as `quicksave` (`Quicksaved.`; the
+  thumbnail is the frame at that moment); in a menu or on the title screen it says
+  `Quicksave works during play.`. **F9** loads it, also from the menus; without one it says
+  `There is no quicksave yet.`.
+* **Autosave.** Tying the key to the cord (the inventory combination) saves as `autosave`
+  (`Autosaved.`).
+* **Execution state is restored.** A save holds the running scripts, including the one that
+  called `save_game()`. So after loading a slot the `Saved in slot N.` notice shows again: the
+  saving script continues after its call. Walk across the courtyard, press F5 mid-walk, let
+  the hero arrive, press F9: the hero is mid-walk again and arrives; the music, a speech line
+  and its voice continue from where they were.
+* **Save, close, reopen, load.** Save in a slot (or F5), note where everything is, close the
+  window, start ActorDemo again (with the same `--save-dir` if one was used), choose **Load
+  game** on the main menu and load the save: the game continues exactly as saved, without the
+  main menu's music or any room's `init()`/`ready()` output. `ActorDemo --load quicksave` does
+  the same from the command line.
+
 `ActorDemoSmoke` runs `ActorDemo --auto`, which starts the game's `auto_tour()`: the menu, the
 courtyard's and kitchen's smoke callbacks, both doors, the inventory, the hall and the pause menu,
 with two thumbnail captures shown in the preview while paused (the tour runs in a coroutine that
 is not pauseable); it ends with `quit_game()`, so the run lasts as long as the tour (about 17
 seconds). Every two seconds of the tour the host captures a session snapshot and restores it at
-once (walking, with sounds and crossfading music, in the pause menu); a rejected restore, or a
-tour without any restore, fails the run.
+once (walking, with sounds and crossfading music, in the pause menu), and every five seconds it
+relaunches from disk: it saves as `auto_relaunch`, destroys the session, creates a fresh one and
+loads the save (log: `Relaunch: the game was saved, closed, started again and loaded`). In the
+hall the tour saves itself (`save_and_load_tour()` in `Game.sch`: `tour: saved, loading the
+save`), loads that save and continues from inside its own `save_game()` call (`tour: continued
+after loading the save`). A rejected restore or load, or a tour without a restore or a
+relaunch, fails the run. The test passes `--save-dir` with a folder in the build tree.
+`ActorDemoRelaunch` then runs `ActorDemo --load tour` with the same folder: a new process loads
+the tour's save, prints `tour: continued after loading the save` again and finishes the tour.
 `Adventure_TheDemoLifecycleIsScripted` drives the menus, doors, entry points, Tab/R, the
 inventory, the pause menu (the game paused, the lamp frozen, the beacon flickering), restart and
 quit headlessly through a `GameSession`.
@@ -228,9 +278,10 @@ that the cursor and camera align to whole virtual pixels.
 | **Space** | pause / resume | The actor freezes and continues where it was. |
 | **V** | visibility | The actor disappears, but keeps animating: make it visible again and it is mid-cycle. |
 | **−** / **=** | scale | The figure scales around its feet. |
-| **Esc** | pause menu (scripted) | The game pauses behind it; Quit is in the menu; closing the window quits too. |
+| **Esc** | pause menu (scripted) | The game pauses behind it; Save game, Load game, Restart and Quit are in the menu; Esc again closes it, or the save/load menu; closing the window quits too. |
 | **I** / **Shift+I** | thumbnail preview (scripted) | A capture of the game without the cursor, large and small; also while paused. |
-| **F5** / **F9** | capture / restore a session snapshot (host, in memory) | [Snapshots.md](Snapshots.md). F5 logs what it captured (or why it cannot: a room transition, an interface loading). F9 puts the game back where F5 was: actors mid-walk, the cook mid-line with its voice at the same word, the music where it was (a crossfade too), the inventory and the menus. No `init()`/`ready()` output appears, the game is not paused afterwards, and the volumes set with N/E stay as they are now. F9 works again and again. |
+| **F5** / **F9** | quicksave / quickload (scripted, on disk) | See "Saving and loading" below. |
+| **Shift+F5** / **Shift+F9** | capture / restore a session snapshot (host, in memory) | [Snapshots.md](Snapshots.md). Shift+F5 logs what it captured (or why it cannot: a room transition, an interface loading). Shift+F9 puts the game back where Shift+F5 was: actors mid-walk, the cook mid-line with its voice at the same word, the music where it was (a crossfade too), the inventory and the menus. No `init()`/`ready()` output appears, the game is not paused afterwards, and the volumes set with N/E stay as they are now. Shift+F9 works again and again. |
 
 The lamps flicker (a whole-image clip with no source rectangles) and share one texture per image
 with each other and across rooms.

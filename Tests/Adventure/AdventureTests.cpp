@@ -836,9 +836,13 @@ SCHUIMM_TEST(Adventure_TheDemoLifecycleIsScripted)
     REQUIRE(created.has_value());
     GameSession& session = **created;
     const double dt = 1.0 / 60.0;
+    // Headless: a blank frame stands in for the one draw() would capture (the pause menu waits
+    // for its capture_thumbnail() before it opens).
+    const Image blank = Image::create({640, 360}).value();
     const auto frame = [&] {
         session.update(dt);
         host.update(dt);
+        session.runtime().context().completeCaptures(blank);
     };
     const auto until = [&](const std::function<bool()>& done, double seconds) {
         for (double t = 0; t < seconds; t += dt) {
@@ -941,6 +945,7 @@ SCHUIMM_TEST(Adventure_TheDemoLifecycleIsScripted)
     // Restart starts the game again from its menu, unpaused, and keeps the player's settings.
     CHECK(!runtime().context().isGamePaused());
     key(Key::Escape);
+    frame(); // The capture completes; the menu opens.
     REQUIRE(scene("pause_menu") != nullptr);
     CHECK(runtime().context().isGamePaused());
     const room::ActorInstance* lamp = runtime().activeRoom()->actor("lamp");
@@ -958,12 +963,39 @@ SCHUIMM_TEST(Adventure_TheDemoLifecycleIsScripted)
     key(Key::Escape);
     CHECK(!runtime().context().isGamePaused());
     CHECK(until([&] { return scene("pause_menu") == nullptr; }, 1.0));
+
+    // Saves.sch: Esc, Save game, slot 1. The menu closes, the game resumes and slot 1 is on disk.
+    key(Key::Escape);
+    CHECK(until([&] { return opacityOf("pause_menu") >= 1.0f; }, 1.0));
+    click({320, 165}); // Save game.
+    CHECK(until([&] { return opacityOf("saves_menu") >= 1.0f && scene("pause_menu") == nullptr; }, 1.0));
+    click({280, 88}); // Slot 1.
+    CHECK(until([&] { return session.saves()->exists("slot_1"); }, 2.0));
+    CHECK(until([&] { return scene("saves_menu") == nullptr; }, 1.0));
+    CHECK(!runtime().context().isGamePaused());
+    const std::string savedRoom = roomId();
+    const std::int64_t savedEntries = runtime().globals()->find("rooms_entered")->asInt();
+    key(Key::Tab);
+    CHECK(until([&] { return roomId() != savedRoom && !runtime().isTransitioning(); }, 5.0));
+    // Esc, Load game, slot 1, Load: the game is back in the saved room, unpaused, without menus.
+    key(Key::Escape);
+    CHECK(until([&] { return opacityOf("pause_menu") >= 1.0f; }, 1.0));
+    click({320, 193}); // Load game.
+    CHECK(until([&] { return opacityOf("saves_menu") >= 1.0f; }, 1.0));
+    click({280, 88});  // The newest save: slot 1.
+    click({220, 324}); // Load.
+    CHECK(until([&] { return roomId() == savedRoom; }, 1.0));
+    CHECK_EQ(runtime().globals()->find("rooms_entered")->asInt(), savedEntries);
+    CHECK(scene("saves_menu") == nullptr);
+    CHECK(scene("pause_menu") == nullptr);
+    CHECK(!runtime().context().isGamePaused());
+
     key(Key::N); // Music volume: 0.5.
     const float music = runtime().audio().busVolume(ScriptAudioBus::Music);
     CHECK(music < 1.0f);
     key(Key::Escape);
     CHECK(until([&] { return opacityOf("pause_menu") >= 1.0f; }, 1.0));
-    click({320, 197}); // Restart.
+    click({320, 221}); // Restart.
     CHECK(until([&] { return session.restarts() == 1u; }, 1.0));
     CHECK(!runtime().context().isGamePaused());
     CHECK(runtime().activeRoom() == nullptr);
@@ -972,7 +1004,7 @@ SCHUIMM_TEST(Adventure_TheDemoLifecycleIsScripted)
     CHECK_EQ(runtime().globals()->find("rooms_entered")->asInt(), 0);
     // Quit from the main menu.
     CHECK(until([&] { return opacityOf("main_menu") >= 1.0f; }, 2.0));
-    click({320, 197}); // Quit.
+    click({320, 227}); // Quit.
     CHECK(until([&] { return session.quitRequested(); }, 1.0));
 
     for (const script::ScriptError& error : errors) std::fprintf(stderr, "%s\n", script::describe(error).c_str());

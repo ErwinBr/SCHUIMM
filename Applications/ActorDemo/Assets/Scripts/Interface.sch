@@ -118,6 +118,11 @@ func toggle_verb_coin():
 
 
 func mouse_pressed(button: MouseButton, position: vec2, target: entity):
+	# The save and load menu (Saves.sch) handles its own clicks.
+	if is_valid(saves_menu):
+		if button == MouseButton.LEFT and is_valid(target):
+			saves_menu_click(target)
+		return
 	# An open menu (main or pause) takes every click: its buttons get them, the rest waits.
 	if is_valid(main_menu) or is_valid(pause_menu):
 		if button == MouseButton.LEFT and is_valid(target):
@@ -226,8 +231,20 @@ func cycle_presentation():
 
 func key_pressed(key: Key):
 	if key == Key.ESCAPE:
-		if not is_valid(main_menu):
+		if is_valid(saves_menu):
+			close_saves_menu()
+		elif not is_valid(main_menu):
 			toggle_pause_menu()
+		return
+	# F5 and F9: quicksave and quickload (Saves.sch). With Shift they belong to the host (an
+	# in-memory snapshot for debugging).
+	if key == Key.F5 or key == Key.F9:
+		if is_key_down(Key.LEFT_SHIFT) or is_key_down(Key.RIGHT_SHIFT):
+			return
+		if key == Key.F5:
+			quicksave()
+		else:
+			quickload()
 		return
 	# I: a thumbnail preview, also while paused (input handlers are never paused).
 	if key == Key.I:
@@ -237,7 +254,7 @@ func key_pressed(key: Key):
 			else:
 				spawn show_preview(0, 0)
 		return
-	if is_valid(main_menu) or is_valid(pause_menu):
+	if is_valid(main_menu) or is_valid(pause_menu) or is_valid(saves_menu):
 		return
 	# Tab and R: the rooms in turn, and the current room afresh.
 	if key == Key.TAB:

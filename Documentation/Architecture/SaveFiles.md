@@ -243,6 +243,9 @@ PNG into an ordinary `image` (no texture until something shows it).
 
 ### Requests
 
+* **Only with a save directory.** Without one (a runtime outside a `GameSession`, or a session
+  whose save directory could not be made) `save_game()` and `load_game()` return `False` at
+  once, with an error, instead of waiting for a session that will never carry them out.
 * **One of each.** At most one save and one load wait at a time. A second `save_game()` (or
   `load_game()`) while one waits returns `False` at once and leaves the first alone: there is no
   queue.
@@ -293,8 +296,11 @@ The save is read, checked and validated completely before the running game is to
 (container, metadata, checksums, decompression, decoding, compatibility, then the snapshot
 validator); then it replaces the game as `restoreSnapshot()` does ([Snapshots.md](Snapshots.md),
 "Restoring"). A load that works never returns to its caller: the loaded game continues with its
-own coroutines at the next update, without `start_game()`, `init()`, `ready()`, `exit()` or any
-other event, unpaused, with the player's preferences kept. A load that fails returns `False` and
+own coroutines in the same update (the restored runtime is updated with that frame's time, as
+after a `restoreSnapshot()` between frames), without `start_game()`, `init()`, `ready()`,
+`exit()` or any other event, with the player's preferences kept (audio bus volumes, speech
+settings). The game's global pause (`pause_game()`) is not part of a save, so a loaded game
+runs unpaused, whatever menu was open when it was saved. A load that fails returns `False` and
 changes nothing else: no restart, no handler, nothing cancelled. A load may happen during a room
 transition or while the game is paused; it does not wait for them.
 
@@ -308,6 +314,10 @@ transition or while the game is paused; it does not wait for them.
   the game's `"thumbnail"` size; the next update saves with it. Nothing changes between that
   render and the next update, so the picture shows exactly the saved state. Interfaces are not
   hidden for it: the designer decides what is visible.
+* Visible interfaces are ordinary game state, in the snapshot as in the picture: a menu still
+  open when the save is made is open again after loading. A save menu therefore closes itself
+  before it calls `save_game()` and passes the picture it took before it opened (ActorDemo does
+  both).
 * A save made without a frame drawn at its boundary (a headless session, or a minimised window)
   has no thumbnail. So has a save whose frame or PNG encoding fails; that is logged and the
   save itself still succeeds.
@@ -354,3 +364,41 @@ snapshot (`OperationsSnapshot::saveErrors`: a live coroutine and its text, at mo
 coroutine, 1 to 1024 bytes of UTF-8), so a coroutine that failed to load and is still waiting
 knows why after a load of a save made meanwhile. In the save's own copy, the caller of
 `save_game()` has no error: its save worked.
+
+## Saves made by the host
+
+`GameSession::writeSave(id, name)` and `GameSession::loadSave(id)` let a host (an editor, a test,
+a debug key) save and load directly, outside scripts. Both run at once and must be called
+between frames, where `captureSnapshot()` and `restoreSnapshot()` are called; `writeSave` needs
+the same safe boundary a script's save waits for (otherwise it fails with the reason), saves
+without a thumbnail and without a continuation (no script asked), and `loadSave` validates first
+and changes nothing when it fails. Both call `discardElapsedTime` afterwards, like a script's
+save or load. A `GameSessionEnvironment::saveDirectory` must be absolute; `create()` refuses a
+relative one.
+
+ActorDemo uses them for `--auto` (every five seconds the tour is saved to disk, the session is
+destroyed, a fresh one is created and the save is loaded) and for `--load ID`, which starts the
+demo from a save made by an earlier run. ActorDemo's save menus, slots, quicksave and autosave
+are its own scripts ([ManualTesting.md](ManualTesting.md), "Saving and loading"); none of it is
+built into the engine.
+
+## Tests
+
+All in `Tests/Adventure/SaveTests.cpp` unless noted; the prefix names the group.
+
+* `Codec_`: encoding round trips that continue the same trace, byte-identical repeated
+  encoding, golden bytes, every truncation and a byte-flipping mutation loop of a real encoding,
+  and the decoding limits.
+* `Container_`: the container layout, every header and section corruption, compression round
+  trips and a decompression bomb.
+* `Repository_` and `FileSystem_` (`Tests/Platform/FileSystemTests.cpp`): identifiers, the
+  directory, atomic replacement with a failure injected at every step (the old save stays
+  byte-identical), the catalogue, deletion and links.
+* `Persist_` and `Natives_`: requests, precedence, deferral, the continuation, every native's
+  results and errors.
+* `Disk_` and `Time_`: the headless scenes are saved to disk, the whole `WorldGame` is destroyed,
+  a fresh one loads the save, and its trace must continue exactly as the original's; damaged,
+  cut, incompatible and absent files leave the game as it was; a save or load is no game time.
+* `ActorDemoSmoke` and `ActorDemoRelaunch` (integration, `Tests/Platform/CMakeLists.txt`): the
+  tour saves, loads and continues, and relaunches the session from disk; a second process then
+  loads the tour's save and finishes the tour.

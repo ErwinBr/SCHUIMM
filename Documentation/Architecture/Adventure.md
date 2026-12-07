@@ -225,7 +225,8 @@ auto session = adventure::GameSession::create({.host = app.scripts(), .natives =
   play"), then `AdventureRuntime::update`.
 * **Saves** go to `GameSessionEnvironment::saveDirectory`, or by default to
   `<user data>/<game id>/Saves` (`saves()`); `discardElapsedTime` lets the host drop the time a
-  save or load took.
+  save or load took. Between frames the host can save and load itself with `writeSave(id, name)`
+  and `loadSave(id)` ([SaveFiles.md](SaveFiles.md), "Saves made by the host").
 * **Draw order:** the room through the camera, the room fade, the interfaces, speech, the cursor.
   Room textures are prepared when the room changes; `releaseGraphics()` lets go of everything
   that belongs to the graphics device (the capture target included).

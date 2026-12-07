@@ -41,9 +41,10 @@ func go_through(door: object, target: room, entry: string, line: string):
 	change_room(target, entry)
 
 
-# Esc: the menu with Resume, Restart and Quit. The game pauses behind it: walks, animations,
-# speech, sounds and room scripts wait, while the music, the beacon in the courtyard (not
-# pauseable) and the menu itself go on. Restart and Quit need no resume.
+# Esc: the menu with Resume, Save game, Load game, Restart and Quit. The game pauses behind it:
+# walks, animations, speech, sounds and room scripts wait, while the music, the beacon in the
+# courtyard (not pauseable) and the menu itself go on. Restart and Quit need no resume. The
+# game is pictured before the menu shows: a save made from the menu gets that picture.
 func toggle_pause_menu():
 	if is_valid(pause_menu):
 		resume_game()
@@ -52,6 +53,7 @@ func toggle_pause_menu():
 	else:
 		pause_game()
 		play_sound("clang")
+		menu_preview = capture_thumbnail()
 		load_interface("pause_menu")
 		fade_in(pause_menu, 0.2)
 
@@ -96,6 +98,21 @@ func next_room() -> room:
 	return courtyard
 
 
+# The tour saves itself to a file and loads it again. The save keeps the rest of the tour (this
+# coroutine waits in save_game()), so after the load the tour goes on from there, as it did after
+# saving. The marker save tells the two apart: it is deleted before loading, and files on disk
+# are not part of a save. The save "tour" stays for ActorDemo --load tour.
+func save_and_load_tour():
+	var marked: bool = save_game("tour_marker", "Tour marker")
+	if save_game("tour", "Tour: the hall") and has_save("tour_marker"):
+		var deleted: bool = delete_save("tour_marker")
+		print("tour: saved, loading the save")
+		var loaded: bool = load_game("tour")
+		print("tour: the save could not be loaded: " + get_save_error())
+		return
+	print("tour: continued after loading the save")
+
+
 # ActorDemo --auto starts this: a tour through the menu, the rooms (by their doors), the
 # inventory, the pause menu with a thumbnail preview while paused. It ends the game, so the smoke
 # run ends when the tour does. The tour pauses the game itself, so its steps run in a coroutine
@@ -119,6 +136,7 @@ func tour_steps():
 	wait(2.5)
 	change_room(hall)
 	wait(1.0)
+	save_and_load_tour()
 	toggle_pause_menu()
 	wait(0.5)
 	show_preview(0, 0)

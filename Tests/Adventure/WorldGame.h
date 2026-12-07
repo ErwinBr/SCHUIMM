@@ -101,7 +101,8 @@ struct WorldGame {
     std::vector<std::string> output;
     std::vector<script::ScriptError> errors;
 
-    int discarded = 0; // GameSessionEnvironment::discardElapsedTime calls.
+    int discarded = 0;          // GameSessionEnvironment::discardElapsedTime calls.
+    bool discardNext = false;   // As Application::discardElapsedTime: the next frame's delta is 0.
     std::string saveDirectory;
 
     // Saves go to `saves` (default: a directory of this game's own).
@@ -561,7 +562,10 @@ func noise():
                                             .audio = device,
                                             .presentation = {.virtualResolution = {640, 360}},
                                             .saveDirectory = saveDirectory,
-                                            .discardElapsedTime = [this] { ++discarded; }});
+                                            .discardElapsedTime = [this] {
+                                                ++discarded;
+                                                discardNext = true;
+                                            }});
         if (!created) std::fprintf(stderr, "%s\n", created.error().message.c_str());
         REQUIRE(created.has_value());
         session = std::move(*created);
@@ -583,9 +587,12 @@ func noise():
     AdventureRuntime& runtime() { return session->runtime(); }
     void frames(int count = 1, double dt = 0.1)
     {
+        // As the application does: one delta for the session and the scripts; a frame after a
+        // save or load measures nothing (the stall is not game time).
         for (int i = 0; i < count; ++i) {
-            session->update(dt);
-            host.update(dt);
+            const double step = std::exchange(discardNext, false) ? 0.0 : dt;
+            session->update(step);
+            host.update(step);
         }
     }
     void call(std::string_view function, std::vector<script::Value> arguments = {})

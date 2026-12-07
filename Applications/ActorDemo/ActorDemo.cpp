@@ -76,6 +76,33 @@ Status ActorDemoListener::onInitialize(Application& app)
     natives_ = std::move(*natives);
     images_ = std::make_unique<ResourceCache<Image>>(assets_, loadImage);
     textures_ = std::make_unique<TextureCache>(app.graphics().renderer(), *images_);
+    if (auto status = createSession(app); !status) return status;
+    if (session_->saves() != nullptr) app.logger().info(category, concat("Saves: ", session_->saves()->directory()));
+    if (!options_.loadSave.empty()) {
+        // As after a relaunch: the game starts, then the save replaces it.
+        if (auto status = session_->loadSave(options_.loadSave); !status) {
+            return makeError(ErrorCode::InvalidData, concat("cannot load the save '", options_.loadSave, "': ", status.error().message));
+        }
+    } else if (options_.automatic) {
+        // The graphical smoke run: the game's own tour, a coroutine of the game session.
+        if (auto tour = session_->runtime().start("auto_tour"); !tour) return std::unexpected(tour.error());
+    }
+    app.logger().info(category, "Menus: Esc (pauses the game)   Left-click: act   Right-click/C: cycle walk, look, use, talk   Wheel/Z: zoom   "
+                                "B: inventory   Q: verb coin   S: cancel and stop   F: use fan directly   "
+                                "M: move plate hotspot   P: scripted walkthrough   Tab/R: next room / re-enter room   "
+                                "I/Shift+I: thumbnail preview   F5/F9: quicksave/quickload");
+    app.logger().info(category, "Kitchen and speech: A: automatic/manual speech   K: skip speech   T: text/voice   "
+                                "N/E: music/effects volume   X: pause music");
+    app.logger().info(category, "Debugging: G: overlay   1-9: select actor   arrows: facing   Space: pause animation   "
+                                "V: visibility   =/-: scale   Shift+F5/Shift+F9: capture/restore a snapshot (in memory)");
+    updateTitle(app);
+    return {};
+}
+
+Status ActorDemoListener::createSession(Application& app)
+{
+    std::optional<std::string> saves;
+    if (!options_.saveDirectory.empty()) saves = options_.saveDirectory;
     auto session = adventure::GameSession::create({.host = app.scripts(),
                                                    .natives = &*natives_,
                                                    .assets = &assets_,
@@ -85,24 +112,35 @@ Status ActorDemoListener::onInitialize(Application& app)
                                                    .audio = app.audio(),
                                                    .window = &app.window(),
                                                    .presentation = app.graphics().presentation(),
+                                                   .saveDirectory = std::move(saves),
                                                    // A save or load stalls the frame; that time is not game time.
                                                    .discardElapsedTime = [&app] { app.discardElapsedTime(); }});
     if (!session) return std::unexpected(session.error());
     session_ = std::move(*session);
-    // The graphical smoke run: the game's own tour, a coroutine of the game session.
-    if (options_.automatic) {
-        if (auto tour = session_->runtime().start("auto_tour"); !tour) return std::unexpected(tour.error());
-    }
-    app.logger().info(category, "Menus: Esc (pauses the game)   Left-click: act   Right-click/C: cycle walk, look, use, talk   Wheel/Z: zoom   "
-                                "B: inventory   Q: verb coin   S: cancel and stop   F: use fan directly   "
-                                "M: move plate hotspot   P: scripted walkthrough   Tab/R: next room / re-enter room   "
-                                "I/Shift+I: thumbnail preview");
-    app.logger().info(category, "Kitchen and speech: A: automatic/manual speech   K: skip speech   T: text/voice   "
-                                "N/E: music/effects volume   X: pause music");
-    app.logger().info(category, "Debugging: G: overlay   1-9: select actor   arrows: facing   Space: pause animation   "
-                                "V: visibility   =/-: scale   F5/F9: capture/restore a snapshot (in memory)");
-    updateTitle(app);
     return {};
+}
+
+bool ActorDemoListener::relaunchFromDisk(Application& app)
+{
+    if (auto written = session_->writeSave("auto_relaunch", "Relaunch test"); !written) {
+        app.logger().warning(category, concat("Relaunch: not saved: ", written.error().message));
+        return false;
+    }
+    // Everything of the running game goes (its scripts, rooms, sounds); the natives stay, as the
+    // compiled program does in a new process.
+    session_->releaseGraphics();
+    session_.reset();
+    snapshot_.reset();
+    if (auto created = createSession(app); !created) {
+        app.logger().error(category, concat("Relaunch: no new session: ", created.error().message));
+        return false;
+    }
+    if (auto loaded = session_->loadSave("auto_relaunch"); !loaded) {
+        app.logger().error(category, concat("Relaunch: not loaded: ", loaded.error().message));
+        return false;
+    }
+    app.logger().info(category, "Relaunch: the game was saved, closed, started again and loaded");
+    return true;
 }
 
 room::RoomInstance* ActorDemoListener::room() const
@@ -203,8 +241,10 @@ void ActorDemoListener::handleKeys(Application& app)
 {
     // Engine debugging only: the game's own keys are handled by its scripts (key_pressed).
     const InputState& input = app.input();
-    if (input.wasPressed(Key::F5)) captureSnapshot(app);
-    if (input.wasPressed(Key::F9)) (void)restoreSnapshot(app);
+    // Shift+F5 / Shift+F9 (F5 and F9 alone belong to the game: quicksave and quickload).
+    const bool shift = input.isDown(Key::LeftShift) || input.isDown(Key::RightShift);
+    if (shift && input.wasPressed(Key::F5)) captureSnapshot(app);
+    if (shift && input.wasPressed(Key::F9)) (void)restoreSnapshot(app);
     if (input.wasPressed(Key::G)) {
         debug_ = !debug_;
         app.logger().info(category, debug_ ? "Debug overlay on" : "Debug overlay off");
@@ -259,6 +299,17 @@ void ActorDemoListener::onUpdate(Application& app, double deltaSeconds)
                 ++autoRestores_;
             } else {
                 exitCode_ = 1;
+            }
+        }
+        autoRelaunchTimer_ -= deltaSeconds;
+        if (autoRelaunchTimer_ <= 0.0 && !session_->snapshotIneligibility()) {
+            autoRelaunchTimer_ = 5.0;
+            if (relaunchFromDisk(app)) {
+                ++autoRelaunches_;
+            } else {
+                exitCode_ = 1;
+                app.requestQuit();
+                return;
             }
         }
     }
@@ -379,8 +430,8 @@ void ActorDemoListener::onShutdown(Application& app)
     // device go.
     if (app.scripts() != nullptr && options_.automatic && app.scripts()->statistics().failed != 0) exitCode_ = 1;
     if (options_.automatic) {
-        app.logger().info(category, concat("Snapshots restored during the tour: ", autoRestores_));
-        if (autoRestores_ == 0) exitCode_ = 1;
+        app.logger().info(category, concat("Snapshots restored during the tour: ", autoRestores_, ", relaunches from disk: ", autoRelaunches_));
+        if (autoRestores_ == 0 || autoRelaunches_ == 0) exitCode_ = 1;
     }
     if (session_) session_->releaseGraphics();
     session_.reset();

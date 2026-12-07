@@ -72,6 +72,7 @@ func combine_key_and_cord():
 	remove_inventory(cord)
 	add_inventory(tethered_key)
 	print("The cord is tied to the brass key.")
+	spawn autosave()    # A story point: this game saves here by itself (Saves.sch).
 
 
 func change_money(amount: int):

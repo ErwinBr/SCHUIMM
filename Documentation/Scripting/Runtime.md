@@ -296,6 +296,12 @@ the module against the registry: same qualified name, same members in the same o
   registers), validates it against the program and restores it into an empty scheduler
   without running script code (`ScriptScheduler::restoreCoroutines`). See "Script state" in
   [Snapshots.md](../Architecture/Snapshots.md).
+- `Script/Runtime/ScriptSnapshotCodec.h` encodes that script state to bytes and back, for save
+  files. The save natives (`save_game()`, `load_game()`, `get_saves()` and the rest: signatures,
+  overloads, suspension, results, errors and examples) are adventure natives, documented in
+  [SaveFiles.md](../Architecture/SaveFiles.md), "Saving and loading during play". The runtime
+  itself knows nothing of saves: a save's continuation is an ordinary completed, undelivered
+  completion token, and save errors are kept per coroutine by the adventure layer.
 
 ## Behaviour handlers and dispatch
 

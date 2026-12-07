@@ -1448,3 +1448,176 @@ SCHUIMM_TEST(Natives_ErrorsAreSavedAndLoadedWithTheirCoroutine)
     CHECK(loaded.contains("continued True []"));
     CHECK(loaded.contains("attempt False [There is no save 'slot_missing'.]"));
 }
+
+// --- Stage F: saves across a relaunch, rejected files, time ----------------------------------------
+
+namespace {
+
+// Path B of the persistent continuation (SaveFiles.md, "Tests"): the game runs `k` frames of
+// `scene` and the host writes it to disk; every object of that game is destroyed; a new game
+// built from scratch loads the file and runs the remaining frames.
+std::vector<std::string> continuedFromDisk(const std::function<void(WorldGame&)>& scene, int k, int frames,
+                                           const std::string& directory)
+{
+    {
+        WorldGame w(nullptr, directory);
+        (void)w.joined();
+        scene(w);
+        (void)trace(w, k);
+        const Status written = w.session->writeSave("disk", "Disk");
+        if (!written) std::fprintf(stderr, "frame %d: %s\n", k, written.error().message.c_str());
+        REQUIRE(written.has_value());
+    }
+    WorldGame v(nullptr, directory);
+    (void)v.joined();
+    const Status loaded = v.session->loadSave("disk");
+    if (!loaded) std::fprintf(stderr, "frame %d: %s\n", k, loaded.error().message.c_str());
+    REQUIRE(loaded.has_value());
+    CHECK_EQ(v.joined(), std::string()); // No lifecycle handler ran.
+    v.discardNext = false;              // No stall here: the frames are compared with the straight run's.
+    return trace(v, frames - k);
+}
+
+// Path A (straight) against path B after every frame.
+void expectTheSameContinuation(const char* name, const std::function<void(WorldGame&)>& scene, int frames)
+{
+    std::vector<std::string> straight;
+    {
+        WorldGame w;
+        (void)w.joined();
+        scene(w);
+        straight = trace(w, frames);
+    }
+    ScratchDirectory directory(name);
+    for (int k = 1; k < frames; ++k) {
+        const std::vector<std::string> after = continuedFromDisk(scene, k, frames, directory.path());
+        REQUIRE(after.size() == static_cast<std::size_t>(frames - k));
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (after[i] != straight[static_cast<std::size_t>(k) + i]) {
+                std::fprintf(stderr, "%s, saved after frame %d, frame %zu differs:\n--- straight\n%s--- loaded\n%s", name, k,
+                             static_cast<std::size_t>(k) + i, straight[static_cast<std::size_t>(k) + i].c_str(), after[i].c_str());
+                CHECK(false);
+                break;
+            }
+        }
+    }
+}
+
+} // namespace
+
+SCHUIMM_TEST(Disk_OperationsContinueAfterARelaunch)
+{
+    // Walks, interactions and their handlers, playbacks, speech, room and interface fades.
+    expectTheSameContinuation("act", [](WorldGame& w) { w.call("act"); }, actFrames);
+    expectTheSameContinuation("change-minds", [](WorldGame& w) { w.call("change_minds"); }, 30);
+}
+
+SCHUIMM_TEST(Disk_AudioAndChangedWorldsContinueAfterARelaunch)
+{
+    // Simulated sounds, waits on them and a music crossfade.
+    expectTheSameContinuation("noise", [](WorldGame& w) { w.call("noise"); }, noiseFrames);
+    // Changed entities, a shared image and array, the inventory, interfaces, the cursor and
+    // coroutines suspended in the session, a room, an actor, an object and an interface.
+    expectTheSameContinuation("prepared", [](WorldGame& w) { w.prepare(); }, 12);
+}
+
+SCHUIMM_TEST(Disk_RejectedFilesLeaveTheGameAsItWas)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.prepare();
+    (void)w.joined();
+    REQUIRE(w.session->writeSave("good", "Good").has_value());
+    auto bytes = fs::readFile(w.session->saves()->pathOf("good"));
+    REQUIRE(bytes.has_value());
+    auto header = readSaveHeader(*bytes, bytes->size());
+    REQUIRE(header.has_value());
+    // Damaged in the snapshot, cut short, and made by another version of the game.
+    std::vector<std::byte> damaged = *bytes;
+    damaged[static_cast<std::size_t>(header->snapshot.offset + header->snapshot.length / 2)] ^= std::byte{0x5A};
+    REQUIRE(fs::writeFile(w.session->saves()->pathOf("damaged"), damaged).has_value());
+    REQUIRE(fs::writeFile(w.session->saves()->pathOf("cut"), std::span(*bytes).first(bytes->size() - 40)).has_value());
+    auto snapshot = w.session->saves()->readSnapshot("good");
+    REQUIRE(snapshot.has_value());
+    SaveMetadata other = w.session->saves()->readMetadata("good").value();
+    other.id = "other";
+    other.compatibility.program[0] ^= 1;
+    snapshot->compatibility = other.compatibility;
+    REQUIRE(w.session->saves()->write(other, {}, *snapshot).has_value());
+
+    for (const char* id : {"damaged", "cut", "other", "absent"}) {
+        const std::string before = describe(w);
+        const std::int64_t playtime = w.session->playtimeNanoseconds();
+        const std::int64_t ticks = w.global("ticks");
+        const Status status = w.session->loadSave(id);
+        CHECK(!status.has_value());
+        CHECK(!w.session->failure().has_value());
+        CHECK_EQ(describe(w), before);
+        CHECK_EQ(w.session->playtimeNanoseconds(), playtime);
+        w.discardNext = false;
+        // The game goes on as before: its coroutines run, its clock advances.
+        w.frames(3, 0.1);
+        CHECK(w.global("ticks") > ticks);
+        CHECK(w.session->playtimeNanoseconds() > playtime);
+    }
+    // The scripts hear why.
+    start(w, "load_here", {"damaged"});
+    start(w, "load_here", {"other"});
+    w.frames(1, 0.1); // The first load is asked for; the second is busy.
+    w.frames(3, 0.1);
+    const std::string output = w.joined();
+    CHECK(output.contains("load error: The save 'damaged' is damaged."));
+    CHECK(output.contains("load error: Another load is already in progress."));
+    start(w, "load_here", {"other"});
+    w.frames(3, 0.1);
+    CHECK(w.joined().contains("load error: The save 'other' was made by another version of the game."));
+    // And the good save still loads.
+    REQUIRE(w.session->loadSave("good").has_value());
+}
+
+SCHUIMM_TEST(Time_ASaveOrLoadIsNotGameTime)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("act"); // The cook walks, lines are spoken, the room fades.
+    w.frames(3, 0.1);
+    const auto cookAt = [&] { return w.runtime().activeRoom()->actor("cook")->position(); };
+    // Immediate save natives take ordinary frame time.
+    w.call("list_saves");
+    w.frames(1, 0.1);
+    CHECK_EQ(w.discarded, 0);
+
+    start(w, "save_here", {"timed"});
+    w.frames(1, 0.1); // Asked for.
+    const std::int64_t asked = w.session->playtimeNanoseconds();
+    w.frames(1, 0.1); // Saved at the boundary, then this frame's update.
+    CHECK_EQ(w.discarded, 1);
+    CHECK(w.session->saves()->exists("timed"));
+    const std::int64_t saved = w.session->playtimeNanoseconds();
+    CHECK_EQ(saved - asked, std::int64_t{100'000'000});
+    // The next frame measures nothing: no walking, no waits, no playtime.
+    const Vec2 position = cookAt();
+    const std::int64_t ticks = w.global("ticks");
+    w.frames(1, 0.1);
+    CHECK(cookAt() == position);
+    CHECK_EQ(w.global("ticks"), ticks);
+    CHECK_EQ(w.session->playtimeNanoseconds(), saved);
+    // Then time goes on.
+    w.frames(1, 0.1);
+    CHECK(cookAt() != position);
+    CHECK_EQ(w.session->playtimeNanoseconds(), saved + 100'000'000);
+
+    // A load: the loaded game's frame runs with the frame's own time, the next with none.
+    start(w, "load_here", {"timed"});
+    w.frames(1, 0.1); // Asked for.
+    w.frames(1, 0.1); // Loaded, then the loaded game's update.
+    CHECK_EQ(w.discarded, 2);
+    const std::int64_t loaded = w.session->playtimeNanoseconds();
+    CHECK_EQ(loaded, saved); // The save's playtime (its boundary) plus this frame's update.
+    const std::int64_t loadedTicks = w.global("ticks");
+    w.frames(1, 0.1);
+    CHECK_EQ(w.session->playtimeNanoseconds(), loaded);
+    CHECK_EQ(w.global("ticks"), loadedTicks);
+    w.frames(1, 0.1);
+    CHECK_EQ(w.session->playtimeNanoseconds(), loaded + 100'000'000);
+}

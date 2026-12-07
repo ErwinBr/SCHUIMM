@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "notice",
+  "position": [320, 8],
+  "visible": false,
+  "persistent": true,
+  "layer": 50,
+  "pauseable": false,
+  "objects": [
+    { "id": "notice_text", "position": [0, 0], "interactive": false,
+      "text": { "value": "", "font": "ui", "color": "#F6CA74", "outline_color": "#1C1F28", "outline_width": 2,
+                "horizontal_alignment": "center", "max_width": 600 } }
+  ]
+}

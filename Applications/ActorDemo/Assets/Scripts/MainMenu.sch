@@ -6,6 +6,11 @@ object menu_new_game:
 		new_game()
 
 
+object menu_load:
+	func click():
+		open_saves_menu(True)     # Saves.sch, over the main menu.
+
+
 object menu_quit:
 	func click():
 		quit_game()

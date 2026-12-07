@@ -234,6 +234,14 @@ Runtime:
   synchronously, during the script update; a slow disk shows as a longer frame. Their error
   texts (`get_save_error()`) are English; `get_save_date()` formats the time one way
   (`YYYY-MM-DD HH:MM`, local time).
+* Saving and loading run synchronously on the main thread, between frames: a large save shows
+  as one long frame. The time it took is discarded, so the game does not jump, but audio plays
+  on meanwhile. There is no background or incremental saving and no cloud storage.
+* Saves have no compatibility guarantee yet: a save of one development build, or of other game
+  content, is refused by the next, never migrated (SaveFiles.md, "Development compatibility").
+* A save made by the host (`GameSession::writeSave`) has no thumbnail and no continuation.
+* Windows has no directory sync after the rename of a save; on POSIX systems a failed directory
+  sync after the rename is logged and the save still counts as written (SaveFiles.md).
 * A suspending **native** operation completes with no result or with a boolean (`walk_to`,
   `interact`); natives cannot return other types from a suspension. Script functions are not
   limited: a designer-written suspending function returns any type, such as the `choose()` of

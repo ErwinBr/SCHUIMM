@@ -6,6 +6,16 @@ object pause_resume:
 		toggle_pause_menu()    # Unloads this menu: the handler ends with it.
 
 
+object pause_save:
+	func click():
+		open_saves_menu(False)    # Saves.sch; unloads this menu.
+
+
+object pause_load:
+	func click():
+		open_saves_menu(True)
+
+
 object pause_restart:
 	func click():
 		restart_game()

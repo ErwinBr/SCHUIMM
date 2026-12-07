@@ -2,6 +2,8 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Core/Image/ImageOperations.h"
+#include "Core/Text/Utf8.h"
+#include "Platform/FileSystem/Path.h"
 #include "Resource/Image/ImageEncoder.h"
 #include "RoomGraphics/RoomRenderer.h"
 #include "RoomGraphics/RoomTextures.h"
@@ -35,6 +37,9 @@ Result<std::unique_ptr<GameSession>> GameSession::create(GameSessionEnvironment 
     }
     auto manifest = buildGameManifest(*environment.assets, *environment.game);
     if (!manifest) return std::unexpected(manifest.error());
+    if (environment.saveDirectory && !path::isAbsolute(*environment.saveDirectory)) {
+        return makeError(ErrorCode::InvalidArgument, concat("the save directory '", *environment.saveDirectory, "' is not an absolute path"));
+    }
     std::unique_ptr<GameSession> session(new GameSession(std::move(environment)));
     session->compatibility_ = currentCompatibility(manifest->fingerprints, session->environment_.host->natives());
     session->manifest_ = std::move(*manifest);
@@ -190,7 +195,9 @@ void GameSession::update(double deltaSeconds)
         return;
     case AdventureContext::SessionRequest::Restart: (void)restart(); break;
     case AdventureContext::SessionRequest::None:
-        if (processLoad()) return; // The loaded game continues at the next update.
+        // A loaded game goes on in this update, as if it had been restored between frames (a
+        // new game has no requests).
+        if (processLoad()) break;
         if (runtime_->context().saveRequest() && !runtime_->snapshotIneligibility(true)) processSave(std::move(framed));
         break;
     }
@@ -220,21 +227,62 @@ bool GameSession::processLoad()
     Logger& logger = environment_.host->logger();
     // Everything that can be checked is, before the running game is touched; only a failure
     // after the old game has gone is fatal (restoreSnapshot).
+    const Status loaded = loadSave(id);
+    if (loaded) return true;
+    if (failure_ || !runtime_) return true; // Failed after the old game had gone: the session has stopped.
+    logger.warning(category, concat("loading '", id, "' failed: ", loaded.error().message));
+    runtime_->context().completeLoad(loaded.error());
+    return false;
+}
+
+Status GameSession::loadSave(std::string_view id)
+{
+    if (environment_.host->isUpdating()) return makeError(ErrorCode::InvalidState, "a save cannot be loaded while the scripts run");
     Status loaded = savesUnavailable_ ? Status(std::unexpected(unavailable(*savesUnavailable_))) : Status{};
     if (loaded) {
         auto snapshot = saves_->readSnapshot(id);
         loaded = snapshot ? restoreSnapshot(*snapshot) : Status(std::unexpected(snapshot.error()));
     }
     discardElapsedTime();
-    if (loaded) {
-        saveThumbnail_.reset();
-        logger.info(category, concat("Loaded the save '", id, "'"));
-        return true;
+    if (!loaded) return loaded;
+    saveThumbnail_.reset();
+    environment_.host->logger().info(category, concat("Loaded the save '", id, "'"));
+    return {};
+}
+
+Status GameSession::writeSave(std::string_view id, std::string_view name)
+{
+    if (environment_.host->isUpdating()) return makeError(ErrorCode::InvalidState, "the game cannot be saved while the scripts run");
+    if (!isValidSaveId(id)) return makeError(ErrorCode::InvalidArgument, concat("'", id, "' is not a save id"));
+    if (name.size() > maxSaveNameBytes || !utf8::isValid(name)) {
+        return makeError(ErrorCode::InvalidArgument, concat("the save name must be at most ", maxSaveNameBytes, " bytes of UTF-8"));
     }
-    if (failure_ || !runtime_) return true; // Failed after the old game had gone: the session has stopped.
-    logger.warning(category, concat("loading '", id, "' failed: ", loaded.error().message));
-    runtime_->context().completeLoad(loaded.error());
-    return false;
+    if (savesUnavailable_) return std::unexpected(unavailable(*savesUnavailable_));
+    auto snapshot = captureSnapshot();
+    if (!snapshot) return std::unexpected(snapshot.error());
+    const Status written = writeSnapshot(id, name, {}, *snapshot);
+    discardElapsedTime();
+    return written;
+}
+
+Status GameSession::writeSnapshot(std::string_view id, std::string_view name, std::span<const std::byte> thumbnailPng,
+                                  const SessionSnapshot& snapshot)
+{
+    SaveMetadata metadata;
+    metadata.id = std::string(id);
+    metadata.name = std::string(name);
+    metadata.timestampNanoseconds =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    metadata.playtimeNanoseconds = snapshot.playtimeNanoseconds;
+    metadata.compatibility = compatibility_;
+    auto written = saves_->write(metadata, thumbnailPng, snapshot);
+    if (!written) return std::unexpected(written.error());
+    Logger& logger = environment_.host->logger();
+    if (written->durabilityWarning) {
+        logger.warning(category, concat("saved '", id, "', but it may not survive a power loss: ", written->durabilityWarning->message));
+    }
+    logger.info(category, concat("Saved '", id, "'"));
+    return {};
 }
 
 void GameSession::processSave(std::optional<Image> framed)
@@ -266,19 +314,7 @@ void GameSession::processSave(std::optional<Image> framed)
     auto snapshot = runtime_->captureSaveSnapshot();
     if (!snapshot) return fail(snapshot.error());
     snapshot->compatibility = compatibility_;
-    SaveMetadata metadata;
-    metadata.id = id;
-    metadata.name = request.name;
-    metadata.timestampNanoseconds =
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    metadata.playtimeNanoseconds = snapshot->playtimeNanoseconds;
-    metadata.compatibility = compatibility_;
-    auto written = saves_->write(metadata, thumbnail, *snapshot);
-    if (!written) return fail(written.error());
-    if (written->durabilityWarning) {
-        logger.warning(category, concat("saved '", id, "', but it may not survive a power loss: ", written->durabilityWarning->message));
-    }
-    logger.info(category, concat("Saved '", id, "'"));
+    if (auto written = writeSnapshot(id, request.name, thumbnail, *snapshot); !written) return fail(written.error());
     context.completeSave(true, std::nullopt);
     discardElapsedTime();
 }

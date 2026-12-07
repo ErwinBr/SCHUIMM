@@ -1,14 +1,14 @@
 {
   "version": 1,
   "id": "pause_menu",
-  "position": [200, 105],
+  "position": [200, 75],
   "visible": false,
   "modal": true,
   "layer": 40,
   "pauseable": false,
   "script": "Scripts/PauseMenu.sch",
   "props": [
-    { "id": "pause_menu_panel", "sprite": "Interface/menu-panel.png", "position": [0, 0], "pivot": [0, 0] }
+    { "id": "pause_menu_panel", "sprite": "Interface/pause-panel.png", "position": [0, 0], "pivot": [0, 0] }
   ],
   "objects": [
     { "id": "pause_menu_title", "position": [120, 16], "interactive": false,
@@ -18,11 +18,19 @@
       "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
       "text": { "value": "Resume", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
                 "horizontal_alignment": "center" } },
-    { "id": "pause_restart", "position": [120, 86],
+    { "id": "pause_save", "position": [120, 84],
+      "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
+      "text": { "value": "Save game", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
+                "horizontal_alignment": "center" } },
+    { "id": "pause_load", "position": [120, 112],
+      "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
+      "text": { "value": "Load game", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
+                "horizontal_alignment": "center" } },
+    { "id": "pause_restart", "position": [120, 140],
       "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
       "text": { "value": "Restart", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
                 "horizontal_alignment": "center" } },
-    { "id": "pause_quit", "position": [120, 116],
+    { "id": "pause_quit", "position": [120, 168],
       "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
       "text": { "value": "Quit", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
                 "horizontal_alignment": "center" } }

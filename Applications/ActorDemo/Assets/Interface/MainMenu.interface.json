@@ -17,7 +17,11 @@
       "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
       "text": { "value": "New game", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
                 "horizontal_alignment": "center" } },
-    { "id": "menu_quit", "position": [120, 86],
+    { "id": "menu_load", "position": [120, 86],
+      "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
+      "text": { "value": "Load game", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
+                "horizontal_alignment": "center" } },
+    { "id": "menu_quit", "position": [120, 116],
       "hit_area": { "type": "rectangle", "position": [-70, -2], "size": [140, 22] },
       "text": { "value": "Quit", "font": "ui", "color": "#F9E7BF", "outline_color": "#1C1F28", "outline_width": 2,
                 "horizontal_alignment": "center" } }

@@ -134,6 +134,14 @@ public:
     // has gone is fatal: the session has failed (failure()).
     [[nodiscard]] Status restoreSnapshot(const SessionSnapshot& snapshot);
 
+    // Save files for hosts (SaveFiles.md, "Saves made by the host"), between frames only.
+    // writeSave: the game as captureSnapshot() sees it, written as the save `id` (without a
+    // thumbnail); no script is told. loadSave: what load_game() does (read, check, validate,
+    // then restoreSnapshot); on failure nothing changes, unless the failure came after the old
+    // game had gone (failure()). Both discard the time they took (discardElapsedTime).
+    [[nodiscard]] Status writeSave(std::string_view id, std::string_view name);
+    [[nodiscard]] Status loadSave(std::string_view id);
+
 private:
     explicit GameSession(GameSessionEnvironment environment);
     [[nodiscard]] Status startRuntime();
@@ -148,6 +156,9 @@ private:
     // at this boundary, if any.
     void processSave(std::optional<Image> framed);
     void discardElapsedTime();
+    // The snapshot (taken at this boundary) written with its metadata as the save `id`.
+    [[nodiscard]] Status writeSnapshot(std::string_view id, std::string_view name, std::span<const std::byte> thumbnailPng,
+                                       const SessionSnapshot& snapshot);
 
     struct InputConfiguration {
         Extent2D window;

@@ -7,7 +7,8 @@
     "Scripts/Global.sch",
     "Scripts/Interface.sch",
     "Scripts/Conversation.sch",
-    "Scripts/Game.sch"
+    "Scripts/Game.sch",
+    "Scripts/Saves.sch"
   ],
   "rooms": [
     "Rooms/Courtyard.room.json",
@@ -28,7 +29,9 @@
     "Interface/Dialogue.interface.json",
     "Interface/MainMenu.interface.json",
     "Interface/PauseMenu.interface.json",
-    "Interface/Preview.interface.json"
+    "Interface/Preview.interface.json",
+    "Interface/Saves.interface.json",
+    "Interface/Notice.interface.json"
   ],
   "thumbnail": { "width": 160, "height": 90 },
   "transition": { "effect": "fade", "duration": 0.4, "color": "#000000" },

@@ -151,6 +151,9 @@ void AdventureContext::addSaveNatives(std::unordered_map<std::string, script::Na
         if (name.size() > maxSaveNameBytes || !utf8::isValid(name)) {
             return NativeResult::error(concat("the save name is ", name.size(), " bytes long: at most ", maxSaveNameBytes, " are kept"));
         }
+        // Without a save directory (a runtime outside a GameSession, or none could be made) the
+        // request fails at once instead of waiting for a session that will never carry it out.
+        if (repository(context, "save", id) == nullptr) return NativeResult::returnValue(Value::fromBool(false));
         if (saveRequest_) {
             if (logger_ != nullptr) logger_->warning(category, concat("save '", id, "' refused: '", saveRequest_->id, "' is being saved"));
             setSaveError(context.coroutine, "Another save is already in progress.");
@@ -165,6 +168,7 @@ void AdventureContext::addSaveNatives(std::unordered_map<std::string, script::Na
     natives["load_game"] = [=, this](NativeContext& context, Arguments a) -> NativeResult {
         const std::string_view id = a[0].asString();
         if (auto problem = invalidId(id)) return NativeResult::error(*problem);
+        if (repository(context, "load", id) == nullptr) return NativeResult::returnValue(Value::fromBool(false));
         if (loadRequest_) {
             if (logger_ != nullptr) logger_->warning(category, concat("load '", id, "' refused: '", loadRequest_->id, "' is being loaded"));
             setSaveError(context.coroutine, "Another load is already in progress.");

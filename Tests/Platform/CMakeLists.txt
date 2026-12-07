@@ -19,7 +19,14 @@ if(SCHUIMM_BUILD_DEMO)
     add_test(NAME EngineDemoSmoke COMMAND EngineDemo --frames 30)
     set_tests_properties(EngineDemoSmoke PROPERTIES LABELS integration TIMEOUT 60)
     # Runs the game's auto_tour() (menus, doors, every room), which quits the game when it ends;
-    # the scripts' clock is real time, so no frame count. A script error fails the run.
-    add_test(NAME ActorDemoSmoke COMMAND ActorDemo --auto)
-    set_tests_properties(ActorDemoSmoke PROPERTIES LABELS integration TIMEOUT 90)
+    # the scripts' clock is real time, so no frame count. A script error fails the run. Saves go
+    # to the build tree: the tour saves and loads itself, and the host saves, closes and reopens
+    # the game every few seconds.
+    set(SCHUIMM_ACTOR_DEMO_SAVES "${CMAKE_CURRENT_BINARY_DIR}/ActorDemoSaves")
+    add_test(NAME ActorDemoSmoke COMMAND ActorDemo --auto --save-dir "${SCHUIMM_ACTOR_DEMO_SAVES}")
+    set_tests_properties(ActorDemoSmoke PROPERTIES LABELS integration TIMEOUT 90 FIXTURES_SETUP ActorDemoSaves)
+    # A new process loads the save the tour made: the rest of the tour runs from it (nothing of
+    # the first process is left) and quits the game. Fails when the save does not load.
+    add_test(NAME ActorDemoRelaunch COMMAND ActorDemo --load tour --save-dir "${SCHUIMM_ACTOR_DEMO_SAVES}")
+    set_tests_properties(ActorDemoRelaunch PROPERTIES LABELS integration TIMEOUT 60 FIXTURES_REQUIRED ActorDemoSaves)
 endif()
