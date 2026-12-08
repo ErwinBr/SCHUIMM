@@ -395,6 +395,11 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
     });
     rejects("layer animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers[1].state.artwork.animation = "missing"; });
     rejects("static layer animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers[0].state.artwork.animation = "flutter"; });
+    rejects("layer depth", ErrorCode::InvalidData, [](SessionSnapshot& s) {
+        s.world.room->layers[0].state.depth = std::numeric_limits<float>::quiet_NaN();
+    });
+    rejects("actor depth", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.depth = 5e7f; });
+    rejects("interface depth", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].objects[0].state.depth = 1.0f; });
     rejects("interface layers", ErrorCode::InvalidData, [](SessionSnapshot& s) {
         for (InterfaceRecord& record : s.world.interfaces) record.layers.clear();
     });

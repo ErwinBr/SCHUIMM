@@ -73,6 +73,11 @@ struct RoomObjectDefinition {
     // Whether the object keeps progressing while the game is paused; nullopt: as its room (or
     // interface) does. An explicit value overrides the parent.
     std::optional<bool> pauseable = std::nullopt;
+    // Rooms only (Rooms.md, "Depth"): an explicit depth that replaces the ground y, and a depth
+    // line: at least two local points, x relative to `position.x` and strictly increasing, y
+    // relative to the reference depth (`depth`, or the ground y without it).
+    std::optional<float> depth = std::nullopt;
+    std::vector<Vec2> depthLine = {};
 
     friend bool operator==(const RoomObjectDefinition&, const RoomObjectDefinition&) = default;
 };
@@ -92,6 +97,11 @@ struct SceneryLayerDefinition {
     // nullopt: as its room (or interface) does; an explicit value overrides the parent.
     std::optional<bool> pauseable = std::nullopt;
     bool blocksPicking = false;
+    // Rooms only (Rooms.md, "Depth"): an explicit depth that replaces the ground y, and a depth
+    // line: at least two local points, x relative to `position.x` and strictly increasing, y
+    // relative to the reference depth (`depth`, or the ground y without it).
+    std::optional<float> depth = std::nullopt;
+    std::vector<Vec2> depthLine = {};
 
     friend bool operator==(const SceneryLayerDefinition&, const SceneryLayerDefinition&) = default;
 };
@@ -155,6 +165,7 @@ struct ActorPlacement {
     std::optional<HitArea> hitArea = std::nullopt;
 
     std::optional<std::string> name{};
+    std::optional<float> depth = std::nullopt; // An explicit depth that replaces the ground y.
 
     friend bool operator==(const ActorPlacement&, const ActorPlacement&) = default;
 };

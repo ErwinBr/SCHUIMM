@@ -318,6 +318,9 @@ func mutate(shown: image):
 	set_position(backdrop, vec2(3, 4))
 	set_visible(backdrop, False)
 	set_blocks_picking(backdrop, True)
+	set_depth(backdrop, -100.0)
+	set_depth(get_actor("cook_2"), 900.0)
+	set_depth(get_object("mug"), 12.5)
 	set_pauseable(pennant, False)
 	pause_animation(pennant)
 	set_blocks_picking(get_interface_layer(get_interface("hud"), "hud_frame"), True)
@@ -673,7 +676,7 @@ func noise():
 inline std::string describeObject(const room::RoomObject& object)
 {
     std::string text = concat("  object ", object.id(), " '", object.name(), "' ", object.position().x, ",", object.position().y,
-                              " visible ", object.visible(), " interactive ", object.interactive(), " pauseable ",
+                              " visible ", object.visible(), " interactive ", object.interactive(), " depth ", object.depth(), " pauseable ",
                               object.pauseable() ? (*object.pauseable() ? 1 : 0) : -1, " animation ", object.animation(),
                               " status ", static_cast<int>(object.player().status()), " elapsed ", object.player().state().elapsed);
     if (object.text()) text += concat(" text '", object.text()->value, "' width ", object.text()->maxWidth);
@@ -687,6 +690,7 @@ inline std::string describeLayer(const room::SceneryLayer& layer)
 {
     return concat("  layer ", layer.id(), " ", layer.position().x, ",", layer.position().y, " visible ", layer.visible(),
                   " pauseable ", layer.pauseable() ? (*layer.pauseable() ? 1 : 0) : -1, " blocks ", layer.blocksPicking(),
+                  " depth ", layer.depth(),
                   " animation ", layer.animation(), " status ", static_cast<int>(layer.player().status()), " elapsed ",
                   layer.player().state().elapsed, "\n");
 }
@@ -713,7 +717,7 @@ inline std::string describe(WorldGame& w)
         for (const room::ActorInstance& actor : room->actors()) {
             text += concat("  actor ", actor.id(), " '", actor.name(), "' ", actor.position().x, ",", actor.position().y, " facing ",
                            static_cast<int>(actor.facing()), " visible ", actor.visible(), " pauseable ", actor.pauseable(), " scale ",
-                           actor.baseScale(), " speed ", actor.walkSpeed(), " animation ", actor.animation(), " elapsed ",
+                           actor.baseScale(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), " animation ", actor.animation(), " elapsed ",
                            actor.player().state().elapsed, describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
         }
         for (const room::SceneryLayer& layer : room->layers()) text += describeLayer(layer);

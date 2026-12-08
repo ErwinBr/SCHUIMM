@@ -38,9 +38,11 @@
 #include "Room/RoomEvents.h"
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
+#include "Core/Common/StringBuilder.h"
 #include "Room/ActorMovement.h"
 #include "Room/ActorRenderState.h"
 #include "Room/ActorResource.h"
+#include "Room/EntityDepth.h"
 #include "Room/Facing.h"
 #include "Room/RoomResource.h"
 #include "Script/Runtime/Value.h"
@@ -118,6 +120,10 @@ public:
     // set_pauseable. Independent of the room's pauseability.
     [[nodiscard]] bool pauseable() const noexcept { return pauseable_; }
     void setPauseable(bool pauseable) noexcept { pauseable_ = pauseable; }
+    // Depth (EntityDepth.h): the ground y, or an explicit depth (the placement's `depth`,
+    // set_depth) that moving keeps. Actors have no depth lines.
+    [[nodiscard]] float depth() const noexcept { return depth_.reference(false, position_.y); }
+    [[nodiscard]] Status setDepth(float depth) { return depth_.set(depth, false, position_.y, concat("actor '", id_, "'")); }
 
     // Scale: effective = base x perspective. The base scale is the actor's own; the perspective
     // scale comes from the room's scale map at the actor's ground y (1 without a map or when
@@ -191,6 +197,7 @@ public:
         std::uint64_t reportedGeneration = 0;
         std::uint64_t animationSelection = 0;
         MovementState movement; // The walk in progress, or the last one.
+        std::optional<float> depth{}; // EntityDepth::state().
     };
     [[nodiscard]] State captureState() const;
     // Applies a captured state: checked first (nothing changes on failure), no events, no walk.
@@ -226,6 +233,7 @@ private:
     bool visible_;
     bool interactive_;
     bool pauseable_;
+    EntityDepth depth_;
     float baseScale_;
     bool perspectiveScaling_;
     const ScaleMap* perspective_;

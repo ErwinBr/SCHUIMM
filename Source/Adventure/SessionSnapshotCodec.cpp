@@ -155,6 +155,7 @@ void encodeActor(ByteWriter& out, const ActorRecord& actor)
     out.u64(s.reportedGeneration);
     out.u64(s.animationSelection);
     encodeMovement(out, s.movement);
+    encodeOptional(out, s.depth, [](ByteWriter& o, float v) { o.f32(v); });
     encodeReference(out, actor.movementRequest);
     encodeReference(out, actor.behaviour);
 }
@@ -169,6 +170,7 @@ bool decodeActor(SnapshotDecoder& in, ActorRecord& actor)
            in.f32(s.walkSpeed, "a walk speed") && in.string(s.animation, "an actor animation") && decodePlayback(in, s.playback) &&
            in.u64(s.clockRemainder, "an animation clock") && in.u64(s.reportedGeneration, "a reported generation") &&
            in.u64(s.animationSelection, "an animation selection") && decodeMovement(in, s.movement) &&
+           decodeOptional(in, s.depth, "an actor depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "an actor depth"); }) &&
            decodeReference(in, actor.movementRequest) && decodeReference(in, actor.behaviour);
 }
 
@@ -181,6 +183,7 @@ void encodeObject(ByteWriter& out, const ObjectRecord& object)
     out.boolean(s.visible);
     out.boolean(s.interactive);
     encodeOptional(out, s.pauseable, [](ByteWriter& o, bool v) { o.boolean(v); });
+    encodeOptional(out, s.depth, [](ByteWriter& o, float v) { o.f32(v); });
     encodeVector(out, s.flags, [](ByteWriter& o, const std::pair<std::string, bool>& flag) {
         o.string(flag.first);
         o.boolean(flag.second);
@@ -203,6 +206,7 @@ bool decodeObject(SnapshotDecoder& in, ObjectRecord& object)
            in.boolean(s.interactive, "an object interactivity") &&
            decodeOptional(in, s.pauseable, "an object pauseability flag",
                           [](SnapshotDecoder& d, bool& v) { return d.boolean(v, "an object pauseability"); }) &&
+           decodeOptional(in, s.depth, "an object depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "an object depth"); }) &&
            decodeVector(in, s.flags, maxFlags, 5, recordCost, "object flags",
                         [](SnapshotDecoder& d, std::pair<std::string, bool>& flag) {
                             return d.string(flag.first, "a flag name") && d.boolean(flag.second, "a flag value");
@@ -221,6 +225,7 @@ void encodeLayer(ByteWriter& out, const LayerRecord& layer)
     out.boolean(s.visible);
     encodeOptional(out, s.pauseable, [](ByteWriter& o, bool v) { o.boolean(v); });
     out.boolean(s.blocksPicking);
+    encodeOptional(out, s.depth, [](ByteWriter& o, float v) { o.f32(v); });
     out.string(s.artwork.animation);
     encodePlayback(out, s.artwork.playback);
     out.u64(s.artwork.clockRemainder);
@@ -234,7 +239,9 @@ bool decodeLayer(SnapshotDecoder& in, LayerRecord& layer)
            in.boolean(s.visible, "a layer visibility") &&
            decodeOptional(in, s.pauseable, "a layer pauseability flag",
                           [](SnapshotDecoder& d, bool& v) { return d.boolean(v, "a layer pauseability"); }) &&
-           in.boolean(s.blocksPicking, "a layer picking flag") && in.string(s.artwork.animation, "a layer animation") &&
+           in.boolean(s.blocksPicking, "a layer picking flag") &&
+           decodeOptional(in, s.depth, "a layer depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "a layer depth"); }) &&
+           in.string(s.artwork.animation, "a layer animation") &&
            decodePlayback(in, s.artwork.playback) && in.u64(s.artwork.clockRemainder, "an animation clock") &&
            in.u64(s.artwork.reportedGeneration, "a reported generation");
 }

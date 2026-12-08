@@ -129,6 +129,7 @@ ActorInstance::State ActorInstance::captureState() const
     state.reportedGeneration = reportedGeneration_;
     state.animationSelection = animationSelection_;
     state.movement = movement_.state();
+    state.depth = depth_.state();
     return state;
 }
 
@@ -158,12 +159,14 @@ Status ActorInstance::restoreState(const State& state)
     if (!player.restoreState(clip->clip, state.playback)) return fail("the animation state does not fit its clip");
     if (!MovementController::valid(state.movement, maxActorCoordinate)) return fail("invalid movement");
     if (state.movement.status == MovementStatus::Moving && !canWalk()) return fail("an actor that cannot walk is walking");
+    if (!EntityDepth::valid(state.depth, false, state.position.y)) return fail("invalid depth");
     name_ = state.name;
     position_ = state.position;
     facing_ = state.facing;
     visible_ = state.visible;
     interactive_ = state.interactive;
     pauseable_ = state.pauseable;
+    depth_.restore(state.depth);
     baseScale_ = state.baseScale;
     perspectiveScaling_ = state.perspectiveScaling;
     walkSpeed_ = state.walkSpeed;

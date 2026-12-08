@@ -176,11 +176,13 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   [Actor scripts](Actors.md#scripts).
 * Changing to a different directional clip restarts it (the phase is not carried over), also
   when a walk turns at a waypoint.
-* Room depth is based on ground y. Rendering has no per-pixel depth or authored occlusion
-  masks. Foreground [scenery layers](Rooms.md#scenery-layers) with `blocks_picking` can block
-  [picking](Rooms.md#picking-entities) by their sprite alpha. In Milestone 4.9 Stage A layers sort
-  by their ground y like everything else; authored depth, depth lines, parallax and appearance
-  (opacity, tint, rotation, flipping) follow in the next stages.
+* Room [depth](Rooms.md#depth) is per entity: a ground y, a fixed depth or a depth line.
+  Rendering has no per-pixel depth or authored occlusion masks, so an entity is wholly in front
+  of or behind another. Contradictory depth lines are drawn in a fallback order with a warning;
+  split such artwork into pieces. Depth lines cost O(L·N) comparisons per frame and pick.
+  Interface scenes and items have no depth. Foreground [scenery layers](Rooms.md#scenery-layers)
+  with `blocks_picking` can block [picking](Rooms.md#picking-entities) by their sprite alpha.
+  Parallax and appearance (opacity, tint, rotation, flipping) follow in Milestone 4.9 Stage C.
 * Animation supports one track and has no animation events, blending, state machines or
   skeletal animation. A script can wait for a non-looping playback to finish.
 

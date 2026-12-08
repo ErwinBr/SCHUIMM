@@ -484,3 +484,6 @@ or the corresponding platform preset. The picking fixtures include transparent a
 transparent sprite pixels, blocking and click-through scenery layers, artwork-free areas, and a mirrored
 actor. The unified fixtures cover order changes, scene movement, equal-order declaration order,
 modal and non-modal holes, alpha-occlusion boundaries and picking with no active room.
+`SceneComposition_*` and `RoomDepth_*` cover depth lines: actors on either side of a diagonal,
+overlapping lines, contradictions and their one warning, and drawing and picking sharing one
+order.

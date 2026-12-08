@@ -22,6 +22,7 @@ add_library(schuimm_room STATIC
     RoomLibrary.cpp
     RoomResourceLoader.cpp
     RoomScript.cpp
+    SceneComposition.cpp
     SceneryLayer.cpp
     SpeechStyleLoader.cpp)
 add_library(Schuimm::Room ALIAS schuimm_room)

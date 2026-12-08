@@ -14,6 +14,7 @@
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
 #include "Room/ArtworkAnimation.h"
+#include "Room/EntityDepth.h"
 #include "Room/RoomDrawList.h"
 #include "Room/RoomResource.h"
 #include "Script/Runtime/Value.h"
@@ -21,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -51,6 +53,10 @@ public:
     void setPauseable(bool pauseable) noexcept { pauseable_ = pauseable; }
     [[nodiscard]] bool blocksPicking() const noexcept { return blocksPicking_; }
     void setBlocksPicking(bool blocks) noexcept { blocksPicking_ = blocks; }
+    // Depth (EntityDepth.h), as for objects.
+    [[nodiscard]] float depth() const noexcept { return depth_.reference(!depthLine().empty(), position_.y); }
+    [[nodiscard]] Status setDepth(float depth) { return depth_.set(depth, !depthLine().empty(), position_.y, what()); }
+    [[nodiscard]] std::span<const Vec2> depthLine() const noexcept { return definition_->depthLine; }
 
     // The current artwork: the animation frame, or the static sprite placed with its pivot.
     [[nodiscard]] std::optional<RoomSprite> sprite(const std::map<AssetPath, Extent2D>& sizes) const;
@@ -74,6 +80,7 @@ public:
         bool visible = true;
         std::optional<bool> pauseable;
         bool blocksPicking = false;
+        std::optional<float> depth; // EntityDepth::state().
         ArtworkAnimation::State artwork;
     };
     [[nodiscard]] State captureState() const;
@@ -92,6 +99,7 @@ private:
     bool visible_;
     std::optional<bool> pauseable_;
     bool blocksPicking_;
+    EntityDepth depth_;
     ArtworkAnimation artwork_;
     const RoomEventSink* events_ = nullptr; // The owner's; null for copies.
 };

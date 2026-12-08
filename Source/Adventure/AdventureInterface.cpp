@@ -238,6 +238,10 @@ const script::NativeInterface& adventureInterface()
         add("cancel_interaction", {Actor}, None, immediate, "Cancels the actor's pending and executing interactions.");
         // Position, visibility and interactivity.
         add("get_position", {Entity}, Vec2, immediate, "Room coordinates: an actor's ground point, an object's anchor.");
+        add("get_depth", {Entity}, Float, immediate,
+            "The depth a room actor, object or layer is drawn at: its ground y, an explicit depth, or a depth line's reference depth.");
+        add("set_depth", {Entity, Float}, None, immediate,
+            "Sets an explicit depth (a depth line's reference depth: the line moves with it). Room entities only.");
         add("set_position", {Entity, Vec2}, None, immediate, "Places the entity (an actor stops walking).");
         add("is_visible", {Entity}, Bool, immediate, "Whether the entity is drawn.");
         add("set_visible", {Entity, Bool}, None, immediate, "Shows or hides the entity for rendering and hit testing.");

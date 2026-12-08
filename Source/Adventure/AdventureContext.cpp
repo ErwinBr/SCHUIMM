@@ -654,6 +654,36 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         if (!e) return failure(e.error());
         return NativeResult::returnValue(Value::fromBool(e->layer->blocksPicking()));
     };
+    // Depth (Rooms.md, "Depth"): room actors, objects and layers only.
+    const auto depthEntity = [this](const Value& reference) -> Result<Entity> {
+        auto e = resolve(reference, true);
+        if (!e) return e;
+        if (e->item != nullptr || e->scene != nullptr) {
+            return makeError(ErrorCode::InvalidArgument,
+                             "depth belongs to room actors, objects and layers: interface scenes and items are ordered by y");
+        }
+        return e;
+    };
+    natives["get_depth"] = [depthEntity](NativeContext&, Arguments a) {
+        auto e = depthEntity(a[0]);
+        if (!e) return failure(e.error());
+        const float depth = e->actor != nullptr ? e->actor->depth() : e->layer != nullptr ? e->layer->depth() : e->object->depth();
+        return NativeResult::returnValue(Value::fromFloat(static_cast<double>(depth)));
+    };
+    natives["set_depth"] = [depthEntity](NativeContext&, Arguments a) {
+        auto e = depthEntity(a[0]);
+        if (!e) return failure(e.error());
+        const double requested = a[1].asFloat();
+        if (!std::isfinite(requested) || std::fabs(requested) > static_cast<double>(room::maxEntityDepth)) {
+            return NativeResult::error(concat("the depth must be finite and within ", static_cast<double>(room::maxEntityDepth),
+                                              ", not ", requested));
+        }
+        const auto depth = static_cast<float>(requested);
+        const Status status = e->actor != nullptr ? e->actor->setDepth(depth)
+                            : e->layer != nullptr ? e->layer->setDepth(depth)
+                                                  : e->object->setDepth(depth);
+        return status ? NativeResult::returnValue() : failure(status.error());
+    };
     natives["is_valid"] = [this](NativeContext&, Arguments a) {
         const bool valid = a[0].is(script::ScriptType::Room)        ? findRoom(a[0].asReference()) != nullptr
                            : a[0].is(script::ScriptType::Interface) ? resolveInterface(a[0]).has_value()

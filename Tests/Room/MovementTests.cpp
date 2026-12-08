@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -696,6 +697,98 @@ SCHUIMM_TEST(RoomDrawing_LayersObjectsAndActorsInOneOrder)
     CHECK(std::fabs(hero.x + 8.0f * 1.25f - 150.0f) < 1e-4f);
     CHECK(std::fabs(hero.y + hero.height - 150.0f) < 1e-4f);
     CHECK(std::fabs(list.items[6].sprite->destination.height - 32.0f * 1.75f) < 1e-4f);
+}
+
+namespace {
+
+// A railing (artwork y 50..150) whose diagonal depth line runs from (0, 100) to (200, 200), two actors at y 150 either
+// side of x 100, a chest with a negative depth and an actor placed with an explicit depth.
+constexpr std::string_view depthRoom = R"({ "version": 1, "id": "depth", "size": { "width": 400, "height": 300 },
+  "layers": [ { "id": "railing", "sprite": "Rooms/railing.png", "position": [0, 100], "pivot": [0, 50], "blocks_picking": true,
+                "depth_line": [[0, 0], [200, 100]] } ],
+  "objects": [ { "id": "chest", "sprite": "Rooms/chest.png", "position": [300, 280], "pivot": [12, 20], "depth": -5 } ],
+  "actors": [ { "id": "left", "actor": "Actors/walker.actor.json", "position": [50, 150] },
+              { "id": "right", "actor": "Actors/walker.actor.json", "position": [150, 150] },
+              { "id": "high", "actor": "Actors/walker.actor.json", "position": [350, 20], "depth": 500 } ] })";
+
+std::vector<std::string> drawnNames(const RoomInstance& room)
+{
+    std::vector<std::string> names;
+    for (const RoomDrawItem& item : room.drawList().items) {
+        if (item.kind == RoomDrawKind::Layer) names.push_back(room.layers()[item.index].id());
+        else if (item.kind == RoomDrawKind::Object) names.push_back(room.objects()[item.index].id());
+        else names.push_back(room.actors()[item.index].id());
+    }
+    return names;
+}
+
+} // namespace
+
+SCHUIMM_TEST(RoomDepth_LinesScalarDepthsAndPickingShareOneOrder)
+{
+    MovementFixture fixture;
+    fixture.write("Rooms/railing.png", test::opaquePng(200, 100));
+    fixture.write("Rooms/chest.png", test::opaquePng(24, 20));
+    fixture.write("Rooms/Depth.room.json", bytesOf(depthRoom));
+    const auto room = fixture.room("Depth");
+    // The chest (depth -5) first although it stands lowest; "high" (depth 500) last although it
+    // stands highest. The railing's boundary is 125 at x 50 (left is in front) and 175 at x 150
+    // (right is behind).
+    CHECK(drawnNames(*room) == (std::vector<std::string>{"chest", "right", "railing", "left", "high"}));
+    CHECK(room->layer("railing")->depth() == 100.0f);
+    CHECK(room->object("chest")->depth() == -5.0f);
+    CHECK(room->actor("high")->depth() == 500.0f);
+    CHECK(room->actor("left")->depth() == 150.0f);
+
+    // Picking walks the same order: the blocking railing hides "right", not "left".
+    CHECK(room->entityAt({150, 140}).asObject().isNull());
+    CHECK(room->entityAt({50, 140}).asObject() == room->actor("left")->handle());
+    room->layer("railing")->setBlocksPicking(false);
+    CHECK(room->entityAt({150, 140}).asObject() == room->actor("right")->handle());
+    room->layer("railing")->setBlocksPicking(true);
+
+    // Moved down and right, its artwork no longer overlaps the actors: the baseline decides.
+    SceneryLayer& railing = *room->layer("railing");
+    REQUIRE(railing.setPosition({100, 200}).has_value());
+    CHECK(railing.depth() == 200.0f);
+    CHECK(drawnNames(*room) == (std::vector<std::string>{"chest", "left", "right", "railing", "high"}));
+    REQUIRE(railing.setPosition({0, 100}).has_value());
+    // A new reference depth shifts the whole boundary and keeps the line.
+    REQUIRE(railing.setDepth(20).has_value());
+    CHECK(railing.depth() == 20.0f);
+    CHECK(drawnNames(*room) == (std::vector<std::string>{"chest", "railing", "left", "right", "high"}));
+    REQUIRE(railing.setPosition({0, 180}).has_value()); // Moving keeps the offset: reference 100.
+    CHECK(railing.depth() == 100.0f);
+    CHECK(drawnNames(*room) == (std::vector<std::string>{"chest", "right", "railing", "left", "high"}));
+
+    // A scalar depth stays when moved; ground y follows the actor.
+    ActorInstance& high = *room->actor("high");
+    REQUIRE(high.setPosition({350, 290}).has_value());
+    CHECK(high.depth() == 500.0f);
+    CHECK(!room->actor("left")->setDepth(-1e7f).has_value());
+    CHECK(!room->actor("left")->setDepth(std::numeric_limits<float>::quiet_NaN()).has_value());
+    CHECK(room->actor("left")->depth() == 150.0f);
+    CHECK(room->reportedDepthCycles().empty());
+}
+
+SCHUIMM_TEST(RoomDepth_ContradictionsAreDrawnInAFallbackOrderAndReportedOnce)
+{
+    MovementFixture fixture;
+    fixture.write("Rooms/plank.png", test::opaquePng(100, 100));
+    // "flat" at 120, "slope" with boundary 2x, an actor at x 90, depth 150 (see the composition
+    // tests): flat -> actor -> slope -> flat.
+    fixture.write("Rooms/Cycle.room.json", bytesOf(std::string_view(R"({ "version": 1, "id": "cycle", "size": { "width": 400, "height": 300 },
+  "layers": [ { "id": "flat", "sprite": "Rooms/plank.png", "position": [0, 120], "pivot": [0, 50], "depth_line": [[0, 0], [100, 0]] },
+              { "id": "slope", "sprite": "Rooms/plank.png", "position": [0, 100], "pivot": [0, 50],
+                "depth_line": [[0, -100], [100, 100]] } ],
+  "actors": [ { "id": "hero", "actor": "Actors/walker.actor.json", "position": [90, 150] } ] })")));
+    const auto room = fixture.room("Cycle");
+    const auto first = drawnNames(*room);
+    CHECK(first == (std::vector<std::string>{"slope", "flat", "hero"}));
+    for (int i = 0; i < 3; ++i) CHECK(drawnNames(*room) == first);
+    (void)room->entityAt({90, 140});
+    REQUIRE(room->reportedDepthCycles().size() == 1);
+    CHECK_EQ(*room->reportedDepthCycles().begin(), std::string("actor 'hero', layer 'flat', layer 'slope'"));
 }
 
 SCHUIMM_TEST(RoomDrawing_RuntimeStateAndReadOnlyDrawing)

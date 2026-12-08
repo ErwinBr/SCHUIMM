@@ -4,7 +4,7 @@
 // into sprites). Built by RoomInstance::drawList(), which only reads the instance.
 //
 //   * Every visible scenery layer, every visible room object with a sprite or text, and every
-//     visible actor, sorted back to front by depth (their ground y: lower on screen is in front)
+//     visible actor, sorted back to front in the room's composed depth order (RoomInstance::sceneOrder)
 //     and, for equal depths, by sequence: layers, then objects, then actors, each in the order of
 //     the room resource.
 //
@@ -49,7 +49,7 @@ enum class RoomDrawKind { Layer, Object, Actor, Item };
 
 struct RoomDrawItem {
     RoomDrawKind kind = RoomDrawKind::Layer;
-    float depth = 0.0f;       // Ground y.
+    float depth = 0.0f;       // Effective depth: ground y unless fixed (Rooms.md, Depth).
     std::size_t sequence = 0; // Tie-breaker (see above).
     std::size_t index = 0;    // Into the room's layers, objects or actors.
     std::optional<RoomSprite> sprite; // Every item but a text object has one.

@@ -928,6 +928,7 @@ image goes at the first frame after nothing holds the image any more.
 | `get_actor(id: string) -> actor`, `get_object(id: string) -> object`, `get_layer(id: string) -> layer` | immediate | null reference if missing |
 | `set_blocks_picking(target: layer, blocks: bool)`, `blocks_picking(target: layer) -> bool` | immediate | whether a scenery layer's non-transparent pixels stop picking behind it |
 | `as_layer(e: entity) -> layer` | immediate | the entity as a scenery layer, or a null layer |
+| `get_depth(target: entity) -> float`, `set_depth(target: entity, depth: float)` | immediate | a room actor's, object's or layer's [depth](Rooms.md#depth) (for an entity with a depth line its reference depth). `set_depth` fixes it (finite, within ±1,048,576); there is no way back to the automatic ground-y depth. Interface entities and items are errors: they are ordered by y |
 | `is_valid(target: entity) -> bool` | immediate | |
 | `has_event(target: entity, event: string) -> bool` | immediate | whether the target's behaviour has the named handler |
 | `trigger_event(target: entity, event: string, ...arguments) -> bool` | suspending | invokes a handler with validated arguments and waits for completion |

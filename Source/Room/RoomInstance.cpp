@@ -5,6 +5,7 @@
 #include "Core/Common/StringBuilder.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Room/RoomScript.h"
+#include "Room/SceneComposition.h"
 #include "Script/Runtime/EntityHandles.h"
 
 #include <algorithm>
@@ -81,6 +82,7 @@ Result<std::unique_ptr<RoomInstance>> RoomInstance::create(LoadedRoom room, scri
         if (!actor) {
             return makeError(actor.error().code, concat("room '", room.resource->id, "': ", actor.error().message));
         }
+        (*actor)->depth_ = EntityDepth::authored(placements[i].depth, false, placements[i].position.y);
         actors.push_back(std::move(*actor));
     }
     return std::unique_ptr<RoomInstance>(new RoomInstance(std::move(room), host, std::move(globals), std::move(actors)));
@@ -187,6 +189,7 @@ RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef
     , position_(definition.position)
     , interactive_(definition.interactive)
     , pauseable_(definition.pauseable)
+    , depth_(EntityDepth::authored(definition.depth, !definition.depthLine.empty(), definition.position.y))
     , artwork_(std::move(animations))
     , text_(definition.text)
 {
@@ -206,6 +209,7 @@ RoomObject::RoomObject(const RoomObject& other)
     , visible_(other.visible_)
     , interactive_(other.interactive_)
     , pauseable_(other.pauseable_)
+    , depth_(other.depth_)
     , artwork_(other.artwork_)
     , text_(other.text_)
     , image_(other.image_)
@@ -260,6 +264,7 @@ RoomObject::State RoomObject::captureState() const
     state.visible = visible_;
     state.interactive = interactive_;
     state.pauseable = pauseable_;
+    state.depth = depth_.state();
     for (const auto& [flag, value] : flags) state.flags.emplace_back(flag, value);
     state.text = text_;
     const ArtworkAnimation::State artwork = artwork_.captureState();
@@ -278,6 +283,7 @@ Status RoomObject::restoreState(const State& state)
     const auto valid = [](float c) { return std::isfinite(c) && std::fabs(c) <= maxActorCoordinate; };
     if (!valid(state.position.x) || !valid(state.position.y)) return fail("invalid position");
     if (state.text.has_value() != text_.has_value()) return fail("the text appearance does not match the object");
+    if (!EntityDepth::valid(state.depth, !depthLine().empty(), state.position.y)) return fail("invalid depth");
     auto artwork = artwork_.restored({state.animation, state.playback, state.clockRemainder, state.reportedGeneration},
                                      what());
     if (!artwork) return std::unexpected(artwork.error());
@@ -290,6 +296,7 @@ Status RoomObject::restoreState(const State& state)
     visible_ = state.visible;
     interactive_ = state.interactive;
     pauseable_ = state.pauseable;
+    depth_.restore(state.depth);
     flags = std::move(restoredFlags);
     if (text_ != state.text) {
         text_ = state.text;
@@ -498,11 +505,11 @@ std::vector<ScenePlacement> scenePlacements(std::span<const SceneryLayer> layers
     std::vector<ScenePlacement> order;
     order.reserve(layers.size() + objects.size() + additional);
     for (std::size_t i = 0; i < layers.size(); ++i) {
-        if (layers[i].visible()) order.push_back({RoomDrawKind::Layer, layers[i].position().y, i, i});
+        if (layers[i].visible()) order.push_back({RoomDrawKind::Layer, layers[i].depth(), i, i});
     }
     for (std::size_t i = 0; i < objects.size(); ++i) {
         if (objects[i].visible()) {
-            order.push_back({RoomDrawKind::Object, objects[i].position().y, layers.size() + i, i});
+            order.push_back({RoomDrawKind::Object, objects[i].depth(), layers.size() + i, i});
         }
     }
     return order;
@@ -515,15 +522,134 @@ void sortScenePlacements(std::vector<ScenePlacement>& placements)
     });
 }
 
+namespace {
+
+std::optional<RectF> unite(const std::optional<RectF>& a, const std::optional<RectF>& b)
+{
+    if (!a) return b;
+    if (!b) return a;
+    const float left = std::min(a->x, b->x);
+    const float top = std::min(a->y, b->y);
+    const float right = std::max(a->x + a->width, b->x + b->width);
+    const float bottom = std::max(a->y + a->height, b->y + b->height);
+    return RectF{left, top, right - left, bottom - top};
+}
+
+// The room-space bounds of a custom hit area at `origin`, scaled by `scale`.
+RectF areaBounds(const HitArea& area, Vec2 origin, float scale)
+{
+    if (const auto* rectangle = std::get_if<RectF>(&area)) {
+        return {origin.x + rectangle->x * scale, origin.y + rectangle->y * scale, rectangle->width * scale,
+                rectangle->height * scale};
+    }
+    const auto& points = std::get<std::vector<Vec2>>(area);
+    Vec2 low = points.front();
+    Vec2 high = points.front();
+    for (const Vec2 point : points) {
+        low = {std::min(low.x, point.x), std::min(low.y, point.y)};
+        high = {std::max(high.x, point.x), std::max(high.y, point.y)};
+    }
+    return {origin.x + low.x * scale, origin.y + low.y * scale, (high.x - low.x) * scale, (high.y - low.y) * scale};
+}
+
+const char* kindName(RoomDrawKind kind) noexcept
+{
+    switch (kind) {
+    case RoomDrawKind::Layer: return "layer";
+    case RoomDrawKind::Object: return "object";
+    case RoomDrawKind::Actor: return "actor";
+    case RoomDrawKind::Item: return "item";
+    }
+    return "entity";
+}
+
+} // namespace
+
+std::optional<RectF> RoomInstance::compositionBounds(const ScenePlacement& item) const
+{
+    switch (item.kind) {
+    case RoomDrawKind::Layer: {
+        const auto sprite = spriteFor(item);
+        return sprite ? std::optional<RectF>(sprite->destination) : std::nullopt;
+    }
+    case RoomDrawKind::Object: {
+        const RoomObject& object = objects_[item.index];
+        const auto& area = object.definition().hitArea;
+        return unite(artworkBounds(object), area ? std::optional<RectF>(areaBounds(*area, object.position(), 1.0f)) : std::nullopt);
+    }
+    case RoomDrawKind::Actor: {
+        const ActorInstance& actor = *actors_[item.index];
+        const auto& placement = resource().actors[item.index];
+        const auto& area = placement.hitArea ? placement.hitArea : room_.actors[item.index]->hitArea;
+        return unite(artworkBounds(actor),
+                     area ? std::optional<RectF>(areaBounds(*area, actor.position(), actor.effectiveScale())) : std::nullopt);
+    }
+    case RoomDrawKind::Item: return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::span<const Vec2> RoomInstance::depthLineOf(const ScenePlacement& item) const noexcept
+{
+    if (item.kind == RoomDrawKind::Layer) return layers_[item.index].depthLine();
+    if (item.kind == RoomDrawKind::Object) return objects_[item.index].depthLine();
+    return {};
+}
+
+std::string RoomInstance::describePlacement(const ScenePlacement& item) const
+{
+    std::string_view id;
+    if (item.kind == RoomDrawKind::Layer) id = layers_[item.index].id();
+    else if (item.kind == RoomDrawKind::Object) id = objects_[item.index].id();
+    else if (item.kind == RoomDrawKind::Actor) id = actors_[item.index]->id();
+    return concat(kindName(item.kind), " '", id, "'");
+}
+
 std::vector<ScenePlacement> RoomInstance::sceneOrder() const
 {
     auto order = scenePlacements(layers_, objects_, actors_.size());
     const auto firstActor = layers_.size() + objects_.size();
     for (std::size_t i = 0; i < actors_.size(); ++i) {
-        if (actors_[i]->visible()) order.push_back({RoomDrawKind::Actor, actors_[i]->position().y, firstActor + i, i});
+        if (actors_[i]->visible()) order.push_back({RoomDrawKind::Actor, actors_[i]->depth(), firstActor + i, i});
     }
-    sortScenePlacements(order);
-    return order;
+    const bool lines = std::ranges::any_of(order, [this](const ScenePlacement& item) { return !depthLineOf(item).empty(); });
+    if (!lines) {
+        sortScenePlacements(order); // The ordinary path: no constraints to build.
+        return order;
+    }
+
+    std::vector<SceneEntry> entries;
+    entries.reserve(order.size());
+    for (const ScenePlacement& item : order) {
+        SceneEntry entry;
+        entry.depth = item.depth;
+        entry.sequence = item.sequence;
+        entry.line = depthLineOf(item);
+        const Vec2 position = item.kind == RoomDrawKind::Layer    ? layers_[item.index].position()
+                              : item.kind == RoomDrawKind::Object ? objects_[item.index].position()
+                                                                  : actors_[item.index]->position();
+        entry.lineOriginX = position.x;
+        entry.sampleX = position.x;
+        entry.bounds = compositionBounds(item);
+        entries.push_back(entry);
+    }
+    const SceneComposition composed = composeScene(entries);
+    for (const auto& cycle : composed.cycles) {
+        std::vector<std::string> names;
+        for (std::size_t member : cycle) names.push_back(describePlacement(order[member]));
+        std::ranges::sort(names);
+        std::string list;
+        for (const std::string& name : names) list += (list.empty() ? "" : ", ") + name;
+        if (reportedDepthCycles_.insert(list).second) {
+            host_.logger().warning("room", concat("room '", resource().id, "': the depth lines of ", list,
+                                                  " contradict each other; they are drawn in a fallback order (split the "
+                                                  "artwork into more layers to avoid it)"));
+        }
+    }
+    std::vector<ScenePlacement> sorted;
+    sorted.reserve(order.size());
+    for (std::size_t index : composed.order) sorted.push_back(order[index]);
+    return sorted;
 }
 
 std::optional<RoomSprite> RoomInstance::sizedSprite(const AssetPath& image, Vec2 position, Vec2 pivot) const

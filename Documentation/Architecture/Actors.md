@@ -247,6 +247,7 @@ A room resource lists its actors in an optional `actors` array ([Rooms.md](Rooms
 | `animation` | identifier | default: the resource's `default_animation` |
 | `scale` | number | base scale; default: the resource's `default_scale`; from 0.001 to 1000 |
 | `visible` | boolean | default `true` |
+| `depth` | number | a fixed [depth](Rooms.md#depth) in place of the ground y; within ±1,048,576 |
 | `walk_speed` | number | overrides the resource's `movement.speed` for this actor (it must be able to walk) |
 | `interactive` | boolean | overrides the actor resource's initial interactivity |
 | `hit_area` | object | overrides the actor resource's area for this placement |
@@ -520,7 +521,8 @@ destination = { x − px·scale, y − pivot.y·scale, w·scale, h·scale }
 The ground point therefore stays fixed across frames, sizes, pivots, mirroring and scale.
 
 **Draw list:** `RoomInstance::drawList()` (`Room/RoomDrawList.h`) describes the whole room,
-back to front by ground y in one order:
+back to front in the room's one [depth order](Rooms.md#depth) (ground y unless a depth or a
+depth line says otherwise):
 - every *visible* [scenery layer](Rooms.md#scenery-layers) (a background is a layer at the
   origin, depth 0), at its runtime position and current frame;
 - every *visible* room object that has a sprite, at its runtime position;

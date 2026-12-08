@@ -2,7 +2,7 @@
 # association, object handles and coroutine cleanup; actor resources, actor instances and actors
 # in rooms. Headless: scripts and image assets are prepared in a scratch asset root.
 schuimm_add_test(RoomTests
-    SOURCES ActorTests.cpp HitTestTests.cpp MovementTests.cpp ObjectAnimationTests.cpp RoomTests.cpp
+    SOURCES ActorTests.cpp HitTestTests.cpp MovementTests.cpp ObjectAnimationTests.cpp RoomTests.cpp SceneCompositionTests.cpp
     LIBRARIES Schuimm::GameBuild Schuimm::ThirdParty::Json Schuimm::ThirdParty::ZLIB # GameBuild brings the room layer and the compiler
     LABELS unit)
 target_include_directories(RoomTests PRIVATE

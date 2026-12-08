@@ -23,6 +23,7 @@ SceneryLayer::SceneryLayer(const SceneryLayerDefinition& definition, script::Obj
     , visible_(definition.visible)
     , pauseable_(definition.pauseable)
     , blocksPicking_(definition.blocksPicking)
+    , depth_(EntityDepth::authored(definition.depth, !definition.depthLine.empty(), definition.position.y))
     , artwork_(std::move(animations))
 {
 }
@@ -34,6 +35,7 @@ SceneryLayer::SceneryLayer(const SceneryLayer& other)
     , visible_(other.visible_)
     , pauseable_(other.pauseable_)
     , blocksPicking_(other.blocksPicking_)
+    , depth_(other.depth_)
     , artwork_(other.artwork_)
 {
 }
@@ -64,7 +66,7 @@ std::optional<RoomSprite> SceneryLayer::sprite(const std::map<AssetPath, Extent2
 
 SceneryLayer::State SceneryLayer::captureState() const
 {
-    return {position_, visible_, pauseable_, blocksPicking_, artwork_.captureState()};
+    return {position_, visible_, pauseable_, blocksPicking_, depth_.state(), artwork_.captureState()};
 }
 
 Status SceneryLayer::restoreState(const State& state)
@@ -73,12 +75,16 @@ Status SceneryLayer::restoreState(const State& state)
     if (!valid(state.position.x) || !valid(state.position.y)) {
         return makeError(ErrorCode::InvalidData, concat(what(), ": invalid position"));
     }
+    if (!EntityDepth::valid(state.depth, !depthLine().empty(), state.position.y)) {
+        return makeError(ErrorCode::InvalidData, concat(what(), ": invalid depth"));
+    }
     auto artwork = artwork_.restored(state.artwork, what());
     if (!artwork) return std::unexpected(artwork.error());
     position_ = state.position;
     visible_ = state.visible;
     pauseable_ = state.pauseable;
     blocksPicking_ = state.blocksPicking;
+    depth_.restore(state.depth);
     artwork_ = std::move(*artwork);
     return {};
 }

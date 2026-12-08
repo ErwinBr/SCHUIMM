@@ -150,6 +150,9 @@ Props blocked picking by default; layers do not, so a prop that relied on that d
 `"blocks_picking": true`. Layer ids are authored identifiers, unique in the whole game. An
 interface's `"layer": n` becomes `"order": n`.
 
+Room objects and layers may add `depth` and `depth_line`, and actor placements `depth`, to
+place them in the room's [depth order](Rooms.md#depth); interface scenes reject these keys.
+
 ## Pre-release resource format and compatibility policy
 
 SCHUIMM is currently in active pre-release development. Its resource formats, scripting

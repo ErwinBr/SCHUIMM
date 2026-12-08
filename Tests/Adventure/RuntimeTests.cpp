@@ -2589,6 +2589,10 @@ SCHUIMM_TEST(Runtime_InterfaceResourcesAndScriptsAreValidated)
     const auto art = compile();
     REQUIRE(!art.has_value());
     CHECK(art.error().message.contains("layers[0].sprite"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","objects":[{"id":"knob","position":[0,0],"depth":3}]})");
+    const auto depth = compile();
+    REQUIRE(!depth.has_value());
+    CHECK(depth.error().message.contains("objects[0].depth: depth belongs to rooms"));
     g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","layer":3})");
     const auto renamed = compile();
     REQUIRE(!renamed.has_value());
@@ -8100,6 +8104,22 @@ func probe_interface_layers():
 	set_position(frame, vec2(7, 8))
 	kept_frame = frame
 
+func probe_depth():
+	print(get_depth(sky))
+	set_depth(sky, -40.5)
+	print(get_depth(sky))
+	print(get_depth(get_actor("cook")))
+	set_depth(get_actor("cook"), 250.0)
+	set_position(get_actor("cook"), vec2(100, 10))
+	print(get_depth(get_actor("cook")))
+	print(get_depth(get_object("mug")))
+
+func depth_of_interface_layer():
+	set_depth(panel_frame, 3.0)
+
+func huge_depth():
+	set_depth(sky, 1.0e9)
+
 func check_interface_layer():
 	print(is_valid(kept_frame))
 	print(get_position(kept_frame))
@@ -8253,4 +8273,20 @@ SCHUIMM_TEST(Layers_PauseFreezesPauseableLayers)
     g.frames(1, 0.05); // Three ticks: half of the looping clip.
     CHECK(flag.player().elapsedTicks() > ticks);
     g.runtime->context().setGamePaused(false);
+}
+
+SCHUIMM_TEST(Layers_DepthNativesApplyToRoomEntitiesOnly)
+{
+    Game g;
+    writeLayeredGame(g);
+    REQUIRE(g.runtime->start("probe_depth").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("0.0\n-40.5\n100.0\n250.0\n50.0\n"));
+    CHECK(g.runtime->activeRoom()->layer("sky")->depth() == -40.5f);
+    REQUIRE(g.runtime->start("depth_of_interface_layer").has_value());
+    g.frames();
+    CHECK(g.joined().contains("depth belongs to room actors, objects and layers"));
+    REQUIRE(g.runtime->start("huge_depth").has_value());
+    g.frames();
+    CHECK(g.joined().contains("the depth must be finite"));
 }

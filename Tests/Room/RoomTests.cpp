@@ -1008,6 +1008,41 @@ SCHUIMM_TEST(RoomLoader_ReadsAndValidatesSceneryLayers)
     CHECK_ERROR(mutated([](Json& j) { j["props"] = Json::array(); }), "props:");
 }
 
+SCHUIMM_TEST(RoomLoader_ReadsAndValidatesDepth)
+{
+    const auto decoded = decode(mutated([](Json& j) {
+        j["layers"][1]["depth"] = 650;
+        j["layers"][1]["depth_line"] = {{0, 0}, {150, 60}, {300, 100}, {450, 30}};
+        j["objects"][0]["depth"] = -12.5;
+        j["objects"][1]["depth_line"] = {{-10, 4}, {10, -4}};
+    }));
+    if (!decoded) std::fprintf(stderr, "  %s\n", decoded.error().message.c_str());
+    REQUIRE(decoded.has_value());
+    CHECK(decoded->layers[1].depth == std::optional<float>{650.0f});
+    REQUIRE(decoded->layers[1].depthLine.size() == 4);
+    CHECK(decoded->layers[1].depthLine[2] == (Vec2{300, 100}));
+    CHECK(decoded->objects[0].depth == std::optional<float>{-12.5f});
+    CHECK(decoded->objects[0].depthLine.empty());
+    CHECK(!decoded->objects[1].depth.has_value());
+    CHECK_EQ(decoded->objects[1].depthLine.size(), std::size_t{2});
+    CHECK(!decoded->layers[0].depth.has_value());
+
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1]["depth"] = "deep"; }), "layers[1].depth:");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["depth"] = 1e9; }), "objects[0].depth:");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["depth_line"] = {{0, 0}}; }), "objects[0].depth_line: a depth line has 2 to 256 points");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["depth_line"] = {{0, 0}, {0, 10}}; }),
+                "objects[0].depth_line[1]: the x coordinates of a depth line must increase strictly");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["depth_line"] = {{0, 0}, {10, 0}, {5, 0}}; }), "objects[0].depth_line[2]:");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["depth_line"] = {{0, 0}, {"a", 0}}; }), "objects[0].depth_line[1]");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["depth_line"] = {{0, 0}, {1e9, 0}}; }), "objects[0].depth_line[1]");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["depth_line"] = 3; }), "objects[0].depth_line: expected an array of points");
+    CHECK_ERROR(mutated([](Json& j) {
+                    Json line = Json::array();
+                    for (int i = 0; i < 257; ++i) line.push_back({i, 0});
+                    j["objects"][0]["depth_line"] = line;
+                }), "a depth line has 2 to 256 points, found 257");
+}
+
 SCHUIMM_TEST(RoomLoader_ValidatesObjectInteractionPositionsAndDirections)
 {
     const auto decoded = decode(mutated([](Json& j) {

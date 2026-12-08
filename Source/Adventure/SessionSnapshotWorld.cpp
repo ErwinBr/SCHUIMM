@@ -826,6 +826,11 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         if (auto status = checkLayers(record.layers, scene.layers(), name); !status) return status;
         auto objects = scene.objects();
         if (record.objects.size() != objects.size()) return std::unexpected(worldInvalid(name, "objects", "not the interface's objects"));
+        // Interface scenes are ordered by y: their entities have no depth.
+        const auto depthless = [](const auto& entity) { return !entity.state.depth.has_value(); };
+        if (!std::ranges::all_of(record.layers, depthless) || !std::ranges::all_of(record.objects, depthless)) {
+            return std::unexpected(worldInvalid(name, "depth", "interface layers and objects have no depth"));
+        }
         for (std::size_t o = 0; o < objects.size(); ++o) {
             if (auto status = checkObject(record.objects[o], objects[o], scene.behaviour(&objects[o]), name); !status) return status;
         }

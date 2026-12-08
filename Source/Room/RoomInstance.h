@@ -64,6 +64,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -154,6 +155,11 @@ public:
     // inherits its room's or interface's (resolved by the owner, so it follows parent changes).
     [[nodiscard]] std::optional<bool> pauseable() const noexcept { return pauseable_; }
     void setPauseable(bool pauseable) noexcept { pauseable_ = pauseable; }
+    // Depth (EntityDepth.h): the ground y, an explicit depth, or the reference depth of the
+    // object's depth line (local points; empty without one).
+    [[nodiscard]] float depth() const noexcept { return depth_.reference(!depthLine().empty(), position_.y); }
+    [[nodiscard]] Status setDepth(float depth) { return depth_.set(depth, !depthLine().empty(), position_.y, what()); }
+    [[nodiscard]] std::span<const Vec2> depthLine() const noexcept { return definition_->depthLine; }
 
     // Free-form state for the game (not used by the engine).
     std::map<std::string, bool, std::less<>> flags;
@@ -201,6 +207,7 @@ public:
         bool visible = true;
         bool interactive = true;
         std::optional<bool> pauseable;
+        std::optional<float> depth; // EntityDepth::state().
         std::vector<std::pair<std::string, bool>> flags;
         std::optional<TextAppearance> text;
         std::string animation;
@@ -226,6 +233,7 @@ private:
     bool visible_ = true;
     bool interactive_;
     std::optional<bool> pauseable_;
+    EntityDepth depth_;
     ArtworkAnimation artwork_;
     const RoomEventSink* events_ = nullptr; // The room's (set by RoomInstance); null for snapshots.
     std::optional<TextAppearance> text_;
@@ -385,6 +393,8 @@ public:
     // The foremost eligible entity at a room-space point. A blocking layer can occlude the point,
     // in which case this returns the same null entity reference as a miss. Never a layer.
     [[nodiscard]] script::Value entityAt(Vec2 position) const;
+    // The groups of entities whose depth lines contradicted each other, as warned about.
+    [[nodiscard]] const std::set<std::string>& reportedDepthCycles() const noexcept { return reportedDepthCycles_; }
 
     // The integration point for event dispatch: invokes the handler `event` of the object with
     // identifier `objectId`, with that object's handle as self (ScriptHost::dispatch).
@@ -461,6 +471,9 @@ private:
                                                    navigation::DestinationPolicy policy, MovementRequestId request);
 
     [[nodiscard]] std::vector<ScenePlacement> sceneOrder() const;
+    [[nodiscard]] std::optional<RectF> compositionBounds(const ScenePlacement& item) const;
+    [[nodiscard]] std::span<const Vec2> depthLineOf(const ScenePlacement& item) const noexcept;
+    [[nodiscard]] std::string describePlacement(const ScenePlacement& item) const;
     [[nodiscard]] std::optional<RoomSprite> spriteFor(const ScenePlacement& item) const;
     [[nodiscard]] std::optional<RoomSprite> sizedSprite(const AssetPath& image, Vec2 position, Vec2 pivot) const;
 
@@ -474,6 +487,9 @@ private:
     bool pauseable_;
     RoomEventSink events_;         // Shared by the actors and objects (stable address).
     TextMetricsProvider* textMetrics_ = nullptr;
+    // The contradictory depth-line groups already warned about (sorted names, joined): each is
+    // reported once per room instance (Rooms.md, "Depth lines").
+    mutable std::set<std::string> reportedDepthCycles_;
     std::vector<SceneryLayer> layers_;
     std::vector<RoomObject> objects_;
     std::vector<std::unique_ptr<ActorInstance>> actors_;

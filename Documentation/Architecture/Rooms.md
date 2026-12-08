@@ -100,6 +100,8 @@ background: the background is a layer at the room origin, usually the first one.
 - `pauseable`: boolean; when left out the layer follows its room (or interface).
 - `blocks_picking`: boolean, default `false`. A blocking layer stops picking behind its
   non-transparent pixels; set it on foreground artwork that should hide what is behind it.
+- `depth`, `depth_line`: where the layer stands in the room's depth order (see
+  [Depth](#depth)). Rooms only: an interface scene rejects them.
 
 A layer has no `name`, `interactive`, `hit_area`, `interaction` or `speech`: those keys are
 rejected.
@@ -140,6 +142,8 @@ Rules:
 - `speech`: optional `font`, `color`, `outline_color`, `outline_width` and `offset` for the object's speech ([Speech.md](Speech.md)). Interface objects and items take the same.
 - `hit_area`: optional rectangle or polygon in object-local coordinates (see [Picking entities](#picking-entities)).
 - `interaction`: optional local offset and final direction (see [Object interaction positions](#object-interaction-positions)).
+- `depth`, `depth_line`: where the object stands in the room's depth order (see [Depth](#depth)).
+  Rooms only: an interface scene rejects them.
 - `sprite`, an animation configuration and `text` exclude each other. This constrains the resource,
   not what the object may show during play: `set_image` shows a run-time image in place of any of
   them ([Dynamic images](Adventure.md#dynamic-images)).
@@ -177,9 +181,9 @@ describes how movement and nearest-reachable navigation apply.
 that room position. Screen-space input and `get_entity_at_screen` search the visible interface
 scenes before consulting the room. [Unified picking](Adventure.md#unified-picking)
 
-Room hit tests follow drawing order. Greater ground y is in front. At equal
-depth, layers draw first, then objects, then actors. Later placements of the same kind are in
-front. Picking never returns a layer. If the query encounters the nonzero alpha of a visible
+Room hit tests follow drawing order: both use the one [depth](#depth) order the room composes
+(`RoomInstance::sceneOrder()`), so what is drawn in front is also picked first. Picking never
+returns a layer. If the query encounters the nonzero alpha of a visible
 layer with `blocks_picking` before it finds an eligible entity, it returns a null entity.
 Transparent layer pixels, hidden layers and layers without `blocks_picking` (the default, as
 for a background) let picks pass through.
@@ -426,14 +430,68 @@ It replaces the earlier `background` and `props`, which had no run-time instance
   positions, approach (`walk_to_entity`), handlers and events. Those natives take an `entity`
   and stop the script with "scenery layers do not support this operation: they are not
   interactive (use an object)". Picking never returns a layer.
-- **Order.** Layers take part in the room's one depth order with objects and actors
-  ([Actors.md](Actors.md#rendering)): ground y, then layers before objects before actors, then
-  file order. A background at the origin is at depth 0, behind everything standing in the room.
+- **Order.** Layers take part in the room's one [depth](#depth) order with objects and actors.
+  A background at the origin is at depth 0, behind everything standing in the room; give it a
+  negative `depth` to keep it behind anything placed above the room's top edge.
 - **Pause.** A layer freezes its animation while the game is paused if its own `pauseable`, or
   when that is unset its room's or interface's, says so.
 - **Snapshots.** Room and interface records carry each layer's state by id
   ([Snapshots.md](Snapshots.md)); references to layers in script values keep their identity
   across a save and load.
+
+## Depth
+
+Actors, objects and layers of a room are drawn and picked in one order, back to front. Each
+has a **depth**; greater depth is in front.
+
+- **Automatic depth.** Without an authored or scripted depth an entity's depth is its ground y
+  (`position.y`): lower on the screen is in front, and the depth follows the entity as it moves.
+- **Scalar depth.** `"depth": d` on an object or layer, a placement's `"depth"` on an actor, or
+  `set_depth(entity, d)` fixes the depth at `d`. It no longer follows movement. `d` is finite and lies
+  within ±1,048,576 (the coordinate limit).
+- **Ties.** At equal depth layers come first, then objects, then actors, each in file order,
+  so the order is deterministic.
+
+### Depth lines
+
+A single depth cannot express artwork that is in front of something on one side and behind it
+on the other: a diagonal railing, a counter seen at an angle, a wall corner. An object or layer
+in a room can have a **depth line** instead, a polyline of 2 to 256 points with strictly
+increasing x:
+
+```json
+{ "id": "railing", "sprite": "Rooms/Deck/railing.png", "position": [400, 300], "pivot": [200, 80],
+  "depth_line": [[-200, -60], [200, 60]] }
+```
+
+- **Points** are local: x relative to the entity's `position.x`, y relative to its **reference
+  depth**, which is its `depth` if given and its ground y otherwise. The line in the example runs
+  from depth 240 at x 200 to depth 360 at x 600.
+- **Between points** the boundary is interpolated linearly; beyond the first and last point it
+  keeps their y (clamped).
+- **Moving** the entity moves the line with it. `set_depth` moves the reference depth (the line
+  keeps its shape); `get_depth` returns the reference depth.
+- **Comparing.** An entity whose artwork (or hit area) overlaps a line's artwork is compared at
+  its own x: it is in front of the line where its depth is greater than the boundary there, and
+  behind it where it is smaller. Two lines whose artwork overlaps are compared at the middle of
+  their shared x range. Equal values keep the tie order above. Entities whose artwork does not
+  overlap are not constrained by each other.
+- **Ordering.** Without depth lines the order is a sort by depth (the fast path). With them,
+  `composeScene` (`Room/SceneComposition.h`, no graphics) turns the comparisons into
+  constraints and orders the room by a topological sort that otherwise follows the sorted
+  order, so the result is deterministic and independent of evaluation order.
+- **Contradictions.** Constraints can contradict each other: two lines that each claim to be in
+  front of the other at different x, or a cycle through an actor. The room then breaks every
+  cycle at its member earliest in the sorted order (that member is drawn first) and logs one
+  warning per distinct set, naming the entities:
+  "room 'deck': the depth lines of actor 'hero', layer 'flat', layer 'slope' contradict each
+  other; they are drawn in a fallback order (split the artwork into more layers to avoid it)".
+  Split such artwork into pieces whose lines do not cross.
+- **Cost.** Composition is computed from current state for every frame and every pick, so it is
+  never stale after movement, animation, `set_depth` or a restore. It costs O(L·N) comparisons
+  for L lines among N entities plus a sort, which is negligible for adventure rooms.
+- **Interfaces** have no depth: their layers, objects and items keep y order, and `depth`,
+  `depth_line` and `set_depth` are rejected there. Items have no depth either.
 
 ## Operation events
 

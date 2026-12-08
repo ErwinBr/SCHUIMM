@@ -8,6 +8,7 @@
 #include "Room/HitAreaLoader.h"
 #include "Room/InterfaceResource.h"
 #include "Room/InteractionPointLoader.h"
+#include "Room/SceneComposition.h"
 #include "Room/SpeechStyleLoader.h"
 
 #include <algorithm>
@@ -150,7 +151,7 @@ private:
                 return fail("layers", concat("at most ", maxSceneryLayers, " layers, found ", layers->size()));
             }
             for (std::size_t i = 0; i < layers->size(); ++i) {
-                SCHUIMM_JSON_TRY(readLayer((*layers)[i], element("layers", i), itemIds, layersOut));
+                SCHUIMM_JSON_TRY(readLayer((*layers)[i], element("layers", i), itemIds, layersOut, interfaceScene));
             }
         }
         if (const Json* objects = optional(root, "objects")) {
@@ -187,12 +188,45 @@ private:
         return {};
     }
 
+    // `depth` and (unless `line` is null) `depth_line`: room entities only.
+    Status readDepth(const Json& value, const std::string& path, bool interfaceScene, std::optional<float>& depth,
+                     std::vector<Vec2>* line) const
+    {
+        for (const char* key : {"depth", "depth_line"}) {
+            if (interfaceScene && optional(value, key) != nullptr) {
+                return fail(member(path, key), "depth belongs to rooms: interface scenes are ordered by y");
+            }
+        }
+        if (const Json* field = optional(value, "depth")) {
+            float stored = 0.0f;
+            SCHUIMM_JSON_TRY(readFloatInRange(*field, member(path, "depth"), -json::maxCoordinate, json::maxCoordinate, stored));
+            depth = stored;
+        }
+        const Json* field = line != nullptr ? optional(value, "depth_line") : nullptr;
+        if (field == nullptr) return {};
+        const std::string linePath = member(path, "depth_line");
+        if (!field->is_array()) return fail(linePath, "expected an array of points");
+        if (field->size() < 2 || field->size() > maxDepthLinePoints) {
+            return fail(linePath, concat("a depth line has 2 to ", maxDepthLinePoints, " points, found ", field->size()));
+        }
+        for (std::size_t i = 0; i < field->size(); ++i) {
+            Vec2 point;
+            SCHUIMM_JSON_TRY(readPoint((*field)[i], element(linePath, i), point));
+            if (!line->empty() && !(point.x > line->back().x)) {
+                return fail(element(linePath, i), "the x coordinates of a depth line must increase strictly from point to point");
+            }
+            line->push_back(point);
+        }
+        return {};
+    }
+
     Status readLayer(const Json& value, const std::string& path, IdMap& ids,
-                     std::vector<SceneryLayerDefinition>& out) const
+                     std::vector<SceneryLayerDefinition>& out, bool interfaceScene) const
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "sprite", "position", "pivot", "animation_resources", "animations",
-                                                 "default_animation", "visible", "pauseable", "blocks_picking"}));
+                                                 "default_animation", "visible", "pauseable", "blocks_picking", "depth",
+                                                 "depth_line"}));
         SceneryLayerDefinition layer;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, layer.id));
         const bool animated = optional(value, "animation_resources") != nullptr || optional(value, "animations") != nullptr ||
@@ -224,6 +258,7 @@ private:
         if (const Json* blocks = optional(value, "blocks_picking")) {
             SCHUIMM_JSON_TRY(readBool(*blocks, member(path, "blocks_picking"), layer.blocksPicking));
         }
+        SCHUIMM_JSON_TRY(readDepth(value, path, interfaceScene, layer.depth, &layer.depthLine));
         out.push_back(std::move(layer));
         return {};
     }
@@ -234,7 +269,7 @@ private:
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "name", "sprite", "position", "pivot", "animation_resources", "animations",
                                                  "default_animation", "interactive", "hit_area", "interaction", "text",
-                                                 "speech", "pauseable"}));
+                                                 "speech", "pauseable", "depth", "depth_line"}));
         RoomObjectDefinition object;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, object.id));
         if (const Json* name = optional(value, "name")) {
@@ -273,6 +308,7 @@ private:
         if (const Json* pauseable = optional(value, "pauseable")) {
             SCHUIMM_JSON_TRY(readBool(*pauseable, member(path, "pauseable"), object.pauseable.emplace()));
         }
+        SCHUIMM_JSON_TRY(readDepth(value, path, interfaceScene, object.depth, &object.depthLine));
         if (const Json* area = optional(value, "hit_area")) {
             SCHUIMM_JSON_TRY(readHitArea(*this, *area, member(path, "hit_area"), object.hitArea));
         }
@@ -501,7 +537,7 @@ private:
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path,
                                    {"id", "name", "actor", "position", "facing", "animation", "scale", "visible", "walk_speed",
-                                    "interactive", "hit_area"}));
+                                    "interactive", "hit_area", "depth"}));
         std::string id;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, id));
         const Json* field = nullptr;
@@ -534,6 +570,7 @@ private:
             SCHUIMM_JSON_TRY(readFloatInRange(*scale, member(path, "scale"), minActorScale, maxActorScale, stored));
             placement.scale = stored;
         }
+        SCHUIMM_JSON_TRY(readDepth(value, path, false, placement.depth, nullptr));
         if (const Json* speed = optional(value, "walk_speed")) {
             float stored = 1.0f;
             SCHUIMM_JSON_TRY(readFloatInRange(*speed, member(path, "walk_speed"), minWalkSpeed, maxWalkSpeed, stored));
