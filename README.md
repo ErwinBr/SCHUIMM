@@ -1,5 +1,7 @@
 # SCHUIMM
 
+<img width="1052" height="172" alt="schuimm_logo" src="https://github.com/user-attachments/assets/268f39fc-b59c-4c65-859b-b5f2908be03d" />
+
 A cross-platform 2D adventure game engine, written in C++23 directly on top of the operating
 systems' own APIs: **Win32 + WGL** on Windows, **Cocoa + NSOpenGLContext** on macOS and
 **X11 + GLX (with XKB)** on Linux. No SDL, GLFW, SFML, bgfx or other frameworks are used.
