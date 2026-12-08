@@ -31,10 +31,11 @@ namespace schuimm::room {
 [[nodiscard]] Sprite makeSprite(const RoomSprite& sprite, const RoomTextures& textures, int layer = 0,
                                 const DynamicTextureCache* dynamic = nullptr);
 // Rotates `sprite` clockwise by `degrees` around `anchor` (in its coordinates) and colours it:
-// the tint (0xRRGGBBFF) with the opacity as alpha. The batch premultiplies it, so a premultiplied
-// texel becomes rgb·tint·opacity, alpha·opacity.
-void applyAppearance(Sprite& sprite, Vec2 anchor, float degrees, std::uint32_t tint, float opacity) noexcept;
-[[nodiscard]] Color tintColor(std::uint32_t tint, float opacity) noexcept;
+// the tint (0xRRGGBBFF) times the light, with the opacity as alpha. The batch premultiplies it,
+// so a premultiplied texel becomes rgb·tint·light·opacity, alpha·opacity.
+void applyAppearance(Sprite& sprite, Vec2 anchor, float degrees, std::uint32_t tint, float opacity,
+                     const LightColor& light = neutralLight) noexcept;
+[[nodiscard]] Color tintColor(std::uint32_t tint, float opacity, const LightColor& light = neutralLight) noexcept;
 // Uploads the dynamic image of `sprite`, if it has one, to `dynamic`. A sprite with a dynamic
 // image and no cache: InvalidState.
 [[nodiscard]] Status prepareDynamicSprite(const RoomSprite& sprite, DynamicTextureCache* dynamic);
@@ -44,9 +45,9 @@ using FontLookup = std::function<Font*(std::string_view font)>;
 
 // A colour code (0xRRGGBBAA, straight alpha) as a Color, and how a text appearance is painted.
 [[nodiscard]] Color colorFromCode(std::uint32_t rgba) noexcept;
-// The text's own colours, multiplied by the tint, their alpha by the opacity.
+// The text's own colours, multiplied by the tint and the light, their alpha by the opacity.
 [[nodiscard]] TextPaint textPaint(const TextAppearance& text, int layer = 0, std::uint32_t tint = 0xFFFFFFFFu,
-                                  float opacity = 1.0f) noexcept;
+                                  float opacity = 1.0f, const LightColor& light = neutralLight) noexcept;
 
 // Submits every item: sprites, and text objects through `fonts` (text is
 // skipped without it). Dynamic images (RoomObject::setImage) are uploaded to `dynamic` first.

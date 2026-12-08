@@ -263,6 +263,15 @@ const script::NativeInterface& adventureInterface()
             add("is_flipped_y", {target}, Bool, immediate, "Whether the artwork is mirrored vertically.");
             add("set_flip_y", {target, Bool}, None, immediate, "Mirrors the artwork vertically around its anchor (not text).");
         }
+        // Light maps (Rooms.md, "Light maps").
+        add("get_light_map", {}, String, immediate, "The active room's selected light map (\"\": none, neutral white light).");
+        add("set_light_map", {String}, None, immediate,
+            "Selects one of the active room's light maps by name (\"\" for none); an unknown name is an error.");
+        for (const auto target : {Actor, Object, Layer}) {
+            add("is_light_map_enabled", {target}, Bool, immediate, "Whether the room's light map lights the room entity.");
+            add("set_light_map_enabled", {target, Bool}, None, immediate,
+                "Lets the room's light map light the room entity, or not (its tint is unchanged).");
+        }
         add("is_visible", {Entity}, Bool, immediate, "Whether the entity is drawn.");
         add("set_visible", {Entity, Bool}, None, immediate, "Shows or hides the entity for rendering and hit testing.");
         add("is_interactive", {Entity}, Bool, immediate, "Whether the entity can be hit tested when visible.");

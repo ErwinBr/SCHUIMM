@@ -29,7 +29,9 @@ namespace schuimm::adventure {
 
 // The logical layout of SessionSnapshot. Raised whenever a record's meaning changes; a snapshot
 // of another schema version is incompatible (no migration).
-inline constexpr std::uint32_t snapshotSchemaVersion = 2; // 2: Milestone 4.9 (scenery layers, depth, appearance)
+// 2: Milestone 4.9 Part I (scenery layers, depth, appearance); 3: Part II (light maps, perspective
+// participation of objects and layers, forced walks).
+inline constexpr std::uint32_t snapshotSchemaVersion = 3;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
 inline constexpr std::uint32_t engineCompatibilityVersion = 1;
@@ -98,6 +100,7 @@ struct LayerRecord {
 struct RoomRecord {
     std::string id; // The session room (WorldSnapshot::rooms).
     bool pauseable = true;
+    std::string lightMap; // The selected light map ("" none), resolved against the room resource.
     SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
     std::vector<ActorRecord> actors;
     std::vector<LayerRecord> layers;

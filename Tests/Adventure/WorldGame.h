@@ -127,6 +127,8 @@ struct WorldGame {
         REQUIRE(font.has_value());
         write("Fonts/Noto.ttf", *font);
         write("Art/sheet.png", test::opaquePng(64, 64));
+        write("Art/day.png", test::solidPng(2, 1, 0xFFF0C0FFu));
+        write("Art/dusk.png", test::solidPng(1, 1, 0x6070C0FFu));
         write("Art/cook.anim.json", R"({ "version": 1, "clips": {
   "idle": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
   "walk": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
@@ -153,6 +155,7 @@ struct WorldGame {
 )");
         write("Rooms/Kitchen.room.json", R"({ "version": 1, "id": "kitchen", "size": { "width": 800, "height": 600 },
   "script": "Rooms/Kitchen.sch",
+  "light_maps": { "day": "Art/day.png", "dusk": "Art/dusk.png" }, "light_map": "day",
   "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [800, 0], [800, 600], [0, 600]] } ] },
   "layers": [
     { "id": "backdrop", "sprite": "Art/sheet.png", "position": [0, 0] },
@@ -160,7 +163,7 @@ struct WorldGame {
     { "id": "pennant", "position": [400, 90], "animation_resources": { "main": "Art/fan.anim.json" },
       "animations": { "flutter": { "resource": "main", "clip": "spin" } }, "default_animation": "flutter" } ],
   "objects": [
-    { "id": "mug", "position": [50, 50], "sprite": "Art/sheet.png" },
+    { "id": "mug", "position": [50, 50], "sprite": "Art/sheet.png", "light_map_enabled": true },
     { "id": "fan", "position": [200, 100], "interaction": {"offset": [0, 40], "direction": "north"}, "animation_resources": { "main": "Art/fan.anim.json" },
       "animations": { "spin": { "resource": "main", "clip": "spin" } }, "default_animation": "spin" },
     { "id": "label", "position": [100, 200], "text": { "value": "Hello", "font": "ui" } } ],
@@ -298,6 +301,9 @@ func mutate(shown: image):
 	set_text(get_object("label"), "Saved")
 	set_text_max_width(get_object("label"), 90.0)
 	set_pauseable(get_current_room(), False)
+	set_light_map("dusk")
+	set_light_map_enabled(chef, False)
+	set_light_map_enabled(get_layer("pennant"), True)
 	add_inventory(get_item("coin"))
 	add_inventory(get_item("key"))
 	set_name(get_item("key"), "Brass key")
@@ -694,11 +700,17 @@ inline std::string describeAppearance(const room::Appearance& a)
                   " rotation ", a.rotation, " flips ", a.flipX, a.flipY);
 }
 
+inline std::string describeLight(bool enabled)
+{
+    return enabled ? " lit" : " unlit";
+}
+
 inline std::string describeObject(const room::RoomObject& object)
 {
     std::string text = concat("  object ", object.id(), " '", object.name(), "' ", object.position().x, ",", object.position().y,
                               " visible ", object.visible(), " interactive ", object.interactive(), " depth ", object.depth(), " pauseable ",
                               object.pauseable() ? (*object.pauseable() ? 1 : 0) : -1, describeAppearance(object.appearance()),
+                              describeLight(object.lightMapEnabled()),
                               " animation ", object.animation(),
                               " status ", static_cast<int>(object.player().status()), " elapsed ", object.player().state().elapsed);
     if (object.text()) text += concat(" text '", object.text()->value, "' width ", object.text()->maxWidth);
@@ -712,7 +724,7 @@ inline std::string describeLayer(const room::SceneryLayer& layer)
 {
     return concat("  layer ", layer.id(), " ", layer.position().x, ",", layer.position().y, " visible ", layer.visible(),
                   " pauseable ", layer.pauseable() ? (*layer.pauseable() ? 1 : 0) : -1, " blocks ", layer.blocksPicking(),
-                  " depth ", layer.depth(), describeAppearance(layer.appearance()),
+                  " depth ", layer.depth(), describeAppearance(layer.appearance()), describeLight(layer.lightMapEnabled()),
                   " animation ", layer.animation(), " status ", static_cast<int>(layer.player().status()), " elapsed ",
                   layer.player().state().elapsed, "\n");
 }
@@ -743,11 +755,11 @@ inline std::string describe(WorldGame& w)
     };
     std::string text = concat("rooms ", roomId(context.currentRoom()), " from ", roomId(context.previousRoom()), "\n");
     if (room::RoomInstance* room = runtime.activeRoom()) {
-        text += concat("room ", room->resource().id, " pauseable ", room->pauseable(), describeBehaviour(room->roomScript(), "visits"), "\n");
+        text += concat("room ", room->resource().id, " pauseable ", room->pauseable(), " light '", room->lightMap(), "'", describeBehaviour(room->roomScript(), "visits"), "\n");
         for (const room::ActorInstance& actor : room->actors()) {
             text += concat("  actor ", actor.id(), " '", actor.name(), "' ", actor.position().x, ",", actor.position().y, " facing ",
                            static_cast<int>(actor.facing()), " visible ", actor.visible(), " pauseable ", actor.pauseable(), " scale ",
-                           actor.baseScale(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), describeAppearance(actor.appearance()), " animation ", actor.animation(), " elapsed ",
+                           actor.baseScale(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), describeAppearance(actor.appearance()), describeLight(actor.lightMapEnabled()), " animation ", actor.animation(), " elapsed ",
                            actor.player().state().elapsed, describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
         }
         for (const room::SceneryLayer& layer : room->layers()) text += describeLayer(layer);

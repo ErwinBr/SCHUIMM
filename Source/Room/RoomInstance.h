@@ -167,6 +167,9 @@ public:
     [[nodiscard]] const Appearance& appearance() const noexcept { return appearance_; }
     [[nodiscard]] Status setAppearance(const Appearance& appearance);
     [[nodiscard]] AppearanceCapabilities appearanceCapabilities() const noexcept;
+    // Whether the room's light map lights it (Rooms.md, "Light maps"); authored, then scripts.
+    [[nodiscard]] bool lightMapEnabled() const noexcept { return lightMapEnabled_; }
+    void setLightMapEnabled(bool enabled) noexcept { lightMapEnabled_ = enabled; }
 
     // Free-form state for the game (not used by the engine).
     std::map<std::string, bool, std::less<>> flags;
@@ -216,6 +219,7 @@ public:
         std::optional<bool> pauseable;
         std::optional<float> depth; // EntityDepth::state().
         Appearance appearance;
+        bool lightMapEnabled = false;
         std::vector<std::pair<std::string, bool>> flags;
         std::optional<TextAppearance> text;
         std::string animation;
@@ -243,6 +247,7 @@ private:
     std::optional<bool> pauseable_;
     EntityDepth depth_;
     Appearance appearance_;
+    bool lightMapEnabled_;
     ArtworkAnimation artwork_;
     const RoomEventSink* events_ = nullptr; // The room's (set by RoomInstance); null for snapshots.
     std::optional<TextAppearance> text_;
@@ -413,6 +418,16 @@ public:
     {
         return sceneProjection(view, appearance.parallax, appearance.zoomFactor);
     }
+    // --- Light maps (Rooms.md, "Light maps") ------------------------------------------------------
+    // The selected light map's name; empty when none is selected (neutral white light).
+    [[nodiscard]] const std::string& lightMap() const noexcept { return lightMap_; }
+    // Selects one of the room's light maps by name, "" none. NotFound (selection unchanged) for a
+    // name the room does not declare.
+    [[nodiscard]] Status setLightMap(std::string_view name);
+    // The selected map's light at a room position (neutralLight without a selection): the same
+    // for every camera, projection and appearance.
+    [[nodiscard]] LightColor lightAt(Vec2 position) const noexcept;
+
     // The groups of entities whose depth lines contradicted each other, as warned about.
     [[nodiscard]] const std::set<std::string>& reportedDepthCycles() const noexcept { return reportedDepthCycles_; }
 
@@ -494,6 +509,8 @@ private:
     [[nodiscard]] std::optional<RectF> compositionBounds(const ScenePlacement& item, const SceneView& view) const;
     [[nodiscard]] const Appearance& appearanceOf(const ScenePlacement& item) const noexcept;
     [[nodiscard]] Vec2 anchorOf(const ScenePlacement& item) const noexcept;
+    // The light an item takes: lightAt(its position) if it takes part, else neutral.
+    [[nodiscard]] LightColor lightOf(const ScenePlacement& item) const noexcept;
     // Room-space artwork of the item (its sprite or text rectangle) to the screen: rotation
     // around the anchor, then the item's projection.
     [[nodiscard]] Transform2D artworkTransform(const ScenePlacement& item, const SceneView& view) const noexcept;
@@ -512,6 +529,8 @@ private:
     bool pauseable_;
     RoomEventSink events_;         // Shared by the actors and objects (stable address).
     TextMetricsProvider* textMetrics_ = nullptr;
+    std::string lightMap_;                           // Selected light map ("" none).
+    const EnvironmentMap* activeLightMap_ = nullptr; // Its data (owned by room_.lightMaps).
     // The contradictory depth-line groups already warned about (sorted names, joined): each is
     // reported once per room instance (Rooms.md, "Depth lines").
     mutable std::set<std::string> reportedDepthCycles_;

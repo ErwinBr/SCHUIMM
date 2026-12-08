@@ -12,20 +12,24 @@ SceneView sceneView(const Camera2D& camera) noexcept
     return {camera.viewport(), camera.position(), camera.zoom(), camera.pixelSnap()};
 }
 
-Color tintColor(std::uint32_t tint, float opacity) noexcept
+Color tintColor(std::uint32_t tint, float opacity, const LightColor& light) noexcept
 {
     Color color = colorFromCode(tint);
+    color.r *= light[0];
+    color.g *= light[1];
+    color.b *= light[2];
     color.a = opacity;
     return color;
 }
 
-void applyAppearance(Sprite& sprite, Vec2 anchor, float degrees, std::uint32_t tint, float opacity) noexcept
+void applyAppearance(Sprite& sprite, Vec2 anchor, float degrees, std::uint32_t tint, float opacity,
+                     const LightColor& light) noexcept
 {
     if (degrees != 0.0f) {
         sprite.origin = {anchor.x - sprite.destination.x, anchor.y - sprite.destination.y};
         sprite.rotation = static_cast<float>(static_cast<double>(degrees) * std::numbers::pi / 180.0);
     }
-    sprite.tint = tintColor(tint, opacity);
+    sprite.tint = tintColor(tint, opacity, light);
 }
 
 Sprite makeSprite(const RoomSprite& roomSprite, const RoomTextures& textures, int layer, const DynamicTextureCache* dynamic)
@@ -45,9 +49,9 @@ Sprite makeSprite(const RoomSprite& roomSprite, const RoomTextures& textures, in
     return sprite;
 }
 
-TextPaint textPaint(const TextAppearance& text, int layer, std::uint32_t tint, float opacity) noexcept
+TextPaint textPaint(const TextAppearance& text, int layer, std::uint32_t tint, float opacity, const LightColor& light) noexcept
 {
-    const Color t = colorFromCode(tint);
+    const Color t = tintColor(tint, 1.0f, light);
     const auto paint = [&](std::uint32_t code) {
         const Color c = colorFromCode(code);
         return Color{c.r * t.r, c.g * t.g, c.b * t.b, c.a * opacity};
@@ -99,7 +103,7 @@ Status drawRoom(Renderer2D& renderer, const RoomDrawList& list, const RoomTextur
         if (item.sprite) {
             useView(base);
             Sprite sprite = makeSprite(*item.sprite, textures, layer, dynamic);
-            applyAppearance(sprite, item.anchor, item.rotation, item.tint, item.opacity);
+            applyAppearance(sprite, item.anchor, item.rotation, item.tint, item.opacity, item.light);
             renderer.drawSprite(sprite);
         } else if (item.text && fonts) {
             // Text turns through the view: the layout's glyphs stay as they are.
@@ -109,7 +113,7 @@ Status drawRoom(Renderer2D& renderer, const RoomDrawList& list, const RoomTextur
             if (appearance == nullptr || block == nullptr) continue;
             // A font the lookup does not know draws nothing; the game build checks the ids.
             if (Font* font = fonts(appearance->font)) {
-                drawTextBlock(renderer, *font, *block, item.text->topLeft, textPaint(*appearance, layer, item.tint, item.opacity));
+                drawTextBlock(renderer, *font, *block, item.text->topLeft, textPaint(*appearance, layer, item.tint, item.opacity, item.light));
             }
         }
     }

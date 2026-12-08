@@ -11,13 +11,14 @@
 // Layers and objects are placed with their pivot on their position (Rooms.md); actors with their
 // current frame's pivot on their ground point, at their effective scale (ActorRenderState.h).
 // Flipping is already applied to the sprite (mirrored around the anchor); rotation, projection,
-// tint and opacity are the item's (EntityProjection.h). Fully transparent items are left out.
+// tint, light and opacity are the item's (EntityProjection.h). Fully transparent items are left out.
 
 #include "Core/Common/Geometry.h"
 #include "Core/Common/Transform2D.h"
 #include "Resource/AssetPath.h"
 #include "Room/TextAppearance.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -30,6 +31,11 @@ class Image;
 }
 
 namespace schuimm::room {
+
+// Environmental light (Rooms.md, "Light maps"): R, G, B factors, 0 to 1, that multiply an
+// item's manual tint. Neutral (no light map, or an entity that does not take part) is white.
+using LightColor = std::array<float, 3>;
+inline constexpr LightColor neutralLight{1.0f, 1.0f, 1.0f};
 
 // A text object to draw: its appearance and layout (owned by the object, valid while the list
 // is drawn) and the top-left corner of its block.
@@ -69,7 +75,8 @@ struct RoomDrawItem {
     Vec2 anchor{};                 // The rotation centre, in room coordinates: the position.
     float rotation = 0.0f;         // Degrees clockwise.
     float opacity = 1.0f;
-    std::uint32_t tint = 0xFFFFFFFFu; // 0xRRGGBBFF.
+    std::uint32_t tint = 0xFFFFFFFFu; // 0xRRGGBBFF: the manual tint.
+    LightColor light = neutralLight;  // The light map's colour at the entity; multiplies the tint.
 };
 
 [[nodiscard]] inline bool sceneDepthBefore(float leftDepth, std::size_t leftSequence,

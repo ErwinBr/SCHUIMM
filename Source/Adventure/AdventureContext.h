@@ -303,6 +303,10 @@ private:
     void addImageNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addSaveNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addAppearanceNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addEnvironmentNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    // A room actor, object or layer for an environmental property (EnvironmentNatives.cpp);
+    // `what` names the property ("light maps") in the error for interface entities and items.
+    [[nodiscard]] Result<Entity> environmentTarget(const script::Value& reference, std::string_view what) const;
     // An entity's appearance and how to change it (AppearanceNatives.cpp). `projection`: the
     // property is a parallax or zoom factor, which interface entities and items do not have.
     struct AppearanceTarget {

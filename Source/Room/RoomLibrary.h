@@ -11,6 +11,7 @@
 #include "Room/ActorLibrary.h"
 #include "Room/ActorResource.h"
 #include "Room/AlphaMask.h"
+#include "Room/EnvironmentMap.h"
 #include "Room/InterfaceResource.h"
 #include "Room/ObjectAnimation.h"
 #include "Room/RoomResource.h"
@@ -57,6 +58,9 @@ struct LoadedRoom {
     // Per layer, likewise (null for a layer with a static sprite).
     std::vector<std::shared_ptr<const ObjectAnimationSet>> layerAnimations = {};
     std::map<AssetPath, std::shared_ptr<const AlphaMask>> alphaMasks = {};
+    // The decoded light maps by name (every one in resource->lightMaps), RGB at their authored
+    // resolution (EnvironmentMap.h).
+    std::map<std::string, std::shared_ptr<const EnvironmentMap>, std::less<>> lightMaps = {};
 };
 
 // Checks that `room.actors` matches the placements and that each placement's configuration is
@@ -83,6 +87,10 @@ public:
     [[nodiscard]] Result<SceneArtwork> loadSceneArtwork(const AssetPath& source, std::span<const SceneryLayerDefinition> layers,
                                                         std::span<const RoomObjectDefinition> objects);
     [[nodiscard]] Result<std::shared_ptr<const AlphaMask>> loadAlphaMask(const AssetPath& path);
+    // A light map (RGB) or a texture scale map (grey), decoded once and shared while used: the
+    // decoded RGBA image is dropped after conversion.
+    [[nodiscard]] Result<std::shared_ptr<const EnvironmentMap>> loadEnvironmentMap(const AssetPath& path,
+                                                                               EnvironmentMap::Channels channels);
     void unloadAll();
     [[nodiscard]] std::size_t resourceCount() const noexcept { return resources_.size(); }
     [[nodiscard]] const std::shared_ptr<const script::Program>& program() const noexcept { return program_; }
@@ -102,6 +110,7 @@ private:
     const AssetLocator& locator_;
     // Rooms keep masks alive. Weak entries allow sharing without retaining unused masks.
     std::map<AssetPath, std::weak_ptr<const AlphaMask>> alphaMasks_;
+    std::map<std::pair<AssetPath, EnvironmentMap::Channels>, std::weak_ptr<const EnvironmentMap>> environmentMaps_;
     std::shared_ptr<const script::Program> program_;
     ResourceCache<RoomResource> resources_;
     std::map<AssetPath, std::shared_ptr<const navigation::NavigationMap>> navigation_;

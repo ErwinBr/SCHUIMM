@@ -72,6 +72,13 @@ Result<std::unique_ptr<RoomInstance>> RoomInstance::create(LoadedRoom room, scri
                                     resolved ? "animations for a static layer" : "the animations are not resolved"));
         }
     }
+    for (const auto& [name, image] : room.resource->lightMaps) {
+        const auto map = room.lightMaps.find(name);
+        if (map == room.lightMaps.end() || map->second == nullptr || map->second->channels() != EnvironmentMap::Channels::Rgb) {
+            return makeError(ErrorCode::InvalidArgument,
+                             concat("room '", room.resource->id, "': light map '", name, "' is not loaded"));
+        }
+    }
     // Every actor is created before the instance exists: a failure publishes nothing.
     const auto& placements = room.resource->actors;
     std::vector<std::unique_ptr<ActorInstance>> actors;
@@ -100,6 +107,10 @@ RoomInstance::RoomInstance(LoadedRoom room, script::ScriptHost& host, std::share
     , actors_(std::move(actors))
     , globals_(std::move(globals))
 {
+    if (room_.resource->lightMap) {
+        [[maybe_unused]] const Status selected = setLightMap(*room_.resource->lightMap);
+        SCHUIMM_ASSERT(selected.has_value(), "the loader checked the initial light map");
+    }
     const auto& layers = room_.resource->layers;
     layers_.reserve(layers.size());
     for (std::size_t i = 0; i < layers.size(); ++i) {
@@ -193,6 +204,7 @@ RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef
     , pauseable_(definition.pauseable)
     , depth_(EntityDepth::authored(definition.depth, !definition.depthLine.empty(), definition.position.y))
     , appearance_(definition.appearance)
+    , lightMapEnabled_(definition.lightMapEnabled)
     , artwork_(std::move(animations))
     , text_(definition.text)
 {
@@ -228,6 +240,7 @@ RoomObject::RoomObject(const RoomObject& other)
     , pauseable_(other.pauseable_)
     , depth_(other.depth_)
     , appearance_(other.appearance_)
+    , lightMapEnabled_(other.lightMapEnabled_)
     , artwork_(other.artwork_)
     , text_(other.text_)
     , image_(other.image_)
@@ -284,6 +297,7 @@ RoomObject::State RoomObject::captureState() const
     state.pauseable = pauseable_;
     state.depth = depth_.state();
     state.appearance = appearance_;
+    state.lightMapEnabled = lightMapEnabled_;
     for (const auto& [flag, value] : flags) state.flags.emplace_back(flag, value);
     state.text = text_;
     const ArtworkAnimation::State artwork = artwork_.captureState();
@@ -320,6 +334,7 @@ Status RoomObject::restoreState(const State& state)
     pauseable_ = state.pauseable;
     depth_.restore(state.depth);
     appearance_ = state.appearance;
+    lightMapEnabled_ = state.lightMapEnabled;
     flags = std::move(restoredFlags);
     if (text_ != state.text) {
         text_ = state.text;
@@ -844,6 +859,44 @@ std::optional<RectF> RoomInstance::artworkScreenBounds(const RoomObject& object,
     return transformedBounds(toScreen, mirrored(sprite->destination, object.position(), a.flipX, a.flipY));
 }
 
+Status RoomInstance::setLightMap(std::string_view name)
+{
+    if (name.empty()) {
+        lightMap_.clear();
+        activeLightMap_ = nullptr;
+        return {};
+    }
+    const auto found = room_.lightMaps.find(name);
+    if (found == room_.lightMaps.end() || !resource().lightMaps.contains(name)) {
+        std::string known;
+        for (const auto& [declared, image] : resource().lightMaps) known += concat(known.empty() ? "" : ", ", declared);
+        return makeError(ErrorCode::NotFound, concat("room '", resource().id, "' has no light map '", name, "'",
+                                                     known.empty() ? std::string(" (it declares none)")
+                                                                   : concat(" (it declares ", known, ")")));
+    }
+    lightMap_ = found->first;
+    activeLightMap_ = found->second.get();
+    return {};
+}
+
+LightColor RoomInstance::lightAt(Vec2 position) const noexcept
+{
+    if (activeLightMap_ == nullptr) return neutralLight;
+    return activeLightMap_->sample(resource().size, position);
+}
+
+LightColor RoomInstance::lightOf(const ScenePlacement& item) const noexcept
+{
+    bool enabled = false;
+    switch (item.kind) {
+    case RoomDrawKind::Layer: enabled = layers_[item.index].lightMapEnabled(); break;
+    case RoomDrawKind::Object: enabled = objects_[item.index].lightMapEnabled(); break;
+    case RoomDrawKind::Actor: enabled = actors_[item.index]->lightMapEnabled(); break;
+    case RoomDrawKind::Item: break;
+    }
+    return enabled ? lightAt(anchorOf(item)) : neutralLight;
+}
+
 RoomDrawList RoomInstance::drawList(const SceneView& view) const
 {
     RoomDrawList list;
@@ -856,6 +909,7 @@ RoomDrawList RoomInstance::drawList(const SceneView& view) const
         drawn.rotation = a.rotation;
         drawn.opacity = a.opacity;
         drawn.tint = a.tint;
+        drawn.light = lightOf(item);
         return drawn;
     };
     for (const ScenePlacement& item : order) {

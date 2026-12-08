@@ -209,6 +209,26 @@ SCHUIMM_TEST(Manifest_EachComponentChangesOnlyWithItsOwnContent)
     CHECK(media.program == edited.program);
 }
 
+// Milestone 4.9 Part II: every light map of a room is media, the inactive ones too.
+SCHUIMM_TEST(Manifest_EveryLightMapIsMedia)
+{
+    WorldGame w;
+    const AssetPath game = AssetPath::parse("Game.game.json").value();
+    const auto media = [&] {
+        auto manifest = buildGameManifest(*w.locator, game);
+        REQUIRE(manifest.has_value());
+        CHECK(find(*manifest, "Art/day.png") != nullptr);
+        CHECK(find(*manifest, "Art/dusk.png") != nullptr);
+        return manifest->fingerprints.media;
+    };
+    const Sha256Digest before = media();
+    w.write("Art/dusk.png", test::solidPng(1, 1, 0x6070C1FFu)); // Not selected when the room starts.
+    const Sha256Digest inactive = media();
+    CHECK(inactive != before);
+    w.write("Art/day.png", test::solidPng(2, 1, 0xFFF0C1FFu)); // Selected.
+    CHECK(media() != inactive);
+}
+
 SCHUIMM_TEST(Manifest_FilesTheGameDoesNotReferenceAreIgnored)
 {
     const DemoCopy demo("manifest-unreferenced");
@@ -258,11 +278,14 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     other = current;
     other.schemaVersion += 1;
     CHECK(rejects(other, "snapshot schema"));
-    // The schema before Milestone 4.9's scenery layers, depth and appearance records.
-    static_assert(snapshotSchemaVersion == 2u);
-    other = current;
-    other.schemaVersion = 1;
-    CHECK(rejects(other, "snapshot schema (1, engine reads 2)"));
+    // The schemas before Milestone 4.9 Part I (scenery layers, depth, appearance) and Part II
+    // (light maps, perspective participation, forced walks).
+    static_assert(snapshotSchemaVersion == 3u);
+    for (const std::uint32_t old : {1u, 2u}) {
+        other = current;
+        other.schemaVersion = old;
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 3)")));
+    }
     other = current;
     other.engineVersion += 1;
     CHECK(rejects(other, "engine compatibility version"));
@@ -303,6 +326,11 @@ SCHUIMM_TEST(World_ARestoredSessionContinuesWhereItWasCaptured)
     CHECK(before.contains("item key 'Brass key' visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5"));
     CHECK(before.contains("tint 16711935 rotation 15")); // hud_frame: #00FF00.
     CHECK(fenceDepth(w) == 3.0f * room::maxEntityDepth); // A depth line moved past 2^20 after set_depth.
+    // Part II: the alternate light map and changed participation (the authored ones: day, cook
+    // lit, pennant unlit).
+    CHECK(before.contains("light 'dusk'"));
+    CHECK(before.contains("actor cook 'Chef'") && before.contains("unlit animation"));
+    CHECK(before.contains("layer pennant") && before.contains("flips 01 lit"));
     auto snapshot = w.session->captureSnapshot();
     if (!snapshot) std::fprintf(stderr, "%s\n", snapshot.error().message.c_str());
     REQUIRE(snapshot.has_value());
@@ -406,21 +434,27 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
     rejects("globals", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.script.globals.pop_back(); });
     rejects("image", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].imageSize.x = -1.0f; });
     rejects("layers", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers.pop_back(); });
-    rejects("layer id", ErrorCode::InvalidData, [](SessionSnapshot& s) { std::swap(s.world.room->layers[0].id, s.world.room->layers[1].id); });
-    rejects("layer position", ErrorCode::InvalidData, [](SessionSnapshot& s) {
-        s.world.room->layers[0].state.position.x = std::numeric_limits<float>::infinity();
+    // Layers by authored id: the records follow the resource's order.
+    const auto layer = [](SessionSnapshot& s, std::string_view id) -> LayerRecord& {
+        return *std::ranges::find(s.world.room->layers, id, &LayerRecord::id);
+    };
+    rejects("layer id", ErrorCode::InvalidData, [&](SessionSnapshot& s) { std::swap(layer(s, "backdrop").id, layer(s, "pennant").id); });
+    rejects("layer position", ErrorCode::InvalidData, [&](SessionSnapshot& s) {
+        layer(s, "backdrop").state.position.x = std::numeric_limits<float>::infinity();
     });
-    rejects("layer animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers[1].state.artwork.animation = "missing"; });
-    rejects("static layer animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers[0].state.artwork.animation = "flutter"; });
-    rejects("layer opacity", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers[0].state.appearance.opacity = 2.0f; });
+    rejects("layer animation", ErrorCode::InvalidData, [&](SessionSnapshot& s) { layer(s, "pennant").state.artwork.animation = "missing"; });
+    rejects("static layer animation", ErrorCode::InvalidData, [&](SessionSnapshot& s) { layer(s, "backdrop").state.artwork.animation = "flutter"; });
+    rejects("layer opacity", ErrorCode::InvalidData, [&](SessionSnapshot& s) { layer(s, "backdrop").state.appearance.opacity = 2.0f; });
+    rejects("light map", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->lightMap = "night"; });
+    rejects("interface light", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].objects[0].state.lightMapEnabled = true; });
     rejects("unnormalized rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].state.appearance.rotation = 360.0f; });
     rejects("translucent tint", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].state.appearance.tint = 0xFFFFFF00u; });
     rejects("actor rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.appearance.rotation = 10.0f; });
     rejects("actor flip", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.appearance.flipX = true; });
     rejects("interface parallax", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].layers[0].state.appearance.zoomFactor = 0.5f; });
     rejects("item rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.items[0].appearance.rotation = 90.0f; });
-    rejects("layer depth", ErrorCode::InvalidData, [](SessionSnapshot& s) {
-        s.world.room->layers[0].state.depth = std::numeric_limits<float>::quiet_NaN();
+    rejects("layer depth", ErrorCode::InvalidData, [&](SessionSnapshot& s) {
+        layer(s, "fence").state.depth = std::numeric_limits<float>::quiet_NaN();
     });
     rejects("actor depth", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.depth = 5e7f; });
     rejects("interface depth", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].objects[0].state.depth = 1.0f; });

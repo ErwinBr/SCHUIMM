@@ -18,6 +18,7 @@ add_library(schuimm_room STATIC
     Facing.cpp
     HitAreaLoader.cpp
     InteractionPointLoader.cpp
+    EnvironmentMap.cpp
     Perspective.cpp
     RoomEvents.cpp
     RoomInstance.cpp

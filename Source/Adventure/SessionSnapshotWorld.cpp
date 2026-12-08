@@ -366,6 +366,7 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         RoomRecord room;
         room.id = room_->resource().id;
         room.pauseable = room_->pauseable();
+        room.lightMap = room_->lightMap();
         auto own = behaviour(room_->roomScript());
         if (!own) return std::unexpected(own.error());
         room.behaviour = *own;
@@ -753,6 +754,9 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
                                                  scratch.error().code));
         }
         room::RoomInstance& instance = **scratch;
+        if (auto status = instance.setLightMap(record.lightMap); !status) {
+            return std::unexpected(worldInvalid(name, "lightMap", status.error().message));
+        }
         if (auto status = behaviourOf(record.behaviour, instance.roomScript(), nullptr, name); !status) return status;
         auto actors = instance.actors();
         if (record.actors.size() != actors.size()) return std::unexpected(worldInvalid(name, "actors", "not the room's actors"));
@@ -835,6 +839,10 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         const auto unprojected = [](const auto& entity) { return entity.state.appearance.defaultProjection(); };
         if (!std::ranges::all_of(record.layers, unprojected) || !std::ranges::all_of(record.objects, unprojected)) {
             return std::unexpected(worldInvalid(name, "appearance", "interface layers and objects have no parallax or zoom factor"));
+        }
+        const auto unlit = [](const auto& entity) { return !entity.state.lightMapEnabled; };
+        if (!std::ranges::all_of(record.layers, unlit) || !std::ranges::all_of(record.objects, unlit)) {
+            return std::unexpected(worldInvalid(name, "lightMapEnabled", "interface layers and objects are not lit"));
         }
         for (std::size_t o = 0; o < objects.size(); ++o) {
             if (auto status = checkObject(record.objects[o], objects[o], scene.behaviour(&objects[o]), name); !status) return status;
@@ -1458,6 +1466,7 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
     };
     if (world.room) {
         room_->setPauseable(world.room->pauseable);
+        if (auto status = room_->setLightMap(world.room->lightMap); !status) return status; // Validated above.
         auto actors = room_->actors();
         for (std::size_t i = 0; i < actors.size(); ++i) {
             const ActorRecord& record = world.room->actors[i];

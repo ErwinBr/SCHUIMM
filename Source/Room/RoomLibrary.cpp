@@ -67,6 +67,14 @@ Result<LoadedRoom> RoomLibrary::load(const AssetPath& room)
     loaded.objectAnimations = std::move(artwork->objectAnimations);
     loaded.layerAnimations = std::move(artwork->layerAnimations);
     loaded.alphaMasks = std::move(artwork->alphaMasks);
+    std::erase_if(environmentMaps_, [](const auto& item) { return item.second.expired(); });
+    for (const auto& [name, image] : loaded.resource->lightMaps) {
+        auto map = loadEnvironmentMap(image, EnvironmentMap::Channels::Rgb);
+        if (!map) {
+            return makeError(map.error().code, concat(room.view(), ": light_maps.", name, ": ", map.error().message));
+        }
+        loaded.lightMaps.emplace(name, std::move(*map));
+    }
     return loaded;
 }
 
@@ -123,6 +131,22 @@ Result<std::shared_ptr<const AlphaMask>> RoomLibrary::loadAlphaMask(const AssetP
     auto mask = std::make_shared<const AlphaMask>(*image);
     alphaMasks_[path] = mask;
     return mask;
+}
+
+Result<std::shared_ptr<const EnvironmentMap>> RoomLibrary::loadEnvironmentMap(const AssetPath& path,
+                                                                            EnvironmentMap::Channels channels)
+{
+    const auto key = std::pair{path, channels};
+    if (const auto found = environmentMaps_.find(key); found != environmentMaps_.end()) {
+        if (auto map = found->second.lock()) return map;
+    }
+    auto image = loadImage(locator_, path);
+    if (!image) return std::unexpected(image.error());
+    auto map = channels == EnvironmentMap::Channels::Rgb ? EnvironmentMap::fromRgb(*image) : EnvironmentMap::fromGrey(*image);
+    if (!map) return makeError(map.error().code, concat("'", path.view(), "': ", map.error().message));
+    auto shared = std::make_shared<const EnvironmentMap>(std::move(*map));
+    environmentMaps_[key] = shared;
+    return shared;
 }
 
 Result<SceneArtwork> RoomLibrary::loadArtwork(const AssetPath& room, std::span<const SceneryLayerDefinition> layers,
@@ -243,6 +267,7 @@ void RoomLibrary::unloadAll()
 {
     resources_.unloadAll();
     alphaMasks_.clear();
+    environmentMaps_.clear();
     navigation_.clear();
     actors_.unloadAll();
 }

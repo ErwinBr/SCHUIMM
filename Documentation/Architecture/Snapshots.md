@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion` (2 since Milestone 4.9): the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (3 since Milestone 4.9 Part II): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -274,23 +274,27 @@ any more as a fresh owner.
 
 What is recorded:
 
-* **Room:** the active room's id, its pauseability and behaviour; the current and previous
-  room and the entry object.
+* **Room:** the active room's id, its pauseability, its selected [light map](Rooms.md#light-maps)
+  by name (`""` none; a name the room does not declare is rejected) and behaviour; the current
+  and previous room and the entry object. Map images are never stored: they belong to the
+  resource, whose media the compatibility check covers.
 * **Actors:** name, position, facing, visibility, interactivity, pauseability, base scale,
-  perspective scaling, walk speed, the depth if fixed, the appearance (never a rotation or flip), the logical animation and its selection, the playback
+  perspective scaling, walk speed, light map participation, the depth if fixed, the appearance (never a rotation or flip), the logical animation and its selection, the playback
   (clip, status, elapsed ticks, generation), the animation clock's remainder, the movement
   (status, request, requested and resolved destinations, the path, the next waypoint and the
   distance travelled along its segment), and the behaviour. The flip and the clip are derived again from the animation and facing.
 * **Objects** (room and interface): name, position, visibility, interactivity, pauseability,
   flags, the [depth](Rooms.md#depth) if fixed (room objects only), the
-  [appearance](Rooms.md#projection-and-appearance) (parallax and zoom factor in rooms only), the text appearance, the animation and its playback, the run-time image (`set_image`:
+  [appearance](Rooms.md#projection-and-appearance) (parallax and zoom factor in rooms only), light map participation
+  (always off in interfaces), the text appearance, the animation and its playback, the run-time image (`set_image`:
   an image record and the display size), and the behaviour.
 * **Depth** (actors, objects, layers): without a depth line the stored depth is one that was
   supplied, within ±1,048,576. With a line it is the reference depth's offset from y, within
   ±2,097,152, and the reference it gives within ±3,145,728: everything `set_depth` followed by a
   move can produce. Anything else is rejected.
 * **Scenery layers** (room and interface), by id: position, visibility, pauseability
-  (`null` inherits), `blocks_picking`, the depth if fixed (room layers only), the appearance, and for an animated layer the logical animation, its
+  (`null` inherits), `blocks_picking`, the depth if fixed (room layers only), the appearance, light map participation
+  (always off in interfaces), and for an animated layer the logical animation, its
   playback and the animation clock's remainder. A static layer's record carries no animation;
   one that does, or that names an animation the layer does not have, is rejected.
 * **Interfaces:** id, position, visibility, modality, order, pauseability, opacity, the fade in

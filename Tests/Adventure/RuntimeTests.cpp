@@ -8157,6 +8157,26 @@ func too_opaque():
 func infinite_rotation():
 	set_rotation(sky, 1.0e300)
 
+func probe_light():
+	print(get_light_map())
+	set_light_map("night")
+	print(get_light_map())
+	print(is_light_map_enabled(get_actor("cook")))
+	print(is_light_map_enabled(sky))
+	print(is_light_map_enabled(get_object("mug")))
+	set_light_map_enabled(sky, True)
+	set_light_map_enabled(get_actor("cook"), False)
+	print(is_light_map_enabled(sky))
+	print(is_light_map_enabled(get_actor("cook")))
+	set_light_map("")
+	print(get_light_map() == "")
+
+func unknown_light_map():
+	set_light_map("moon")
+
+func light_interface_layer():
+	set_light_map_enabled(panel_frame, True)
+
 func check_interface_layer():
 	print(is_valid(kept_frame))
 	print(get_position(kept_frame))
@@ -8165,6 +8185,7 @@ func check_interface_layer():
 
 constexpr std::string_view layeredKitchen = R"({ "version": 1, "id": "kitchen", "size": { "width": 400, "height": 300 },
   "script": "Rooms/Kitchen.sch",
+  "light_maps": { "day": "Art/sheet.png", "night": "Art/sheet.png" }, "light_map": "day",
   "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [400, 0], [400, 300], [0, 300]] } ] },
   "layers": [ { "id": "sky", "sprite": "Art/sheet.png", "position": [0, 0] },
               { "id": "flag", "position": [300, 40], "animation_resources": { "main": "Art/flag.anim.json" },
@@ -8326,6 +8347,30 @@ SCHUIMM_TEST(Layers_DepthNativesApplyToRoomEntitiesOnly)
     REQUIRE(g.runtime->start("huge_depth").has_value());
     g.frames();
     CHECK(g.joined().contains("the depth must be finite"));
+}
+
+// Milestone 4.9 Part II: the light map natives select the room's maps and set which room
+// entities take part; interface entities are refused, and failed changes change nothing.
+SCHUIMM_TEST(LightMaps_NativesSelectMapsAndParticipation)
+{
+    Game g;
+    writeLayeredGame(g);
+    room::RoomInstance* room = g.runtime->activeRoom();
+    REQUIRE(room != nullptr);
+    CHECK_EQ(room->lightMap(), std::string("day")); // The authored selection.
+    REQUIRE(g.runtime->start("probe_light").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("day\nnight\nTrue\nFalse\nFalse\nTrue\nFalse\nTrue\n"));
+    CHECK(room->lightMap().empty());
+    CHECK(room->layer("sky")->lightMapEnabled());
+    CHECK(!room->actor("cook")->lightMapEnabled());
+    REQUIRE(g.runtime->start("unknown_light_map").has_value());
+    g.frames();
+    CHECK(g.joined().contains("room 'kitchen' has no light map 'moon' (it declares day, night)"));
+    CHECK(room->lightMap().empty()); // Unchanged.
+    REQUIRE(g.runtime->start("light_interface_layer").has_value());
+    g.frames();
+    CHECK(g.joined().contains("light maps belong to room actors, objects and layers, not to interface scenes and items"));
 }
 
 SCHUIMM_TEST(Layers_AppearanceNativesCheckValuesAndCapabilities)

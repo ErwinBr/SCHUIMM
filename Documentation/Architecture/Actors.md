@@ -78,6 +78,7 @@ its clips and images are in the same folder.
 | `hit_area` | object | optional [rectangle or polygon](Rooms.md#picking-entities) relative to the actor's ground point |
 | `interaction` | object | optional [interaction definitions by facing](#actor-interaction-positions) |
 | `perspective_scale` | boolean | default `true`: the room's scale map scales the actor ([Perspective](#perspective)) |
+| `light_map_enabled` | boolean | default `true`: the room's [light map](Rooms.md#light-maps) lights the actor (a placement may override it) |
 | `movement` | object | how the actor walks ([Movement](#movement)); leave it out for decorative actors |
 
 **Animations:**
@@ -253,6 +254,7 @@ A room resource lists its actors in an optional `actors` array ([Rooms.md](Rooms
 | `walk_speed` | number | overrides the resource's `movement.speed` for this actor (it must be able to walk) |
 | `interactive` | boolean | overrides the actor resource's initial interactivity |
 | `hit_area` | object | overrides the actor resource's area for this placement |
+| `light_map_enabled` | boolean | overrides the actor resource's `light_map_enabled` for this placement |
 
 `RoomLibrary::load` loads each placement's actor resource (cached in its `ActorLibrary`) and
 checks that the placement's animation and facing resolve. Errors name the placement, for example

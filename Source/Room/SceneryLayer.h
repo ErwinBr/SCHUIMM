@@ -70,6 +70,9 @@ public:
         return {};
     }
     [[nodiscard]] static AppearanceCapabilities appearanceCapabilities() noexcept { return {true, true, true}; }
+    // Whether the room's light map lights it (Rooms.md, "Light maps"); authored, then scripts.
+    [[nodiscard]] bool lightMapEnabled() const noexcept { return lightMapEnabled_; }
+    void setLightMapEnabled(bool enabled) noexcept { lightMapEnabled_ = enabled; }
 
     // The current artwork: the animation frame, or the static sprite placed with its pivot.
     [[nodiscard]] std::optional<RoomSprite> sprite(const std::map<AssetPath, Extent2D>& sizes) const;
@@ -96,6 +99,7 @@ public:
         std::optional<float> depth; // EntityDepth::state().
         Appearance appearance;
         ArtworkAnimation::State artwork;
+        bool lightMapEnabled = false;
     };
     [[nodiscard]] State captureState() const;
     // Applies a captured state: checked first (nothing changes on failure), no events.
@@ -115,6 +119,7 @@ private:
     bool blocksPicking_;
     EntityDepth depth_;
     Appearance appearance_;
+    bool lightMapEnabled_;
     ArtworkAnimation artwork_;
     const RoomEventSink* events_ = nullptr; // The owner's; null for copies.
 };

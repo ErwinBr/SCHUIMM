@@ -69,6 +69,7 @@ struct ActorConfiguration {
     std::optional<float> walkSpeed; // Defaults to the resource's movement speed.
     bool interactive = true;
     std::optional<std::string> name{};
+    bool lightMapEnabled = true;
 };
 
 // The configuration an actor starts with when nothing overrides it: the resource's defaults.
@@ -149,6 +150,9 @@ public:
     [[nodiscard]] float effectiveScale() const noexcept;
     [[nodiscard]] bool perspectiveScaling() const noexcept { return perspectiveScaling_; }
     void setPerspectiveScaling(bool enabled) noexcept { perspectiveScaling_ = enabled; }
+    // Whether the room's light map lights it (Rooms.md, "Light maps"); authored, then scripts.
+    [[nodiscard]] bool lightMapEnabled() const noexcept { return lightMapEnabled_; }
+    void setLightMapEnabled(bool enabled) noexcept { lightMapEnabled_ = enabled; }
 
     // --- Movement ------------------------------------------------------------------------------
     // Walking is requested through RoomInstance::walkTo (it needs the room's navigation).
@@ -205,6 +209,7 @@ public:
         float baseScale = 1.0f;
         bool perspectiveScaling = true;
         float walkSpeed = 0.0f;
+        bool lightMapEnabled = true;
         std::string animation;
         animation::AnimationPlayer::State playback;
         std::uint64_t clockRemainder = 0;
@@ -252,6 +257,7 @@ private:
     Appearance appearance_;
     float baseScale_;
     bool perspectiveScaling_;
+    bool lightMapEnabled_;
     const ScaleMap* perspective_;
     std::string animation_;
     bool flipX_;

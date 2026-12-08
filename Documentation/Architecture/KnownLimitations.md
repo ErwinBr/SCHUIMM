@@ -155,6 +155,11 @@ See [Rooms.md](Rooms.md).
 * Interface fades change opacity only, linearly; there is no sliding or scaling. A fading
   interface is composited at the virtual resolution through one shared render target, so a
   fading scene costs a target switch per frame.
+* Light maps ([Rooms.md](Rooms.md#light-maps)) colour a whole entity by the light at its position,
+  one sample per entity per frame: there are no light sources, shadows, normal maps or
+  per-pixel lighting, and no transitions between maps or maps made at run time. Colours are
+  multiplied as numbers, without colour management or gamma correction. A map's size is limited
+  like any image (16,384 pixels a side); its texels stay in memory for as long as a room using it.
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
 * Room object and actor references resolve against the active room and expire when it is destroyed.

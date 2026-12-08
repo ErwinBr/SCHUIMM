@@ -136,6 +136,8 @@ Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetP
         for (const auto& placement : room->actors) {
             if (auto status = collector.actor(placement.actor); !status) return std::unexpected(status.error());
         }
+        // Every light map, the inactive ones too: a script may select any of them.
+        for (const auto& [name, image] : room->lightMaps) collector.add(image, ManifestRole::Media);
     }
     for (const AssetPath& interfacePath : resource->interfaces) {
         auto scene = room::loadInterfaceResource(locator, interfacePath);

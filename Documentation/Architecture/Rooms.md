@@ -83,6 +83,8 @@ property may be left out or set to `null` (the two mean the same).
 | `layers` | array of scenery layers | non-interactive artwork: the background, decoration, foreground (see below) |
 | `objects` | array of objects | interactive objects (see below) |
 | `scale_map` | scale map | character scale by ground position (see below) |
+| `light_maps` | `{ name: asset path }` | named RGB light maps stretched over the room (see [Light maps](#light-maps)); at most 64 |
+| `light_map` | name | the light map selected when the room starts; default none (neutral white) |
 | `navigation` | `{ "walkable_areas": [...] }` | walkable polygons (see below) |
 | `regions` | array of regions | named geometry (see below) |
 | `actors` | array of actor placements | where and how actors appear ([Actors.md](Actors.md#placements)) |
@@ -106,6 +108,8 @@ background: the background is a layer at the room origin, usually the first one.
   camera (see [Projection and appearance](#projection-and-appearance)). Rooms only.
 - `opacity` (0 to 1, default 1) and `tint` (`"#RRGGBB"`, default `"#FFFFFF"`).
 - `rotation` (degrees clockwise, default 0), `flip_x` and `flip_y` (default `false`).
+- `light_map_enabled`: boolean, default `false`: whether the room's [light map](#light-maps)
+  lights the layer. Rooms only.
 
 A layer has no `name`, `interactive`, `hit_area`, `interaction` or `speech`: those keys are
 rejected.
@@ -153,6 +157,8 @@ Rules:
 - `opacity` (0 to 1, default 1) and `tint` (`"#RRGGBB"`, default `"#FFFFFF"`).
 - `rotation` (degrees clockwise, default 0), `flip_x` and `flip_y` (default `false`); a text
   object can be rotated but not flipped.
+- `light_map_enabled`: boolean, default `false`: whether the room's [light map](#light-maps)
+  lights the object. Rooms only.
 - `sprite`, an animation configuration and `text` exclude each other. This constrains the resource,
   not what the object may show during play: `set_image` shows a run-time image in place of any of
   them ([Dynamic images](Adventure.md#dynamic-images)).
@@ -617,6 +623,67 @@ set_opacity(street_fog, 0.8)
 set_rotation(inn_sign, get_rotation(inn_sign) + 15)
 set_flip_x(street_banner, True)
 set_depth(street_tree, 2000)
+```
+
+## Light maps
+
+A light map is an RGB image that says how a room is lit at each place: warm light near a
+fireplace, blue moonlight by a window, dark corners. An entity that takes part is coloured by the
+light at its logical position, so it changes as it moves and not as the camera does. It is an
+environmental colour, not a lighting engine: no light sources, shadows or per-pixel lighting.
+
+```json
+{
+	"id": "study",
+	"size": { "width": 1920, "height": 1080 },
+	"light_maps": {
+		"day": "Rooms/Study/light_day.png",
+		"night": "Rooms/Study/light_night.png",
+		"emergency": "Rooms/Study/light_emergency.png"
+	},
+	"light_map": "day",
+	"objects": [
+		{ "id": "lamp", "sprite": "Rooms/Study/lamp.png", "position": [700, 500], "light_map_enabled": true }
+	]
+}
+```
+
+- **Names** are identifiers; `light_map` must name one of `light_maps`. Without `light_map` no
+  map is selected and the light is neutral white. Every map, selected or not, is decoded when the
+  room is loaded and is part of the game's media fingerprint ([Snapshots.md](Snapshots.md#compatibility)).
+- **Any resolution.** A map is stretched over the whole room whatever its size or aspect ratio:
+  a 1920 x 1080 room may use 1920 x 1080, 480 x 270, 128 x 128, 1 x 256 (light by height only) or
+  1 x 1 (one colour). Smaller maps cost proportionally less memory: a map keeps three bytes per
+  texel at its own size, on the CPU (`Room/EnvironmentMap.h`); it is never scaled up or uploaded
+  to the GPU. Alpha is ignored.
+- **Sampling.** A room position `p` in a room of size `R` falls on the texel coordinate
+  `t = p / R · N − 0.5` of a map axis with `N` texels: texel `i` covers `[i, i + 1) / N` of the
+  room, and its centre gives exactly its colour. `t` is clamped to `[0, N − 1]` (positions
+  outside the room take the nearest edge), then the four nearest texels are blended
+  bilinearly. An axis of one texel is constant.
+- **Where an entity is sampled:** an actor at its ground point, an object or layer at its
+  position (its anchor). Camera position and zoom, parallax, zoom factor, rotation, flipping,
+  opacity and scale change nothing. The colour applies to the whole entity (not per pixel).
+- **Who takes part.** Actors by default (`"light_map_enabled": false` in the actor resource, or a
+  placement's own value, opts out); room objects and layers only when they opt in. A background
+  with lighting painted in normally stays unlit, while the actors walking over it are lit.
+  Interface objects and layers, items, speech and the cursor are never lit.
+- **Colour.** The light multiplies the manual tint: `effective RGB = tint × light`, as numbers (no
+  colour management). The tint itself is unchanged (`get_tint` returns it), and so is the
+  opacity: a premultiplied texel becomes `rgb·tint·light·opacity`, `alpha·opacity`. A white map
+  gives exactly the colour of no map. Text objects' fill and outline are multiplied the same way.
+- **At run time** `set_light_map("night")` selects another of the room's maps, `set_light_map("")`
+  none; an unknown name is an error and changes nothing. `set_light_map_enabled(entity, flag)`
+  turns participation on or off for a room actor, object or layer ([Adventure.md](Adventure.md#functions)).
+  Entering a room starts from its authored selection and flags; a restored save restores the
+  selection by name and the flags ([Snapshots.md](Snapshots.md)). There are no transitions
+  between maps and no maps made at run time.
+
+```text
+func switch_lights_off():
+	set_light_map("night")
+	set_light_map_enabled(hero, True)
+	set_light_map_enabled(lamp, False)
 ```
 
 ## Operation events

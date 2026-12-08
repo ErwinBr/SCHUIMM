@@ -82,6 +82,8 @@ struct RoomObjectDefinition {
     // Projection and appearance (Rooms.md): parallax and zoom factor in rooms only; no flipping
     // for a text object.
     Appearance appearance = {};
+    // Rooms only (Rooms.md, "Light maps"): whether the room's light map lights the object.
+    bool lightMapEnabled = false;
 
     friend bool operator==(const RoomObjectDefinition&, const RoomObjectDefinition&) = default;
 };
@@ -109,6 +111,8 @@ struct SceneryLayerDefinition {
     // Projection and appearance (Rooms.md): parallax and zoom factor in rooms only; no flipping
     // for a text object.
     Appearance appearance = {};
+    // Rooms only (Rooms.md, "Light maps"): whether the room's light map lights the layer.
+    bool lightMapEnabled = false;
 
     friend bool operator==(const SceneryLayerDefinition&, const SceneryLayerDefinition&) = default;
 };
@@ -174,6 +178,7 @@ struct ActorPlacement {
     std::optional<std::string> name{};
     std::optional<float> depth = std::nullopt; // An explicit depth that replaces the ground y.
     Appearance appearance = {}; // Parallax, zoom factor, opacity and tint; never rotated or flipped.
+    std::optional<bool> lightMapEnabled = std::nullopt; // Overrides the actor resource's light_map_enabled.
 
     friend bool operator==(const ActorPlacement&, const ActorPlacement&) = default;
 };
@@ -202,6 +207,10 @@ struct RoomResource {
     std::vector<ActorPlacement> actors;
     RoomCamera camera = {};
     bool pauseable = true; // Whether the room freezes while the game is paused.
+    // Light maps (Rooms.md, "Light maps"): RGB images by name, stretched over the room, and the
+    // one selected when the room starts (none: neutral white).
+    std::map<std::string, AssetPath, std::less<>> lightMaps = {};
+    std::optional<std::string> lightMap = std::nullopt;
 
     [[nodiscard]] const RoomObjectDefinition* findObject(std::string_view objectId) const noexcept
     {

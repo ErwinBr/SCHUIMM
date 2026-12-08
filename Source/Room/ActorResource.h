@@ -95,6 +95,8 @@ struct ActorResource {
     float defaultScale = 1.0f; // Base scale.
     // Whether the room's scale map scales the actor (its effective scale is base x perspective).
     bool perspectiveScale = true;
+    // Whether the room's light map lights actors of this resource (a placement may override it).
+    bool lightMapEnabled = true;
     std::optional<ActorMovementConfig> movement;
     bool interactive = true;
     // Whether actors of this resource freeze while the game is paused (independent of the room).

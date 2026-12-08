@@ -292,6 +292,26 @@ SCHUIMM_TEST(RoomGraphics_DrawsProjectionRotationTintAndOpacity)
     CHECK(drawnSign.tint == Color::white());
 }
 
+// Milestone 4.9 Part II: the environmental light multiplies the manual tint; the opacity stays
+// the alpha (the batch premultiplies once), and white light is no light.
+SCHUIMM_TEST(RoomGraphics_LightMultipliesTheManualTint)
+{
+    const LightColor light{0.5f, 1.0f, 0.25f};
+    CHECK(tintColor(0xFF8000FFu, 0.5f, light) == (Color{0.5f, 128.0f / 255.0f, 0.0f, 0.5f}));
+    CHECK(tintColor(0xFFFFFFFFu, 1.0f, light) == (Color{0.5f, 1.0f, 0.25f, 1.0f}));
+    CHECK(tintColor(0x336699FFu, 0.75f, neutralLight) == tintColor(0x336699FFu, 0.75f));
+    CHECK(tintColor(0x336699FFu, 0.75f, {0.0f, 0.0f, 0.0f}) == (Color{0.0f, 0.0f, 0.0f, 0.75f}));
+    Sprite sprite;
+    applyAppearance(sprite, {}, 0.0f, 0x808080FFu, 0.25f, {1.0f, 0.0f, 0.5f});
+    CHECK(sprite.tint == (Color{128.0f / 255.0f, 0.0f, 64.0f / 255.0f, 0.25f}));
+    TextAppearance text;
+    text.color = 0xFFFFFFFFu;
+    text.outlineColor = 0x00000080u;
+    const TextPaint paint = textPaint(text, 0, 0xFFFFFFFFu, 0.5f, light);
+    CHECK(paint.fill == (Color{0.5f, 1.0f, 0.25f, 0.5f}));
+    CHECK(paint.outline.a == 128.0f / 255.0f * 0.5f);
+}
+
 SCHUIMM_TEST(RoomGraphics_PreparesAndDrawsAnimatedObjects)
 {
     // An animated room object (no actors): its frames' images are prepared with the room, and

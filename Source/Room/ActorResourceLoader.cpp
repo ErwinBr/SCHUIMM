@@ -33,7 +33,7 @@ public:
         SCHUIMM_JSON_TRY(readVersion(root, "actor resource", 1, actorResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "script", "animation_resources", "animations",
                                               "default_animation", "default_facing", "default_scale",
-                                              "perspective_scale", "movement", "interactive", "hit_area", "interaction",
+                                              "perspective_scale", "light_map_enabled", "movement", "interactive", "hit_area", "interaction",
                                               "speech", "pauseable"}));
         ActorResource actor;
         const Json* value = nullptr;
@@ -67,6 +67,9 @@ public:
         }
         if (const Json* perspective = optional(root, "perspective_scale")) {
             SCHUIMM_JSON_TRY(readBool(*perspective, "perspective_scale", actor.perspectiveScale));
+        }
+        if (const Json* light = optional(root, "light_map_enabled")) {
+            SCHUIMM_JSON_TRY(readBool(*light, "light_map_enabled", actor.lightMapEnabled));
         }
         if (const Json* interactive = optional(root, "interactive")) {
             SCHUIMM_JSON_TRY(readBool(*interactive, "interactive", actor.interactive));

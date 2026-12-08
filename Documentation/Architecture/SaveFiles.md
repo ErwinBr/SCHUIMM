@@ -25,12 +25,13 @@ other game content (program, resources, media, native API) is refused, never mig
 version fields exist so that an incompatible file is recognised and refused instead of being
 misread; they are raised only when the meaning of bytes changes.
 
-Milestone 4.9 changed the snapshot records (a scenery layer reference domain, layer records
-after the actors in a room and before the objects in an interface, fixed depths and depth-line
-offsets, and the appearance of actors, objects, layers and items), so `snapshotSchemaVersion` is
-2: `readSaveSnapshot` refuses a schema 1 save as `Incompatible` before it decodes its snapshot,
-and the catalogue still lists it. The primitive encoding (`snapshotEncodingVersion`, 1) and the
-container are unchanged.
+Milestone 4.9 Part I changed the snapshot records (a scenery layer reference domain, layer
+records after the actors in a room and before the objects in an interface, fixed depths and
+depth-line offsets, and the appearance of actors, objects, layers and items): schema 2. Part II
+adds the light map selection and participation: schema 3 (the later stages of Part II extend
+schema 3; there is no release in between). `readSaveSnapshot` refuses a save of an
+earlier schema as `Incompatible` before it decodes its snapshot, and the catalogue still lists
+it. The primitive encoding (`snapshotEncodingVersion`, 1) and the container are unchanged.
 
 ## Snapshot encoding
 
@@ -104,7 +105,7 @@ can list names, dates and thumbnails without decompressing or decoding any snaps
 | 8 | 2 | container version (`saveContainerVersion`, 1) |
 | 10 | 2 | header size (96) |
 | 12 | 4 | snapshot encoding version (`snapshotEncodingVersion`) |
-| 16 | 4 | snapshot schema version (`snapshotSchemaVersion`, 2) |
+| 16 | 4 | snapshot schema version (`snapshotSchemaVersion`, 3) |
 | 20 | 1 | compression: 0 stored, 1 DEFLATE (zlib format) |
 | 21 | 1 | flags: bit 0 = a thumbnail is present; other bits must be 0 |
 | 22 | 2 | reserved, 0 |

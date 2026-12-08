@@ -36,13 +36,16 @@ Status checkRange(float value, double minimum, double maximum, std::string_view 
 
 ActorConfiguration defaultActorConfiguration(const ActorResource& resource, Vec2 position)
 {
-    return ActorConfiguration{position,        resource.defaultFacing, resource.defaultAnimation, resource.defaultScale,
-                              true,            std::nullopt, resource.interactive};
+    ActorConfiguration configuration{position,        resource.defaultFacing, resource.defaultAnimation, resource.defaultScale,
+                                     true,            std::nullopt, resource.interactive};
+    configuration.lightMapEnabled = resource.lightMapEnabled;
+    return configuration;
 }
 
 ActorConfiguration placementConfiguration(const ActorPlacement& placement, const ActorResource& resource)
 {
     ActorConfiguration configuration = defaultActorConfiguration(resource, placement.position);
+    if (placement.lightMapEnabled) configuration.lightMapEnabled = *placement.lightMapEnabled;
     if (placement.facing) configuration.facing = *placement.facing;
     if (placement.animation) configuration.animation = *placement.animation;
     if (placement.scale) configuration.baseScale = *placement.scale;
@@ -95,6 +98,7 @@ ActorInstance::ActorInstance(std::string id, script::ObjectRef handle, std::shar
     , pauseable_(resource_ ? resource_->pauseable : true)
     , baseScale_(configuration.baseScale)
     , perspectiveScaling_(resource_->perspectiveScale)
+    , lightMapEnabled_(configuration.lightMapEnabled)
     , perspective_(perspective)
     , animation_(configuration.animation)
     , flipX_(clip.flipX)
@@ -123,6 +127,7 @@ ActorInstance::State ActorInstance::captureState() const
     state.baseScale = baseScale_;
     state.perspectiveScaling = perspectiveScaling_;
     state.walkSpeed = walkSpeed_;
+    state.lightMapEnabled = lightMapEnabled_;
     state.animation = animation_;
     state.playback = player_.state();
     state.clockRemainder = clock_.remainder();
@@ -175,6 +180,7 @@ Status ActorInstance::restoreState(const State& state)
     baseScale_ = state.baseScale;
     perspectiveScaling_ = state.perspectiveScaling;
     walkSpeed_ = state.walkSpeed;
+    lightMapEnabled_ = state.lightMapEnabled;
     animation_ = state.animation;
     flipX_ = clip->flipX;
     player_ = std::move(player);
