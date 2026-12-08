@@ -26,6 +26,7 @@ SceneryLayer::SceneryLayer(const SceneryLayerDefinition& definition, script::Obj
     , depth_(EntityDepth::authored(definition.depth, !definition.depthLine.empty(), definition.position.y))
     , appearance_(definition.appearance)
     , lightMapEnabled_(definition.lightMapEnabled)
+    , perspectiveScaling_(definition.perspectiveScale)
     , artwork_(std::move(animations))
 {
 }
@@ -40,6 +41,7 @@ SceneryLayer::SceneryLayer(const SceneryLayer& other)
     , depth_(other.depth_)
     , appearance_(other.appearance_)
     , lightMapEnabled_(other.lightMapEnabled_)
+    , perspectiveScaling_(other.perspectiveScaling_)
     , artwork_(other.artwork_)
 {
 }
@@ -71,7 +73,7 @@ std::optional<RoomSprite> SceneryLayer::sprite(const std::map<AssetPath, Extent2
 SceneryLayer::State SceneryLayer::captureState() const
 {
     return {position_, visible_, pauseable_, blocksPicking_, depth_.state(), appearance_, artwork_.captureState(),
-            lightMapEnabled_};
+            lightMapEnabled_, perspectiveScaling_};
 }
 
 Status SceneryLayer::restoreState(const State& state)
@@ -93,6 +95,7 @@ Status SceneryLayer::restoreState(const State& state)
     depth_.restore(state.depth);
     appearance_ = state.appearance;
     lightMapEnabled_ = state.lightMapEnabled;
+    perspectiveScaling_ = state.perspectiveScaling;
     artwork_ = std::move(*artwork);
     return {};
 }

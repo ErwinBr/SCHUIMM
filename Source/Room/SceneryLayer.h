@@ -73,6 +73,9 @@ public:
     // Whether the room's light map lights it (Rooms.md, "Light maps"); authored, then scripts.
     [[nodiscard]] bool lightMapEnabled() const noexcept { return lightMapEnabled_; }
     void setLightMapEnabled(bool enabled) noexcept { lightMapEnabled_ = enabled; }
+    // Whether the room's scale map scales it (Rooms.md, "Perspective"); authored, then scripts.
+    [[nodiscard]] bool perspectiveScaling() const noexcept { return perspectiveScaling_; }
+    void setPerspectiveScaling(bool enabled) noexcept { perspectiveScaling_ = enabled; }
 
     // The current artwork: the animation frame, or the static sprite placed with its pivot.
     [[nodiscard]] std::optional<RoomSprite> sprite(const std::map<AssetPath, Extent2D>& sizes) const;
@@ -100,6 +103,7 @@ public:
         Appearance appearance;
         ArtworkAnimation::State artwork;
         bool lightMapEnabled = false;
+        bool perspectiveScaling = false;
     };
     [[nodiscard]] State captureState() const;
     // Applies a captured state: checked first (nothing changes on failure), no events.
@@ -120,6 +124,7 @@ private:
     EntityDepth depth_;
     Appearance appearance_;
     bool lightMapEnabled_;
+    bool perspectiveScaling_;
     ArtworkAnimation artwork_;
     const RoomEventSink* events_ = nullptr; // The owner's; null for copies.
 };

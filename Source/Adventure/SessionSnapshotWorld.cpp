@@ -844,6 +844,10 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         if (!std::ranges::all_of(record.layers, unlit) || !std::ranges::all_of(record.objects, unlit)) {
             return std::unexpected(worldInvalid(name, "lightMapEnabled", "interface layers and objects are not lit"));
         }
+        const auto unscaled = [](const auto& entity) { return !entity.state.perspectiveScaling; };
+        if (!std::ranges::all_of(record.layers, unscaled) || !std::ranges::all_of(record.objects, unscaled)) {
+            return std::unexpected(worldInvalid(name, "perspectiveScaling", "interface layers and objects have no perspective"));
+        }
         for (std::size_t o = 0; o < objects.size(); ++o) {
             if (auto status = checkObject(record.objects[o], objects[o], scene.behaviour(&objects[o]), name); !status) return status;
         }

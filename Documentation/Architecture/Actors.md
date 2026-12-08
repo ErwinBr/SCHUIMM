@@ -458,11 +458,13 @@ walking actor in ActorDemo has north, south and east, with west mirrored.
 
 ## Perspective
 
-The room's scale map (`scale_map`, [Rooms.md](Rooms.md)) gives a **perspective scale** for a
-ground y. `evaluateScaleMap` (`Room/Perspective.h`) computes it:
-- piecewise linear between the points, and the first or last point's scale beyond them, with no
-  extrapolation;
-- increasing or decreasing, since a room need not get larger towards the bottom;
+The room's scale map (`scale_map`, [Rooms.md](Rooms.md#perspective)) gives a **perspective
+scale** for a ground position. `Perspective` (`Room/Perspective.h`) evaluates it:
+- a **linear** map depends on y only: piecewise linear between the points
+  (`evaluateScaleMap`), and the first or last point's scale beyond them, with no extrapolation;
+  increasing or decreasing, since a room need not get larger towards the bottom;
+- a **texture** map depends on x and y: `min_scale + grey × (max_scale − min_scale)`, the grey
+  value sampled bilinearly from the image stretched over the room (`Room/EnvironmentMap.h`);
 - 1 without a map.
 
 Point scales are from 0.001 to 1000.
@@ -481,13 +483,23 @@ feet, when `perspective_speed` is on.
 - It is never multiplied by the base scale: a smaller actor does not walk more slowly.
 - Visual perspective and speed perspective can be switched off independently.
 
-**Integration:** the scale changes continuously along a path, and the motion is integrated exactly.
-- Each segment is split where it crosses a scale-map point's y. Within a piece the scale is linear
-  in the distance travelled, `s(l) = s0 + k·l`.
-- The time to travel a distance L is `ln(1 + kL/s0) / (v·k)`.
-- The distance covered in a time T is `s0·(exp(v·k·T) − 1) / k`. Near-constant pieces use the
-  linear forms.
-- Any split of time into updates gives the same position, up to rounding.
+**Integration:** the scale changes continuously along a path, and the motion follows it.
+- **Linear map**, integrated exactly. Each segment is split where it crosses a scale-map point's
+  y. Within a piece the scale is linear in the distance travelled, `s(l) = s0 + k·l`. The time to
+  travel a distance L is `ln(1 + kL/s0) / (v·k)`; the distance covered in a time T is
+  `s0·(exp(v·k·T) − 1) / k`. Near-constant pieces use the linear forms. Any split of time into
+  updates gives the same position, up to rounding.
+- **Texture map**, integrated numerically. Each segment is split where its texel coordinate
+  crosses an integer on either axis (a texel line, where the bilinear blend changes cells); within
+  a piece the scale is a smooth (quadratic) function of the distance. The time across a piece,
+  `∫ dl / (v·s(l))`, is computed by adaptive 5-point Gauss–Legendre quadrature (relative
+  tolerance 1e-9, at most 8 halvings); when the time runs out inside a piece the distance reached
+  is solved by Newton's method kept inside a bisection bracket (at most 60 steps). Only the
+  pieces walked in an update are visited, so the work per update is proportional to the texel
+  lines crossed, at most the map's width + height per segment. Any split of time into updates
+  gives the same position within 0.001 room pixels.
+- Either way, time left at a waypoint carries on to the next segment, the destination is reached
+  exactly, and the position is recomputed from the segment start, so errors do not accumulate.
 
 ## Update and render order
 

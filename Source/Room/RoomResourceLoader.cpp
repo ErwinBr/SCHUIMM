@@ -276,7 +276,7 @@ private:
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "sprite", "position", "pivot", "animation_resources", "animations",
                                                  "default_animation", "visible", "pauseable", "blocks_picking", "depth",
                                                  "depth_line", "parallax", "zoom_factor", "opacity", "tint", "rotation",
-                                                 "flip_x", "flip_y", "light_map_enabled"}));
+                                                 "flip_x", "flip_y", "light_map_enabled", "perspective_scale"}));
         SceneryLayerDefinition layer;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, layer.id));
         const bool animated = optional(value, "animation_resources") != nullptr || optional(value, "animations") != nullptr ||
@@ -310,7 +310,7 @@ private:
         }
         SCHUIMM_JSON_TRY(readDepth(value, path, interfaceScene, layer.depth, &layer.depthLine));
         SCHUIMM_JSON_TRY(readAppearance(value, path, {true, true, true}, interfaceScene, false, layer.appearance));
-        SCHUIMM_JSON_TRY(readEnvironment(value, path, interfaceScene, layer.lightMapEnabled));
+        SCHUIMM_JSON_TRY(readEnvironment(value, path, interfaceScene, layer.lightMapEnabled, layer.perspectiveScale));
         out.push_back(std::move(layer));
         return {};
     }
@@ -322,7 +322,7 @@ private:
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "name", "sprite", "position", "pivot", "animation_resources", "animations",
                                                  "default_animation", "interactive", "hit_area", "interaction", "text",
                                                  "speech", "pauseable", "depth", "depth_line", "parallax", "zoom_factor",
-                                                 "opacity", "tint", "rotation", "flip_x", "flip_y", "light_map_enabled"}));
+                                                 "opacity", "tint", "rotation", "flip_x", "flip_y", "light_map_enabled", "perspective_scale"}));
         RoomObjectDefinition object;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, object.id));
         if (const Json* name = optional(value, "name")) {
@@ -363,7 +363,7 @@ private:
         }
         SCHUIMM_JSON_TRY(readDepth(value, path, interfaceScene, object.depth, &object.depthLine));
         SCHUIMM_JSON_TRY(readAppearance(value, path, {true, true, true}, interfaceScene, object.text.has_value(), object.appearance));
-        SCHUIMM_JSON_TRY(readEnvironment(value, path, interfaceScene, object.lightMapEnabled));
+        SCHUIMM_JSON_TRY(readEnvironment(value, path, interfaceScene, object.lightMapEnabled, object.perspectiveScale));
         if (const Json* area = optional(value, "hit_area")) {
             SCHUIMM_JSON_TRY(readHitArea(*this, *area, member(path, "hit_area"), object.hitArea));
         }
@@ -497,13 +497,24 @@ private:
         return {};
     }
 
-    // Environmental participation of a room object or layer (rooms only): light_map_enabled.
-    Status readEnvironment(const Json& value, const std::string& path, bool interfaceScene, bool& lightMapEnabled) const
+    // Environmental participation of a room object or layer (rooms only): light_map_enabled and
+    // perspective_scale.
+    Status readEnvironment(const Json& value, const std::string& path, bool interfaceScene, bool& lightMapEnabled,
+                           bool& perspectiveScale) const
     {
-        const Json* light = optional(value, "light_map_enabled");
-        if (light == nullptr) return {};
-        if (interfaceScene) return fail(member(path, "light_map_enabled"), "light maps belong to rooms: interface scenes are not lit");
-        return readBool(*light, member(path, "light_map_enabled"), lightMapEnabled);
+        if (const Json* light = optional(value, "light_map_enabled")) {
+            if (interfaceScene) {
+                return fail(member(path, "light_map_enabled"), "light maps belong to rooms: interface scenes are not lit");
+            }
+            SCHUIMM_JSON_TRY(readBool(*light, member(path, "light_map_enabled"), lightMapEnabled));
+        }
+        if (const Json* scale = optional(value, "perspective_scale")) {
+            if (interfaceScene) {
+                return fail(member(path, "perspective_scale"), "perspective belongs to rooms: interface scenes have no scale map");
+            }
+            SCHUIMM_JSON_TRY(readBool(*scale, member(path, "perspective_scale"), perspectiveScale));
+        }
+        return {};
     }
 
     // "light_maps": {name: image}, and "light_map": the name selected when the room starts.
@@ -539,14 +550,16 @@ private:
     Status readScaleMap(const Json& value, std::string_view path, Extent2D size, ScaleMap& out) const
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
-        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"type", "points"}));
         const Json* field = nullptr;
         std::string type;
         SCHUIMM_JSON_TRY(required(value, path, "type", field));
         SCHUIMM_JSON_TRY(readString(*field, member(path, "type"), type));
+        if (type == "texture") return readTextureScaleMap(value, path, out);
         if (type != "linear") {
-            return fail(member(path, "type"), concat("unsupported scale map type '", type, "' (supported: linear)"));
+            return fail(member(path, "type"),
+                        concat("unsupported scale map type '", type, "' (supported: linear, texture)"));
         }
+        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"type", "points"}));
         out.type = ScaleMap::Type::Linear;
         SCHUIMM_JSON_TRY(required(value, path, "points", field));
         const std::string pointsPath = member(path, "points");
@@ -577,6 +590,24 @@ private:
             SCHUIMM_JSON_TRY(readFloatInRange(*member_, member(pointPath, "scale"), minScaleMapScale, maxScaleMapScale,
                                               storedScale));
             out.points.push_back(ScalePoint{static_cast<float>(y), storedScale});
+        }
+        return {};
+    }
+
+    Status readTextureScaleMap(const Json& value, std::string_view path, ScaleMap& out) const
+    {
+        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"type", "image", "min_scale", "max_scale"}));
+        out.type = ScaleMap::Type::Texture;
+        const Json* field = nullptr;
+        SCHUIMM_JSON_TRY(required(value, path, "image", field));
+        SCHUIMM_JSON_TRY(readAssetPath(*field, member(path, "image"), out.image));
+        SCHUIMM_JSON_TRY(required(value, path, "min_scale", field));
+        SCHUIMM_JSON_TRY(readFloatInRange(*field, member(path, "min_scale"), minScaleMapScale, maxScaleMapScale, out.minScale));
+        SCHUIMM_JSON_TRY(required(value, path, "max_scale", field));
+        SCHUIMM_JSON_TRY(readFloatInRange(*field, member(path, "max_scale"), minScaleMapScale, maxScaleMapScale, out.maxScale));
+        if (out.minScale > out.maxScale) {
+            return fail(member(path, "max_scale"), concat("must be at least min_scale (", static_cast<double>(out.minScale),
+                                                          "), found ", field->dump()));
         }
         return {};
     }
@@ -778,6 +809,7 @@ Status verifyRoomAssets(const RoomResource& room, const AssetLocator& locator, s
         SCHUIMM_JSON_TRY(check(room.actors[i].actor, member(element("actors", i), "actor")));
     }
     for (const auto& [name, image] : room.lightMaps) SCHUIMM_JSON_TRY(check(image, member("light_maps", name)));
+    if (room.scaleMap && room.scaleMap->image) SCHUIMM_JSON_TRY(check(*room.scaleMap->image, "scale_map.image"));
     return {};
 }
 

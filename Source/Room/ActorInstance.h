@@ -45,6 +45,7 @@
 #include "Room/EntityAppearance.h"
 #include "Room/EntityDepth.h"
 #include "Room/Facing.h"
+#include "Room/Perspective.h"
 #include "Room/RoomResource.h"
 #include "Script/Runtime/Value.h"
 
@@ -81,12 +82,12 @@ class ActorInstance {
 public:
     // Validates `configuration` (position, scale, and that the animation resolves for the facing),
     // allocates a fresh handle and starts the animation.
-    // `perspective` is the room's scale map (null outside a room or in a room without one); it
-    // must outlive the actor (the RoomInstance holds the room resource).
+    // `perspective` is the room's scale map (none outside a room or in a room without one); a
+    // linear map must outlive the actor (the RoomInstance holds the room resource).
     [[nodiscard]] static Result<std::unique_ptr<ActorInstance>> create(std::string id,
                                                                        std::shared_ptr<const ActorResource> resource,
                                                                        const ActorConfiguration& configuration,
-                                                                       const ScaleMap* perspective = nullptr);
+                                                                       Perspective perspective = {});
 
     ActorInstance(ActorInstance&&) = delete;
     ActorInstance(const ActorInstance&) = delete;
@@ -241,7 +242,7 @@ private:
     void reportPlaybackChange(std::uint64_t before) noexcept;
 
     ActorInstance(std::string id, script::ObjectRef handle, std::shared_ptr<const ActorResource> resource,
-                  const ActorConfiguration& configuration, ResolvedActorClip clip, const ScaleMap* perspective);
+                  const ActorConfiguration& configuration, ResolvedActorClip clip, Perspective perspective);
 
     std::string id_;
     std::string name_;
@@ -258,7 +259,7 @@ private:
     float baseScale_;
     bool perspectiveScaling_;
     bool lightMapEnabled_;
-    const ScaleMap* perspective_;
+    Perspective perspective_;
     std::string animation_;
     bool flipX_;
     animation::AnimationPlayer player_;

@@ -58,7 +58,7 @@ ActorConfiguration placementConfiguration(const ActorPlacement& placement, const
 
 Result<std::unique_ptr<ActorInstance>> ActorInstance::create(std::string id, std::shared_ptr<const ActorResource> resource,
                                                             const ActorConfiguration& configuration,
-                                                            const ScaleMap* perspective)
+                                                            Perspective perspective)
 {
     if (!resource) return makeError(ErrorCode::InvalidArgument, concat("actor '", id, "': no actor resource"));
     const auto prefix = [&id](const Error& error) {
@@ -81,12 +81,12 @@ Result<std::unique_ptr<ActorInstance>> ActorInstance::create(std::string id, std
     if (!clip) return prefix(clip.error());
     return std::unique_ptr<ActorInstance>(new ActorInstance(std::move(id), script::allocateEntityHandle(),
                                                             std::move(resource), configuration, std::move(*clip),
-                                                            perspective));
+                                                            std::move(perspective)));
 }
 
 ActorInstance::ActorInstance(std::string id, script::ObjectRef handle, std::shared_ptr<const ActorResource> resource,
                              const ActorConfiguration& configuration, ResolvedActorClip clip,
-                             const ScaleMap* perspective)
+                             Perspective perspective)
     : id_(std::move(id))
     , name_(configuration.name.value_or(resource->displayName.value_or(id_)))
     , handle_(handle)
@@ -99,7 +99,7 @@ ActorInstance::ActorInstance(std::string id, script::ObjectRef handle, std::shar
     , baseScale_(configuration.baseScale)
     , perspectiveScaling_(resource_->perspectiveScale)
     , lightMapEnabled_(configuration.lightMapEnabled)
-    , perspective_(perspective)
+    , perspective_(std::move(perspective))
     , animation_(configuration.animation)
     , flipX_(clip.flipX)
     , walkSpeed_(configuration.walkSpeed.value_or(resource_->movement ? resource_->movement->speed : 0.0f))
@@ -200,7 +200,7 @@ Status ActorInstance::setBaseScale(float scale)
 
 float ActorInstance::perspectiveScale() const noexcept
 {
-    return perspectiveScaling_ ? perspectiveScaleAt(perspective_, position_.y) : 1.0f;
+    return perspectiveScaling_ ? perspective_.scale(position_) : 1.0f;
 }
 
 float ActorInstance::effectiveScale() const noexcept
@@ -301,8 +301,8 @@ void ActorInstance::advanceMovement(double seconds)
 {
     if (!movement_.isMoving()) return;
     const ActorMovementConfig& config = *resource_->movement;
-    const MovementController::Step step =
-        movement_.advance(seconds, static_cast<double>(walkSpeed_), config.perspectiveSpeed ? perspective_ : nullptr);
+    const Perspective* perspective = config.perspectiveSpeed && perspective_.active() ? &perspective_ : nullptr;
+    const MovementController::Step step = movement_.advance(seconds, static_cast<double>(walkSpeed_), perspective);
     position_ = step.position;
     if (step.arrived) {
         if (events_ != nullptr) events_->movementEnded(handle_, movement_.state().request, MovementOutcome::Completed);

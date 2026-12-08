@@ -49,6 +49,10 @@ using FontLookup = std::function<Font*(std::string_view font)>;
 [[nodiscard]] TextPaint textPaint(const TextAppearance& text, int layer = 0, std::uint32_t tint = 0xFFFFFFFFu,
                                   float opacity = 1.0f, const LightColor& light = neutralLight) noexcept;
 
+// The view a text object is drawn through: `base` (its projection), then its perspective scale
+// and rotation about its anchor (the glyph layout stays as it is).
+[[nodiscard]] Transform2D textView(const Transform2D& base, const RoomDrawItem& item) noexcept;
+
 // Submits every item: sprites, and text objects through `fonts` (text is
 // skipped without it). Dynamic images (RoomObject::setImage) are uploaded to `dynamic` first.
 // NotFound (nothing submitted) if an image was not prepared; errors of prepareDynamicSprite.

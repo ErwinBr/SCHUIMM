@@ -312,6 +312,22 @@ SCHUIMM_TEST(RoomGraphics_LightMultipliesTheManualTint)
     CHECK(paint.outline.a == 128.0f / 255.0f * 0.5f);
 }
 
+SCHUIMM_TEST(RoomGraphics_TextScalesAndTurnsAboutItsAnchor)
+{
+    RoomDrawItem item;
+    item.anchor = {100, 50};
+    item.rotation = 90.0f;
+    item.textScale = 2.0f;
+    const Transform2D base = Transform2D::translation({-10, -20});
+    const Transform2D view = textView(base, item);
+    const auto near = [](Vec2 a, Vec2 b) { return std::fabs(a.x - b.x) < 1e-4f && std::fabs(a.y - b.y) < 1e-4f; };
+    CHECK(near(view.apply({100, 50}), {90, 30}));  // The anchor stays (then the projection).
+    CHECK(near(view.apply({103, 50}), {90, 36}));  // 3 to the right: twice as far, turned clockwise.
+    item.textScale = 1.0f;
+    item.rotation = 0.0f;
+    CHECK(textView(base, item) == base);
+}
+
 SCHUIMM_TEST(RoomGraphics_PreparesAndDrawsAnimatedObjects)
 {
     // An animated room object (no actors): its frames' images are prepared with the room, and

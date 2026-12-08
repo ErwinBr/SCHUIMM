@@ -160,6 +160,12 @@ See [Rooms.md](Rooms.md).
   per-pixel lighting, and no transitions between maps or maps made at run time. Colours are
   multiplied as numbers, without colour management or gamma correction. A map's size is limited
   like any image (16,384 pixels a side); its texels stay in memory for as long as a room using it.
+* Texture scale maps ([Rooms.md](Rooms.md#perspective)) are sampled once per entity at its
+  position: a large object or layer is scaled uniformly, not distorted across its width. Walking
+  over a texture map is integrated numerically: positions agree across frame rates within 0.001
+  room pixels (a linear map is exact up to rounding). An update costs work in proportion to the
+  texel lines crossed, so very fine maps under very fast walks cost more; 64 x 64 is usually
+  plenty.
 * Regions are not checked against the room bounds (walkable areas and scale-map points are).
 * Loading reports the first error only, not every error in the file.
 * Room object and actor references resolve against the active room and expire when it is destroyed.

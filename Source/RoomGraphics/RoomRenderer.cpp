@@ -74,6 +74,16 @@ Status prepareDynamicSprite(const RoomSprite& sprite, DynamicTextureCache* dynam
     return {};
 }
 
+Transform2D textView(const Transform2D& base, const RoomDrawItem& item) noexcept
+{
+    Transform2D view = base * rotationAbout(item.anchor, item.rotation);
+    if (item.textScale != 1.0f) {
+        view = view * Transform2D::translation(item.anchor) * Transform2D::scaling(item.textScale, item.textScale) *
+               Transform2D::translation(-item.anchor);
+    }
+    return view;
+}
+
 Status drawRoom(Renderer2D& renderer, const RoomDrawList& list, const RoomTextures& textures, int layer, const FontLookup& fonts,
                 DynamicTextureCache* dynamic)
 {
@@ -106,8 +116,8 @@ Status drawRoom(Renderer2D& renderer, const RoomDrawList& list, const RoomTextur
             applyAppearance(sprite, item.anchor, item.rotation, item.tint, item.opacity, item.light);
             renderer.drawSprite(sprite);
         } else if (item.text && fonts) {
-            // Text turns through the view: the layout's glyphs stay as they are.
-            useView(base * rotationAbout(item.anchor, item.rotation));
+            // Text turns and scales through the view: the layout's glyphs stay as they are.
+            useView(textView(base, item));
             const TextAppearance* appearance = item.text->appearance;
             const TextBlock* block = item.text->block;
             if (appearance == nullptr || block == nullptr) continue;

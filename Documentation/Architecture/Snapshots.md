@@ -53,7 +53,8 @@ bytes:
 * **resources:** the game resource, its rooms, the actors placed in them, the animation
   resources of actors, objects and scenery layers, the interfaces and the items;
 * **media:** scenery layer and object sprites, animation frame images, item sprites,
-  cursor artwork, fonts and audio recordings.
+  cursor artwork, fonts and audio recordings, and every room's light maps (selected or not) and
+  texture scale map image.
 
 Script sources, unreferenced files, documentation, preferences, saves, caches, absolute paths and
 file times are not part of it. Entries are deduplicated and sorted by path; each component's
@@ -285,16 +286,16 @@ What is recorded:
   distance travelled along its segment), and the behaviour. The flip and the clip are derived again from the animation and facing.
 * **Objects** (room and interface): name, position, visibility, interactivity, pauseability,
   flags, the [depth](Rooms.md#depth) if fixed (room objects only), the
-  [appearance](Rooms.md#projection-and-appearance) (parallax and zoom factor in rooms only), light map participation
-  (always off in interfaces), the text appearance, the animation and its playback, the run-time image (`set_image`:
+  [appearance](Rooms.md#projection-and-appearance) (parallax and zoom factor in rooms only), light map and
+  [perspective](Rooms.md#perspective) participation (always off in interfaces), the text appearance, the animation and its playback, the run-time image (`set_image`:
   an image record and the display size), and the behaviour.
 * **Depth** (actors, objects, layers): without a depth line the stored depth is one that was
   supplied, within ±1,048,576. With a line it is the reference depth's offset from y, within
   ±2,097,152, and the reference it gives within ±3,145,728: everything `set_depth` followed by a
   move can produce. Anything else is rejected.
 * **Scenery layers** (room and interface), by id: position, visibility, pauseability
-  (`null` inherits), `blocks_picking`, the depth if fixed (room layers only), the appearance, light map participation
-  (always off in interfaces), and for an animated layer the logical animation, its
+  (`null` inherits), `blocks_picking`, the depth if fixed (room layers only), the appearance, light map and perspective
+  participation (always off in interfaces), and for an animated layer the logical animation, its
   playback and the animation clock's remainder. A static layer's record carries no animation;
   one that does, or that names an animation the layer does not have, is rejected.
 * **Interfaces:** id, position, visibility, modality, order, pauseability, opacity, the fade in

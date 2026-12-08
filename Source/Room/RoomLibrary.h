@@ -61,6 +61,8 @@ struct LoadedRoom {
     // The decoded light maps by name (every one in resource->lightMaps), RGB at their authored
     // resolution (EnvironmentMap.h).
     std::map<std::string, std::shared_ptr<const EnvironmentMap>, std::less<>> lightMaps = {};
+    // The decoded image of a texture scale map (grey); null for a linear map or none.
+    std::shared_ptr<const EnvironmentMap> scaleMap = {};
 };
 
 // Checks that `room.actors` matches the placements and that each placement's configuration is

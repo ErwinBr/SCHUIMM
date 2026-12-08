@@ -75,6 +75,11 @@ Result<LoadedRoom> RoomLibrary::load(const AssetPath& room)
         }
         loaded.lightMaps.emplace(name, std::move(*map));
     }
+    if (const auto& scale = loaded.resource->scaleMap; scale && scale->image) {
+        auto map = loadEnvironmentMap(*scale->image, EnvironmentMap::Channels::Grey);
+        if (!map) return makeError(map.error().code, concat(room.view(), ": scale_map.image: ", map.error().message));
+        loaded.scaleMap = std::move(*map);
+    }
     return loaded;
 }
 

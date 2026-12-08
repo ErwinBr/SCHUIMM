@@ -277,7 +277,7 @@ std::optional<Vec2> AdventureContext::speechAnchor(const SpeechLine& line)
     }
     const room::RoomObject& object = *entity->object;
     const Transform2D projection = room::RoomInstance::projectionOf(object.appearance(), view);
-    if (hasOffset) return projection.apply(object.position() + offsetValue);
+    if (hasOffset) return projection.apply(object.position() + offsetValue * room_->effectiveScale(object));
     if (const auto bounds = room_->artworkScreenBounds(object, view)) {
         return Vec2{bounds->x + bounds->width * 0.5f, bounds->y - speechGap};
     }

@@ -210,7 +210,7 @@ SCHUIMM_TEST(Manifest_EachComponentChangesOnlyWithItsOwnContent)
 }
 
 // Milestone 4.9 Part II: every light map of a room is media, the inactive ones too.
-SCHUIMM_TEST(Manifest_EveryLightMapIsMedia)
+SCHUIMM_TEST(Manifest_EveryEnvironmentMapIsMedia)
 {
     WorldGame w;
     const AssetPath game = AssetPath::parse("Game.game.json").value();
@@ -219,6 +219,7 @@ SCHUIMM_TEST(Manifest_EveryLightMapIsMedia)
         REQUIRE(manifest.has_value());
         CHECK(find(*manifest, "Art/day.png") != nullptr);
         CHECK(find(*manifest, "Art/dusk.png") != nullptr);
+        CHECK(find(*manifest, "Art/depth.png") != nullptr);
         return manifest->fingerprints.media;
     };
     const Sha256Digest before = media();
@@ -226,7 +227,10 @@ SCHUIMM_TEST(Manifest_EveryLightMapIsMedia)
     const Sha256Digest inactive = media();
     CHECK(inactive != before);
     w.write("Art/day.png", test::solidPng(2, 1, 0xFFF0C1FFu)); // Selected.
-    CHECK(media() != inactive);
+    const Sha256Digest lit = media();
+    CHECK(lit != inactive);
+    w.write("Art/depth.png", test::solidPng(1, 2, 0x818181FFu)); // The texture scale map.
+    CHECK(media() != lit);
 }
 
 SCHUIMM_TEST(Manifest_FilesTheGameDoesNotReferenceAreIgnored)
@@ -330,7 +334,8 @@ SCHUIMM_TEST(World_ARestoredSessionContinuesWhereItWasCaptured)
     // lit, pennant unlit).
     CHECK(before.contains("light 'dusk'"));
     CHECK(before.contains("actor cook 'Chef'") && before.contains("unlit animation"));
-    CHECK(before.contains("layer pennant") && before.contains("flips 01 lit"));
+    CHECK(before.contains("layer pennant") && before.contains("flips 01 lit perspective"));
+    CHECK(before.contains("object mug") && before.contains("lit flat")); // Authored with perspective.
     auto snapshot = w.session->captureSnapshot();
     if (!snapshot) std::fprintf(stderr, "%s\n", snapshot.error().message.c_str());
     REQUIRE(snapshot.has_value());
@@ -447,6 +452,9 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
     rejects("layer opacity", ErrorCode::InvalidData, [&](SessionSnapshot& s) { layer(s, "backdrop").state.appearance.opacity = 2.0f; });
     rejects("light map", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->lightMap = "night"; });
     rejects("interface light", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].objects[0].state.lightMapEnabled = true; });
+    rejects("interface perspective", ErrorCode::InvalidData, [](SessionSnapshot& s) {
+        s.world.interfaces[0].layers[0].state.perspectiveScaling = true;
+    });
     rejects("unnormalized rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].state.appearance.rotation = 360.0f; });
     rejects("translucent tint", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].state.appearance.tint = 0xFFFFFF00u; });
     rejects("actor rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.appearance.rotation = 10.0f; });

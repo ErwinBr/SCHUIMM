@@ -360,9 +360,36 @@ SCHUIMM_TEST(Room_ScaleMap)
     CHECK(decode(mutated([](Json& j) { j["scale_map"]["points"][0]["scale"] = 0.001; })).has_value());
     CHECK(decode(mutated([](Json& j) { j["scale_map"]["points"][0]["scale"] = 1000; })).has_value());
     CHECK_ERROR(mutated([](Json& j) { j["scale_map"]["type"] = "curve"; }),
-                "scale_map.type: unsupported scale map type 'curve' (supported: linear)");
+                "scale_map.type: unsupported scale map type 'curve' (supported: linear, texture)");
     CHECK_ERROR(mutated([](Json& j) { j["scale_map"].erase("points"); }), "scale_map.points: missing required property");
     CHECK_ERROR(mutated([](Json& j) { j["scale_map"]["points"][0]["x"] = 1; }), "scale_map.points[0].x: unknown property");
+}
+
+SCHUIMM_TEST(Room_TextureScaleMap)
+{
+    const auto texture = [](auto change) {
+        return mutated([&](Json& j) {
+            j["scale_map"] = Json::parse(R"({"type": "texture", "image": "Images/depth.png", "min_scale": 0.5, "max_scale": 1.25})");
+            change(j["scale_map"]);
+        });
+    };
+    auto room = decode(texture([](Json&) {}));
+    REQUIRE(room.has_value());
+    REQUIRE(room->scaleMap.has_value());
+    CHECK(room->scaleMap->type == ScaleMap::Type::Texture);
+    CHECK(room->scaleMap->image.has_value());
+    CHECK(room->scaleMap->image->view() == "Images/depth.png");
+    CHECK(room->scaleMap->minScale == 0.5f);
+    CHECK(room->scaleMap->maxScale == 1.25f);
+    CHECK(room->scaleMap->points.empty());
+    CHECK(decode(texture([](Json& m) { m["max_scale"] = 0.5; })).has_value()); // Equal bounds: a constant scale.
+    CHECK_ERROR(texture([](Json& m) { m["max_scale"] = 0.25; }), "scale_map.max_scale: must be at least min_scale (0.5), found 0.25");
+    CHECK_ERROR(texture([](Json& m) { m["min_scale"] = 0; }), "scale_map.min_scale: must be a number from 0.001 to 1000, found 0");
+    CHECK_ERROR(texture([](Json& m) { m["max_scale"] = 1001; }), "scale_map.max_scale: must be a number from");
+    CHECK_ERROR(texture([](Json& m) { m.erase("image"); }), "scale_map.image: missing required property");
+    CHECK_ERROR(texture([](Json& m) { m.erase("min_scale"); }), "scale_map.min_scale: missing required property");
+    CHECK_ERROR(texture([](Json& m) { m["points"] = Json::array(); }), "scale_map.points: unknown property");
+    CHECK_ERROR(mutated([](Json& j) { j["scale_map"]["image"] = "Images/depth.png"; }), "scale_map.image: unknown property");
 }
 
 SCHUIMM_TEST(Room_Polygons)

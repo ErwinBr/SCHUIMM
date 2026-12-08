@@ -50,6 +50,7 @@
 #include "Room/ActorRenderState.h"
 #include "Room/ArtworkAnimation.h"
 #include "Room/EntityProjection.h"
+#include "Room/Perspective.h"
 #include "Room/RoomDrawList.h"
 #include "Room/RoomEvents.h"
 #include "Room/ObjectAnimation.h"
@@ -170,6 +171,9 @@ public:
     // Whether the room's light map lights it (Rooms.md, "Light maps"); authored, then scripts.
     [[nodiscard]] bool lightMapEnabled() const noexcept { return lightMapEnabled_; }
     void setLightMapEnabled(bool enabled) noexcept { lightMapEnabled_ = enabled; }
+    // Whether the room's scale map scales it (Rooms.md, "Perspective"); authored, then scripts.
+    [[nodiscard]] bool perspectiveScaling() const noexcept { return perspectiveScaling_; }
+    void setPerspectiveScaling(bool enabled) noexcept { perspectiveScaling_ = enabled; }
 
     // Free-form state for the game (not used by the engine).
     std::map<std::string, bool, std::less<>> flags;
@@ -220,6 +224,7 @@ public:
         std::optional<float> depth; // EntityDepth::state().
         Appearance appearance;
         bool lightMapEnabled = false;
+        bool perspectiveScaling = false;
         std::vector<std::pair<std::string, bool>> flags;
         std::optional<TextAppearance> text;
         std::string animation;
@@ -248,6 +253,7 @@ private:
     EntityDepth depth_;
     Appearance appearance_;
     bool lightMapEnabled_;
+    bool perspectiveScaling_;
     ArtworkAnimation artwork_;
     const RoomEventSink* events_ = nullptr; // The room's (set by RoomInstance); null for snapshots.
     std::optional<TextAppearance> text_;
@@ -418,6 +424,12 @@ public:
     {
         return sceneProjection(view, appearance.parallax, appearance.zoomFactor);
     }
+    // The room's scale map (Perspective.h; inactive without one).
+    [[nodiscard]] const Perspective& perspective() const noexcept { return perspective_; }
+    // An object's or layer's perspective scale: the scale map at its position when it takes part
+    // (perspectiveScaling()), else 1. Its artwork, hit area and text scale about its position.
+    [[nodiscard]] float effectiveScale(const RoomObject& object) const noexcept;
+    [[nodiscard]] float effectiveScale(const SceneryLayer& layer) const noexcept;
     // --- Light maps (Rooms.md, "Light maps") ------------------------------------------------------
     // The selected light map's name; empty when none is selected (neutral white light).
     [[nodiscard]] const std::string& lightMap() const noexcept { return lightMap_; }
@@ -499,6 +511,10 @@ public:
     // nullopt for an entity without artwork (speech places itself above it, Speech.md).
     [[nodiscard]] std::optional<RectF> artworkBounds(const ActorInstance& actor) const;
     [[nodiscard]] std::optional<RectF> artworkBounds(const RoomObject& object) const;
+    // An object's artwork as drawn: scaled by its perspective about its position, then mirrored.
+    [[nodiscard]] std::optional<RoomSprite> objectSprite(const RoomObject& object) const;
+    // A text object's laid-out text as drawn (perspective scale included); nullopt without fonts.
+    [[nodiscard]] std::optional<RectF> objectTextBounds(const RoomObject& object) const;
     [[nodiscard]] TextMetricsProvider* textMetrics() const noexcept { return textMetrics_; }
 
 private:
@@ -531,6 +547,7 @@ private:
     TextMetricsProvider* textMetrics_ = nullptr;
     std::string lightMap_;                           // Selected light map ("" none).
     const EnvironmentMap* activeLightMap_ = nullptr; // Its data (owned by room_.lightMaps).
+    Perspective perspective_;                        // Refers to room_.resource's scale map.
     // The contradictory depth-line groups already warned about (sorted names, joined): each is
     // reported once per room instance (Rooms.md, "Depth lines").
     mutable std::set<std::string> reportedDepthCycles_;

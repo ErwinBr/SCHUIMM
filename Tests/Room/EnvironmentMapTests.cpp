@@ -297,6 +297,13 @@ SCHUIMM_TEST(LightMap_ResourcesDeclareAndSelectMaps)
     auto scene = loadInterfaceResource(*fixture.locator, AssetPath::parse("UI/Bad.interface.json").value());
     REQUIRE(!scene.has_value());
     CHECK(scene.error().message.contains("light maps belong to rooms"));
+    // Nor scaled by perspective.
+    fixture.write("UI/Flat.interface.json", bytesOf(R"({ "version": 1, "id": "flat",
+  "layers": [ { "id": "a", "sprite": "Art/plank.png", "position": [1, 1], "perspective_scale": true } ] })"));
+    auto flat = loadInterfaceResource(*fixture.locator, AssetPath::parse("UI/Flat.interface.json").value());
+    REQUIRE(!flat.has_value());
+    if (!flat.has_value()) std::fprintf(stderr, "%s\n", flat.error().message.c_str());
+    CHECK(flat.error().message.contains("layers[0].perspective_scale: perspective belongs to rooms: interface scenes have no scale map"));
 
     // Without a selection a room is neutral white; the decoded maps keep their resolution.
     auto loaded = fixture.load("Lit");

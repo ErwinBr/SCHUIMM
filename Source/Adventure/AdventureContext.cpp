@@ -1048,7 +1048,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     };
     natives["get_scale"] = actorFloat(&room::ActorInstance::baseScale);
     natives["set_scale"] = setActorFloat(&room::ActorInstance::setBaseScale);
-    natives["get_effective_scale"] = actorFloat(&room::ActorInstance::effectiveScale);
+    // get_effective_scale: EnvironmentNatives.cpp.
     natives["get_walk_speed"] = actorFloat(&room::ActorInstance::walkSpeed);
     natives["set_walk_speed"] = setActorFloat(&room::ActorInstance::setWalkSpeed);
 

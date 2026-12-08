@@ -208,6 +208,7 @@ void encodeObject(ByteWriter& out, const ObjectRecord& object)
     encodeOptional(out, s.depth, [](ByteWriter& o, float v) { o.f32(v); });
     encodeAppearance(out, s.appearance);
     out.boolean(s.lightMapEnabled);
+    out.boolean(s.perspectiveScaling);
     encodeVector(out, s.flags, [](ByteWriter& o, const std::pair<std::string, bool>& flag) {
         o.string(flag.first);
         o.boolean(flag.second);
@@ -232,6 +233,7 @@ bool decodeObject(SnapshotDecoder& in, ObjectRecord& object)
                           [](SnapshotDecoder& d, bool& v) { return d.boolean(v, "an object pauseability"); }) &&
            decodeOptional(in, s.depth, "an object depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "an object depth"); }) &&
            decodeAppearance(in, s.appearance) && in.boolean(s.lightMapEnabled, "an object light map flag") &&
+           in.boolean(s.perspectiveScaling, "an object perspective flag") &&
            decodeVector(in, s.flags, maxFlags, 5, recordCost, "object flags",
                         [](SnapshotDecoder& d, std::pair<std::string, bool>& flag) {
                             return d.string(flag.first, "a flag name") && d.boolean(flag.second, "a flag value");
@@ -253,6 +255,7 @@ void encodeLayer(ByteWriter& out, const LayerRecord& layer)
     encodeOptional(out, s.depth, [](ByteWriter& o, float v) { o.f32(v); });
     encodeAppearance(out, s.appearance);
     out.boolean(s.lightMapEnabled);
+    out.boolean(s.perspectiveScaling);
     out.string(s.artwork.animation);
     encodePlayback(out, s.artwork.playback);
     out.u64(s.artwork.clockRemainder);
@@ -269,6 +272,7 @@ bool decodeLayer(SnapshotDecoder& in, LayerRecord& layer)
            in.boolean(s.blocksPicking, "a layer picking flag") &&
            decodeOptional(in, s.depth, "a layer depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "a layer depth"); }) &&
            decodeAppearance(in, s.appearance) && in.boolean(s.lightMapEnabled, "a layer light map flag") &&
+           in.boolean(s.perspectiveScaling, "a layer perspective flag") &&
            in.string(s.artwork.animation, "a layer animation") &&
            decodePlayback(in, s.artwork.playback) && in.u64(s.artwork.clockRemainder, "an animation clock") &&
            in.u64(s.artwork.reportedGeneration, "a reported generation");

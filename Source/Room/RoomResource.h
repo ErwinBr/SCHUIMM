@@ -84,6 +84,8 @@ struct RoomObjectDefinition {
     Appearance appearance = {};
     // Rooms only (Rooms.md, "Light maps"): whether the room's light map lights the object.
     bool lightMapEnabled = false;
+    // Rooms only (Rooms.md, "Perspective"): whether the room's scale map scales the object.
+    bool perspectiveScale = false;
 
     friend bool operator==(const RoomObjectDefinition&, const RoomObjectDefinition&) = default;
 };
@@ -113,6 +115,8 @@ struct SceneryLayerDefinition {
     Appearance appearance = {};
     // Rooms only (Rooms.md, "Light maps"): whether the room's light map lights the layer.
     bool lightMapEnabled = false;
+    // Rooms only (Rooms.md, "Perspective"): whether the room's scale map scales the layer.
+    bool perspectiveScale = false;
 
     friend bool operator==(const SceneryLayerDefinition&, const SceneryLayerDefinition&) = default;
 };
@@ -128,13 +132,19 @@ struct ScalePoint {
 inline constexpr double minScaleMapScale = 0.001;
 inline constexpr double maxScaleMapScale = 1000.0;
 
-// Perspective scale by ground position: at least two points with strictly increasing y (as
-// stored), each scale in [minScaleMapScale, maxScaleMapScale]. Evaluated by evaluateScaleMap
-// (Room/Perspective.h): piecewise linear, clamped beyond the first and last point.
+// Perspective scale by ground position (Room/Perspective.h).
+// Linear: at least two points with strictly increasing y (as stored), each scale in
+// [minScaleMapScale, maxScaleMapScale]; evaluated by evaluateScaleMap: piecewise linear in y,
+// clamped beyond the first and last point.
+// Texture: a greyscale image stretched over the room (EnvironmentMap.h), black giving minScale
+// and white maxScale, minScale <= maxScale, both in [minScaleMapScale, maxScaleMapScale].
 struct ScaleMap {
-    enum class Type { Linear };
+    enum class Type { Linear, Texture };
     Type type = Type::Linear;
-    std::vector<ScalePoint> points;
+    std::vector<ScalePoint> points; // Linear only.
+    std::optional<AssetPath> image = std::nullopt; // Texture only.
+    float minScale = 1.0f;                         // Texture only.
+    float maxScale = 1.0f;                         // Texture only.
 
     friend bool operator==(const ScaleMap&, const ScaleMap&) = default;
 };

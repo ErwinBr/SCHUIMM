@@ -272,6 +272,12 @@ const script::NativeInterface& adventureInterface()
             add("set_light_map_enabled", {target, Bool}, None, immediate,
                 "Lets the room's light map light the room entity, or not (its tint is unchanged).");
         }
+        // Perspective (Rooms.md, "Perspective").
+        for (const auto target : {Actor, Object, Layer}) {
+            add("is_perspective_scaling", {target}, Bool, immediate, "Whether the room's scale map scales the room entity.");
+            add("set_perspective_scaling", {target, Bool}, None, immediate,
+                "Lets the room's scale map scale the room entity, or not (an actor's walking speed is unchanged).");
+        }
         add("is_visible", {Entity}, Bool, immediate, "Whether the entity is drawn.");
         add("set_visible", {Entity, Bool}, None, immediate, "Shows or hides the entity for rendering and hit testing.");
         add("is_interactive", {Entity}, Bool, immediate, "Whether the entity can be hit tested when visible.");
@@ -299,6 +305,10 @@ const script::NativeInterface& adventureInterface()
         add("get_scale", {Actor}, Float, immediate, "The actor's base scale.");
         add("set_scale", {Actor, Float}, None, immediate, "Sets the base scale (0.001 to 1000).");
         add("get_effective_scale", {Actor}, Float, immediate, "Base scale times the room's perspective scale.");
+        for (const auto target : {Object, Layer}) {
+            add("get_effective_scale", {target}, Float, immediate,
+                "The room's perspective scale at the object or layer if it takes part, else 1.");
+        }
         add("get_walk_speed", {Actor}, Float, immediate, "Walking speed in room pixels per second at perspective scale 1.");
         add("set_walk_speed", {Actor, Float}, None, immediate, "Sets the walking speed (also of a walk in progress).");
         // Camera.

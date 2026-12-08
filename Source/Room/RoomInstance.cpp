@@ -27,6 +27,19 @@ bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale)
     return locatePoint(local, std::get<std::vector<Vec2>>(area)) != PointLocation::Outside;
 }
 
+namespace {
+
+// The room's scale map, ready to evaluate (checked to be loaded by create()).
+Perspective perspectiveOf(const LoadedRoom& room) noexcept
+{
+    const auto& map = room.resource->scaleMap;
+    if (!map) return {};
+    if (map->type == ScaleMap::Type::Linear) return Perspective::linear(*map);
+    return Perspective::texture(room.scaleMap, room.resource->size, map->minScale, map->maxScale);
+}
+
+} // namespace
+
 Result<std::unique_ptr<RoomInstance>> RoomInstance::create(LoadedRoom room, script::ScriptHost& host,
                                                            std::shared_ptr<script::GlobalState> globals)
 {
@@ -79,6 +92,10 @@ Result<std::unique_ptr<RoomInstance>> RoomInstance::create(LoadedRoom room, scri
                              concat("room '", room.resource->id, "': light map '", name, "' is not loaded"));
         }
     }
+    if (const auto& scale = room.resource->scaleMap; scale && scale->type == ScaleMap::Type::Texture &&
+        (room.scaleMap == nullptr || room.scaleMap->channels() != EnvironmentMap::Channels::Grey)) {
+        return makeError(ErrorCode::InvalidArgument, concat("room '", room.resource->id, "': the scale map image is not loaded"));
+    }
     // Every actor is created before the instance exists: a failure publishes nothing.
     const auto& placements = room.resource->actors;
     std::vector<std::unique_ptr<ActorInstance>> actors;
@@ -86,7 +103,7 @@ Result<std::unique_ptr<RoomInstance>> RoomInstance::create(LoadedRoom room, scri
     for (std::size_t i = 0; i < placements.size(); ++i) {
         auto actor = ActorInstance::create(placements[i].id, room.actors[i],
                                            placementConfiguration(placements[i], *room.actors[i]),
-                                           room.resource->scaleMap ? &*room.resource->scaleMap : nullptr);
+                                           perspectiveOf(room));
         if (!actor) {
             return makeError(actor.error().code, concat("room '", room.resource->id, "': ", actor.error().message));
         }
@@ -107,6 +124,7 @@ RoomInstance::RoomInstance(LoadedRoom room, script::ScriptHost& host, std::share
     , actors_(std::move(actors))
     , globals_(std::move(globals))
 {
+    perspective_ = perspectiveOf(room_);
     if (room_.resource->lightMap) {
         [[maybe_unused]] const Status selected = setLightMap(*room_.resource->lightMap);
         SCHUIMM_ASSERT(selected.has_value(), "the loader checked the initial light map");
@@ -205,6 +223,7 @@ RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef
     , depth_(EntityDepth::authored(definition.depth, !definition.depthLine.empty(), definition.position.y))
     , appearance_(definition.appearance)
     , lightMapEnabled_(definition.lightMapEnabled)
+    , perspectiveScaling_(definition.perspectiveScale)
     , artwork_(std::move(animations))
     , text_(definition.text)
 {
@@ -241,6 +260,7 @@ RoomObject::RoomObject(const RoomObject& other)
     , depth_(other.depth_)
     , appearance_(other.appearance_)
     , lightMapEnabled_(other.lightMapEnabled_)
+    , perspectiveScaling_(other.perspectiveScaling_)
     , artwork_(other.artwork_)
     , text_(other.text_)
     , image_(other.image_)
@@ -298,6 +318,7 @@ RoomObject::State RoomObject::captureState() const
     state.depth = depth_.state();
     state.appearance = appearance_;
     state.lightMapEnabled = lightMapEnabled_;
+    state.perspectiveScaling = perspectiveScaling_;
     for (const auto& [flag, value] : flags) state.flags.emplace_back(flag, value);
     state.text = text_;
     const ArtworkAnimation::State artwork = artwork_.captureState();
@@ -335,6 +356,7 @@ Status RoomObject::restoreState(const State& state)
     depth_.restore(state.depth);
     appearance_ = state.appearance;
     lightMapEnabled_ = state.lightMapEnabled;
+    perspectiveScaling_ = state.perspectiveScaling;
     flags = std::move(restoredFlags);
     if (text_ != state.text) {
         text_ = state.text;
@@ -625,20 +647,29 @@ Transform2D RoomInstance::artworkTransform(const ScenePlacement& item, const Sce
 
 namespace {
 
-// An object's hit area is local to its position and turns and mirrors with its artwork:
-// local -> room-space artwork (before rotation, which artworkTransform adds).
-Transform2D objectAreaTransform(const RoomObject& object) noexcept
+// An object's hit area is local to its position and scales, turns and mirrors with its artwork:
+// local -> room-space artwork (before rotation, which artworkTransform adds). `scale` is the
+// object's perspective scale.
+Transform2D objectAreaTransform(const RoomObject& object, float scale) noexcept
 {
     const Appearance& a = object.appearance();
-    return Transform2D::translation(object.position()) * Transform2D::scaling(a.flipX ? -1.0f : 1.0f, a.flipY ? -1.0f : 1.0f);
+    return Transform2D::translation(object.position()) * Transform2D::scaling(a.flipX ? -scale : scale, a.flipY ? -scale : scale);
 }
 
 // The inverse of objectAreaTransform: a mirror is its own inverse.
-Vec2 objectAreaLocal(const RoomObject& object, Vec2 point) noexcept
+Vec2 objectAreaLocal(const RoomObject& object, Vec2 point, float scale) noexcept
 {
     const Appearance& a = object.appearance();
-    const Vec2 local = point - object.position();
+    const Vec2 local = (point - object.position()) / scale;
     return {a.flipX ? -local.x : local.x, a.flipY ? -local.y : local.y};
+}
+
+// A rectangle scaled about `anchor` (which stays where it is).
+RectF scaledAbout(RectF rectangle, Vec2 anchor, float scale) noexcept
+{
+    if (scale == 1.0f) return rectangle;
+    return {anchor.x + (rectangle.x - anchor.x) * scale, anchor.y + (rectangle.y - anchor.y) * scale,
+            rectangle.width * scale, rectangle.height * scale};
 }
 
 std::optional<RectF> transformed(const Transform2D& transform, const std::optional<RectF>& bounds)
@@ -665,10 +696,11 @@ std::optional<RectF> RoomInstance::compositionBounds(const ScenePlacement& item,
         const RoomObject& object = objects_[item.index];
         const auto& area = object.definition().hitArea;
         std::optional<RectF> artwork;
-        if (object.showsText()) artwork = object.textBounds(textMetrics_, object.position());
+        if (object.showsText()) artwork = objectTextBounds(object);
         else if (const auto sprite = spriteFor(item)) artwork = sprite->destination;
         if (transparent && (artwork || object.showsText())) return std::nullopt;
-        const auto areaRect = area ? std::optional<RectF>(transformedBounds(objectAreaTransform(object), areaBounds(*area, {}, 1.0f)))
+        const auto areaRect = area ? std::optional<RectF>(transformedBounds(objectAreaTransform(object, effectiveScale(object)),
+                                                                            areaBounds(*area, {}, 1.0f)))
                                    : std::nullopt;
         return transformed(toScreen, unite(artwork, areaRect));
     }
@@ -784,7 +816,8 @@ Vec2 RoomObject::imageHotspot(const std::map<AssetPath, Extent2D>& sizes) const
     if (!image_) return {};
     const auto artwork = artworkSprite(sizes);
     if (!artwork || artwork->destination.width <= 0.0f || artwork->destination.height <= 0.0f) return {};
-    // The pivot within the artwork as drawn (objects are not scaled or flipped).
+    // The pivot within the authored artwork (the perspective scale and the flips apply to the
+    // override as they do to the artwork, about the position).
     const Vec2 pivot = position() - Vec2{artwork->destination.x, artwork->destination.y};
     return {pivot.x * image_->size.x / artwork->destination.width, pivot.y * image_->size.y / artwork->destination.height};
 }
@@ -810,15 +843,18 @@ std::optional<RoomSprite> RoomInstance::spriteFor(const ScenePlacement& item) co
         if (sprite && (a.flipX || a.flipY)) sprite = flippedSprite(std::move(*sprite), anchor, a.flipX, a.flipY);
         return sprite;
     };
+    // Scaled about the anchor (the position), then mirrored around it.
+    const auto scaled = [](std::optional<RoomSprite> sprite, Vec2 anchor, float scale) {
+        if (sprite) sprite->destination = scaledAbout(sprite->destination, anchor, scale);
+        return sprite;
+    };
     switch (item.kind) {
     case RoomDrawKind::Layer: {
         const SceneryLayer& layer = layers_[item.index];
-        return flipped(layer.sprite(room_.imageSizes), layer.position(), layer.appearance());
+        return flipped(scaled(layer.sprite(room_.imageSizes), layer.position(), effectiveScale(layer)), layer.position(),
+                       layer.appearance());
     }
-    case RoomDrawKind::Object: {
-        const RoomObject& object = objects_[item.index];
-        return flipped(object.sprite(room_.imageSizes), object.position(), object.appearance());
-    }
+    case RoomDrawKind::Object: return objectSprite(objects_[item.index]);
     case RoomDrawKind::Actor: return frameSprite(actors_[item.index]->renderState());
     case RoomDrawKind::Item: return std::nullopt;
     }
@@ -837,11 +873,38 @@ std::optional<RectF> RoomInstance::artworkBounds(const ActorInstance& actor) con
     return frameSprite(actor.renderState()).destination;
 }
 
+std::optional<RoomSprite> RoomInstance::objectSprite(const RoomObject& object) const
+{
+    auto sprite = object.sprite(room_.imageSizes);
+    if (!sprite) return sprite;
+    sprite->destination = scaledAbout(sprite->destination, object.position(), effectiveScale(object));
+    const Appearance& a = object.appearance();
+    if (a.flipX || a.flipY) return flippedSprite(std::move(*sprite), object.position(), a.flipX, a.flipY);
+    return sprite;
+}
+
+std::optional<RectF> RoomInstance::objectTextBounds(const RoomObject& object) const
+{
+    const auto bounds = object.textBounds(textMetrics_, object.position());
+    if (!bounds) return bounds;
+    return scaledAbout(*bounds, object.position(), effectiveScale(object));
+}
+
 std::optional<RectF> RoomInstance::artworkBounds(const RoomObject& object) const
 {
-    if (object.showsText()) return object.textBounds(textMetrics_, object.position());
-    if (const auto sprite = object.sprite(room_.imageSizes)) return sprite->destination;
+    if (object.showsText()) return objectTextBounds(object);
+    if (const auto sprite = objectSprite(object)) return sprite->destination;
     return std::nullopt;
+}
+
+float RoomInstance::effectiveScale(const RoomObject& object) const noexcept
+{
+    return object.perspectiveScaling() ? perspective_.scale(object.position()) : 1.0f;
+}
+
+float RoomInstance::effectiveScale(const SceneryLayer& layer) const noexcept
+{
+    return layer.perspectiveScaling() ? perspective_.scale(layer.position()) : 1.0f;
 }
 
 std::optional<RectF> RoomInstance::artworkScreenBounds(const ActorInstance& actor, const SceneView& view) const
@@ -853,10 +916,7 @@ std::optional<RectF> RoomInstance::artworkScreenBounds(const RoomObject& object,
 {
     const Appearance& a = object.appearance();
     const Transform2D toScreen = projectionOf(a, view) * rotationAbout(object.position(), a.rotation);
-    if (object.showsText()) return transformed(toScreen, object.textBounds(textMetrics_, object.position()));
-    const auto sprite = object.sprite(room_.imageSizes);
-    if (!sprite) return std::nullopt;
-    return transformedBounds(toScreen, mirrored(sprite->destination, object.position(), a.flipX, a.flipY));
+    return transformed(toScreen, artworkBounds(object));
 }
 
 Status RoomInstance::setLightMap(std::string_view name)
@@ -910,6 +970,7 @@ RoomDrawList RoomInstance::drawList(const SceneView& view) const
         drawn.opacity = a.opacity;
         drawn.tint = a.tint;
         drawn.light = lightOf(item);
+        if (drawn.text) drawn.textScale = effectiveScale(objects_[item.index]);
         return drawn;
     };
     for (const ScenePlacement& item : order) {
@@ -1017,12 +1078,12 @@ script::Value RoomInstance::entityAt(Vec2 screen, const SceneView& view) const
             const auto& area = object.definition().hitArea;
             if (!area && object.showsText()) {
                 // A text object without a hit area: the rectangle of its laid-out text.
-                if (textCovers(object.textBounds(textMetrics_, object.position()), position)) {
+                if (textCovers(objectTextBounds(object), position)) {
                     return script::Value::fromObject(object.handle());
                 }
                 continue;
             }
-            const bool hit = area ? sceneAreaCovers(*area, objectAreaLocal(object, position), {}, 1.0f)
+            const bool hit = area ? sceneAreaCovers(*area, objectAreaLocal(object, position, effectiveScale(object)), {}, 1.0f)
                                   : spriteHits();
             if (hit) return script::Value::fromObject(object.handle());
         } else if (item.kind == RoomDrawKind::Layer && layers_[item.index].blocksPicking() && !transparent && spriteHits()) {

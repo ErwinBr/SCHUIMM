@@ -8,8 +8,9 @@
 //     and, for equal depths, by sequence: layers, then objects, then actors, each in the order of
 //     the room resource.
 //
-// Layers and objects are placed with their pivot on their position (Rooms.md); actors with their
-// current frame's pivot on their ground point, at their effective scale (ActorRenderState.h).
+// Layers and objects are placed with their pivot on their position (Rooms.md), scaled about it by
+// the room's perspective when they take part; actors with their current frame's pivot on their
+// ground point, at their effective scale (ActorRenderState.h).
 // Flipping is already applied to the sprite (mirrored around the anchor); rotation, projection,
 // tint, light and opacity are the item's (EntityProjection.h). Fully transparent items are left out.
 
@@ -77,6 +78,8 @@ struct RoomDrawItem {
     float opacity = 1.0f;
     std::uint32_t tint = 0xFFFFFFFFu; // 0xRRGGBBFF: the manual tint.
     LightColor light = neutralLight;  // The light map's colour at the entity; multiplies the tint.
+    // A text object's perspective scale, about the anchor (a sprite's is in its destination).
+    float textScale = 1.0f;
 };
 
 [[nodiscard]] inline bool sceneDepthBefore(float leftDepth, std::size_t leftSequence,

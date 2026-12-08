@@ -5360,13 +5360,15 @@ struct SpeechGame {
     Camera2D camera{{640, 360}};
     std::optional<Game> game;
 
-    explicit SpeechGame(std::string_view script, std::string_view speech = R"("max_width": 300, "margin": 20, "speed": 10)")
+    explicit SpeechGame(std::string_view script, std::string_view speech = R"("max_width": 300, "margin": 20, "speed": 10)",
+                        std::string_view kitchen = {})
     {
         camera.setPosition({320, 180});
         game.emplace(std::string_view{}, &camera);
         Game& g = *game;
         g.write("Scripts/Interface.sch", concat(interfaceScript, "\n", script));
         addTextObjects(g);
+        if (!kitchen.empty()) g.write("Rooms/Kitchen.room.json", kitchen);
         g.write("Actors/Cook.actor.json", concat(cookActor.substr(0, cookActor.size() - 1),
                                                   R"(, "speech": {"color": "#FFFF80", "outline_width": 1}})"));
         g.write("Items/Cup.item.json", R"({"version":1,"id":"cup","sprite":"Art/sheet.png","speech":{"color":"#80FFFF"}})");
@@ -5468,6 +5470,63 @@ func speaking():
     g->frames(30, 0.1);
     CHECK(g.views().empty());
     CHECK_EQ(g->joined(), std::string());
+}
+
+SCHUIMM_TEST(Perspective_ScalesObjectSpeechAndText)
+{
+    // A constant perspective of 2; the mug's 64 x 64 sprite has its top-left on its position.
+    SpeechGame g(R"(
+func mug_line():
+	spawn say(get_object("mug"), "Mug")
+
+func mug_offset():
+	set_speech_offset(get_object("mug"), vec2(0, -20))
+
+func flat_mug():
+	set_perspective_scaling(get_object("mug"), False)
+)", R"("max_width": 300, "margin": 20, "speed": 10)", R"({ "version": 1, "id": "kitchen", "size": { "width": 400, "height": 300 },
+  "script": "Rooms/Kitchen.sch",
+  "scale_map": { "type": "linear", "points": [ { "y": 0, "scale": 2 }, { "y": 300, "scale": 2 } ] },
+  "objects": [ { "id": "mug", "position": [50, 150], "sprite": "Art/sheet.png", "perspective_scale": true },
+               { "id": "label", "position": [100, 260], "text": { "value": "W W", "font": "ui" }, "perspective_scale": true },
+               { "id": "oven", "position": [200, 50] } ],
+  "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [300, 100] },
+              { "id": "cook_2", "actor": "Actors/Cook.actor.json", "position": [300, 200] } ] })");
+    room::RoomInstance& room = *g->runtime->activeRoom();
+    g.start("mug_line");
+    const auto line = [&] {
+        const auto views = g.views();
+        REQUIRE(views.size() == 1);
+        return views[0].bounds;
+    };
+    // Automatic placement: centred above the scaled artwork (x 50 to 178).
+    const RectF automatic = line();
+    CHECK(std::fabs(automatic.x + automatic.width * 0.5f - 114.0f) < 1.0f);
+    // An offset is scaled like an actor's: 20 pixels up become 40.
+    g.start("mug_offset");
+    const float scaledBottom = line().y + line().height;
+    g.start("flat_mug");
+    const float flatBottom = line().y + line().height;
+    CHECK(std::fabs(flatBottom - scaledBottom - 20.0f) < 0.5f);
+    CHECK(std::fabs(line().x + line().width * 0.5f - 50.0f) < 1.0f);
+    // Text objects: the laid-out text scales about the position, for drawing and picking.
+    const room::RoomObject& label = *room.object("label");
+    const auto authored = label.textBounds(room.textMetrics(), label.position());
+    const auto scaled = room.objectTextBounds(label);
+    REQUIRE(authored.has_value() && scaled.has_value());
+    CHECK(std::fabs(scaled->width - 2.0f * authored->width) < 1e-3f);
+    CHECK(std::fabs((scaled->x - 100.0f) - 2.0f * (authored->x - 100.0f)) < 1e-3f);
+    CHECK(room.entityAt({scaled->x + 0.5f, scaled->y + 0.5f}).asReference() == label.handle());
+    CHECK(room.entityAt({scaled->x - 0.5f, scaled->y + 0.5f}).asReference().isNull());
+    bool found = false;
+    for (const room::RoomDrawItem& item : room.drawList().items) {
+        if (item.text && item.kind == room::RoomDrawKind::Object && &room.objects()[item.index] == &label) {
+            CHECK(item.textScale == 2.0f);
+            CHECK(item.anchor == label.position());
+            found = true;
+        }
+    }
+    CHECK(found);
 }
 
 SCHUIMM_TEST(Speech_LinesStandAboveTheirSpeakersInsideTheScreen)
@@ -8177,6 +8236,24 @@ func unknown_light_map():
 func light_interface_layer():
 	set_light_map_enabled(panel_frame, True)
 
+func probe_perspective():
+	print(is_perspective_scaling(get_actor("cook")))
+	print(is_perspective_scaling(sky))
+	print(is_perspective_scaling(get_object("oven")))
+	print(get_effective_scale(get_object("oven")))
+	set_perspective_scaling(get_object("oven"), True)
+	print(get_effective_scale(get_object("oven")))
+	set_perspective_scaling(sky, True)
+	print(get_effective_scale(sky))
+	print(get_effective_scale(panel_frame))
+	set_perspective_scaling(get_actor("cook"), True)
+	print(get_effective_scale(get_actor("cook")))
+	set_perspective_scaling(get_object("oven"), False)
+	print(get_effective_scale(get_object("oven")))
+
+func scale_interface_layer():
+	set_perspective_scaling(panel_frame, True)
+
 func check_interface_layer():
 	print(is_valid(kept_frame))
 	print(get_position(kept_frame))
@@ -8186,6 +8263,7 @@ func check_interface_layer():
 constexpr std::string_view layeredKitchen = R"({ "version": 1, "id": "kitchen", "size": { "width": 400, "height": 300 },
   "script": "Rooms/Kitchen.sch",
   "light_maps": { "day": "Art/sheet.png", "night": "Art/sheet.png" }, "light_map": "day",
+  "scale_map": { "type": "linear", "points": [ { "y": 0, "scale": 0.5 }, { "y": 300, "scale": 2.0 } ] },
   "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [400, 0], [400, 300], [0, 300]] } ] },
   "layers": [ { "id": "sky", "sprite": "Art/sheet.png", "position": [0, 0] },
               { "id": "flag", "position": [300, 40], "animation_resources": { "main": "Art/flag.anim.json" },
@@ -8371,6 +8449,25 @@ SCHUIMM_TEST(LightMaps_NativesSelectMapsAndParticipation)
     REQUIRE(g.runtime->start("light_interface_layer").has_value());
     g.frames();
     CHECK(g.joined().contains("light maps belong to room actors, objects and layers, not to interface scenes and items"));
+}
+
+SCHUIMM_TEST(Perspective_NativesControlParticipationAndEffectiveScale)
+{
+    Game g;
+    writeLayeredGame(g);
+    room::RoomInstance* room = g.runtime->activeRoom();
+    REQUIRE(room != nullptr);
+    REQUIRE(g.runtime->start("probe_perspective").has_value());
+    g.frames();
+    // The cook's resource opts out; objects and layers default to off. The oven stands at y 50:
+    // 0.5 + 1.5 * 50 / 300 = 0.75; the sky at y 0: 0.5; the cook at y 100: 1.0.
+    CHECK_EQ(g.joined(), std::string("False\nFalse\nFalse\n1.0\n0.75\n0.5\n1.0\n1.0\n1.0\n"));
+    CHECK(room->layer("sky")->perspectiveScaling());
+    CHECK(!room->object("oven")->perspectiveScaling());
+    CHECK(room->actor("cook")->perspectiveScaling());
+    REQUIRE(g.runtime->start("scale_interface_layer").has_value());
+    g.frames();
+    CHECK(g.joined().contains("perspective scales belong to room actors, objects and layers, not to interface scenes and items"));
 }
 
 SCHUIMM_TEST(Layers_AppearanceNativesCheckValuesAndCapabilities)

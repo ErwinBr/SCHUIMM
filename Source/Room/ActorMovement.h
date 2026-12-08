@@ -5,19 +5,24 @@
 // the room's NavigationMap. Pure state and arithmetic: no navigation queries, no animation.
 //
 // Timing: advance(seconds) moves along the path at `speed` room pixels per second, times the
-// room's perspective scale at the actor's ground y when a scale map is given. Because the scale
-// map is piecewise linear in y, the scale is linear in the distance travelled within each piece
-// of a segment between two control-point y values, s(l) = s0 + k l, and the motion is integrated
-// exactly there:
-//     time to travel L:          ln(1 + k L / s0) / (v k)      (L / (v s0) when k ~ 0)
-//     distance travelled in T:   s0 (exp(v k T) - 1) / k       (v s0 T when k ~ 0)
-// so the result does not depend on how the time is split into updates (up to rounding). Time left
-// over at a waypoint carries on to the next segment; the final waypoint is reached exactly. The
-// position is recomputed from the segment start and the distance travelled (double), so errors do
-// not accumulate.
+// room's perspective scale at the actor's ground position when a perspective is given:
+// - A linear scale map is piecewise linear in y, so the scale is linear in the distance travelled
+//   within each piece of a segment between two control-point y values, s(l) = s0 + k l, and the
+//   motion is integrated exactly there:
+//       time to travel L:          ln(1 + k L / s0) / (v k)      (L / (v s0) when k ~ 0)
+//       distance travelled in T:   s0 (exp(v k T) - 1) / k       (v s0 T when k ~ 0)
+// - A texture scale map is bilinear between texel centres, so each segment is cut where it
+//   crosses a texel line on either axis; within a piece the time is integrated numerically
+//   (adaptive Gauss-Legendre, relative tolerance 1e-9) and the distance reached is solved by
+//   safeguarded Newton iteration. Only the pieces walked in an update are visited.
+// Either way the result does not depend on how the time is split into updates (exactly for a
+// linear map up to rounding; within 1e-3 room pixels for a texture map). Time left over at a
+// waypoint carries on to the next segment; the final waypoint is reached exactly. The position is
+// recomputed from the segment start and the distance travelled (double), so errors do not
+// accumulate.
 
 #include "Core/Common/Geometry.h"
-#include "Room/RoomResource.h"
+#include "Room/Perspective.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -77,7 +82,7 @@ public:
     };
     // Advances a moving controller by `seconds` (no effect when not moving or for seconds <= 0).
     // `speed` > 0 in room pixels per second; `perspective` (may be null) scales it.
-    Step advance(double seconds, double speed, const ScaleMap* perspective);
+    Step advance(double seconds, double speed, const Perspective* perspective);
 
     // Session snapshots: replaces the state as it was captured (checked by the actor first).
     void restore(MovementState state) { state_ = std::move(state); }

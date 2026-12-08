@@ -82,7 +82,7 @@ property may be left out or set to `null` (the two mean the same).
 | `script` | asset path | the room's script source (`.sch`): its identity in the game program. The build compiles it; the runtime does not read it |
 | `layers` | array of scenery layers | non-interactive artwork: the background, decoration, foreground (see below) |
 | `objects` | array of objects | interactive objects (see below) |
-| `scale_map` | scale map | character scale by ground position (see below) |
+| `scale_map` | scale map | perspective scale by ground position: linear in y, or a greyscale texture (see below and [Perspective](#perspective)) |
 | `light_maps` | `{ name: asset path }` | named RGB light maps stretched over the room (see [Light maps](#light-maps)); at most 64 |
 | `light_map` | name | the light map selected when the room starts; default none (neutral white) |
 | `navigation` | `{ "walkable_areas": [...] }` | walkable polygons (see below) |
@@ -110,6 +110,8 @@ background: the background is a layer at the room origin, usually the first one.
 - `rotation` (degrees clockwise, default 0), `flip_x` and `flip_y` (default `false`).
 - `light_map_enabled`: boolean, default `false`: whether the room's [light map](#light-maps)
   lights the layer. Rooms only.
+- `perspective_scale`: boolean, default `false`: whether the room's scale map scales the layer
+  (see [Perspective](#perspective)). Rooms only.
 
 A layer has no `name`, `interactive`, `hit_area`, `interaction` or `speech`: those keys are
 rejected.
@@ -159,6 +161,8 @@ Rules:
   object can be rotated but not flipped.
 - `light_map_enabled`: boolean, default `false`: whether the room's [light map](#light-maps)
   lights the object. Rooms only.
+- `perspective_scale`: boolean, default `false`: whether the room's scale map scales the object
+  (see [Perspective](#perspective)). Rooms only.
 - `sprite`, an animation configuration and `text` exclude each other. This constrains the resource,
   not what the object may show during play: `set_image` shows a run-time image in place of any of
   them ([Dynamic images](Adventure.md#dynamic-images)).
@@ -229,12 +233,18 @@ affects its pickable area. Artwork painted into a background layer stays in plac
 
 ### Room geometry
 
-**Scale map** (`scale_map`): `{ "type": "linear", "points": [{ "y", "scale" }, ...] }`.
-- `linear` is the only type.
-- At least two points.
-- `y` is a number within the room (0 to `size.height`) and strictly increasing from point to point.
-- `scale` is a number from 0.001 to 1000.
-- Actors are scaled by linear interpolation between the points at their ground y, with the first or last point's scale beyond them ([Actors.md](Actors.md#perspective)). With `perspective_speed`, it also scales their walking speed.
+**Scale map** (`scale_map`), one of two types ([Perspective](#perspective)):
+- `{ "type": "linear", "points": [{ "y", "scale" }, ...] }`: at least two points; `y` is a number
+  within the room (0 to `size.height`) and strictly increasing from point to point; `scale` is a
+  number from 0.001 to 1000. The scale is interpolated linearly between the points at a ground
+  y, with the first or last point's scale beyond them.
+- `{ "type": "texture", "image": path, "min_scale": number, "max_scale": number }`: a greyscale
+  image stretched over the room, black giving `min_scale` and white `max_scale`;
+  `0.001 ≤ min_scale ≤ max_scale ≤ 1000` (equal values give a constant scale). Every pixel must be
+  grey (R = G = B; alpha is ignored), or the room fails to load.
+- Actors are scaled at their ground point ([Actors.md](Actors.md#perspective)); with
+  `perspective_speed` it also scales their walking speed. Objects and layers are scaled only when
+  they opt in.
 
 **Walkable areas** (`navigation.walkable_areas[]`): `{ "id", "points" }`.
 - `id`: identifier, required.
@@ -685,6 +695,48 @@ func switch_lights_off():
 	set_light_map_enabled(hero, True)
 	set_light_map_enabled(lamp, False)
 ```
+
+## Perspective
+
+The room's scale map gives a scale for each ground position: smaller far away, larger close by.
+Actors use it by default ([Actors.md](Actors.md#perspective)); objects and layers that set
+`"perspective_scale": true` use it too, so a barrel or a lamp post shrinks as it is moved into the
+distance.
+
+```json
+{
+	"id": "street",
+	"size": { "width": 1920, "height": 1080 },
+	"scale_map": { "type": "texture", "image": "Rooms/Street/depth.png", "min_scale": 0.35, "max_scale": 1.2 },
+	"objects": [
+		{ "id": "barrel", "sprite": "Rooms/Street/barrel.png", "position": [900, 700], "pivot": [30, 80],
+		  "perspective_scale": true }
+	]
+}
+```
+
+- **Linear maps** depend on y only: right for a floor that recedes straight away from the viewer.
+- **Texture maps** depend on x and y: a sloping street, a hill, a room seen at an angle. The image
+  is sampled like a [light map](#light-maps) (any resolution and aspect ratio, `t = p / R · N −
+  0.5`, clamped, bilinear) with one grey byte per texel kept on the CPU; the image is part of the
+  game's media fingerprint. A 64 x 64 map is usually plenty: the bilinear blend is smooth.
+- **Where it is sampled:** an actor at its ground point, an object or layer at its position.
+  Camera, parallax, zoom factor, rotation and flipping change nothing.
+- **What scales.** An object's or layer's artwork (static sprite, animation frame or `set_image`
+  image), its custom hit area and a text object's laid-out text scale about its position, before
+  its flips and rotation; drawing, picking, blocking layers, composition bounds and speech
+  placement all use the scaled artwork. An object's speech offset is scaled like an actor's.
+  Authored interaction positions, depths and depth lines are not scaled.
+- **At run time** `set_perspective_scaling(entity, flag)` turns it on or off for a room actor,
+  object or layer, and `get_effective_scale(entity)` gives the factor in use (an actor's includes
+  its base scale; 1 for an object or layer that does not take part) ([Adventure.md](Adventure.md#functions)).
+  The flags are part of saves ([Snapshots.md](Snapshots.md)). Interface objects and layers have no
+  perspective.
+- **Walking** over a texture map follows the scale at every point of the path: each segment is
+  cut where it crosses a texel line, the time across each piece is integrated numerically and the
+  distance reached is solved for, so a walk takes the same course at any frame rate (within
+  0.001 pixels; [KnownLimitations.md](KnownLimitations.md)). Only the pieces walked in an update
+  are visited.
 
 ## Operation events
 

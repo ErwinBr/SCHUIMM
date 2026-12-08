@@ -1,7 +1,9 @@
-// The environmental natives (Rooms.md, "Light maps"): the active room's light map selection and
-// which room actors, objects and layers it lights. Interface entities and items are not lit:
-// the compiler rejects items (the natives are typed per entity kind) and these functions reject
-// interface objects and layers. Each change is checked first and changes nothing on failure.
+// The environmental natives (Rooms.md, "Light maps" and "Perspective"): the active room's light
+// map selection, which room actors, objects and layers it lights, and which of them the room's
+// scale map scales. Interface entities and items are neither lit nor scaled: the compiler rejects
+// items (the natives are typed per entity kind) and these functions reject interface objects and
+// layers (get_effective_scale gives 1 for them). Each change is checked first and changes nothing
+// on failure.
 
 #include "Adventure/AdventureContext.h"
 #include "Core/Common/StringBuilder.h"
@@ -61,6 +63,38 @@ void AdventureContext::addEnvironmentNatives(std::unordered_map<std::string, scr
             e->object->setLightMapEnabled(enabled);
         }
         return NativeResult::returnValue();
+    };
+    natives["is_perspective_scaling"] = [this](NativeContext&, Arguments a) {
+        auto e = environmentTarget(a[0], "perspective scales");
+        if (!e) return error(e.error());
+        const bool enabled = e->actor != nullptr   ? e->actor->perspectiveScaling()
+                             : e->layer != nullptr ? e->layer->perspectiveScaling()
+                                                   : e->object->perspectiveScaling();
+        return NativeResult::returnValue(Value::fromBool(enabled));
+    };
+    natives["set_perspective_scaling"] = [this](NativeContext&, Arguments a) {
+        auto e = environmentTarget(a[0], "perspective scales");
+        if (!e) return error(e.error());
+        const bool enabled = a[1].asBool();
+        if (e->actor != nullptr) {
+            e->actor->setPerspectiveScaling(enabled);
+        } else if (e->layer != nullptr) {
+            e->layer->setPerspectiveScaling(enabled);
+        } else {
+            e->object->setPerspectiveScaling(enabled);
+        }
+        return NativeResult::returnValue();
+    };
+    natives["get_effective_scale"] = [this](NativeContext&, Arguments a) {
+        auto e = resolve(a[0], true);
+        if (!e) return error(e.error());
+        float scale = 1.0f; // Interface objects and layers: never scaled.
+        if (e->actor != nullptr) {
+            scale = e->actor->effectiveScale();
+        } else if (e->scene == nullptr && room_ != nullptr) {
+            scale = e->layer != nullptr ? room_->effectiveScale(*e->layer) : room_->effectiveScale(*e->object);
+        }
+        return NativeResult::returnValue(Value::fromFloat(static_cast<double>(scale)));
     };
 }
 

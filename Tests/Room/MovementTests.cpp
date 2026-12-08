@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <memory>
@@ -641,6 +642,263 @@ SCHUIMM_TEST(Perspective_CrossesScaleMapIntervalsConsistently)
         positions[i] = hero.position();
     }
     CHECK(near(positions[0], positions[1], 1e-2));
+}
+
+// --- Texture scale maps ---
+
+namespace {
+
+// A grey map of the given values (row order).
+std::shared_ptr<const EnvironmentMap> greyMap(int width, int height, std::vector<std::uint8_t> values)
+{
+    auto map = EnvironmentMap::create({width, height}, EnvironmentMap::Channels::Grey, std::move(values));
+    REQUIRE(map.has_value());
+    return std::make_shared<const EnvironmentMap>(std::move(*map));
+}
+
+// A grey PNG of the given values (row order).
+std::vector<std::byte> greyPng(std::uint32_t width, std::uint32_t height, const std::vector<std::uint8_t>& values)
+{
+    std::vector<std::uint8_t> rgba;
+    for (const std::uint8_t value : values) rgba.insert(rgba.end(), {value, value, value, 0xff});
+    return test::rgbaPng(width, height, rgba);
+}
+
+bool close(double a, double b, double tolerance = 1e-6)
+{
+    const bool ok = std::fabs(a - b) <= tolerance;
+    if (!ok) std::fprintf(stderr, "    %.9g is not close to %.9g\n", a, b);
+    return ok;
+}
+
+// An independent high-precision walk along `path` at `speed` x perspective scale: the time to
+// reach each of many closely spaced points (trapezoid rule on 1 / (v s) in steps of at most
+// 0.002 pixels), inverted by interpolation.
+class ReferenceWalk {
+public:
+    ReferenceWalk(const Perspective& perspective, const std::vector<Vec2>& path, double speed)
+    {
+        const auto inverse = [&](double x, double y) { return 1.0 / (speed * perspective.exactScale(x, y)); };
+        xs_.push_back(static_cast<double>(path.front().x));
+        ys_.push_back(static_cast<double>(path.front().y));
+        times_.push_back(0.0);
+        for (std::size_t i = 1; i < path.size(); ++i) {
+            const double ax = static_cast<double>(path[i - 1].x);
+            const double ay = static_cast<double>(path[i - 1].y);
+            const double dx = static_cast<double>(path[i].x) - ax;
+            const double dy = static_cast<double>(path[i].y) - ay;
+            const double length = std::hypot(dx, dy);
+            const auto steps = std::max(1, static_cast<int>(std::ceil(length / 0.002)));
+            for (int k = 1; k <= steps; ++k) {
+                const double f = static_cast<double>(k) / steps;
+                const double x = ax + dx * f;
+                const double y = ay + dy * f;
+                const double h = length / steps;
+                times_.push_back(times_.back() + 0.5 * h * (inverse(xs_.back(), ys_.back()) + inverse(x, y)));
+                xs_.push_back(x);
+                ys_.push_back(y);
+            }
+        }
+    }
+
+    [[nodiscard]] double duration() const { return times_.back(); }
+
+    [[nodiscard]] Vec2 at(double time) const
+    {
+        if (time >= times_.back()) return {static_cast<float>(xs_.back()), static_cast<float>(ys_.back())};
+        const auto next = static_cast<std::size_t>(std::upper_bound(times_.begin(), times_.end(), time) - times_.begin());
+        const std::size_t i = next - 1;
+        const double f = (time - times_[i]) / (times_[next] - times_[i]);
+        return {static_cast<float>(xs_[i] + (xs_[next] - xs_[i]) * f), static_cast<float>(ys_[i] + (ys_[next] - ys_[i]) * f)};
+    }
+
+private:
+    std::vector<double> xs_;
+    std::vector<double> ys_;
+    std::vector<double> times_;
+};
+
+// Walks `path` with updates of the given (repeating) lengths, checking every update against the
+// reference, and the arrival: exactly at the end, in the update where the reference arrives.
+void checkWalk(const Perspective& perspective, const std::vector<Vec2>& path, const std::vector<double>& steps)
+{
+    constexpr double speed = 120.0;
+    const ReferenceWalk reference(perspective, path, speed);
+    MovementController controller;
+    controller.start(allocateMovementRequest(), path.back(), path.back(), path);
+    double time = 0.0;
+    for (std::size_t i = 0; controller.isMoving(); ++i) {
+        REQUIRE(i < 100000);
+        const double step = steps[i % steps.size()];
+        const auto moved = controller.advance(step, speed, &perspective);
+        time += step;
+        if (moved.arrived) {
+            CHECK(moved.position == path.back());
+            CHECK(time - step <= reference.duration() + 1e-6);
+            CHECK(time >= reference.duration() - 1e-6);
+        } else {
+            CHECK(near(moved.position, reference.at(time)));
+        }
+    }
+}
+
+const std::vector<std::vector<double>> updateRates = {
+    {1.0 / 240.0}, {1.0 / 30.0}, {1.0 / 7.0}, {0.013, 0.051, 0.0021, 0.2, 0.033, 1e-5}};
+
+} // namespace
+
+SCHUIMM_TEST(TextureScaleMap_Evaluates)
+{
+    const Extent2D room{400, 300};
+    // Black gives the minimum, white the maximum, grey between.
+    for (const auto& [value, expected] : {std::pair{0, 0.5}, std::pair{255, 2.0}, std::pair{51, 0.8}}) {
+        const auto perspective = Perspective::texture(greyMap(1, 1, {static_cast<std::uint8_t>(value)}), room, 0.5f, 2.0f);
+        CHECK(perspective.kind() == Perspective::Kind::Texture);
+        CHECK(close(perspective.exactScale(123, 45), expected, 1e-12));
+        CHECK(perspective.scale({-50, 900}) == static_cast<float>(expected)); // Beyond the room: clamped.
+    }
+    // Equal bounds: constant whatever the image.
+    const auto constant = Perspective::texture(greyMap(2, 1, {0, 255}), room, 0.75f, 0.75f);
+    CHECK(constant.scale({0, 0}) == 0.75f);
+    CHECK(constant.scale({399, 0}) == 0.75f);
+    // X only (4 x 1): texel centres at x = 50, 150, 250, 350, bilinear between, clamped outside.
+    const auto across = Perspective::texture(greyMap(4, 1, {0, 255, 0, 51}), room, 1.0f, 2.0f);
+    CHECK(close(across.exactScale(50, 10), 1.0, 1e-12));
+    CHECK(close(across.exactScale(150, 290), 2.0, 1e-12)); // y does not matter.
+    CHECK(close(across.exactScale(100, 150), 1.5, 1e-12));
+    CHECK(close(across.exactScale(10, 150), 1.0, 1e-12));
+    CHECK(close(across.exactScale(390, 150), 1.2, 1e-12));
+    // Y only (1 x 3).
+    const auto down = Perspective::texture(greyMap(1, 3, {0, 255, 255}), room, 0.5f, 1.5f);
+    CHECK(close(down.exactScale(0, 50), 0.5, 1e-12));
+    CHECK(close(down.exactScale(399, 100), 1.0, 1e-12));
+    CHECK(close(down.exactScale(200, 299), 1.5, 1e-12));
+    // Both axes (2 x 2): bilinear in the middle, the mean of the corners.
+    const auto both = Perspective::texture(greyMap(2, 2, {0, 51, 102, 255}), room, 0.0f + 1.0f, 2.0f);
+    CHECK(close(both.exactScale(200, 150), 1.0 + (0.0 + 0.2 + 0.4 + 1.0) / 4.0, 1e-12));
+    CHECK(close(both.exactScale(100, 75), 1.0, 1e-12));
+    CHECK(close(both.exactScale(300, 225), 2.0, 1e-12));
+    // Non-finite positions sample the first texel; no map gives 1.
+    CHECK(close(both.exactScale(std::nan(""), std::nan("")), 1.0, 1e-12));
+    CHECK(Perspective{}.scale({5, 5}) == 1.0f);
+    CHECK(!Perspective{}.active());
+    // A linear perspective is evaluateScaleMap.
+    const ScaleMap linear{ScaleMap::Type::Linear, {{100, 0.5f}, {200, 1.0f}}};
+    CHECK(Perspective::linear(linear).scale({999, 150}) == evaluateScaleMap(linear, 150));
+}
+
+SCHUIMM_TEST(TextureScaleMap_WalkingMatchesAReferenceAtAnyUpdateRate)
+{
+    const Extent2D room{400, 300};
+    const auto perspective = Perspective::texture(
+        greyMap(5, 4, {0, 40, 200, 255, 90, 30, 255, 10, 120, 60, 180, 0, 70, 220, 5, 140, 255, 100, 20, 160}), room, 0.4f, 1.6f);
+    const std::vector<std::vector<Vec2>> paths = {
+        {{10, 150}, {390, 150}},                                         // Horizontal.
+        {{200, 5}, {200, 295}},                                          // Vertical.
+        {{5, 5}, {395, 295}},                                            // Diagonal.
+        {{30, 40}, {350, 60}, {350, 260}, {60, 200}, {60.5f, 200.25f}}, // Several segments, the last tiny.
+        {{-80, -50}, {480, 350}},                                        // Starting and ending outside the room.
+        {{90, 90}, {90, 90}, {150, 90}},                                 // A degenerate segment.
+    };
+    for (const auto& path : paths) {
+        for (const auto& steps : updateRates) checkWalk(perspective, path, steps);
+    }
+}
+
+SCHUIMM_TEST(TextureScaleMap_StrongGradients)
+{
+    // Black next to white with a range of 1000: within one texel the speed changes a thousandfold.
+    const Extent2D room{400, 300};
+    const auto steep = Perspective::texture(greyMap(2, 2, {0, 255, 255, 0}), room, 0.01f, 10.0f);
+    for (const auto& steps : updateRates) {
+        checkWalk(steep, {{5, 150}, {395, 150}}, steps);
+        checkWalk(steep, {{395, 5}, {5, 295}}, steps);
+    }
+    // A fine map (many texel lines per segment).
+    std::vector<std::uint8_t> noise;
+    for (int i = 0; i < 64 * 48; ++i) noise.push_back(static_cast<std::uint8_t>((i * 37 + (i / 64) * 101) % 256));
+    const auto fine = Perspective::texture(greyMap(64, 48, std::move(noise)), room, 0.5f, 2.0f);
+    for (const auto& steps : updateRates) checkWalk(fine, {{3, 7}, {397, 291}, {13, 280}}, steps);
+}
+
+SCHUIMM_TEST(TextureScaleMap_ZeroTimeAndLeftoverTime)
+{
+    const auto perspective = Perspective::texture(greyMap(2, 1, {0, 255}), {400, 300}, 0.5f, 1.5f);
+    MovementController controller;
+    controller.start(allocateMovementRequest(), {300, 100}, {300, 100}, {{100, 100}, {200, 100}, {300, 100}});
+    CHECK(controller.advance(0.0, 100.0, &perspective).position == (Vec2{100, 100}));
+    CHECK(controller.advance(-1.0, 100.0, &perspective).position == (Vec2{100, 100}));
+    // One long update crosses the waypoint and carries the leftover time; then arrives exactly.
+    const ReferenceWalk reference(perspective, {{100, 100}, {200, 100}, {300, 100}}, 100.0);
+    const auto first = controller.advance(reference.duration() * 0.75, 100.0, &perspective);
+    CHECK(first.segmentChanged);
+    CHECK(near(first.position, reference.at(reference.duration() * 0.75)));
+    const auto last = controller.advance(10.0, 100.0, &perspective);
+    CHECK(last.arrived);
+    CHECK(last.position == (Vec2{300, 100}));
+}
+
+namespace {
+
+constexpr std::string_view slopeRoom = R"({ "version": 1, "id": "slope", "size": { "width": 400, "height": 300 },
+  "scale_map": { "type": "texture", "image": "Rooms/slope.png", "min_scale": 0.5, "max_scale": 1.5 },
+  "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [400, 0], [400, 300], [0, 300]] } ] },
+  "actors": [ { "id": "hero", "actor": "Actors/walker.actor.json", "position": [100, 75] },
+              { "id": "steady", "actor": "Actors/steady.actor.json", "position": [100, 225] } ] })";
+
+} // namespace
+
+SCHUIMM_TEST(TextureScaleMap_ScalesActorsInRooms)
+{
+    MovementFixture fixture;
+    // 2 x 2: texel centres at x 100, 300 and y 75, 225.
+    fixture.write("Rooms/slope.png", greyPng(2, 2, {0, 255, 51, 102}));
+    fixture.write("Rooms/Slope.room.json", bytesOf(slopeRoom));
+    const auto room = fixture.room("Slope");
+    REQUIRE(room->perspective().kind() == Perspective::Kind::Texture);
+    ActorInstance& hero = *room->actor("hero");
+    CHECK(hero.perspectiveScale() == 0.5f);
+    REQUIRE(hero.setPosition({300, 75}).has_value()); // The scale follows x as well as y.
+    CHECK(hero.perspectiveScale() == 1.5f);
+    REQUIRE(hero.setBaseScale(2.0f).has_value());
+    CHECK(hero.effectiveScale() == 3.0f);
+    REQUIRE(hero.setBaseScale(1.0f).has_value());
+    // Walking: the speed follows the map (base scale has no effect), matching the reference.
+    REQUIRE(hero.setPosition({20, 40}).has_value());
+    REQUIRE(room->walkTo(hero, {380, 260}).has_value());
+    const ReferenceWalk reference(room->perspective(), {{20, 40}, {380, 260}}, 100.0);
+    run(*room, reference.duration() * 0.5, 1.0 / 60.0);
+    CHECK(near(hero.position(), reference.at(reference.duration() * 0.5)));
+    // Changing the walk speed mid-walk: the rest goes at the new speed.
+    REQUIRE(hero.setWalkSpeed(200.0f).has_value());
+    const ReferenceWalk rest(room->perspective(), {hero.position(), {380, 260}}, 200.0);
+    run(*room, rest.duration() - 0.01, 1.0 / 60.0);
+    CHECK(hero.isWalking());
+    room->update(0.02);
+    CHECK(hero.position() == (Vec2{380, 260}));
+    // Without perspective speed: length / speed, whatever the map.
+    ActorInstance& steady = *room->actor("steady");
+    CHECK(steady.perspectiveScale() == 1.0f);
+    REQUIRE(room->walkTo(steady, {300, 225}).has_value());
+    run(*room, 1.99, 1.0 / 60.0);
+    CHECK(steady.isWalking());
+    room->update(0.02);
+    CHECK(steady.movementStatus() == MovementStatus::Completed);
+}
+
+SCHUIMM_TEST(TextureScaleMap_RejectsColourAndMissingImages)
+{
+    MovementFixture fixture;
+    fixture.write("Rooms/Slope.room.json", bytesOf(slopeRoom));
+    auto missing = fixture.library->load(AssetPath::parse("Rooms/Slope.room.json").value());
+    REQUIRE(!missing.has_value());
+    CHECK(missing.error().message.contains("scale_map.image"));
+    fixture.write("Rooms/slope.png", test::rgbaPng(2, 1, {10, 10, 10, 255, 10, 20, 10, 255}));
+    auto coloured = fixture.library->load(AssetPath::parse("Rooms/Slope.room.json").value());
+    REQUIRE(!coloured.has_value());
+    if (!coloured.has_value()) std::fprintf(stderr, "%s\n", coloured.error().message.c_str());
+    CHECK(coloured.error().message.contains(
+        "scale_map.image: 'Rooms/slope.png': a scale map must be greyscale, but pixel (1, 0) has colour (10, 20, 10)"));
 }
 
 // --- Room drawing ---
