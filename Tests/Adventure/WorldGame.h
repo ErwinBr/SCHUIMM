@@ -156,6 +156,7 @@ struct WorldGame {
   "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [800, 0], [800, 600], [0, 600]] } ] },
   "layers": [
     { "id": "backdrop", "sprite": "Art/sheet.png", "position": [0, 0] },
+    { "id": "fence", "sprite": "Art/sheet.png", "position": [10, 0], "depth_line": [[0, 0], [20, 10]] },
     { "id": "pennant", "position": [400, 90], "animation_resources": { "main": "Art/fan.anim.json" },
       "animations": { "flutter": { "resource": "main", "clip": "spin" } }, "default_animation": "flutter" } ],
   "objects": [
@@ -321,6 +322,10 @@ func mutate(shown: image):
 	set_depth(backdrop, -100.0)
 	set_depth(get_actor("cook_2"), 900.0)
 	set_depth(get_object("mug"), 12.5)
+	# A depth line moved after set_depth: its reference passes the limit of a supplied depth.
+	set_position(fence, vec2(10, -1048576.0))
+	set_depth(fence, 1048576.0)
+	set_position(fence, vec2(10, 1048576.0))
 	set_parallax(backdrop, vec2(0.25, 0.5))
 	set_zoom_factor(backdrop, 0.5)
 	set_tint(get_actor("cook_2"), "#FF8080")
@@ -720,6 +725,14 @@ inline std::string describeBehaviour(const std::shared_ptr<script::BehaviourInst
 }
 
 // Everything a player could tell apart, by authored ids (handles differ after a restore).
+// The fence layer's depth: mutate() moves its depth line past the limit of a supplied depth.
+inline float fenceDepth(WorldGame& w)
+{
+    room::RoomInstance* room = w.runtime().activeRoom();
+    const room::SceneryLayer* fence = room != nullptr ? room->layer("fence") : nullptr;
+    return fence != nullptr ? fence->depth() : 0.0f;
+}
+
 inline std::string describe(WorldGame& w)
 {
     AdventureRuntime& runtime = w.runtime();

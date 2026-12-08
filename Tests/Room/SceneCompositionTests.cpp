@@ -172,3 +172,46 @@ SCHUIMM_TEST(SceneComposition_EntriesAreComparedWhereTheyAreSeen)
     entries[0].screenOffset = -100.0f; // Screen x 100 is now the line's x 100 again.
     CHECK(composeScene(entries).order == (std::vector<std::size_t>{1, 0}));
 }
+
+// --- Review follow-up: overlapping scalar entries keep their order around a line ------------------
+
+SCHUIMM_TEST(Composition_ScalarEntriesKeepTheirOrderAroundALine)
+{
+    // A (depth 100) and B (200) overlap; the line L (reference 300, boundary 50) touches only A
+    // and is behind it. A must stay behind B: L, A, B. Ordering by the baseline preference alone
+    // drew B, L, A, with A over B.
+    const std::array<Vec2, 2> low{Vec2{0, -250}, Vec2{100, -250}};
+    const std::vector<SceneEntry> entries{scalar(100, 0, 0, {0, 0, 10, 10}), scalar(200, 1, 5, {5, 0, 10, 10}),
+                                          lined(300, 2, 0, low, {-20, 0, 22, 10})};
+    const auto composed = composeScene(entries);
+    CHECK(composed.order == (std::vector<std::size_t>{2, 0, 1}));
+    CHECK(composed.cycles.empty());
+    // Apart, A and B are not constrained: the baseline preference decides, as before.
+    std::vector<SceneEntry> apart = entries;
+    apart[1].bounds = RectF{50, 0, 10, 10};
+    CHECK(composeScene(apart).order == (std::vector<std::size_t>{1, 2, 0}));
+}
+
+SCHUIMM_TEST(Composition_EqualScalarDepthsKeepTheirSequenceAroundALine)
+{
+    // C and D at one depth overlap; C comes first by sequence. The line is behind C only.
+    const std::array<Vec2, 2> low{Vec2{0, -150}, Vec2{100, -150}};
+    const std::vector<SceneEntry> entries{scalar(100, 0, 0, {0, 0, 10, 10}), scalar(100, 1, 5, {5, 0, 10, 10}),
+                                          lined(200, 2, 0, low, {-20, 0, 22, 10})};
+    CHECK(composeScene(entries).order == (std::vector<std::size_t>{2, 0, 1}));
+}
+
+SCHUIMM_TEST(Composition_ScalarOverlapsJoinCycles)
+{
+    // A (100) is behind B (200); B is behind the line where B stands (boundary 250 at x 8); the
+    // line is behind A where A stands (boundary 50 at x 0): A -> B -> L -> A. The cycle loses the
+    // constraint into A, its first member in the baseline, and is reported.
+    const std::array<Vec2, 2> slope{Vec2{0, -250}, Vec2{10, 0}};
+    const std::vector<SceneEntry> entries{scalar(100, 0, 0, {0, 0, 10, 10}), scalar(200, 1, 8, {5, 0, 10, 10}),
+                                          lined(300, 2, 0, slope, {0, 0, 20, 10})};
+    const auto composed = composeScene(entries);
+    CHECK(composed.order == (std::vector<std::size_t>{0, 1, 2}));
+    REQUIRE(composed.cycles.size() == 1);
+    CHECK(composed.cycles[0] == (std::vector<std::size_t>{0, 1, 2}));
+    for (int i = 0; i < 3; ++i) CHECK(composeScene(entries).order == composed.order);
+}

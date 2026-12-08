@@ -121,9 +121,11 @@ SCHUIMM_TEST(Codec_EncodedWorldKeepsItsIdentities)
     auto snapshot = w.session->captureSnapshot();
     REQUIRE(snapshot.has_value());
     const std::string before = describe(w);
+    CHECK(fenceDepth(w) == 3.0f * room::maxEntityDepth); // A depth line moved past 2^20 after set_depth.
     const SessionSnapshot decoded = throughBytes(*snapshot);
     REQUIRE(w.session->restoreSnapshot(decoded).has_value());
     CHECK_EQ(describe(w), before);
+    CHECK(fenceDepth(w) == 3.0f * room::maxEntityDepth);
     w.call("report");
     w.frames(1, 0.0);
     const std::string report = w.joined();
@@ -516,7 +518,8 @@ SCHUIMM_TEST(Container_HeaderDamageIsRefused)
     CHECK(failsWith(headerOf(edited([](auto& b) { b[atVersion] = std::byte{2}; resealHeader(b); })), ErrorCode::Incompatible,
                     "container version 2"));
     // Another encoding or schema: the metadata still reads (a catalogue lists it), the snapshot not.
-    for (const auto& [at, value, reason] : {std::tuple{atEncoding, 9u, "encoding 9"}, std::tuple{atSchema, 7u, "schema 7"}}) {
+    for (const auto& [at, value, reason] : {std::tuple{atEncoding, 9u, "encoding 9"}, std::tuple{atSchema, 7u, "schema 7"},
+                                               std::tuple{atSchema, 1u, "schema 1"}}) { // 1: before Milestone 4.9
         const auto file = edited([&](auto& b) { putU32(b, at, value); resealHeader(b); });
         CHECK(readSaveMetadata(file).has_value());
         auto snapshot = readSaveSnapshot(file);

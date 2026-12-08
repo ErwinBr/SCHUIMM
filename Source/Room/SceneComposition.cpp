@@ -4,6 +4,7 @@
 #include <functional>
 #include <numeric>
 #include <queue>
+#include <utility>
 
 namespace schuimm::room {
 
@@ -125,6 +126,18 @@ SceneComposition composeScene(std::span<const SceneEntry> entries)
     for (std::size_t p = 0; p < n; ++p) position[baseline[p]] = p;
     std::vector<std::vector<std::size_t>> after(n); // after[p]: nodes that must be drawn after p.
     const auto require = [&](std::size_t behind, std::size_t front) { after[position[behind]].push_back(position[front]); };
+    // Ties (equal depths, equal boundaries) follow the baseline, but only where nothing else
+    // decides: they are added after the required constraints, and only if they close no cycle.
+    std::vector<std::pair<std::size_t, std::size_t>> ties; // (behind, front), in baseline positions.
+    const auto tie = [&](std::size_t a, std::size_t b) {
+        ties.emplace_back(std::min(position[a], position[b]), std::max(position[a], position[b]));
+    };
+    // Scalar entries: the deeper one in front; equal depths are a tie.
+    const auto byDepth = [&](std::size_t a, std::size_t b) {
+        if (entries[a].depth < entries[b].depth) require(a, b);
+        else if (entries[b].depth < entries[a].depth) require(b, a);
+        else tie(a, b);
+    };
     for (std::size_t i = 0; i < n; ++i) {
         const SceneEntry& line = entries[i];
         if (line.line.empty()) continue;
@@ -149,10 +162,30 @@ SceneComposition composeScene(std::span<const SceneEntry> entries)
             }
             if (theirs > mine) require(i, j);
             else if (theirs < mine) require(j, i);
+            else tie(i, j);
+        }
+    }
+    // Overlapping scalar entries keep their baseline order explicitly: a line constrains each of
+    // them, and the sort's preference alone could put a deeper one in front of a shallower one.
+    // A sweep over the bounds sorted by left edge visits only the pairs that can overlap.
+    std::vector<std::size_t> scalars;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (entries[i].line.empty() && entries[i].bounds) scalars.push_back(i);
+    }
+    std::ranges::sort(scalars, [&](std::size_t a, std::size_t b) {
+        if (entries[a].bounds->x != entries[b].bounds->x) return entries[a].bounds->x < entries[b].bounds->x;
+        return a < b;
+    });
+    for (std::size_t k = 0; k < scalars.size(); ++k) {
+        const RectF& left = *entries[scalars[k]].bounds;
+        for (std::size_t m = k + 1; m < scalars.size() && entries[scalars[m]].bounds->x < left.x + left.width; ++m) {
+            if (overlaps(entries[scalars[k]].bounds, entries[scalars[m]].bounds)) byDepth(scalars[k], scalars[m]);
         }
     }
     for (auto& edges : after) {
         std::ranges::sort(edges);
+        const auto [first, last] = std::ranges::unique(edges);
+        edges.erase(first, last);
     }
 
     // Break the cycles: each strongly connected group loses the constraints from inside it into
@@ -178,6 +211,35 @@ SceneComposition composeScene(std::span<const SceneEntry> entries)
         if (!broken) break;
     }
     std::ranges::sort(result.cycles);
+
+    // The ties, in baseline order, each unless its front already reaches its behind.
+    std::ranges::sort(ties);
+    ties.erase(std::ranges::unique(ties).begin(), ties.end());
+    std::vector<std::size_t> visited(n, 0);
+    std::size_t visit = 0;
+    std::vector<std::size_t> stack;
+    const auto reaches = [&](std::size_t from, std::size_t to) {
+        ++visit;
+        stack.assign(1, from);
+        visited[from] = visit;
+        while (!stack.empty()) {
+            const std::size_t p = stack.back();
+            stack.pop_back();
+            if (p == to) return true;
+            for (std::size_t q : after[p]) {
+                if (visited[q] != visit) {
+                    visited[q] = visit;
+                    stack.push_back(q);
+                }
+            }
+        }
+        return false;
+    };
+    for (const auto& [behind, front] : ties) {
+        if (std::ranges::find(after[behind], front) == after[behind].end() && !reaches(front, behind)) {
+            after[behind].push_back(front);
+        }
+    }
 
     // A stable topological sort: always the ready node that comes first in the baseline.
     std::vector<std::size_t> indegree(n, 0);

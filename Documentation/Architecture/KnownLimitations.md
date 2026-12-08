@@ -179,7 +179,8 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
 * Room [depth](Rooms.md#depth) is per entity: a ground y, a fixed depth or a depth line.
   Rendering has no per-pixel depth or authored occlusion masks, so an entity is wholly in front
   of or behind another. Contradictory depth lines are drawn in a fallback order with a warning;
-  split such artwork into pieces. Depth lines cost O(L·N) comparisons per frame and pick.
+  split such artwork into pieces. While a depth line is visible, composition costs O(L·N)
+  comparisons plus the overlapping pairs of the other entities, per frame and pick.
   Interface scenes and items have no depth. Foreground [scenery layers](Rooms.md#scenery-layers)
   with `blocks_picking` can block [picking](Rooms.md#picking-entities) by their sprite alpha.
 * [Parallax and zoom factors](Rooms.md#projection-and-appearance) change only where artwork is

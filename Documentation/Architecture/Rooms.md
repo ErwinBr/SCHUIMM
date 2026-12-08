@@ -479,13 +479,22 @@ increasing x:
 - **Between points** the boundary is interpolated linearly; beyond the first and last point it
   keeps their y (clamped).
 - **Moving** the entity moves the line with it. `set_depth` moves the reference depth (the line
-  keeps its shape); `get_depth` returns the reference depth.
+  keeps its shape); `get_depth` returns the reference depth. A depth passed to `set_depth` is
+  within ±1,048,576, but the reference then moves with the entity: after `set_depth(fence,
+  1048576)` at y −1,048,576 and a move to y 1,048,576 it is 3,145,728. Such a state is saved and
+  restored like any other (the stored offset from y stays within ±2,097,152); `get_depth` can
+  return it, but `set_depth` with it is refused.
 - **Comparing.** An entity whose artwork (or hit area) overlaps a line's artwork on the screen
   is compared at its own x (the screen x of its anchor, taken back to the line's room x through
   the line's projection, so entities with another parallax are compared where they are seen): it is in front of the line where its depth is greater than the boundary there, and
   behind it where it is smaller. Two lines whose artwork overlaps are compared at the middle of
-  their shared x range. Equal values keep the tie order above. Entities whose artwork does not
-  overlap are not constrained by each other.
+  their shared x range. Two entities without lines whose artwork overlaps keep their depth
+  order (deeper in front), so a line next to one of them cannot reorder them. Equal values are
+  ties: they keep the tie order above, unless the other constraints already put the two the
+  other way round (two actors at one y on either side of a railing). Entities whose artwork does
+  not overlap are not constrained by each other, and a fully transparent entity (opacity 0)
+  constrains nothing; an object without artwork (a hit-area region) keeps its place, because it
+  is still picked.
 - **Ordering.** Without depth lines the order is a sort by depth (the fast path). With them,
   `composeScene` (`Room/SceneComposition.h`, no graphics) turns the comparisons into
   constraints and orders the room by a topological sort that otherwise follows the sorted
@@ -498,8 +507,10 @@ increasing x:
   other; they are drawn in a fallback order (split the artwork into more layers to avoid it)".
   Split such artwork into pieces whose lines do not cross.
 - **Cost.** Composition is computed from current state for every frame and every pick, so it is
-  never stale after movement, animation, `set_depth` or a restore. It costs O(L·N) comparisons
-  for L lines among N entities plus a sort, which is negligible for adventure rooms.
+  never stale after movement, animation, `set_depth` or a restore. While a line is visible it
+  costs O(L·N) comparisons for L lines among N entities, a sweep over the other entities' bounds
+  (O(N log N + K) for K overlapping pairs), a reachability search per tie and a topological sort,
+  which is negligible for adventure rooms. Without a visible line it is the plain sort.
 - **Interfaces** have no depth: their layers, objects and items keep y order, and `depth`,
   `depth_line` and `set_depth` are rejected there. Items have no depth either.
 

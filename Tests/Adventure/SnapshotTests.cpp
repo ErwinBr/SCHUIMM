@@ -258,6 +258,11 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     other = current;
     other.schemaVersion += 1;
     CHECK(rejects(other, "snapshot schema"));
+    // The schema before Milestone 4.9's scenery layers, depth and appearance records.
+    static_assert(snapshotSchemaVersion == 2u);
+    other = current;
+    other.schemaVersion = 1;
+    CHECK(rejects(other, "snapshot schema (1, engine reads 2)"));
     other = current;
     other.engineVersion += 1;
     CHECK(rejects(other, "engine compatibility version"));
@@ -297,6 +302,7 @@ SCHUIMM_TEST(World_ARestoredSessionContinuesWhereItWasCaptured)
     CHECK(before.contains("opacity 0.75 tint 4286611711")); // cook_2: #FF8080.
     CHECK(before.contains("item key 'Brass key' visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5"));
     CHECK(before.contains("tint 16711935 rotation 15")); // hud_frame: #00FF00.
+    CHECK(fenceDepth(w) == 3.0f * room::maxEntityDepth); // A depth line moved past 2^20 after set_depth.
     auto snapshot = w.session->captureSnapshot();
     if (!snapshot) std::fprintf(stderr, "%s\n", snapshot.error().message.c_str());
     REQUIRE(snapshot.has_value());

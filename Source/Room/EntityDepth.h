@@ -9,7 +9,8 @@
 //     translates the boundary, and the line's points (local, immutable) never change.
 //
 // So the reference depth is `y + offset` with a line and `value` (or `y`) without; set_depth(d)
-// stores `d − y` or `d`.
+// stores `d − y` or `d`. A supplied depth is within ±maxEntityDepth; a line's reference can
+// then move further with its entity (up to ±maxDerivedDepth).
 
 #include "Core/Common/Error.h"
 #include "Core/Common/StringBuilder.h"
@@ -20,8 +21,12 @@
 
 namespace schuimm::room {
 
-// The largest depth magnitude, as for coordinates (maxActorCoordinate).
+// The largest depth a script or resource may supply, as for coordinates (maxActorCoordinate).
 inline constexpr float maxEntityDepth = 1048576.0f;
+// What a depth line's stored offset and reference can reach: a supplied depth minus a legal y,
+// then moved to another legal y. Every state the engine produces stays restorable.
+inline constexpr float maxDepthLineOffset = 2.0f * maxEntityDepth;
+inline constexpr float maxDerivedDepth = 3.0f * maxEntityDepth;
 
 class EntityDepth {
 public:
@@ -54,12 +59,15 @@ public:
 
     // Session snapshots: the stored value, as described above.
     [[nodiscard]] std::optional<float> state() const noexcept { return value_; }
+    // Without a line the stored depth is a supplied one; with a line, the offset and the reference
+    // it gives at `y` are within what supplying and moving can produce.
     [[nodiscard]] static bool valid(std::optional<float> state, bool line, float y) noexcept
     {
         if (!state) return true;
         if (!std::isfinite(*state)) return false;
-        const float reference = line ? y + *state : *state;
-        return std::isfinite(reference) && std::fabs(reference) <= maxEntityDepth;
+        if (!line) return std::fabs(*state) <= maxEntityDepth;
+        const float reference = y + *state;
+        return std::fabs(*state) <= maxDepthLineOffset && std::isfinite(reference) && std::fabs(reference) <= maxDerivedDepth;
     }
     void restore(std::optional<float> state) noexcept { value_ = state; }
 

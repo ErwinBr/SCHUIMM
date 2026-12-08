@@ -637,8 +637,12 @@ std::optional<RectF> transformed(const Transform2D& transform, const std::option
 std::optional<RectF> RoomInstance::compositionBounds(const ScenePlacement& item, const SceneView& view) const
 {
     const Transform2D toScreen = artworkTransform(item, view);
+    // A fully transparent entity is neither drawn nor picked, so it constrains nothing; an object
+    // without artwork (a hit-area region) is picked at any opacity and keeps its bounds.
+    const bool transparent = appearanceOf(item).opacity <= 0.0f;
     switch (item.kind) {
     case RoomDrawKind::Layer: {
+        if (transparent) return std::nullopt;
         const auto sprite = spriteFor(item);
         return sprite ? std::optional<RectF>(transformedBounds(toScreen, sprite->destination)) : std::nullopt;
     }
@@ -648,11 +652,13 @@ std::optional<RectF> RoomInstance::compositionBounds(const ScenePlacement& item,
         std::optional<RectF> artwork;
         if (object.showsText()) artwork = object.textBounds(textMetrics_, object.position());
         else if (const auto sprite = spriteFor(item)) artwork = sprite->destination;
+        if (transparent && (artwork || object.showsText())) return std::nullopt;
         const auto areaRect = area ? std::optional<RectF>(transformedBounds(objectAreaTransform(object), areaBounds(*area, {}, 1.0f)))
                                    : std::nullopt;
         return transformed(toScreen, unite(artwork, areaRect));
     }
     case RoomDrawKind::Actor: {
+        if (transparent) return std::nullopt;
         const ActorInstance& actor = *actors_[item.index];
         const auto& placement = resource().actors[item.index];
         const auto& area = placement.hitArea ? placement.hitArea : room_.actors[item.index]->hitArea;

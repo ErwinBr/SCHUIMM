@@ -791,6 +791,102 @@ SCHUIMM_TEST(RoomDepth_ContradictionsAreDrawnInAFallbackOrderAndReportedOnce)
     CHECK_EQ(*room->reportedDepthCycles().begin(), std::string("actor 'hero', layer 'flat', layer 'slope'"));
 }
 
+SCHUIMM_TEST(RoomDepth_ActorsAndObjectsKeepTheirOrderBesideADepthLine)
+{
+    MovementFixture fixture;
+    fixture.write("Rooms/crate.png", test::opaquePng(40, 80));
+    fixture.write("Rooms/ramp.png", test::opaquePng(35, 60));
+    // The hero (depth 150, artwork x 92..108, y 118..150) overlaps the crate (depth 200, x 100..140,
+    // y 120..200). The ramp (reference 300, boundary 50) overlaps only the hero, which is in front
+    // of it. The hero must stay behind the crate: ramp, hero, crate.
+    fixture.write("Rooms/Beside.room.json", bytesOf(std::string_view(R"({ "version": 1, "id": "beside", "size": { "width": 400, "height": 300 },
+  "layers": [ { "id": "ramp", "sprite": "Rooms/ramp.png", "position": [60, 160], "pivot": [0, 60], "depth": 300,
+                "depth_line": [[0, -250], [35, -250]] } ],
+  "objects": [ { "id": "crate", "sprite": "Rooms/crate.png", "position": [120, 200], "pivot": [20, 80] } ],
+  "actors": [ { "id": "hero", "actor": "Actors/walker.actor.json", "position": [100, 150] } ] })")));
+    const auto room = fixture.room("Beside");
+    CHECK(drawnNames(*room) == (std::vector<std::string>{"ramp", "hero", "crate"}));
+    // Picking agrees: where both are, the crate is in front.
+    CHECK(room->entityAt({104, 140}).asObject() == room->object("crate")->handle());
+    CHECK(room->entityAt({95, 140}).asObject() == room->actor("hero")->handle());
+    CHECK(room->reportedDepthCycles().empty());
+    // Walked in front of the crate (and clear of the ramp, which then follows the baseline), the
+    // hero is drawn after it.
+    REQUIRE(room->actor("hero")->setPosition({100, 210}).has_value());
+    CHECK(drawnNames(*room) == (std::vector<std::string>{"crate", "hero", "ramp"}));
+}
+
+SCHUIMM_TEST(RoomDepth_TransparentEntitiesAddNoConstraints)
+{
+    MovementFixture fixture;
+    fixture.write("Rooms/plank.png", test::opaquePng(100, 100));
+    // The contradiction of RoomDepth_ContradictionsAreDrawnInAFallbackOrderAndReportedOnce, with
+    // the slope fully transparent: it is not drawn, constrains nothing, and no cycle is reported.
+    fixture.write("Rooms/Cycle.room.json", bytesOf(std::string_view(R"({ "version": 1, "id": "cycle", "size": { "width": 400, "height": 300 },
+  "layers": [ { "id": "flat", "sprite": "Rooms/plank.png", "position": [0, 120], "pivot": [0, 50], "depth_line": [[0, 0], [100, 0]] },
+              { "id": "slope", "sprite": "Rooms/plank.png", "position": [0, 100], "pivot": [0, 50], "opacity": 0,
+                "depth_line": [[0, -100], [100, 100]] } ],
+  "actors": [ { "id": "hero", "actor": "Actors/walker.actor.json", "position": [90, 150] } ] })")));
+    const auto room = fixture.room("Cycle");
+    CHECK(drawnNames(*room) == (std::vector<std::string>{"flat", "hero"}));
+    (void)room->entityAt({90, 140});
+    CHECK(room->reportedDepthCycles().empty());
+
+    // An artwork-free region is picked at any opacity, so it keeps its place in the order: behind
+    // the blocking railing (boundary 175 at x 150), it is hidden by it.
+    fixture.write("Rooms/railing.png", test::opaquePng(200, 100));
+    fixture.write("Rooms/Zone.room.json", bytesOf(std::string_view(R"({ "version": 1, "id": "zone", "size": { "width": 400, "height": 300 },
+  "layers": [ { "id": "railing", "sprite": "Rooms/railing.png", "position": [0, 100], "pivot": [0, 50], "blocks_picking": true,
+                "depth_line": [[0, 0], [200, 100]] } ],
+  "objects": [ { "id": "zone", "position": [150, 150], "opacity": 0,
+                 "hit_area": { "type": "rectangle", "position": [-10, -20], "size": [20, 20] } } ] })")));
+    const auto zoned = fixture.room("Zone");
+    CHECK(zoned->entityAt({150, 140}).asObject().isNull());
+    zoned->layer("railing")->setBlocksPicking(false);
+    CHECK(zoned->entityAt({150, 140}).asObject() == zoned->object("zone")->handle());
+}
+
+// Review follow-up: a depth line's reference moves with its entity, also past the limit of a
+// supplied depth, and every such state is restorable.
+SCHUIMM_TEST(RoomDepth_MovingALineEntityAfterSetDepthStaysRestorable)
+{
+    MovementFixture fixture;
+    fixture.write("Rooms/plank.png", test::opaquePng(10, 10));
+    fixture.write("Rooms/Far.room.json", bytesOf(std::string_view(R"({ "version": 1, "id": "far", "size": { "width": 400, "height": 300 },
+  "layers": [ { "id": "fence", "sprite": "Rooms/plank.png", "position": [0, 0], "depth_line": [[0, 0], [10, 5]] } ],
+  "objects": [ { "id": "wall", "sprite": "Rooms/plank.png", "position": [0, 0], "depth_line": [[0, 0], [10, -5]] } ] })")));
+    const auto room = fixture.room("Far");
+    constexpr float limit = maxEntityDepth; // 2^20, also the coordinate limit.
+    const auto check = [&](auto& entity, float sign) {
+        REQUIRE(entity.setPosition({400, -sign * limit}).has_value());
+        REQUIRE(entity.setDepth(sign * limit).has_value());
+        REQUIRE(entity.setPosition({400, sign * limit}).has_value());
+        CHECK(entity.depth() == sign * 3.0f * limit); // The boundary moved with it.
+        const auto state = entity.captureState();
+        REQUIRE(entity.setPosition({0, 0}).has_value());
+        REQUIRE(entity.restoreState(state).has_value());
+        CHECK(entity.depth() == sign * 3.0f * limit);
+        CHECK(entity.captureState().depth == state.depth);
+        // A supplied depth keeps its limit.
+        CHECK(!entity.setDepth(sign * (limit + 1.0f)).has_value());
+        CHECK(!entity.setDepth(sign * 3.0f * limit).has_value());
+        // A stored offset no supplied depth and move could make is refused, as is a non-finite one.
+        auto beyond = state;
+        beyond.depth = sign * (2.0f * limit + 1.0f);
+        CHECK(!entity.restoreState(beyond).has_value());
+        beyond.depth = std::numeric_limits<float>::infinity();
+        CHECK(!entity.restoreState(beyond).has_value());
+        CHECK(entity.depth() == sign * 3.0f * limit); // Unchanged by a refused restore.
+    };
+    for (const float sign : {1.0f, -1.0f}) {
+        check(*room->layer("fence"), sign);
+        check(*room->object("wall"), sign);
+    }
+    CHECK(EntityDepth::valid(2.0f * limit, true, limit));
+    CHECK(!EntityDepth::valid(2.0f * limit, false, 0));  // Without a line, a stored depth is a supplied one.
+    CHECK(!EntityDepth::valid(-2.0f * limit, true, -1.5f * limit)); // Offset fine, reference beyond 3·2^20.
+}
+
 SCHUIMM_TEST(RoomDrawing_RuntimeStateAndReadOnlyDrawing)
 {
     MovementFixture fixture;

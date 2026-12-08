@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion`: the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (2 since Milestone 4.9): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -285,6 +285,10 @@ What is recorded:
   flags, the [depth](Rooms.md#depth) if fixed (room objects only), the
   [appearance](Rooms.md#projection-and-appearance) (parallax and zoom factor in rooms only), the text appearance, the animation and its playback, the run-time image (`set_image`:
   an image record and the display size), and the behaviour.
+* **Depth** (actors, objects, layers): without a depth line the stored depth is one that was
+  supplied, within ±1,048,576. With a line it is the reference depth's offset from y, within
+  ±2,097,152, and the reference it gives within ±3,145,728: everything `set_depth` followed by a
+  move can produce. Anything else is rejected.
 * **Scenery layers** (room and interface), by id: position, visibility, pauseability
   (`null` inherits), `blocks_picking`, the depth if fixed (room layers only), the appearance, and for an animated layer the logical animation, its
   playback and the animation clock's remainder. A static layer's record carries no animation;
