@@ -248,6 +248,8 @@ A room resource lists its actors in an optional `actors` array ([Rooms.md](Rooms
 | `scale` | number | base scale; default: the resource's `default_scale`; from 0.001 to 1000 |
 | `visible` | boolean | default `true` |
 | `depth` | number | a fixed [depth](Rooms.md#depth) in place of the ground y; within ±1,048,576 |
+| `parallax`, `zoom_factor` | `[x, y]`, number | how the actor follows the camera ([Projection and appearance](Rooms.md#projection-and-appearance)); default `[1, 1]` and 1 |
+| `opacity`, `tint` | number, `"#RRGGBB"` | default 1 and `"#FFFFFF"`; actors are never rotated or flipped by hand |
 | `walk_speed` | number | overrides the resource's `movement.speed` for this actor (it must be able to walk) |
 | `interactive` | boolean | overrides the actor resource's initial interactivity |
 | `hit_area` | object | overrides the actor resource's area for this placement |

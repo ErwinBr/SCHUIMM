@@ -286,6 +286,12 @@ SCHUIMM_TEST(World_ARestoredSessionContinuesWhereItWasCaptured)
     CHECK_EQ(w.joined(), std::string("note init\npanel exit\nkitchen settled\ngreeting 1\n"));
     CHECK(!w.session->snapshotIneligibility().has_value());
     const std::string before = describe(w);
+    // The appearance changes of mutate() are part of what is restored.
+    CHECK(before.contains("object mug") && before.contains("rotation 330 flips 10"));
+    CHECK(before.contains("look 0.25,0.5 zoom 0.5"));
+    CHECK(before.contains("opacity 0.75 tint 4286611711")); // cook_2: #FF8080.
+    CHECK(before.contains("item key 'Brass key' visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5"));
+    CHECK(before.contains("tint 16711935 rotation 15")); // hud_frame: #00FF00.
     auto snapshot = w.session->captureSnapshot();
     if (!snapshot) std::fprintf(stderr, "%s\n", snapshot.error().message.c_str());
     REQUIRE(snapshot.has_value());
@@ -395,6 +401,13 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
     });
     rejects("layer animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers[1].state.artwork.animation = "missing"; });
     rejects("static layer animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers[0].state.artwork.animation = "flutter"; });
+    rejects("layer opacity", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers[0].state.appearance.opacity = 2.0f; });
+    rejects("unnormalized rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].state.appearance.rotation = 360.0f; });
+    rejects("translucent tint", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].state.appearance.tint = 0xFFFFFF00u; });
+    rejects("actor rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.appearance.rotation = 10.0f; });
+    rejects("actor flip", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.appearance.flipX = true; });
+    rejects("interface parallax", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].layers[0].state.appearance.zoomFactor = 0.5f; });
+    rejects("item rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.items[0].appearance.rotation = 90.0f; });
     rejects("layer depth", ErrorCode::InvalidData, [](SessionSnapshot& s) {
         s.world.room->layers[0].state.depth = std::numeric_limits<float>::quiet_NaN();
     });

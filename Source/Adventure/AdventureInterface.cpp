@@ -243,6 +243,26 @@ const script::NativeInterface& adventureInterface()
         add("set_depth", {Entity, Float}, None, immediate,
             "Sets an explicit depth (a depth line's reference depth: the line moves with it). Room entities only.");
         add("set_position", {Entity, Vec2}, None, immediate, "Places the entity (an actor stops walking).");
+        // Projection and appearance (Rooms.md, "Projection and appearance").
+        add("get_parallax", {Entity}, Vec2, immediate, "How far a room actor, object or layer follows the camera, per axis (1: normally).");
+        add("set_parallax", {Entity, Vec2}, None, immediate,
+            "Sets the parallax (-4 to 4 per axis; 0: fixed on the screen, 0.5: half as far, 1.5: further). Room entities only.");
+        add("get_zoom_factor", {Entity}, Float, immediate, "How strongly a room actor, object or layer follows the camera zoom.");
+        add("set_zoom_factor", {Entity, Float}, None, immediate,
+            "Sets the zoom factor (0 to 4): the entity is zoomed by the camera zoom to this power. Room entities only.");
+        add("get_opacity", {Entity}, Float, immediate, "The entity's opacity, from 0 (transparent) to 1.");
+        add("set_opacity", {Entity, Float}, None, immediate,
+            "Sets the opacity (0 to 1); visibility is unchanged, a transparent entity is not picked.");
+        add("get_tint", {Entity}, String, immediate, "The colour the entity's artwork is multiplied by, as \"#RRGGBB\".");
+        add("set_tint", {Entity, String}, None, immediate, "Tints the entity's artwork (\"#RRGGBB\"; \"#FFFFFF\" for none).");
+        for (const auto target : {Object, Layer}) {
+            add("get_rotation", {target}, Float, immediate, "The rotation in degrees clockwise, from 0 up to 360.");
+            add("set_rotation", {target, Float}, None, immediate, "Turns the artwork clockwise around its anchor (degrees).");
+            add("is_flipped_x", {target}, Bool, immediate, "Whether the artwork is mirrored horizontally.");
+            add("set_flip_x", {target, Bool}, None, immediate, "Mirrors the artwork horizontally around its anchor.");
+            add("is_flipped_y", {target}, Bool, immediate, "Whether the artwork is mirrored vertically.");
+            add("set_flip_y", {target, Bool}, None, immediate, "Mirrors the artwork vertically around its anchor (not text).");
+        }
         add("is_visible", {Entity}, Bool, immediate, "Whether the entity is drawn.");
         add("set_visible", {Entity, Bool}, None, immediate, "Shows or hides the entity for rendering and hit testing.");
         add("is_interactive", {Entity}, Bool, immediate, "Whether the entity can be hit tested when visible.");

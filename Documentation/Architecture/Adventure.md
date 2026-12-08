@@ -928,6 +928,12 @@ image goes at the first frame after nothing holds the image any more.
 | `get_actor(id: string) -> actor`, `get_object(id: string) -> object`, `get_layer(id: string) -> layer` | immediate | null reference if missing |
 | `set_blocks_picking(target: layer, blocks: bool)`, `blocks_picking(target: layer) -> bool` | immediate | whether a scenery layer's non-transparent pixels stop picking behind it |
 | `as_layer(e: entity) -> layer` | immediate | the entity as a scenery layer, or a null layer |
+| `get_parallax(target: entity) -> vec2`, `set_parallax(target: entity, parallax: vec2)` | immediate | how a room actor, object or layer follows the camera, per axis, from −4 to 4 ([Projection and appearance](Rooms.md#projection-and-appearance)); interface entities and items are errors |
+| `get_zoom_factor(target: entity) -> float`, `set_zoom_factor(target: entity, factor: float)` | immediate | how strongly a room actor, object or layer follows the camera zoom (camera zoom to this power), from 0 to 4; interface entities and items are errors |
+| `get_opacity(target: entity) -> float`, `set_opacity(target: entity, opacity: float)` | immediate | 0 to 1, for every entity; visibility is unchanged, a fully transparent entity is not picked |
+| `get_tint(target: entity) -> string`, `set_tint(target: entity, tint: string)` | immediate | an opaque `"#RRGGBB"` multiplied with the artwork, for every entity; `"#FFFFFF"` is none |
+| `get_rotation(target: object \| layer) -> float`, `set_rotation(target: object \| layer, degrees: float)` | immediate | clockwise around the anchor; returned normalized to 0 up to 360. Actors and items: compile error |
+| `is_flipped_x`/`is_flipped_y(target: object \| layer) -> bool`, `set_flip_x`/`set_flip_y(target: object \| layer, flip: bool)` | immediate | mirrors around the anchor; a text object is an error. Actors and items: compile error |
 | `get_depth(target: entity) -> float`, `set_depth(target: entity, depth: float)` | immediate | a room actor's, object's or layer's [depth](Rooms.md#depth) (for an entity with a depth line its reference depth). `set_depth` fixes it (finite, within ±1,048,576); there is no way back to the automatic ground-y depth. Interface entities and items are errors: they are ordered by y |
 | `is_valid(target: entity) -> bool` | immediate | |
 | `has_event(target: entity, event: string) -> bool` | immediate | whether the target's behaviour has the named handler |

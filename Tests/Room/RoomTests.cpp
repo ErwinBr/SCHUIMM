@@ -1043,6 +1043,48 @@ SCHUIMM_TEST(RoomLoader_ReadsAndValidatesDepth)
                 }), "a depth line has 2 to 256 points, found 257");
 }
 
+SCHUIMM_TEST(RoomLoader_ReadsAndValidatesAppearance)
+{
+    const auto decoded = decode(mutated([](Json& j) {
+        j["layers"][0]["parallax"] = {0.2, 0.1};
+        j["layers"][0]["zoom_factor"] = 0.3;
+        j["layers"][1]["opacity"] = 0.4;
+        j["layers"][1]["tint"] = "#ffcc80";
+        j["objects"][0]["rotation"] = -90;
+        j["objects"][0]["flip_x"] = true;
+        j["objects"][1]["flip_y"] = true;
+        j["actors"] = {{{"id", "ghost"}, {"actor", "Actors/ghost.actor.json"}, {"position", {10, 10}}, {"opacity", 0.5},
+                        {"tint", "#8080FF"}, {"parallax", {1.2, 1}}, {"zoom_factor", 1.1}}};
+    }));
+    if (!decoded) std::fprintf(stderr, "  %s\n", decoded.error().message.c_str());
+    REQUIRE(decoded.has_value());
+    CHECK(decoded->layers[0].appearance.parallax == (Vec2{0.2f, 0.1f}));
+    CHECK_EQ(decoded->layers[0].appearance.zoomFactor, 0.3f);
+    CHECK_EQ(decoded->layers[1].appearance.opacity, 0.4f);
+    CHECK_EQ(decoded->layers[1].appearance.tint, 0xFFCC80FFu);
+    CHECK_EQ(decoded->objects[0].appearance.rotation, 270.0f);
+    CHECK(decoded->objects[0].appearance.flipX && !decoded->objects[0].appearance.flipY);
+    CHECK(decoded->objects[1].appearance.flipY);
+    CHECK(decoded->actors[0].appearance.parallax == (Vec2{1.2f, 1.0f}));
+    CHECK_EQ(decoded->actors[0].appearance.tint, 0x8080FFFFu);
+    CHECK(decoded->layers[1].appearance.defaultProjection());
+
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][0]["parallax"] = {5, 0}; }), "layers[0].parallax: the parallax must be finite, from -4 to 4");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][0]["parallax"] = 0.5; }), "layers[0].parallax:");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][0]["zoom_factor"] = -1; }), "layers[0].zoom_factor:");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["opacity"] = 1.5; }), "objects[0].opacity:");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["tint"] = "red"; }), "objects[0].tint: 'red' is not a colour");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["tint"] = "#FF000080"; }), "objects[0].tint: a tint is an opaque colour");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["rotation"] = 1e9; }), "objects[0].rotation:");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["flip_x"] = 1; }), "objects[0].flip_x:");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["objects"][1] = {{"id", "sign"}, {"position", {0, 0}}, {"text", {{"font", "main"}}}, {"flip_x", true}};
+                }), "objects[1].flip_x: a text object cannot be flipped");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["actors"] = {{{"id", "g"}, {"actor", "Actors/ghost.actor.json"}, {"position", {1, 1}}, {"rotation", 10}}};
+                }), "actors[0].rotation: unknown property");
+}
+
 SCHUIMM_TEST(RoomLoader_ValidatesObjectInteractionPositionsAndDirections)
 {
     const auto decoded = decode(mutated([](Json& j) {

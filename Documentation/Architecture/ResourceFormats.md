@@ -152,6 +152,9 @@ interface's `"layer": n` becomes `"order": n`.
 
 Room objects and layers may add `depth` and `depth_line`, and actor placements `depth`, to
 place them in the room's [depth order](Rooms.md#depth); interface scenes reject these keys.
+Objects and layers also take `parallax`, `zoom_factor` (rooms only), `opacity`, `tint`,
+`rotation`, `flip_x` and `flip_y`, actor placements `parallax`, `zoom_factor`, `opacity` and
+`tint` ([Projection and appearance](Rooms.md#projection-and-appearance)).
 
 ## Pre-release resource format and compatibility policy
 

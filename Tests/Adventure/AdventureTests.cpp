@@ -1765,3 +1765,19 @@ SCHUIMM_TEST(Adventure_QueriesHitTargetsAndChangesInteractivity)
     CHECK(f.errors.empty());
     CHECK_EQ(f.joined(), std::string("False\n"));
 }
+
+SCHUIMM_TEST(Adventure_OnlyObjectsAndLayersAreTurnedOrFlipped)
+{
+    const auto compiles = [](std::string_view call) {
+        const std::string source = concat("func main():\n\t", call, "\n");
+        return script::test::compileSource(source, script::CompileOptions{.interfaces = {&adventureInterface()}}, "t.sch").result.success;
+    };
+    CHECK(compiles("set_rotation(get_object(\"sign\"), 45.0)"));
+    CHECK(compiles("set_flip_y(get_layer(\"sky\"), True)"));
+    CHECK(compiles("set_opacity(get_actor(\"hero\"), 0.5)"));
+    CHECK(!compiles("set_rotation(get_actor(\"hero\"), 45.0)"));
+    CHECK(!compiles("set_flip_x(get_item(\"key\"), True)"));
+    CHECK(!compiles("var e: entity = get_object(\"sign\")\n\tset_rotation(e, 45.0)"));
+    CHECK(!compiles("print(get_rotation(get_actor(\"hero\")))"));
+}
+

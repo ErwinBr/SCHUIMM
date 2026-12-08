@@ -486,4 +486,5 @@ actor. The unified fixtures cover order changes, scene movement, equal-order dec
 modal and non-modal holes, alpha-occlusion boundaries and picking with no active room.
 `SceneComposition_*` and `RoomDepth_*` cover depth lines: actors on either side of a diagonal,
 overlapping lines, contradictions and their one warning, and drawing and picking sharing one
-order.
+order. `EntityProjection_*`, `RoomHit_RotatedAndFlipped*`, `RoomHit_Parallax*`, `RoomHit_Transparent*`
+and `RoomGraphics_DrawsProjectionRotationTintAndOpacity` cover projection and appearance.

@@ -102,6 +102,10 @@ background: the background is a layer at the room origin, usually the first one.
   non-transparent pixels; set it on foreground artwork that should hide what is behind it.
 - `depth`, `depth_line`: where the layer stands in the room's depth order (see
   [Depth](#depth)). Rooms only: an interface scene rejects them.
+- `parallax` (`[x, y]`, default `[1, 1]`), `zoom_factor` (default 1): how the entity follows the
+  camera (see [Projection and appearance](#projection-and-appearance)). Rooms only.
+- `opacity` (0 to 1, default 1) and `tint` (`"#RRGGBB"`, default `"#FFFFFF"`).
+- `rotation` (degrees clockwise, default 0), `flip_x` and `flip_y` (default `false`).
 
 A layer has no `name`, `interactive`, `hit_area`, `interaction` or `speech`: those keys are
 rejected.
@@ -144,6 +148,11 @@ Rules:
 - `interaction`: optional local offset and final direction (see [Object interaction positions](#object-interaction-positions)).
 - `depth`, `depth_line`: where the object stands in the room's depth order (see [Depth](#depth)).
   Rooms only: an interface scene rejects them.
+- `parallax` (`[x, y]`, default `[1, 1]`), `zoom_factor` (default 1): how the entity follows the
+  camera (see [Projection and appearance](#projection-and-appearance)). Rooms only.
+- `opacity` (0 to 1, default 1) and `tint` (`"#RRGGBB"`, default `"#FFFFFF"`).
+- `rotation` (degrees clockwise, default 0), `flip_x` and `flip_y` (default `false`); a text
+  object can be rotated but not flipped.
 - `sprite`, an animation configuration and `text` exclude each other. This constrains the resource,
   not what the object may show during play: `set_image` shows a run-time image in place of any of
   them ([Dynamic images](Adventure.md#dynamic-images)).
@@ -471,8 +480,9 @@ increasing x:
   keeps their y (clamped).
 - **Moving** the entity moves the line with it. `set_depth` moves the reference depth (the line
   keeps its shape); `get_depth` returns the reference depth.
-- **Comparing.** An entity whose artwork (or hit area) overlaps a line's artwork is compared at
-  its own x: it is in front of the line where its depth is greater than the boundary there, and
+- **Comparing.** An entity whose artwork (or hit area) overlaps a line's artwork on the screen
+  is compared at its own x (the screen x of its anchor, taken back to the line's room x through
+  the line's projection, so entities with another parallax are compared where they are seen): it is in front of the line where its depth is greater than the boundary there, and
   behind it where it is smaller. Two lines whose artwork overlaps are compared at the middle of
   their shared x range. Equal values keep the tie order above. Entities whose artwork does not
   overlap are not constrained by each other.
@@ -492,6 +502,74 @@ increasing x:
   for L lines among N entities plus a sort, which is negligible for adventure rooms.
 - **Interfaces** have no depth: their layers, objects and items keep y order, and `depth`,
   `depth_line` and `set_depth` are rejected there. Items have no depth either.
+
+## Projection and appearance
+
+Every room actor, object and layer is drawn and picked through one transformation
+(`Room/EntityProjection.h`, `Room/EntityAppearance.h`), shared by drawing, picking, depth
+composition and speech. Changing any of it never changes the entity's logical position, its
+interaction position, its depth or depth line, navigation or the camera.
+
+**Projection.** With the camera centred on `c` at zoom `z` on a viewport `v`, an entity with
+parallax `p` (per axis) and zoom factor `f` is shown at
+
+```text
+effective zoom    ez = z^f                     (kept within 0.0001 to 10000)
+effective centre  ce = p·c + (1 − p)·v/2
+screen            = (room − ce)·ez + v/2       (the translation rounded with pixel snapping)
+```
+
+- `p = 1, f = 1` (the default) is exactly the camera: `room_to_screen` and `screen_to_room`
+  keep describing this normal projection.
+- `p = 0` does not move with the camera along that axis, `0.5` moves half as far, `1.5` further
+  (foreground). The room origin is the reference: with the camera showing the room origin at
+  the top-left at zoom 1, every parallax agrees. Parallax is from −4 to 4 per axis.
+- The zoom factor sets how strongly the entity follows the camera zoom, exponentially: at camera
+  zoom 2, factor 0.5 shows it at 1.41, factor 2 at 4; factor 0 ignores the zoom. It scales the
+  artwork and its distance from the screen centre alike. From 0 to 4.
+- `"parallax": [0, 0], "zoom_factor": 0` is fixed on the screen (a frame or vignette) while it
+  still takes part in the room's depth order.
+- Gameplay-critical entities normally keep the defaults: an actor or object with another
+  parallax is drawn away from where it walks and is approached, which is the designer's choice.
+  The camera follows an actor's logical position.
+
+**Artwork transform.** Objects and layers can be turned and mirrored; actors and items cannot
+(actors mirror by their directional animation; the compiler rejects `set_rotation(hero, 45.0)`
+for an `actor`):
+
+- `flip_x`/`flip_y` mirror the artwork around its anchor (the position: the sprite pivot or
+  frame pivot), so it does not jump; an animation frame's own mirroring is combined with it
+  (either one mirrors, both cancel out). Text objects are never flipped.
+- `rotation` turns it clockwise around the same anchor, in degrees; it is stored, and returned by
+  `get_rotation`, normalized to 0 up to 360.
+- Order: mirror, then the actor's scale (actors), then rotation, then the projection. Drawing
+  and picking use the same order.
+
+**Colour.** `opacity` (0 to 1) and `tint` (an opaque `"#RRGGBB"`, multiplied with the artwork)
+apply to every entity, also interface objects, interface layers and items. Opacity does not
+change visibility, animation or scripts. A premultiplied texel becomes `rgb·tint·opacity`,
+`alpha·opacity` (the tint and opacity are the sprite's vertex colour; the batch premultiplies it
+once). A text object's fill and outline colours are multiplied by the tint, their alpha by the
+opacity. Interface group opacity (fades) applies on top, to the composed scene.
+
+**Picking.** A pick inverts the entity's whole transformation and tests the alpha mask (or the
+run-time image) in artwork pixels, so turned, mirrored, parallax and zoom-factored artwork is
+picked where it is drawn, animation frames included.
+- **Custom hit areas** of objects are local to the position and turn and mirror with the
+  artwork; they never change with animation frames. Actors' hit areas are scaled with the actor
+  and never mirrored, as before; both are projected.
+- **Fully transparent** entities (opacity 0) are not picked and a transparent blocking layer
+  blocks nothing. An object without any artwork (a hit-area region) stays pickable at any
+  opacity: there is nothing to make transparent.
+- `get_entity_at(room_position)` picks at the point the normal projection shows there;
+  `get_entity_at_screen` and the mouse pick on the screen.
+
+**Speech** stands above the speaker as it is drawn: an offset is projected through the
+speaker's own projection (scaled with an actor, never turned or mirrored), the automatic
+position is the top centre of its projected artwork. The text itself is not scaled.
+
+**Interface scenes** have no camera: their layers and objects can be turned, mirrored and
+coloured, their items coloured; `parallax` and `zoom_factor` are rejected there.
 
 ## Operation events
 

@@ -182,7 +182,10 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   split such artwork into pieces. Depth lines cost O(L·N) comparisons per frame and pick.
   Interface scenes and items have no depth. Foreground [scenery layers](Rooms.md#scenery-layers)
   with `blocks_picking` can block [picking](Rooms.md#picking-entities) by their sprite alpha.
-  Parallax and appearance (opacity, tint, rotation, flipping) follow in Milestone 4.9 Stage C.
+* [Parallax and zoom factors](Rooms.md#projection-and-appearance) change only where artwork is
+  drawn and picked: an entity's logical position, interaction position, navigation and depth stay
+  in room space, and the camera follows logical positions. Actors and items cannot be rotated or
+  flipped; text objects cannot be flipped. Items have no authored opacity or tint (scripts only).
 * Animation supports one track and has no animation events, blending, state machines or
   skeletal animation. A script can wait for a non-looping playback to finish.
 

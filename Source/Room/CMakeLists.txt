@@ -5,6 +5,8 @@
 # nlohmann/json) is private: no public header includes it.
 add_library(schuimm_room STATIC
     AlphaMask.cpp
+    EntityAppearance.cpp
+    EntityProjection.cpp
     ActorInstance.cpp
     ActorLibrary.cpp
     ActorMovement.cpp

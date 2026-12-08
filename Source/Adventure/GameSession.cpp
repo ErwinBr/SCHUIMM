@@ -370,7 +370,7 @@ Status GameSession::drawRoom(Renderer2D& renderer)
     room::RoomInstance* room = runtime_->activeRoom();
     if (room == nullptr || !roomTextures_) return {};
     renderer.setView(camera_.viewTransform());
-    return room::drawRoom(renderer, room->drawList(), *roomTextures_, 0, runtime_->fontLookup(renderer),
+    return room::drawRoom(renderer, room->drawList(room::sceneView(camera_)), *roomTextures_, 0, runtime_->fontLookup(renderer),
                           &runtime_->dynamicTextures(renderer));
 }
 

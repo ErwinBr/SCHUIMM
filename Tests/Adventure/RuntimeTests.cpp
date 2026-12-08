@@ -2593,6 +2593,10 @@ SCHUIMM_TEST(Runtime_InterfaceResourcesAndScriptsAreValidated)
     const auto depth = compile();
     REQUIRE(!depth.has_value());
     CHECK(depth.error().message.contains("objects[0].depth: depth belongs to rooms"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","layers":[{"id":"panel_back","sprite":"x.png","position":[0,0],"parallax":[0,0]}]})");
+    const auto parallax = compile();
+    REQUIRE(!parallax.has_value());
+    CHECK(parallax.error().message.contains("layers[0].parallax: parallax and zoom factors belong to rooms"));
     g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","layer":3})");
     const auto renamed = compile();
     REQUIRE(!renamed.has_value());
@@ -8120,6 +8124,39 @@ func depth_of_interface_layer():
 func huge_depth():
 	set_depth(sky, 1.0e9)
 
+func probe_appearance():
+	print(get_parallax(sky))
+	set_parallax(sky, vec2(0.5, 0.25))
+	print(get_parallax(sky))
+	set_zoom_factor(get_actor("cook"), 0.0)
+	print(get_zoom_factor(get_actor("cook")))
+	set_opacity(get_object("mug"), 0.25)
+	print(get_opacity(get_object("mug")))
+	print(is_visible(get_object("mug")))
+	set_tint(get_object("mug"), "#ff8000")
+	print(get_tint(get_object("mug")))
+	set_rotation(sky, -45.0)
+	print(get_rotation(sky))
+	set_flip_x(sky, True)
+	print(is_flipped_x(sky))
+	print(is_flipped_y(get_object("mug")))
+	set_opacity(panel_frame, 0.5)
+	set_rotation(panel_frame, 370.0)
+	print(get_rotation(panel_frame))
+	print(get_position(get_object("mug")))
+
+func parallax_of_interface_layer():
+	set_parallax(panel_frame, vec2(0, 0))
+
+func translucent_tint():
+	set_tint(sky, "#FF000080")
+
+func too_opaque():
+	set_opacity(sky, 1.5)
+
+func infinite_rotation():
+	set_rotation(sky, 1.0e300)
+
 func check_interface_layer():
 	print(is_valid(kept_frame))
 	print(get_position(kept_frame))
@@ -8289,4 +8326,34 @@ SCHUIMM_TEST(Layers_DepthNativesApplyToRoomEntitiesOnly)
     REQUIRE(g.runtime->start("huge_depth").has_value());
     g.frames();
     CHECK(g.joined().contains("the depth must be finite"));
+}
+
+SCHUIMM_TEST(Layers_AppearanceNativesCheckValuesAndCapabilities)
+{
+    Game g;
+    writeLayeredGame(g);
+    REQUIRE(g.runtime->start("probe_appearance").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("vec2(1.0, 1.0)\nvec2(0.5, 0.25)\n0.0\n0.25\nTrue\n#FF8000\n315.0\nTrue\nFalse\n10.0\n"
+                                     "vec2(50.0, 50.0)\n"));
+    const room::SceneryLayer* sky = g.runtime->activeRoom()->layer("sky");
+    REQUIRE(sky != nullptr);
+    CHECK(sky->appearance().parallax == (Vec2{0.5f, 0.25f}));
+    CHECK(sky->appearance().flipX);
+    const struct {
+        const char* function;
+        const char* message;
+    } failures[] = {{"parallax_of_interface_layer", "parallax and zoom factors belong to room actors, objects and layers"},
+                    {"translucent_tint", "a tint is an opaque colour"},
+                    {"too_opaque", "the opacity must be from 0 to 1"},
+                    {"infinite_rotation", "the rotation must be finite"}};
+    for (const auto& failure : failures) {
+        REQUIRE(g.runtime->start(failure.function).has_value());
+        g.frames();
+        const std::string text = g.joined();
+        if (!text.contains(failure.message)) std::fprintf(stderr, "%s: %s\n", failure.function, text.c_str());
+        CHECK(text.contains(failure.message));
+    }
+    CHECK(sky->appearance().opacity == 1.0f); // Failed changes change nothing.
+
 }

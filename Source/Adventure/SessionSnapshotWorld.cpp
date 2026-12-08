@@ -420,7 +420,7 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         auto reference = behaviour(item.behaviour);
         if (!reference) return std::unexpected(reference.error());
         world.items.push_back({item.resource->id, item.name, item.visible, item.interactive, item.pauseable, item.position,
-                               mapper.entity(Domain::Interface, item.scene), *reference});
+                               mapper.entity(Domain::Interface, item.scene), *reference, item.appearance});
     }
     for (const script::ObjectRef handle : inventory_.contents()) world.inventory.push_back(mapper.entity(Domain::Item, handle));
     world.inventoryChanged = inventory_.changePending();
@@ -826,10 +826,15 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         if (auto status = checkLayers(record.layers, scene.layers(), name); !status) return status;
         auto objects = scene.objects();
         if (record.objects.size() != objects.size()) return std::unexpected(worldInvalid(name, "objects", "not the interface's objects"));
-        // Interface scenes are ordered by y: their entities have no depth.
+        // Interface scenes are ordered by y and not moved by the camera: their entities have no
+        // depth, parallax or zoom factor.
         const auto depthless = [](const auto& entity) { return !entity.state.depth.has_value(); };
         if (!std::ranges::all_of(record.layers, depthless) || !std::ranges::all_of(record.objects, depthless)) {
             return std::unexpected(worldInvalid(name, "depth", "interface layers and objects have no depth"));
+        }
+        const auto unprojected = [](const auto& entity) { return entity.state.appearance.defaultProjection(); };
+        if (!std::ranges::all_of(record.layers, unprojected) || !std::ranges::all_of(record.objects, unprojected)) {
+            return std::unexpected(worldInvalid(name, "appearance", "interface layers and objects have no parallax or zoom factor"));
         }
         for (std::size_t o = 0; o < objects.size(); ++o) {
             if (auto status = checkObject(record.objects[o], objects[o], scene.behaviour(&objects[o]), name); !status) return status;
@@ -848,6 +853,9 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
             return std::unexpected(worldInvalid(name, "position", "out of range"));
         }
         if (auto status = reference(record.scene, Domain::Interface, true, name, "scene"); !status) return status;
+        if (auto status = room::checkAppearance(record.appearance, {}, name); !status) {
+            return std::unexpected(worldInvalid(name, "appearance", status.error().message));
+        }
         const snap::ValueRecord expected = self(script::ScriptType::Item, Domain::Item, i);
         if (auto status = behaviourOf(record.behaviour, items[i].behaviour, &expected, name); !status) return status;
     }
@@ -1499,6 +1507,7 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         item.interactive = record.interactive;
         item.pauseable = record.pauseable;
         item.position = record.position;
+        item.appearance = record.appearance;
         auto scene = mapper.handle(record.scene, Domain::Interface);
         if (!scene) return std::unexpected(scene.error());
         item.scene = *scene;

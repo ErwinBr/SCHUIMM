@@ -9,11 +9,14 @@
 // An entry with a depth line has a position-dependent boundary instead of one depth: its points
 // are local (x relative to the entry's line origin, y relative to its depth, the reference
 // depth), interpolated linearly and clamped to the end points. Entries whose bounds overlap a
-// line entry get a required constraint against it:
-//   * a scalar entry is compared at its sample x: in front of the line if its depth is greater
-//     than the boundary there, behind if less, and left to the baseline if equal;
-//   * two line entries are compared at the middle of the x range their lines share (or of the
-//     gap between them): the greater boundary is in front; equal is left to the baseline.
+// line entry get a required constraint against it. Bounds and sample x are on the screen; each
+// entry maps its own x to the screen (screen x = x·screenScale + screenOffset), so entries with
+// different parallax or zoom factors are compared where they are seen:
+//   * a scalar entry is compared at its sample x, taken back to the line's x: in front of the
+//     line if its depth is greater than the boundary there, behind if less, and left to the
+//     baseline if equal;
+//   * two line entries are compared at the middle of the screen x range their lines share (or
+//     of the gap between them): the greater boundary is in front; equal is left to the baseline.
 // The constraints are resolved by a stable topological sort that always takes the ready entry
 // that comes first in the baseline. Constraints that contradict each other (a cycle) are broken
 // deterministically: the cycle (a strongly connected group with no constraint from outside) loses
@@ -43,8 +46,10 @@ struct SceneEntry {
     std::size_t sequence = 0;
     std::span<const Vec2> line{}; // Empty: a scalar entry.
     float lineOriginX = 0.0f;      // The x that the line's local x is relative to.
-    float sampleX = 0.0f;          // Where a scalar entry is compared against a line.
-    std::optional<RectF> bounds{}; // Conservative; none: never constrained.
+    float sampleX = 0.0f;          // Screen x where a scalar entry is compared against a line.
+    std::optional<RectF> bounds{}; // On the screen, conservative; none: never constrained.
+    float screenScale = 1.0f;      // The entry's x to screen x (positive scale).
+    float screenOffset = 0.0f;
 };
 
 struct SceneComposition {

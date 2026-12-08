@@ -129,6 +129,7 @@ struct ItemRecord {
     Vec2 position;
     SnapshotReference scene = SnapshotReference::null(script::snapshot::Domain::Interface);
     SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
+    room::Appearance appearance{}; // Opacity and tint only.
 };
 
 // What a pause key belongs to: the room (its room-wide key) or an entity (its handle).

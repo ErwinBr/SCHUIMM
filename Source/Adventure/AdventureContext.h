@@ -108,6 +108,8 @@ public:
     [[nodiscard]] const AdventureInput& input() const noexcept { return input_; }
     [[nodiscard]] Vec2 screenToRoom(Vec2 position) const noexcept;
     [[nodiscard]] Vec2 roomToScreen(Vec2 position) const noexcept;
+    // The camera as the room sees it (drawing, picking, speech); identity without a camera.
+    [[nodiscard]] room::SceneView sceneView() const noexcept;
     [[nodiscard]] script::Value entityAtScreen(Vec2 position) const;
     [[nodiscard]] script::Value mouseOver() const;
 
@@ -300,6 +302,15 @@ private:
     void addCaptureNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addImageNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addSaveNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addAppearanceNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    // An entity's appearance and how to change it (AppearanceNatives.cpp). `projection`: the
+    // property is a parallax or zoom factor, which interface entities and items do not have.
+    struct AppearanceTarget {
+        room::Appearance current;
+        bool text = false; // A text object: never flipped.
+        std::function<Status(const room::Appearance&)> set;
+    };
+    [[nodiscard]] Result<AppearanceTarget> appearanceTarget(const script::Value& reference, bool projection) const;
     // isPauseable, also for the reserved global keys.
     [[nodiscard]] bool keyPauseable(script::PauseKey key) const;
     // fade_in()/fade_out() of the room: a completion token, or null when it is already done.

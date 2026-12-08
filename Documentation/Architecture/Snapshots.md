@@ -277,20 +277,21 @@ What is recorded:
 * **Room:** the active room's id, its pauseability and behaviour; the current and previous
   room and the entry object.
 * **Actors:** name, position, facing, visibility, interactivity, pauseability, base scale,
-  perspective scaling, walk speed, the depth if fixed, the logical animation and its selection, the playback
+  perspective scaling, walk speed, the depth if fixed, the appearance (never a rotation or flip), the logical animation and its selection, the playback
   (clip, status, elapsed ticks, generation), the animation clock's remainder, the movement
   (status, request, requested and resolved destinations, the path, the next waypoint and the
   distance travelled along its segment), and the behaviour. The flip and the clip are derived again from the animation and facing.
 * **Objects** (room and interface): name, position, visibility, interactivity, pauseability,
-  flags, the [depth](Rooms.md#depth) if fixed (room objects only), the text appearance, the animation and its playback, the run-time image (`set_image`:
+  flags, the [depth](Rooms.md#depth) if fixed (room objects only), the
+  [appearance](Rooms.md#projection-and-appearance) (parallax and zoom factor in rooms only), the text appearance, the animation and its playback, the run-time image (`set_image`:
   an image record and the display size), and the behaviour.
 * **Scenery layers** (room and interface), by id: position, visibility, pauseability
-  (`null` inherits), `blocks_picking`, the depth if fixed (room layers only), and for an animated layer the logical animation, its
+  (`null` inherits), `blocks_picking`, the depth if fixed (room layers only), the appearance, and for an animated layer the logical animation, its
   playback and the animation clock's remainder. A static layer's record carries no animation;
   one that does, or that names an animation the layer does not have, is rejected.
 * **Interfaces:** id, position, visibility, modality, order, pauseability, opacity, the fade in
   progress (target, rate, token), the behaviour, the layers and the objects.
-* **Items:** name, visibility, interactivity, pauseability, position, the interface they are
+* **Items:** name, visibility, interactivity, pauseability, position, opacity and tint, the interface they are
   placed in, and the behaviour; the possessed items in possession order; whether an
   `inventory_changed()` is still due.
 * **Camera:** position and zoom, and the actor it follows; bounds and viewport are derived

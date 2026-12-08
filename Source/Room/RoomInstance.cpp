@@ -5,6 +5,7 @@
 #include "Core/Common/StringBuilder.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Room/RoomScript.h"
+#include "Room/EntityProjection.h"
 #include "Room/SceneComposition.h"
 #include "Script/Runtime/EntityHandles.h"
 
@@ -83,6 +84,7 @@ Result<std::unique_ptr<RoomInstance>> RoomInstance::create(LoadedRoom room, scri
             return makeError(actor.error().code, concat("room '", room.resource->id, "': ", actor.error().message));
         }
         (*actor)->depth_ = EntityDepth::authored(placements[i].depth, false, placements[i].position.y);
+        (*actor)->appearance_ = placements[i].appearance;
         actors.push_back(std::move(*actor));
     }
     return std::unique_ptr<RoomInstance>(new RoomInstance(std::move(room), host, std::move(globals), std::move(actors)));
@@ -190,9 +192,24 @@ RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef
     , interactive_(definition.interactive)
     , pauseable_(definition.pauseable)
     , depth_(EntityDepth::authored(definition.depth, !definition.depthLine.empty(), definition.position.y))
+    , appearance_(definition.appearance)
     , artwork_(std::move(animations))
     , text_(definition.text)
 {
+}
+
+AppearanceCapabilities RoomObject::appearanceCapabilities() const noexcept
+{
+    return {.projection = true, .rotation = true, .flip = !text_.has_value()};
+}
+
+Status RoomObject::setAppearance(const Appearance& appearance)
+{
+    if (auto status = checkAppearance(appearance, appearanceCapabilities(), what()); !status) {
+        return makeError(ErrorCode::InvalidArgument, status.error().message);
+    }
+    appearance_ = appearance;
+    return {};
 }
 
 std::string RoomObject::what() const
@@ -210,6 +227,7 @@ RoomObject::RoomObject(const RoomObject& other)
     , interactive_(other.interactive_)
     , pauseable_(other.pauseable_)
     , depth_(other.depth_)
+    , appearance_(other.appearance_)
     , artwork_(other.artwork_)
     , text_(other.text_)
     , image_(other.image_)
@@ -265,6 +283,7 @@ RoomObject::State RoomObject::captureState() const
     state.interactive = interactive_;
     state.pauseable = pauseable_;
     state.depth = depth_.state();
+    state.appearance = appearance_;
     for (const auto& [flag, value] : flags) state.flags.emplace_back(flag, value);
     state.text = text_;
     const ArtworkAnimation::State artwork = artwork_.captureState();
@@ -284,6 +303,9 @@ Status RoomObject::restoreState(const State& state)
     if (!valid(state.position.x) || !valid(state.position.y)) return fail("invalid position");
     if (state.text.has_value() != text_.has_value()) return fail("the text appearance does not match the object");
     if (!EntityDepth::valid(state.depth, !depthLine().empty(), state.position.y)) return fail("invalid depth");
+    AppearanceCapabilities allowed = appearanceCapabilities();
+    allowed.flip = !state.text.has_value();
+    if (auto status = checkAppearance(state.appearance, allowed, what()); !status) return status;
     auto artwork = artwork_.restored({state.animation, state.playback, state.clockRemainder, state.reportedGeneration},
                                      what());
     if (!artwork) return std::unexpected(artwork.error());
@@ -297,6 +319,7 @@ Status RoomObject::restoreState(const State& state)
     interactive_ = state.interactive;
     pauseable_ = state.pauseable;
     depth_.restore(state.depth);
+    appearance_ = state.appearance;
     flags = std::move(restoredFlags);
     if (text_ != state.text) {
         text_ = state.text;
@@ -565,24 +588,77 @@ const char* kindName(RoomDrawKind kind) noexcept
 
 } // namespace
 
-std::optional<RectF> RoomInstance::compositionBounds(const ScenePlacement& item) const
+const Appearance& RoomInstance::appearanceOf(const ScenePlacement& item) const noexcept
 {
+    if (item.kind == RoomDrawKind::Layer) return layers_[item.index].appearance();
+    if (item.kind == RoomDrawKind::Object) return objects_[item.index].appearance();
+    return actors_[item.index]->appearance();
+}
+
+Vec2 RoomInstance::anchorOf(const ScenePlacement& item) const noexcept
+{
+    if (item.kind == RoomDrawKind::Layer) return layers_[item.index].position();
+    if (item.kind == RoomDrawKind::Object) return objects_[item.index].position();
+    return actors_[item.index]->position();
+}
+
+Transform2D RoomInstance::artworkTransform(const ScenePlacement& item, const SceneView& view) const noexcept
+{
+    const Appearance& appearance = appearanceOf(item);
+    return projectionOf(appearance, view) * rotationAbout(anchorOf(item), appearance.rotation);
+}
+
+namespace {
+
+// An object's hit area is local to its position and turns and mirrors with its artwork:
+// local -> room-space artwork (before rotation, which artworkTransform adds).
+Transform2D objectAreaTransform(const RoomObject& object) noexcept
+{
+    const Appearance& a = object.appearance();
+    return Transform2D::translation(object.position()) * Transform2D::scaling(a.flipX ? -1.0f : 1.0f, a.flipY ? -1.0f : 1.0f);
+}
+
+// The inverse of objectAreaTransform: a mirror is its own inverse.
+Vec2 objectAreaLocal(const RoomObject& object, Vec2 point) noexcept
+{
+    const Appearance& a = object.appearance();
+    const Vec2 local = point - object.position();
+    return {a.flipX ? -local.x : local.x, a.flipY ? -local.y : local.y};
+}
+
+std::optional<RectF> transformed(const Transform2D& transform, const std::optional<RectF>& bounds)
+{
+    if (!bounds) return std::nullopt;
+    return transformedBounds(transform, *bounds);
+}
+
+} // namespace
+
+std::optional<RectF> RoomInstance::compositionBounds(const ScenePlacement& item, const SceneView& view) const
+{
+    const Transform2D toScreen = artworkTransform(item, view);
     switch (item.kind) {
     case RoomDrawKind::Layer: {
         const auto sprite = spriteFor(item);
-        return sprite ? std::optional<RectF>(sprite->destination) : std::nullopt;
+        return sprite ? std::optional<RectF>(transformedBounds(toScreen, sprite->destination)) : std::nullopt;
     }
     case RoomDrawKind::Object: {
         const RoomObject& object = objects_[item.index];
         const auto& area = object.definition().hitArea;
-        return unite(artworkBounds(object), area ? std::optional<RectF>(areaBounds(*area, object.position(), 1.0f)) : std::nullopt);
+        std::optional<RectF> artwork;
+        if (object.showsText()) artwork = object.textBounds(textMetrics_, object.position());
+        else if (const auto sprite = spriteFor(item)) artwork = sprite->destination;
+        const auto areaRect = area ? std::optional<RectF>(transformedBounds(objectAreaTransform(object), areaBounds(*area, {}, 1.0f)))
+                                   : std::nullopt;
+        return transformed(toScreen, unite(artwork, areaRect));
     }
     case RoomDrawKind::Actor: {
         const ActorInstance& actor = *actors_[item.index];
         const auto& placement = resource().actors[item.index];
         const auto& area = placement.hitArea ? placement.hitArea : room_.actors[item.index]->hitArea;
-        return unite(artworkBounds(actor),
-                     area ? std::optional<RectF>(areaBounds(*area, actor.position(), actor.effectiveScale())) : std::nullopt);
+        return transformed(toScreen, unite(artworkBounds(actor), area ? std::optional<RectF>(areaBounds(*area, actor.position(),
+                                                                                                      actor.effectiveScale()))
+                                                                      : std::nullopt));
     }
     case RoomDrawKind::Item: return std::nullopt;
     }
@@ -605,7 +681,7 @@ std::string RoomInstance::describePlacement(const ScenePlacement& item) const
     return concat(kindName(item.kind), " '", id, "'");
 }
 
-std::vector<ScenePlacement> RoomInstance::sceneOrder() const
+std::vector<ScenePlacement> RoomInstance::sceneOrder(const SceneView& view) const
 {
     auto order = scenePlacements(layers_, objects_, actors_.size());
     const auto firstActor = layers_.size() + objects_.size();
@@ -625,12 +701,13 @@ std::vector<ScenePlacement> RoomInstance::sceneOrder() const
         entry.depth = item.depth;
         entry.sequence = item.sequence;
         entry.line = depthLineOf(item);
-        const Vec2 position = item.kind == RoomDrawKind::Layer    ? layers_[item.index].position()
-                              : item.kind == RoomDrawKind::Object ? objects_[item.index].position()
-                                                                  : actors_[item.index]->position();
+        const Vec2 position = anchorOf(item);
+        const Transform2D projection = projectionOf(appearanceOf(item), view);
         entry.lineOriginX = position.x;
-        entry.sampleX = position.x;
-        entry.bounds = compositionBounds(item);
+        entry.screenScale = projection.a;
+        entry.screenOffset = projection.tx;
+        entry.sampleX = projection.apply(position).x;
+        entry.bounds = compositionBounds(item, view);
         entries.push_back(entry);
     }
     const SceneComposition composed = composeScene(entries);
@@ -698,11 +775,29 @@ std::optional<RoomSprite> RoomObject::artworkSprite(const std::map<AssetPath, Ex
     return std::nullopt;
 }
 
+RoomSprite flippedSprite(RoomSprite sprite, Vec2 anchor, bool flipX, bool flipY) noexcept
+{
+    sprite.destination = mirrored(sprite.destination, anchor, flipX, flipY);
+    sprite.flipX = sprite.flipX != flipX;
+    sprite.flipY = sprite.flipY != flipY;
+    return sprite;
+}
+
 std::optional<RoomSprite> RoomInstance::spriteFor(const ScenePlacement& item) const
 {
+    const auto flipped = [](std::optional<RoomSprite> sprite, Vec2 anchor, const Appearance& a) {
+        if (sprite && (a.flipX || a.flipY)) sprite = flippedSprite(std::move(*sprite), anchor, a.flipX, a.flipY);
+        return sprite;
+    };
     switch (item.kind) {
-    case RoomDrawKind::Layer: return layers_[item.index].sprite(room_.imageSizes);
-    case RoomDrawKind::Object: return objects_[item.index].sprite(room_.imageSizes);
+    case RoomDrawKind::Layer: {
+        const SceneryLayer& layer = layers_[item.index];
+        return flipped(layer.sprite(room_.imageSizes), layer.position(), layer.appearance());
+    }
+    case RoomDrawKind::Object: {
+        const RoomObject& object = objects_[item.index];
+        return flipped(object.sprite(room_.imageSizes), object.position(), object.appearance());
+    }
     case RoomDrawKind::Actor: return frameSprite(actors_[item.index]->renderState());
     case RoomDrawKind::Item: return std::nullopt;
     }
@@ -728,12 +823,37 @@ std::optional<RectF> RoomInstance::artworkBounds(const RoomObject& object) const
     return std::nullopt;
 }
 
-RoomDrawList RoomInstance::drawList() const
+std::optional<RectF> RoomInstance::artworkScreenBounds(const ActorInstance& actor, const SceneView& view) const
+{
+    return transformed(projectionOf(actor.appearance(), view), artworkBounds(actor));
+}
+
+std::optional<RectF> RoomInstance::artworkScreenBounds(const RoomObject& object, const SceneView& view) const
+{
+    const Appearance& a = object.appearance();
+    const Transform2D toScreen = projectionOf(a, view) * rotationAbout(object.position(), a.rotation);
+    if (object.showsText()) return transformed(toScreen, object.textBounds(textMetrics_, object.position()));
+    const auto sprite = object.sprite(room_.imageSizes);
+    if (!sprite) return std::nullopt;
+    return transformedBounds(toScreen, mirrored(sprite->destination, object.position(), a.flipX, a.flipY));
+}
+
+RoomDrawList RoomInstance::drawList(const SceneView& view) const
 {
     RoomDrawList list;
-    const auto order = sceneOrder();
+    const auto order = sceneOrder(view);
     list.items.reserve(order.size());
+    const auto styled = [&](RoomDrawItem drawn, const ScenePlacement& item) {
+        const Appearance& a = appearanceOf(item);
+        if (!a.defaultProjection()) drawn.projection = projectionOf(a, view);
+        drawn.anchor = anchorOf(item);
+        drawn.rotation = a.rotation;
+        drawn.opacity = a.opacity;
+        drawn.tint = a.tint;
+        return drawn;
+    };
     for (const ScenePlacement& item : order) {
+        if (appearanceOf(item).opacity <= 0.0f) continue;
         if (item.kind == RoomDrawKind::Object && objects_[item.index].showsText()) {
             const RoomObject& object = objects_[item.index];
             const TextBlock* block = object.textBlock(textMetrics_);
@@ -746,11 +866,11 @@ RoomDrawList RoomInstance::drawList() const
             drawn.sequence = item.sequence;
             drawn.index = item.index;
             drawn.text = RoomText{&text, block, alignBlock(object.position(), block->size, text.horizontal, text.vertical)};
-            list.items.push_back(std::move(drawn));
+            list.items.push_back(styled(std::move(drawn), item));
             continue;
         }
         if (auto sprite = spriteFor(item)) {
-            list.items.push_back({item.kind, item.depth, item.sequence, item.index, std::move(*sprite)});
+            list.items.push_back(styled({item.kind, item.depth, item.sequence, item.index, std::move(*sprite)}, item));
         }
     }
     return list;
@@ -778,7 +898,8 @@ bool spriteCovers(const RoomSprite& sprite, Vec2 position, Covers covers)
     const auto& source = sprite.source;
     const int column = std::min(static_cast<int>(x / width * source.width), source.width - 1);
     const int row = std::min(static_cast<int>(y / height * source.height), source.height - 1);
-    return covers(source.x + (sprite.flipX ? source.width - 1 - column : column), source.y + row);
+    return covers(source.x + (sprite.flipX ? source.width - 1 - column : column),
+                  source.y + (sprite.flipY ? source.height - 1 - row : row));
 }
 
 } // namespace
@@ -803,40 +924,48 @@ bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 position, const AlphaMask&
     return spriteCovers(sprite, position, [&mask](int x, int y) { return mask.covers(x, y); });
 }
 
-script::Value RoomInstance::entityAt(Vec2 position) const
+script::Value RoomInstance::entityAt(Vec2 screen, const SceneView& view) const
 {
-    if (!std::isfinite(position.x) || !std::isfinite(position.y)) return script::Value::fromObject({});
-    const auto spriteHits = [&](const ScenePlacement& item) {
-        const auto sprite = spriteFor(item);
-        return sprite && sceneSpriteCovers(*sprite, position, room_.alphaMasks);
-    };
-    const auto hits = [&](const ScenePlacement& item, const std::optional<HitArea>& area, Vec2 origin, float scale) {
-        return area ? sceneAreaCovers(*area, position, origin, scale) : spriteHits(item);
-    };
-
-    const auto order = sceneOrder();
+    if (!std::isfinite(screen.x) || !std::isfinite(screen.y)) return script::Value::fromObject({});
+    const auto order = sceneOrder(view);
     for (auto entry = order.rbegin(); entry != order.rend(); ++entry) {
         const ScenePlacement& item = *entry;
+        const Appearance& appearance = appearanceOf(item);
+        // The point in the item's room-space artwork (before rotation and projection).
+        const auto inverse = artworkTransform(item, view).inverse();
+        if (!inverse) continue;
+        const Vec2 position = inverse->apply(screen);
+        const auto spriteHits = [&] {
+            const auto sprite = spriteFor(item);
+            return sprite && sceneSpriteCovers(*sprite, position, room_.alphaMasks);
+        };
+        const bool transparent = appearance.opacity <= 0.0f;
         if (item.kind == RoomDrawKind::Actor) {
             const ActorInstance& actor = *actors_[item.index];
             const auto& placement = resource().actors[item.index];
             const auto& area = placement.hitArea ? placement.hitArea : room_.actors[item.index]->hitArea;
-            if (actor.interactive() && hits(item, area, actor.position(), actor.effectiveScale())) {
+            if (!actor.interactive() || transparent) continue;
+            if (area ? sceneAreaCovers(*area, position, actor.position(), actor.effectiveScale()) : spriteHits()) {
                 return script::Value::fromActor(actor.handle());
             }
         } else if (item.kind == RoomDrawKind::Object) {
             const RoomObject& object = objects_[item.index];
-            if (object.interactive() && !object.definition().hitArea && object.showsText()) {
+            if (!object.interactive()) continue;
+            // An artwork-free region has nothing to make transparent.
+            const bool artwork = object.showsText() || object.sprite(room_.imageSizes).has_value();
+            if (transparent && artwork) continue;
+            const auto& area = object.definition().hitArea;
+            if (!area && object.showsText()) {
                 // A text object without a hit area: the rectangle of its laid-out text.
                 if (textCovers(object.textBounds(textMetrics_, object.position()), position)) {
                     return script::Value::fromObject(object.handle());
                 }
                 continue;
             }
-            if (object.interactive() && hits(item, object.definition().hitArea, object.position(), 1.0f)) {
-                return script::Value::fromObject(object.handle());
-            }
-        } else if (item.kind == RoomDrawKind::Layer && layers_[item.index].blocksPicking() && spriteHits(item)) {
+            const bool hit = area ? sceneAreaCovers(*area, objectAreaLocal(object, position), {}, 1.0f)
+                                  : spriteHits();
+            if (hit) return script::Value::fromObject(object.handle());
+        } else if (item.kind == RoomDrawKind::Layer && layers_[item.index].blocksPicking() && !transparent && spriteHits()) {
             break; // Everything behind this layer is occluded at this position.
         }
     }

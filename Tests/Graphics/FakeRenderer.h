@@ -78,6 +78,7 @@ public:
     std::vector<const RenderTarget*> spriteTargets; // per sprite: the target it went to (null: the screen)
     int renderTargetsCreated = 0;
     Transform2D lastSpriteView;
+    std::vector<Transform2D> spriteViews; // per sprite: the view it was drawn with
     Transform2D currentView;
     std::vector<const RenderTarget*> targetStack;
 
@@ -91,6 +92,7 @@ public:
         sprites.push_back(sprite);
         spriteTargets.push_back(targetStack.empty() ? nullptr : targetStack.back());
         lastSpriteView = currentView;
+        spriteViews.push_back(currentView);
     }
     void drawTriangle(const std::array<ColoredVertex, 3>&, int) override {}
     void flush() override { ++flushes; }

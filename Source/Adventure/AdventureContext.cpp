@@ -7,6 +7,7 @@
 #include "Adventure/AdventureInterface.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Core/Common/StringBuilder.h"
+#include "RoomGraphics/RoomRenderer.h"
 #include "Script/Bytecode/Disassembler.h"
 #include "Script/Bytecode/Semantics.h"
 
@@ -146,6 +147,11 @@ Vec2 AdventureContext::roomToScreen(Vec2 position) const noexcept
     return room_ != nullptr && camera_ != nullptr ? camera_->worldToScreen(position) : position;
 }
 
+room::SceneView AdventureContext::sceneView() const noexcept
+{
+    return room_ != nullptr && camera_ != nullptr ? room::sceneView(*camera_) : room::SceneView{};
+}
+
 std::vector<InterfaceScene*> AdventureContext::visibleInterfaces() const
 {
     std::vector<InterfaceScene*> visible;
@@ -170,7 +176,7 @@ Value AdventureContext::entityAtScreen(Vec2 position) const
             if (!hit.target.asReference().isNull()) return std::move(hit.target);
             if (hit.blocked || (*scene)->modal()) return Value::fromObject({});
         }
-        if (room_ != nullptr) return room_->entityAt(screenToRoom(position));
+        if (room_ != nullptr) return room_->entityAt(position, sceneView());
     }
     return Value::fromObject({});
 }
@@ -626,6 +632,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     addInterfaceNatives(natives);
     addPauseNatives(natives);
     addCaptureNatives(natives);
+    addAppearanceNatives(natives);
     addImageNatives(natives);
     addSaveNatives(natives);
 
@@ -694,7 +701,10 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     natives["get_entity_at"] = [this](NativeContext&, Arguments a) {
         const auto position = toVec2(a[0]);
         if (!position) return NativeResult::error("the position is not finite");
-        return NativeResult::returnValue(room_ != nullptr ? room_->entityAt(*position) : Value::fromObject({}));
+        // The room point as the room's normal projection shows it: entities with another
+        // parallax or zoom factor are picked where they are seen there.
+        return NativeResult::returnValue(room_ != nullptr ? room_->entityAt(roomToScreen(*position), sceneView())
+                                                          : Value::fromObject({}));
     };
 
     natives["get_entity_at_screen"] = [this](NativeContext&, Arguments a) {

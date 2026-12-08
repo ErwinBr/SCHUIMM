@@ -130,7 +130,15 @@ public:
 
 private:
     [[nodiscard]] std::vector<room::ScenePlacement> sceneOrder(std::span<ItemInstance* const> items) const;
+    // What a layer or object shows, its manual flips applied (mirrored around its position).
     [[nodiscard]] std::optional<room::RoomSprite> sprite(const room::ScenePlacement& entry) const;
+    [[nodiscard]] std::optional<room::RoomSprite> objectSprite(const room::RoomObject& object) const;
+    // A layer's or object's position on the screen, snapped like the artwork it shows: the centre
+    // its rotation turns around.
+    [[nodiscard]] Vec2 anchorOnScreen(Vec2 local, const std::optional<room::RoomSprite>& shown) const;
+    [[nodiscard]] Vec2 screenAnchor(const room::ScenePlacement& entry) const;
+    [[nodiscard]] const room::Appearance& appearanceOf(const room::ScenePlacement& entry,
+                                                      std::span<ItemInstance* const> items) const noexcept;
     [[nodiscard]] Vec2 screenPosition(Vec2 local) const noexcept;
     [[nodiscard]] room::RoomSprite screenSprite(room::RoomSprite frame) const;
     [[nodiscard]] Vec2 hitAreaOrigin(const room::RoomObject& object) const;

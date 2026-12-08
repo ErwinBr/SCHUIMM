@@ -3,6 +3,7 @@
 #include "Adventure/ItemResource.h"
 #include "GraphicsResources/TextureCache.h"
 #include "Room/AlphaMask.h"
+#include "Room/EntityAppearance.h"
 #include "Room/RoomDrawList.h"
 #include "Script/Runtime/ScriptHost.h"
 
@@ -25,6 +26,7 @@ struct ItemInstance {
     bool interactive = true;
     bool pauseable = true; // The resource's, replaced by set_pauseable.
     Vec2 position{};
+    room::Appearance appearance{}; // Opacity and tint only: items are not projected, turned or flipped.
     script::ObjectRef scene{};
     const std::shared_ptr<const room::AlphaMask> mask{};
     TextureCache::Handle texture{};

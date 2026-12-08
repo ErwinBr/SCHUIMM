@@ -49,6 +49,7 @@
 #include "Room/ActorInstance.h"
 #include "Room/ActorRenderState.h"
 #include "Room/ArtworkAnimation.h"
+#include "Room/EntityProjection.h"
 #include "Room/RoomDrawList.h"
 #include "Room/RoomEvents.h"
 #include "Room/ObjectAnimation.h"
@@ -160,6 +161,12 @@ public:
     [[nodiscard]] float depth() const noexcept { return depth_.reference(!depthLine().empty(), position_.y); }
     [[nodiscard]] Status setDepth(float depth) { return depth_.set(depth, !depthLine().empty(), position_.y, what()); }
     [[nodiscard]] std::span<const Vec2> depthLine() const noexcept { return definition_->depthLine; }
+    // Projection and appearance (EntityAppearance.h). The setter checks every value and the
+    // capability (InvalidArgument, nothing changes); whether the owner allows a projection is the
+    // caller's to check (interface entities have none).
+    [[nodiscard]] const Appearance& appearance() const noexcept { return appearance_; }
+    [[nodiscard]] Status setAppearance(const Appearance& appearance);
+    [[nodiscard]] AppearanceCapabilities appearanceCapabilities() const noexcept;
 
     // Free-form state for the game (not used by the engine).
     std::map<std::string, bool, std::less<>> flags;
@@ -208,6 +215,7 @@ public:
         bool interactive = true;
         std::optional<bool> pauseable;
         std::optional<float> depth; // EntityDepth::state().
+        Appearance appearance;
         std::vector<std::pair<std::string, bool>> flags;
         std::optional<TextAppearance> text;
         std::string animation;
@@ -234,6 +242,7 @@ private:
     bool interactive_;
     std::optional<bool> pauseable_;
     EntityDepth depth_;
+    Appearance appearance_;
     ArtworkAnimation artwork_;
     const RoomEventSink* events_ = nullptr; // The room's (set by RoomInstance); null for snapshots.
     std::optional<TextAppearance> text_;
@@ -385,14 +394,25 @@ public:
     [[nodiscard]] Result<MovementRequest> replanWalk(ActorInstance& actor, MovementRequestId request, Vec2 destination);
     // The room's navigation (null if it has no walkable areas).
     [[nodiscard]] const navigation::NavigationMap* navigation() const noexcept { return room_.navigation.get(); }
-    // The visible layers, objects and actors, in drawing order (RoomDrawList.h).
-    [[nodiscard]] RoomDrawList drawList() const;
+    // The visible layers, objects and actors, in drawing order (RoomDrawList.h), seen through
+    // `view` (the camera; the default draws room coordinates as they are).
+    [[nodiscard]] RoomDrawList drawList(const SceneView& view = {}) const;
     [[nodiscard]] Extent2D imageSize(const AssetPath& path) const noexcept;
     // The sizes of the room's images (RoomObject::sprite).
     [[nodiscard]] const std::map<AssetPath, Extent2D>& imageSizes() const noexcept { return room_.imageSizes; }
-    // The foremost eligible entity at a room-space point. A blocking layer can occlude the point,
-    // in which case this returns the same null entity reference as a miss. Never a layer.
-    [[nodiscard]] script::Value entityAt(Vec2 position) const;
+    // The foremost eligible entity at a screen point seen through `view` (with the default view
+    // a room point). A blocking layer can occlude the point, in which case this returns the same
+    // null entity reference as a miss. Never a layer, never a fully transparent entity (an
+    // artwork-free object region stays pickable).
+    [[nodiscard]] script::Value entityAt(Vec2 position, const SceneView& view = {}) const;
+    // The screen rectangle an entity's artwork covers through `view` (rotation and projection
+    // applied; conservative), and the projection of its room position; for speech.
+    [[nodiscard]] std::optional<RectF> artworkScreenBounds(const ActorInstance& actor, const SceneView& view) const;
+    [[nodiscard]] std::optional<RectF> artworkScreenBounds(const RoomObject& object, const SceneView& view) const;
+    [[nodiscard]] static Transform2D projectionOf(const Appearance& appearance, const SceneView& view) noexcept
+    {
+        return sceneProjection(view, appearance.parallax, appearance.zoomFactor);
+    }
     // The groups of entities whose depth lines contradicted each other, as warned about.
     [[nodiscard]] const std::set<std::string>& reportedDepthCycles() const noexcept { return reportedDepthCycles_; }
 
@@ -470,8 +490,13 @@ private:
     [[nodiscard]] Result<MovementRequest> planWalk(ActorInstance& actor, Vec2 destination,
                                                    navigation::DestinationPolicy policy, MovementRequestId request);
 
-    [[nodiscard]] std::vector<ScenePlacement> sceneOrder() const;
-    [[nodiscard]] std::optional<RectF> compositionBounds(const ScenePlacement& item) const;
+    [[nodiscard]] std::vector<ScenePlacement> sceneOrder(const SceneView& view) const;
+    [[nodiscard]] std::optional<RectF> compositionBounds(const ScenePlacement& item, const SceneView& view) const;
+    [[nodiscard]] const Appearance& appearanceOf(const ScenePlacement& item) const noexcept;
+    [[nodiscard]] Vec2 anchorOf(const ScenePlacement& item) const noexcept;
+    // Room-space artwork of the item (its sprite or text rectangle) to the screen: rotation
+    // around the anchor, then the item's projection.
+    [[nodiscard]] Transform2D artworkTransform(const ScenePlacement& item, const SceneView& view) const noexcept;
     [[nodiscard]] std::span<const Vec2> depthLineOf(const ScenePlacement& item) const noexcept;
     [[nodiscard]] std::string describePlacement(const ScenePlacement& item) const;
     [[nodiscard]] std::optional<RoomSprite> spriteFor(const ScenePlacement& item) const;

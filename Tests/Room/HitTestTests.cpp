@@ -252,3 +252,118 @@ SCHUIMM_TEST(RoomHit_RejectsUndecodableSpriteDataBeforeCreatingRoom)
     REQUIRE(!loaded.has_value());
     CHECK(loaded.error().code == ErrorCode::InvalidData);
 }
+
+// art.png alpha: row 0 = 255, 128, 0, 255; row 1 = 255, 40, 255, 0.
+SCHUIMM_TEST(RoomHit_RotatedAndFlippedArtworkIsPickedWhereItIsDrawn)
+{
+    HitScene scene(R"({
+        "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
+        "objects": [
+            { "id": "sign", "sprite": "art.png", "position": [50, 50], "rotation": 90 },
+            { "id": "mirror", "sprite": "art.png", "position": [50, 80], "flip_x": true },
+            { "id": "upside", "sprite": "art.png", "position": [20, 80], "flip_y": true },
+            { "id": "plate", "position": [100, 100], "rotation": 450,
+              "hit_area": { "type": "rectangle", "position": [0, -2], "size": [4, 2] } },
+            { "id": "flag", "position": [100, 150], "flip_x": true,
+              "hit_area": { "type": "rectangle", "position": [0, -2], "size": [4, 2] } }
+        ]
+    })");
+    auto room = scene.create();
+    const auto front = [&room](Vec2 position) { return room->entityAt(position).asObject(); };
+    const auto handle = [&room](std::string_view id) { return room->object(id)->handle(); };
+    CHECK_EQ(room->object("plate")->appearance().rotation, 90.0f); // Normalized.
+
+    // A quarter turn clockwise around the anchor: texel (u, v) is at (50 − v, 50 + u).
+    CHECK(front({49.5f, 50.5f}) == handle("sign"));
+    CHECK(front({49.5f, 52.5f}).isNull()); // Texel (2, 0): transparent.
+    CHECK(front({49.5f, 53.5f}) == handle("sign"));
+    CHECK(front({48.5f, 53.5f}).isNull()); // Texel (3, 1): transparent.
+    CHECK(front({52.5f, 50.5f}).isNull()); // Where the unrotated artwork would be.
+
+    // Mirrored around the anchor: the anchor's pixel stays, the artwork extends to the left.
+    CHECK(front({49.5f, 80.5f}) == handle("mirror"));
+    CHECK(front({47.5f, 80.5f}).isNull());
+    CHECK(front({46.5f, 80.5f}) == handle("mirror"));
+    CHECK(front({50.5f, 80.5f}).isNull());
+    // Mirrored vertically: row 1 is now above row 0, both above the anchor.
+    CHECK(front({23.5f, 78.5f}).isNull()); // Texel (3, 1).
+    CHECK(front({23.5f, 79.5f}) == handle("upside"));
+
+    // Hit areas turn and mirror with the artwork, around the anchor.
+    CHECK(front({101, 103}) == handle("plate"));
+    CHECK(front({102, 99}).isNull());
+    CHECK(front({98, 149}) == handle("flag"));
+    CHECK(front({102, 149}).isNull());
+
+    // Changing the appearance applies at once; it never moves the logical position.
+    Appearance turned = room->object("sign")->appearance();
+    turned.rotation = 0.0f;
+    REQUIRE(room->object("sign")->setAppearance(turned).has_value());
+    CHECK(front({52.5f, 50.5f}).isNull());
+    CHECK(front({53.5f, 50.5f}) == handle("sign"));
+    CHECK(room->object("sign")->position() == (Vec2{50, 50}));
+}
+
+SCHUIMM_TEST(RoomHit_ParallaxAndZoomFactorsPickWhereTheCameraShowsThem)
+{
+    HitScene scene(R"({
+        "version": 1, "id": "test", "size": { "width": 400, "height": 200 },
+        "objects": [
+            { "id": "far", "sprite": "art.png", "position": [50, 50], "parallax": [0.5, 0.5] },
+            { "id": "near", "sprite": "art.png", "position": [50, 150], "zoom_factor": 0 }
+        ],
+        "actors": [ { "id": "custom", "actor": "custom.actor.json", "position": [110, 110], "interactive": true,
+                      "parallax": [0.5, 1] } ]
+    })");
+    auto room = scene.create();
+    const auto front = [&room](Vec2 screen, const SceneView& view) { return room->entityAt(screen, view); };
+    const auto* far = room->object("far");
+    const auto* near = room->object("near");
+
+    // Camera at (200, 100) on a 200 × 200 screen: the normal projection is room − (100, 0); at
+    // parallax 0.5 the far object only moves half as far: room − (50, 0).
+    const SceneView moved{{200, 200}, {200, 100}, 1.0f, false};
+    CHECK(front({0.5f, 50.5f}, moved).asObject() == far->handle());
+    CHECK(front({-49.5f, 50.5f}, moved).asObject().isNull());
+    // The actor's custom area (x 108–110, y 106–110 at scale 2) is projected too.
+    CHECK(front({59, 108}, moved).asReference() == room->actors()[0].handle());
+    CHECK(front({9, 108}, moved).asReference().isNull());
+
+    // Zoom 2 around (100, 100): zoom factor 0 ignores it, so the object is drawn 1:1 in place.
+    const SceneView zoomed{{200, 200}, {100, 100}, 2.0f, false};
+    CHECK(front({50.5f, 150.5f}, zoomed).asObject() == near->handle());
+    CHECK(front({52.5f, 150.5f}, zoomed).asObject().isNull()); // Texel (2, 0): transparent.
+    CHECK(front({53.5f, 150.5f}, zoomed).asObject() == near->handle());
+}
+
+SCHUIMM_TEST(RoomHit_TransparentEntitiesAreNotPickedButArtworkFreeRegionsAre)
+{
+    HitScene scene(R"({
+        "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
+        "layers": [ { "id": "veil", "sprite": "art.png", "position": [10, 30], "pivot": [0, 2], "blocks_picking": true,
+                      "opacity": 0 } ],
+        "objects": [
+            { "id": "region", "position": [10, 20], "opacity": 0,
+              "hit_area": { "type": "rectangle", "position": [0, 0], "size": [5, 15] } },
+            { "id": "ghost", "sprite": "art.png", "position": [40, 40], "opacity": 0,
+              "hit_area": { "type": "rectangle", "position": [0, 0], "size": [5, 5] } }
+        ]
+    })");
+    auto room = scene.create();
+    const auto front = [&room](Vec2 position) { return room->entityAt(position).asObject(); };
+    auto* ghost = room->object("ghost");
+    // The transparent blocking layer blocks nothing; the artwork-free region stays pickable.
+    CHECK(front({10.5f, 28.5f}) == room->object("region")->handle());
+    // A transparent object with artwork is not picked, even with a hit area; it stays visible.
+    CHECK(front({41, 41}).isNull());
+    CHECK(ghost->visible());
+    Appearance seen = ghost->appearance();
+    seen.opacity = 0.25f;
+    REQUIRE(ghost->setAppearance(seen).has_value());
+    CHECK(front({41, 41}) == ghost->handle());
+    // And the layer blocks again once it can be seen.
+    seen = room->layer("veil")->appearance();
+    seen.opacity = 1.0f;
+    REQUIRE(room->layer("veil")->setAppearance(seen).has_value());
+    CHECK(front({10.5f, 28.5f}).isNull());
+}

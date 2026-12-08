@@ -11,6 +11,7 @@
 
 #include "Core/Common/Geometry.h"
 #include "Resource/AssetPath.h"
+#include "Room/EntityAppearance.h"
 #include "Room/Facing.h"
 #include "Room/HitArea.h"
 #include "Room/InteractionPoint.h"
@@ -78,6 +79,9 @@ struct RoomObjectDefinition {
     // relative to the reference depth (`depth`, or the ground y without it).
     std::optional<float> depth = std::nullopt;
     std::vector<Vec2> depthLine = {};
+    // Projection and appearance (Rooms.md): parallax and zoom factor in rooms only; no flipping
+    // for a text object.
+    Appearance appearance = {};
 
     friend bool operator==(const RoomObjectDefinition&, const RoomObjectDefinition&) = default;
 };
@@ -102,6 +106,9 @@ struct SceneryLayerDefinition {
     // relative to the reference depth (`depth`, or the ground y without it).
     std::optional<float> depth = std::nullopt;
     std::vector<Vec2> depthLine = {};
+    // Projection and appearance (Rooms.md): parallax and zoom factor in rooms only; no flipping
+    // for a text object.
+    Appearance appearance = {};
 
     friend bool operator==(const SceneryLayerDefinition&, const SceneryLayerDefinition&) = default;
 };
@@ -166,6 +173,7 @@ struct ActorPlacement {
 
     std::optional<std::string> name{};
     std::optional<float> depth = std::nullopt; // An explicit depth that replaces the ground y.
+    Appearance appearance = {}; // Parallax, zoom factor, opacity and tint; never rotated or flipped.
 
     friend bool operator==(const ActorPlacement&, const ActorPlacement&) = default;
 };

@@ -5,6 +5,7 @@
 #include "Adventure/Inventory.h"
 
 #include "Core/Common/StringBuilder.h"
+#include "Room/EntityProjection.h"
 #include "RoomGraphics/RoomRenderer.h"
 #include "Script/Runtime/EntityHandles.h"
 
@@ -234,10 +235,52 @@ std::vector<room::ScenePlacement> InterfaceScene::sceneOrder(std::span<ItemInsta
     return order;
 }
 
+namespace {
+
+std::optional<room::RoomSprite> flipped(std::optional<room::RoomSprite> sprite, Vec2 anchor, const room::Appearance& a)
+{
+    if (sprite && (a.flipX || a.flipY)) sprite = room::flippedSprite(std::move(*sprite), anchor, a.flipX, a.flipY);
+    return sprite;
+}
+
+} // namespace
+
+std::optional<room::RoomSprite> InterfaceScene::objectSprite(const room::RoomObject& object) const
+{
+    return flipped(object.sprite(loaded_.artwork.imageSizes), object.position(), object.appearance());
+}
+
 std::optional<room::RoomSprite> InterfaceScene::sprite(const room::ScenePlacement& entry) const
 {
-    if (entry.kind == room::RoomDrawKind::Layer) return layers_[entry.index].sprite(loaded_.artwork.imageSizes);
-    return objects_[entry.index].sprite(loaded_.artwork.imageSizes);
+    if (entry.kind == room::RoomDrawKind::Layer) {
+        const room::SceneryLayer& layer = layers_[entry.index];
+        return flipped(layer.sprite(loaded_.artwork.imageSizes), layer.position(), layer.appearance());
+    }
+    return objectSprite(objects_[entry.index]);
+}
+
+Vec2 InterfaceScene::anchorOnScreen(Vec2 local, const std::optional<room::RoomSprite>& shown) const
+{
+    if (pixelPerfect_ && shown) {
+        // The artwork's snap offset applies to its anchor too, including fractional pivots.
+        const Vec2 topLeft{shown->destination.x, shown->destination.y};
+        return screenPosition(topLeft) + (local - topLeft);
+    }
+    return screenPosition(local);
+}
+
+Vec2 InterfaceScene::screenAnchor(const room::ScenePlacement& entry) const
+{
+    if (entry.kind == room::RoomDrawKind::Layer) return anchorOnScreen(layers_[entry.index].position(), sprite(entry));
+    return hitAreaOrigin(objects_[entry.index]);
+}
+
+const room::Appearance& InterfaceScene::appearanceOf(const room::ScenePlacement& entry,
+                                                     std::span<ItemInstance* const> items) const noexcept
+{
+    if (entry.kind == room::RoomDrawKind::Layer) return layers_[entry.index].appearance();
+    if (entry.kind == room::RoomDrawKind::Object) return objects_[entry.index].appearance();
+    return items[entry.index]->appearance;
 }
 
 Vec2 InterfaceScene::screenPosition(Vec2 local) const noexcept
@@ -265,9 +308,11 @@ std::optional<RectF> InterfaceScene::textScreenBounds(const room::RoomObject& ob
 
 std::optional<RectF> InterfaceScene::artworkScreenBounds(const room::RoomObject& object) const
 {
-    if (object.showsText()) return textScreenBounds(object);
-    if (const auto frame = object.sprite(loaded_.artwork.imageSizes)) return screenSprite(*frame).destination;
-    return std::nullopt;
+    std::optional<RectF> bounds;
+    if (object.showsText()) bounds = textScreenBounds(object);
+    else if (const auto frame = objectSprite(object)) bounds = screenSprite(*frame).destination;
+    if (!bounds || object.appearance().rotation == 0.0f) return bounds;
+    return room::transformedBounds(room::rotationAbout(hitAreaOrigin(object), object.appearance().rotation), *bounds);
 }
 
 RectF InterfaceScene::itemScreenBounds(const ItemInstance& item) const
@@ -295,44 +340,58 @@ Vec2 InterfaceScene::hitAreaOrigin(const room::RoomObject& object) const
             return screenPosition(topLeft) + (object.position() - topLeft);
         }
     }
-    if (pixelPerfect_) {
-        if (const auto frame = object.sprite(loaded_.artwork.imageSizes)) {
-            // Apply the sprite's snap offset to the authored hit area, including fractional pivots.
-            const Vec2 topLeft{frame->destination.x, frame->destination.y};
-            return screenPosition(topLeft) + (object.position() - topLeft);
-        }
-    }
-    return screenPosition(object.position());
+    return anchorOnScreen(object.position(), object.showsText() ? std::nullopt : objectSprite(object));
 }
 
 InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition, std::span<ItemInstance* const> items) const
 {
     if (!visible_ || !std::isfinite(screenPosition.x) || !std::isfinite(screenPosition.y)) return {};
     const auto order = sceneOrder(items);
-    const auto spriteHits = [&](const room::ScenePlacement& entry) {
-        const auto frame = sprite(entry);
-        return frame && room::sceneSpriteCovers(screenSprite(*frame), screenPosition, loaded_.artwork.alphaMasks);
-    };
     for (auto entry = order.rbegin(); entry != order.rend(); ++entry) {
-        if (entry->kind == room::RoomDrawKind::Layer) {
-            if (layers_[entry->index].blocksPicking() && spriteHits(*entry)) return {.blocked = true};
-        } else if (entry->kind == room::RoomDrawKind::Item) {
+        const room::Appearance& appearance = appearanceOf(*entry, items);
+        const bool transparent = appearance.opacity <= 0.0f;
+        if (entry->kind == room::RoomDrawKind::Item) {
             const auto& item = *items[entry->index];
-            if (item.interactive && room::sceneSpriteCovers(screenSprite(item.sprite()), screenPosition, *item.mask)) {
+            if (item.interactive && !transparent &&
+                room::sceneSpriteCovers(screenSprite(item.sprite()), screenPosition, *item.mask)) {
                 return {script::Value::fromItem(item.handle)};
             }
-        } else {
-            const auto& object = objects_[entry->index];
-            if (!object.interactive()) continue;
-            const auto& area = object.definition().hitArea;
-            if (!area && object.showsText()) {
-                if (room::textCovers(textScreenBounds(object), screenPosition)) return {script::Value::fromObject(object.handle())};
-                continue;
-            }
-            if (area ? room::sceneAreaCovers(*area, screenPosition, hitAreaOrigin(object), 1.0f) : spriteHits(*entry)) {
-                return {script::Value::fromObject(object.handle())};
-            }
+            continue;
         }
+        // The point in the entry's unrotated screen artwork.
+        const Vec2 anchor = screenAnchor(*entry);
+        Vec2 point = screenPosition;
+        if (appearance.rotation != 0.0f) {
+            const auto inverse = room::rotationAbout(anchor, appearance.rotation).inverse();
+            if (!inverse) continue;
+            point = inverse->apply(screenPosition);
+        }
+        const auto spriteHits = [&] {
+            const auto frame = sprite(*entry);
+            return frame && room::sceneSpriteCovers(screenSprite(*frame), point, loaded_.artwork.alphaMasks);
+        };
+        if (entry->kind == room::RoomDrawKind::Layer) {
+            if (layers_[entry->index].blocksPicking() && !transparent && spriteHits()) return {.blocked = true};
+            continue;
+        }
+        const auto& object = objects_[entry->index];
+        if (!object.interactive()) continue;
+        if (transparent && (object.showsText() || objectSprite(object))) continue; // Artwork-free regions stay.
+        const auto& area = object.definition().hitArea;
+        if (!area && object.showsText()) {
+            if (room::textCovers(textScreenBounds(object), point)) return {script::Value::fromObject(object.handle())};
+            continue;
+        }
+        bool hit = false;
+        if (area) {
+            // The area turns with the artwork (above) and mirrors with it around the anchor.
+            const Vec2 local = point - anchor;
+            hit = room::sceneAreaCovers(*area, {appearance.flipX ? -local.x : local.x, appearance.flipY ? -local.y : local.y},
+                                        {}, 1.0f);
+        } else {
+            hit = spriteHits();
+        }
+        if (hit) return {script::Value::fromObject(object.handle())};
     }
     return {};
 }
@@ -348,24 +407,41 @@ Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const>
 {
     if (!textures_) return makeError(ErrorCode::InvalidState, concat("interface textures not prepared for '", id(), "'"));
     for (const auto& entry : sceneOrder(items)) {
+        const room::Appearance& appearance = appearanceOf(entry, items);
         if (entry.kind == room::RoomDrawKind::Item) {
             const auto& item = *items[entry.index];
             if (!item.texture) {
                 return makeError(ErrorCode::InvalidState, concat("item texture not prepared for '", item.resource->id, "'"));
             }
-            renderer.drawTexture(*item.texture, screenSprite(item.sprite()).destination);
+            if (appearance.opacity <= 0.0f) continue;
+            Sprite drawn;
+            drawn.texture = item.texture.get();
+            drawn.destination = screenSprite(item.sprite()).destination;
+            drawn.tint = room::tintColor(appearance.tint, appearance.opacity);
+            renderer.drawSprite(drawn);
         } else if (entry.kind == room::RoomDrawKind::Object && objects_[entry.index].showsText()) {
             const room::RoomObject& object = objects_[entry.index];
             const TextBlock* block = object.textBlock(textMetrics_);
             const room::TextAppearance* text = object.text();
             const auto bounds = textScreenBounds(object);
             Font* font = fonts && text != nullptr ? fonts(text->font) : nullptr;
-            if (block != nullptr && text != nullptr && bounds && font != nullptr) {
-                drawTextBlock(renderer, *font, *block, {bounds->x, bounds->y}, room::textPaint(*text));
+            if (block == nullptr || text == nullptr || !bounds || font == nullptr || appearance.opacity <= 0.0f) continue;
+            const TextPaint paint = room::textPaint(*text, 0, appearance.tint, appearance.opacity);
+            if (appearance.rotation == 0.0f) {
+                drawTextBlock(renderer, *font, *block, {bounds->x, bounds->y}, paint);
+                continue;
             }
+            // Text turns through the view: the layout's glyphs stay as they are.
+            const Transform2D saved = renderer.view();
+            renderer.setView(saved * room::rotationAbout(hitAreaOrigin(object), appearance.rotation));
+            drawTextBlock(renderer, *font, *block, {bounds->x, bounds->y}, paint);
+            renderer.setView(saved);
         } else if (const auto frame = sprite(entry)) {
             if (auto status = room::prepareDynamicSprite(*frame, dynamic); !status) return status;
-            renderer.drawSprite(room::makeSprite(screenSprite(*frame), *textures_, 0, dynamic));
+            if (appearance.opacity <= 0.0f) continue;
+            Sprite drawn = room::makeSprite(screenSprite(*frame), *textures_, 0, dynamic);
+            room::applyAppearance(drawn, screenAnchor(entry), appearance.rotation, appearance.tint, appearance.opacity);
+            renderer.drawSprite(drawn);
         }
     }
     return {};

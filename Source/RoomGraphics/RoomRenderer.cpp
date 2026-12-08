@@ -1,8 +1,32 @@
 #include "RoomGraphics/RoomRenderer.h"
 
 #include "Core/Common/StringBuilder.h"
+#include "Room/EntityProjection.h"
+
+#include <numbers>
 
 namespace schuimm::room {
+
+SceneView sceneView(const Camera2D& camera) noexcept
+{
+    return {camera.viewport(), camera.position(), camera.zoom(), camera.pixelSnap()};
+}
+
+Color tintColor(std::uint32_t tint, float opacity) noexcept
+{
+    Color color = colorFromCode(tint);
+    color.a = opacity;
+    return color;
+}
+
+void applyAppearance(Sprite& sprite, Vec2 anchor, float degrees, std::uint32_t tint, float opacity) noexcept
+{
+    if (degrees != 0.0f) {
+        sprite.origin = {anchor.x - sprite.destination.x, anchor.y - sprite.destination.y};
+        sprite.rotation = static_cast<float>(static_cast<double>(degrees) * std::numbers::pi / 180.0);
+    }
+    sprite.tint = tintColor(tint, opacity);
+}
 
 Sprite makeSprite(const RoomSprite& roomSprite, const RoomTextures& textures, int layer, const DynamicTextureCache* dynamic)
 {
@@ -16,13 +40,19 @@ Sprite makeSprite(const RoomSprite& roomSprite, const RoomTextures& textures, in
     sprite.source = RectF{static_cast<float>(roomSprite.source.x), static_cast<float>(roomSprite.source.y),
                           static_cast<float>(roomSprite.source.width), static_cast<float>(roomSprite.source.height)};
     sprite.flipX = roomSprite.flipX;
+    sprite.flipY = roomSprite.flipY;
     sprite.layer = layer;
     return sprite;
 }
 
-TextPaint textPaint(const TextAppearance& text, int layer) noexcept
+TextPaint textPaint(const TextAppearance& text, int layer, std::uint32_t tint, float opacity) noexcept
 {
-    return {colorFromCode(text.color), colorFromCode(text.outlineColor), text.outlineWidth, layer};
+    const Color t = colorFromCode(tint);
+    const auto paint = [&](std::uint32_t code) {
+        const Color c = colorFromCode(code);
+        return Color{c.r * t.r, c.g * t.g, c.b * t.b, c.a * opacity};
+    };
+    return {paint(text.color), paint(text.outlineColor), text.outlineWidth, layer};
 }
 
 Color colorFromCode(std::uint32_t rgba) noexcept
@@ -56,19 +86,34 @@ Status drawRoom(Renderer2D& renderer, const RoomDrawList& list, const RoomTextur
             if (auto status = check(*item.sprite); !status) return status;
         }
     }
+    const Transform2D saved = renderer.view();
+    Transform2D current = saved;
+    const auto useView = [&](const Transform2D& view) {
+        if (view != current) {
+            renderer.setView(view);
+            current = view;
+        }
+    };
     for (const RoomDrawItem& item : list.items) {
+        const Transform2D base = item.projection.value_or(saved);
         if (item.sprite) {
-            renderer.drawSprite(makeSprite(*item.sprite, textures, layer, dynamic));
+            useView(base);
+            Sprite sprite = makeSprite(*item.sprite, textures, layer, dynamic);
+            applyAppearance(sprite, item.anchor, item.rotation, item.tint, item.opacity);
+            renderer.drawSprite(sprite);
         } else if (item.text && fonts) {
+            // Text turns through the view: the layout's glyphs stay as they are.
+            useView(base * rotationAbout(item.anchor, item.rotation));
             const TextAppearance* appearance = item.text->appearance;
             const TextBlock* block = item.text->block;
             if (appearance == nullptr || block == nullptr) continue;
             // A font the lookup does not know draws nothing; the game build checks the ids.
             if (Font* font = fonts(appearance->font)) {
-                drawTextBlock(renderer, *font, *block, item.text->topLeft, textPaint(*appearance, layer));
+                drawTextBlock(renderer, *font, *block, item.text->topLeft, textPaint(*appearance, layer, item.tint, item.opacity));
             }
         }
     }
+    useView(saved);
     return {};
 }
 

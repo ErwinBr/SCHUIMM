@@ -29,9 +29,16 @@ bool overlaps(const std::optional<RectF>& a, const std::optional<RectF>& b) noex
            b->y < a->y + a->height;
 }
 
-float boundaryAt(const SceneEntry& entry, float x) noexcept
+// The boundary of a line entry at a screen x.
+float boundaryAt(const SceneEntry& entry, double screenX) noexcept
 {
-    return entry.depth + depthLineOffset(entry.line, x - entry.lineOriginX);
+    const double x = (screenX - static_cast<double>(entry.screenOffset)) / static_cast<double>(entry.screenScale);
+    return entry.depth + depthLineOffset(entry.line, static_cast<float>(x - static_cast<double>(entry.lineOriginX)));
+}
+
+double toScreen(const SceneEntry& entry, float x) noexcept
+{
+    return static_cast<double>(x) * static_cast<double>(entry.screenScale) + static_cast<double>(entry.screenOffset);
 }
 
 // The strongly connected components of the nodes still `pending`, over `edges` (Tarjan,
@@ -129,12 +136,14 @@ SceneComposition composeScene(std::span<const SceneEntry> entries)
             float mine = 0.0f;
             float theirs = 0.0f;
             if (other.line.empty()) {
-                mine = boundaryAt(line, other.sampleX);
+                mine = boundaryAt(line, static_cast<double>(other.sampleX));
                 theirs = other.depth;
             } else {
-                const float start = std::max(line.lineOriginX + line.line.front().x, other.lineOriginX + other.line.front().x);
-                const float end = std::min(line.lineOriginX + line.line.back().x, other.lineOriginX + other.line.back().x);
-                const float x = static_cast<float>((static_cast<double>(start) + static_cast<double>(end)) / 2.0);
+                const double start = std::max(toScreen(line, line.lineOriginX + line.line.front().x),
+                                              toScreen(other, other.lineOriginX + other.line.front().x));
+                const double end = std::min(toScreen(line, line.lineOriginX + line.line.back().x),
+                                            toScreen(other, other.lineOriginX + other.line.back().x));
+                const double x = (start + end) / 2.0;
                 mine = boundaryAt(line, x);
                 theirs = boundaryAt(other, x);
             }

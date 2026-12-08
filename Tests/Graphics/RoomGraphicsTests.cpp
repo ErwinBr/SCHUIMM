@@ -9,11 +9,13 @@
 #include "Core/Logging/Logger.h"
 #include "Resource/Image/ImageLoader.h"
 #include "Room/ActorResourceLoader.h"
+#include "Graphics/Common/Camera2D.h"
 #include "Room/RoomInstance.h"
 #include "RoomGraphics/RoomRenderer.h"
 #include "RoomGraphics/RoomTextures.h"
 #include "Script/Runtime/ScriptHost.h"
 
+#include <cmath>
 #include <memory>
 #include <string_view>
 
@@ -223,6 +225,71 @@ SCHUIMM_TEST(RoomGraphics_DrawsLayersAndRoomArtworkInDepthOrder)
     const auto mismatch = RoomTextures::prepare(textures, room);
     REQUIRE(!mismatch.has_value());
     CHECK(mismatch.error().code == ErrorCode::InvalidData);
+}
+
+SCHUIMM_TEST(RoomGraphics_DrawsProjectionRotationTintAndOpacity)
+{
+    Scene scene;
+    RoomResource resource = *scene.room.resource;
+    const AssetPath sheet = AssetPath::parse("Images/rgba_4x2.png").value();
+    SceneryLayerDefinition sky; // Fixed on the screen, tinted and translucent.
+    sky.id = "sky";
+    sky.sprite = sheet;
+    sky.position = {0, -10};
+    sky.appearance.parallax = {0, 0};
+    sky.appearance.zoomFactor = 0;
+    sky.appearance.tint = 0xFF8000FFu;
+    sky.appearance.opacity = 0.5f;
+    SceneryLayerDefinition sign; // Turned a quarter and mirrored around its anchor.
+    sign.id = "sign";
+    sign.sprite = sheet;
+    sign.position = {40, 5};
+    sign.pivot = {1, 2};
+    sign.appearance.rotation = 90.0f;
+    sign.appearance.flipX = true;
+    SceneryLayerDefinition ghost; // Transparent: not drawn.
+    ghost.id = "ghost";
+    ghost.sprite = sheet;
+    ghost.position = {60, 6};
+    ghost.appearance.opacity = 0.0f;
+    resource.layers = {sky, sign, ghost};
+    LoadedRoom room = scene.room;
+    room.resource = std::make_shared<const RoomResource>(resource);
+    room.imageSizes = {{sheet, {4, 2}}};
+
+    FakeRenderer renderer;
+    const AssetLocator locator = testAssetLocator();
+    ResourceCache<Image> images(locator, loadImage);
+    TextureCache textures(renderer, images);
+    const auto prepared = RoomTextures::prepare(textures, room).value();
+    const auto instance = RoomInstance::create(room, scene.host).value();
+
+    Camera2D camera({200, 100});
+    camera.setZoom(2.0f);
+    camera.setPosition({70, 30});
+    // The room's normal projection is exactly the camera's.
+    const SceneView view = sceneView(camera);
+    CHECK(sceneProjection(view) == camera.viewTransform());
+    camera.setPixelSnap(true);
+    camera.setPosition({70.3f, 30.6f});
+    CHECK(sceneProjection(sceneView(camera)) == camera.viewTransform());
+    camera.setPixelSnap(false);
+    camera.setPosition({70, 30});
+
+    renderer.setView(camera.viewTransform());
+    REQUIRE(drawRoom(renderer, instance->drawList(view), prepared).has_value());
+    CHECK(renderer.view() == camera.viewTransform()); // The caller's view is restored.
+    REQUIRE(renderer.sprites.size() == 4);           // sky, sign, back, front; not the ghost.
+    const Sprite& drawnSky = renderer.sprites[0];
+    CHECK(renderer.spriteViews[0] == Transform2D::identity()); // p = 0, f = 0: room = screen.
+    CHECK(drawnSky.tint == (Color{1.0f, 128.0f / 255.0f, 0.0f, 0.5f}));
+    const Sprite& drawnSign = renderer.sprites[1];
+    CHECK(renderer.spriteViews[1] == camera.viewTransform());
+    CHECK(drawnSign.flipX);
+    CHECK(drawnSign.destination == (RectF{37, 3, 4, 2})); // Mirrored around x 40: pivot 1 of 4 → 3 left of it.
+    CHECK(drawnSign.origin == (Vec2{3, 2}));
+    CHECK(std::fabs(drawnSign.rotation - 1.5707964f) < 1e-6f);
+    CHECK(drawnSign.tint == Color::white());
 }
 
 SCHUIMM_TEST(RoomGraphics_PreparesAndDrawsAnimatedObjects)

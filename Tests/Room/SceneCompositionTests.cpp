@@ -159,3 +159,16 @@ SCHUIMM_TEST(Composition_ContradictionsFallBackDeterministically)
     // The same input gives the same order every time.
     for (int i = 0; i < 3; ++i) CHECK(composeScene(entries).order == composed.order);
 }
+
+SCHUIMM_TEST(SceneComposition_EntriesAreComparedWhereTheyAreSeen)
+{
+    // A line whose boundary is depth + x over x 0–100, seen at twice the scale (zoom factor):
+    // the scalar entry at screen x 100 sees the line at its x 50 (boundary 50), not 100.
+    const std::array<Vec2, 2> diagonal{Vec2{0, 0}, Vec2{100, 100}};
+    std::vector<SceneEntry> entries{lined(0.0f, 0, 0.0f, diagonal), scalar(70.0f, 1, 100.0f)};
+    CHECK(composeScene(entries).order == (std::vector<std::size_t>{1, 0})); // Same scale: 70 < 100, behind.
+    entries[0].screenScale = 2.0f;
+    CHECK(composeScene(entries).order == (std::vector<std::size_t>{0, 1})); // 70 > 50: in front.
+    entries[0].screenOffset = -100.0f; // Screen x 100 is now the line's x 100 again.
+    CHECK(composeScene(entries).order == (std::vector<std::size_t>{1, 0}));
+}

@@ -321,6 +321,16 @@ func mutate(shown: image):
 	set_depth(backdrop, -100.0)
 	set_depth(get_actor("cook_2"), 900.0)
 	set_depth(get_object("mug"), 12.5)
+	set_parallax(backdrop, vec2(0.25, 0.5))
+	set_zoom_factor(backdrop, 0.5)
+	set_tint(get_actor("cook_2"), "#FF8080")
+	set_opacity(get_actor("cook_2"), 0.75)
+	set_rotation(get_object("mug"), -30.0)
+	set_flip_x(get_object("mug"), True)
+	set_flip_y(pennant, True)
+	set_opacity(get_item("key"), 0.5)
+	set_tint(get_interface_layer(get_interface("hud"), "hud_frame"), "#00FF00")
+	set_rotation(get_interface_layer(get_interface("hud"), "hud_frame"), 15.0)
 	set_pauseable(pennant, False)
 	pause_animation(pennant)
 	set_blocks_picking(get_interface_layer(get_interface("hud"), "hud_frame"), True)
@@ -673,11 +683,18 @@ func noise():
     }
 };
 
+inline std::string describeAppearance(const room::Appearance& a)
+{
+    return concat(" look ", a.parallax.x, ",", a.parallax.y, " zoom ", a.zoomFactor, " opacity ", a.opacity, " tint ", a.tint,
+                  " rotation ", a.rotation, " flips ", a.flipX, a.flipY);
+}
+
 inline std::string describeObject(const room::RoomObject& object)
 {
     std::string text = concat("  object ", object.id(), " '", object.name(), "' ", object.position().x, ",", object.position().y,
                               " visible ", object.visible(), " interactive ", object.interactive(), " depth ", object.depth(), " pauseable ",
-                              object.pauseable() ? (*object.pauseable() ? 1 : 0) : -1, " animation ", object.animation(),
+                              object.pauseable() ? (*object.pauseable() ? 1 : 0) : -1, describeAppearance(object.appearance()),
+                              " animation ", object.animation(),
                               " status ", static_cast<int>(object.player().status()), " elapsed ", object.player().state().elapsed);
     if (object.text()) text += concat(" text '", object.text()->value, "' width ", object.text()->maxWidth);
     if (const auto* image = object.imageOverride()) {
@@ -690,7 +707,7 @@ inline std::string describeLayer(const room::SceneryLayer& layer)
 {
     return concat("  layer ", layer.id(), " ", layer.position().x, ",", layer.position().y, " visible ", layer.visible(),
                   " pauseable ", layer.pauseable() ? (*layer.pauseable() ? 1 : 0) : -1, " blocks ", layer.blocksPicking(),
-                  " depth ", layer.depth(),
+                  " depth ", layer.depth(), describeAppearance(layer.appearance()),
                   " animation ", layer.animation(), " status ", static_cast<int>(layer.player().status()), " elapsed ",
                   layer.player().state().elapsed, "\n");
 }
@@ -717,7 +734,7 @@ inline std::string describe(WorldGame& w)
         for (const room::ActorInstance& actor : room->actors()) {
             text += concat("  actor ", actor.id(), " '", actor.name(), "' ", actor.position().x, ",", actor.position().y, " facing ",
                            static_cast<int>(actor.facing()), " visible ", actor.visible(), " pauseable ", actor.pauseable(), " scale ",
-                           actor.baseScale(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), " animation ", actor.animation(), " elapsed ",
+                           actor.baseScale(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), describeAppearance(actor.appearance()), " animation ", actor.animation(), " elapsed ",
                            actor.player().state().elapsed, describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
         }
         for (const room::SceneryLayer& layer : room->layers()) text += describeLayer(layer);
@@ -745,6 +762,7 @@ inline std::string describe(WorldGame& w)
             if (InterfaceScene* candidate = runtime.interfaceScene(id); candidate != nullptr && candidate->handle() == item.scene) scene = candidate;
         }
         text += concat("item ", item.resource->id, " '", item.name, "' visible ", item.visible, " pauseable ", item.pauseable,
+                       describeAppearance(item.appearance),
                        " scene ", scene != nullptr ? scene->id() : std::string("-"), "\n");
     }
     text += "inventory";

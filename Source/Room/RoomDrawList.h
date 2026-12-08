@@ -10,12 +10,16 @@
 //
 // Layers and objects are placed with their pivot on their position (Rooms.md); actors with their
 // current frame's pivot on their ground point, at their effective scale (ActorRenderState.h).
+// Flipping is already applied to the sprite (mirrored around the anchor); rotation, projection,
+// tint and opacity are the item's (EntityProjection.h). Fully transparent items are left out.
 
 #include "Core/Common/Geometry.h"
+#include "Core/Common/Transform2D.h"
 #include "Resource/AssetPath.h"
 #include "Room/TextAppearance.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -43,7 +47,12 @@ struct RoomSprite {
     RectF destination; // Room coordinates.
     bool flipX = false;
     std::shared_ptr<const Image> dynamic;
+    bool flipY = false;
 };
+
+// A sprite mirrored around `anchor` (the entity's position) by the manual flips, composed with
+// the frame's own mirroring (exclusive or). The anchor's pixel stays where it was.
+[[nodiscard]] RoomSprite flippedSprite(RoomSprite sprite, Vec2 anchor, bool flipX, bool flipY) noexcept;
 
 enum class RoomDrawKind { Layer, Object, Actor, Item };
 
@@ -54,6 +63,13 @@ struct RoomDrawItem {
     std::size_t index = 0;    // Into the room's layers, objects or actors.
     std::optional<RoomSprite> sprite; // Every item but a text object has one.
     std::optional<RoomText> text{};   // A text object: drawn instead of a sprite.
+    // The entity's projection (room -> screen) when it differs from the room's (parallax or zoom
+    // factor); nullopt: the view the caller set for the room.
+    std::optional<Transform2D> projection{};
+    Vec2 anchor{};                 // The rotation centre, in room coordinates: the position.
+    float rotation = 0.0f;         // Degrees clockwise.
+    float opacity = 1.0f;
+    std::uint32_t tint = 0xFFFFFFFFu; // 0xRRGGBBFF.
 };
 
 [[nodiscard]] inline bool sceneDepthBefore(float leftDepth, std::size_t leftSequence,

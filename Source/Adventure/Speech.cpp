@@ -263,20 +263,25 @@ std::optional<Vec2> AdventureContext::speechAnchor(const SpeechLine& line)
         return entity->scene->toScreen(entity->object->position());
     }
     if (room_ == nullptr) return std::nullopt;
+    // Through the speaker's own projection (parallax, zoom factor). An offset is the logical
+    // speaker anchor: it is scaled like an actor but never turned or mirrored with the artwork.
+    const room::SceneView view = sceneView();
     if (entity->actor != nullptr) {
         const room::ActorInstance& actor = *entity->actor;
-        if (hasOffset) return roomToScreen(actor.position() + offsetValue * actor.effectiveScale());
-        if (const auto bounds = room_->artworkBounds(actor)) {
-            return roomToScreen({bounds->x + bounds->width * 0.5f, bounds->y}) - Vec2{0.0f, speechGap};
+        const Transform2D projection = room::RoomInstance::projectionOf(actor.appearance(), view);
+        if (hasOffset) return projection.apply(actor.position() + offsetValue * actor.effectiveScale());
+        if (const auto bounds = room_->artworkScreenBounds(actor, view)) {
+            return Vec2{bounds->x + bounds->width * 0.5f, bounds->y - speechGap};
         }
-        return roomToScreen(actor.position());
+        return projection.apply(actor.position());
     }
     const room::RoomObject& object = *entity->object;
-    if (hasOffset) return roomToScreen(object.position() + offsetValue);
-    if (const auto bounds = room_->artworkBounds(object)) {
-        return roomToScreen({bounds->x + bounds->width * 0.5f, bounds->y}) - Vec2{0.0f, speechGap};
+    const Transform2D projection = room::RoomInstance::projectionOf(object.appearance(), view);
+    if (hasOffset) return projection.apply(object.position() + offsetValue);
+    if (const auto bounds = room_->artworkScreenBounds(object, view)) {
+        return Vec2{bounds->x + bounds->width * 0.5f, bounds->y - speechGap};
     }
-    return roomToScreen(object.position());
+    return projection.apply(object.position());
 }
 
 std::optional<AdventureContext::SpeechView> AdventureContext::placeSpeech(SpeechLine& line)

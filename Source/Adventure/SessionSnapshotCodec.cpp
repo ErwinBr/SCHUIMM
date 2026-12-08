@@ -136,6 +136,25 @@ bool decodeText(SnapshotDecoder& in, room::TextAppearance& text)
     return true;
 }
 
+// Every field, whatever the entity may change: the world checks the capabilities.
+void encodeAppearance(ByteWriter& out, const room::Appearance& a)
+{
+    encodeVec2(out, a.parallax);
+    out.f32(a.zoomFactor);
+    out.f32(a.opacity);
+    out.u32(a.tint);
+    out.f32(a.rotation);
+    out.boolean(a.flipX);
+    out.boolean(a.flipY);
+}
+
+bool decodeAppearance(SnapshotDecoder& in, room::Appearance& a)
+{
+    return decodeVec2(in, a.parallax, "a parallax") && in.f32(a.zoomFactor, "a zoom factor") && in.f32(a.opacity, "an opacity") &&
+           in.u32(a.tint, "a tint") && in.f32(a.rotation, "a rotation") && in.boolean(a.flipX, "a horizontal flip") &&
+           in.boolean(a.flipY, "a vertical flip");
+}
+
 void encodeActor(ByteWriter& out, const ActorRecord& actor)
 {
     const room::ActorInstance::State& s = actor.state;
@@ -156,6 +175,7 @@ void encodeActor(ByteWriter& out, const ActorRecord& actor)
     out.u64(s.animationSelection);
     encodeMovement(out, s.movement);
     encodeOptional(out, s.depth, [](ByteWriter& o, float v) { o.f32(v); });
+    encodeAppearance(out, s.appearance);
     encodeReference(out, actor.movementRequest);
     encodeReference(out, actor.behaviour);
 }
@@ -171,7 +191,7 @@ bool decodeActor(SnapshotDecoder& in, ActorRecord& actor)
            in.u64(s.clockRemainder, "an animation clock") && in.u64(s.reportedGeneration, "a reported generation") &&
            in.u64(s.animationSelection, "an animation selection") && decodeMovement(in, s.movement) &&
            decodeOptional(in, s.depth, "an actor depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "an actor depth"); }) &&
-           decodeReference(in, actor.movementRequest) && decodeReference(in, actor.behaviour);
+           decodeAppearance(in, s.appearance) && decodeReference(in, actor.movementRequest) && decodeReference(in, actor.behaviour);
 }
 
 void encodeObject(ByteWriter& out, const ObjectRecord& object)
@@ -184,6 +204,7 @@ void encodeObject(ByteWriter& out, const ObjectRecord& object)
     out.boolean(s.interactive);
     encodeOptional(out, s.pauseable, [](ByteWriter& o, bool v) { o.boolean(v); });
     encodeOptional(out, s.depth, [](ByteWriter& o, float v) { o.f32(v); });
+    encodeAppearance(out, s.appearance);
     encodeVector(out, s.flags, [](ByteWriter& o, const std::pair<std::string, bool>& flag) {
         o.string(flag.first);
         o.boolean(flag.second);
@@ -207,7 +228,7 @@ bool decodeObject(SnapshotDecoder& in, ObjectRecord& object)
            decodeOptional(in, s.pauseable, "an object pauseability flag",
                           [](SnapshotDecoder& d, bool& v) { return d.boolean(v, "an object pauseability"); }) &&
            decodeOptional(in, s.depth, "an object depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "an object depth"); }) &&
-           decodeVector(in, s.flags, maxFlags, 5, recordCost, "object flags",
+           decodeAppearance(in, s.appearance) && decodeVector(in, s.flags, maxFlags, 5, recordCost, "object flags",
                         [](SnapshotDecoder& d, std::pair<std::string, bool>& flag) {
                             return d.string(flag.first, "a flag name") && d.boolean(flag.second, "a flag value");
                         }) &&
@@ -226,6 +247,7 @@ void encodeLayer(ByteWriter& out, const LayerRecord& layer)
     encodeOptional(out, s.pauseable, [](ByteWriter& o, bool v) { o.boolean(v); });
     out.boolean(s.blocksPicking);
     encodeOptional(out, s.depth, [](ByteWriter& o, float v) { o.f32(v); });
+    encodeAppearance(out, s.appearance);
     out.string(s.artwork.animation);
     encodePlayback(out, s.artwork.playback);
     out.u64(s.artwork.clockRemainder);
@@ -241,7 +263,7 @@ bool decodeLayer(SnapshotDecoder& in, LayerRecord& layer)
                           [](SnapshotDecoder& d, bool& v) { return d.boolean(v, "a layer pauseability"); }) &&
            in.boolean(s.blocksPicking, "a layer picking flag") &&
            decodeOptional(in, s.depth, "a layer depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "a layer depth"); }) &&
-           in.string(s.artwork.animation, "a layer animation") &&
+           decodeAppearance(in, s.appearance) && in.string(s.artwork.animation, "a layer animation") &&
            decodePlayback(in, s.artwork.playback) && in.u64(s.artwork.clockRemainder, "an animation clock") &&
            in.u64(s.artwork.reportedGeneration, "a reported generation");
 }
@@ -303,13 +325,15 @@ void encodeItem(ByteWriter& out, const ItemRecord& item)
     encodeVec2(out, item.position);
     encodeReference(out, item.scene);
     encodeReference(out, item.behaviour);
+    encodeAppearance(out, item.appearance);
 }
 
 bool decodeItem(SnapshotDecoder& in, ItemRecord& item)
 {
     return in.string(item.id, "an item id") && in.string(item.name, "an item name") && in.boolean(item.visible, "an item visibility") &&
            in.boolean(item.interactive, "an item interactivity") && in.boolean(item.pauseable, "an item pauseability") &&
-           decodeVec2(in, item.position, "an item position") && decodeReference(in, item.scene) && decodeReference(in, item.behaviour);
+           decodeVec2(in, item.position, "an item position") && decodeReference(in, item.scene) && decodeReference(in, item.behaviour) &&
+           decodeAppearance(in, item.appearance);
 }
 
 void encodeAnchor(ByteWriter& out, const SpeechAnchorRecord& anchor)

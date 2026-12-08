@@ -130,6 +130,7 @@ ActorInstance::State ActorInstance::captureState() const
     state.animationSelection = animationSelection_;
     state.movement = movement_.state();
     state.depth = depth_.state();
+    state.appearance = appearance_;
     return state;
 }
 
@@ -160,6 +161,9 @@ Status ActorInstance::restoreState(const State& state)
     if (!MovementController::valid(state.movement, maxActorCoordinate)) return fail("invalid movement");
     if (state.movement.status == MovementStatus::Moving && !canWalk()) return fail("an actor that cannot walk is walking");
     if (!EntityDepth::valid(state.depth, false, state.position.y)) return fail("invalid depth");
+    if (auto status = checkAppearance(state.appearance, appearanceCapabilities(), concat("actor '", id_, "'")); !status) {
+        return status;
+    }
     name_ = state.name;
     position_ = state.position;
     facing_ = state.facing;
@@ -167,6 +171,7 @@ Status ActorInstance::restoreState(const State& state)
     interactive_ = state.interactive;
     pauseable_ = state.pauseable;
     depth_.restore(state.depth);
+    appearance_ = state.appearance;
     baseScale_ = state.baseScale;
     perspectiveScaling_ = state.perspectiveScaling;
     walkSpeed_ = state.walkSpeed;
