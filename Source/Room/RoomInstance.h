@@ -23,7 +23,11 @@
 // until the instance is destroyed. Each actor is allocated on its own and can be neither copied
 // nor moved, so its address is stable.
 //
-// Updating: update(deltaSeconds) advances every actor and animated object once, visible or not.
+// Layers: the room's scenery layers (SceneryLayer.h) are created with the instance like its
+// objects and die with it; their handles are never reused either.
+//
+// Updating: update(deltaSeconds) advances every actor, animated object and animated layer once,
+// visible or not.
 // Each has its own AnimationClock (engine time to animation ticks): all receive the same deltas,
 // so entities that are never paused advance by the same ticks, and a frozen one keeps its
 // fraction of a tick until it advances again. drawList() only reads: drawing never advances anything.
@@ -44,11 +48,13 @@
 #include "Animation/AnimationPlayer.h"
 #include "Room/ActorInstance.h"
 #include "Room/ActorRenderState.h"
+#include "Room/ArtworkAnimation.h"
 #include "Room/RoomDrawList.h"
 #include "Room/RoomEvents.h"
 #include "Room/ObjectAnimation.h"
 #include "Room/RoomLibrary.h"
 #include "Room/RoomResource.h"
+#include "Room/SceneryLayer.h"
 #include "Script/Runtime/Program.h"
 #include "Script/Runtime/ScriptHost.h"
 #include "Script/Runtime/ScriptState.h"
@@ -167,11 +173,11 @@ public:
     [[nodiscard]] std::optional<RectF> textBounds(TextMetricsProvider* fonts, Vec2 anchor) const;
 
     // --- Animation (animated objects only) ------------------------------------------------------
-    [[nodiscard]] bool isAnimated() const noexcept { return animations_ != nullptr; }
+    [[nodiscard]] bool isAnimated() const noexcept { return artwork_.isAnimated(); }
     // Its resolved animations; nullptr for a static object.
-    [[nodiscard]] const ObjectAnimationSet* animations() const noexcept { return animations_.get(); }
+    [[nodiscard]] const ObjectAnimationSet* animations() const noexcept { return artwork_.animations(); }
     // The current logical animation; empty for a static object.
-    [[nodiscard]] const std::string& animation() const noexcept { return animation_; }
+    [[nodiscard]] const std::string& animation() const noexcept { return artwork_.animation(); }
     // NotFound for an unknown animation, InvalidState for a static object (state unchanged).
     [[nodiscard]] Status playAnimation(std::string_view name);
     [[nodiscard]] Status restartAnimation();
@@ -179,13 +185,13 @@ public:
     [[nodiscard]] Status resumeAnimation();
     [[nodiscard]] Status stopAnimation();
     // The object's playback (a player without clip for a static object).
-    [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return player_; }
+    [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return artwork_.player(); }
     // Advances playback by whole animation ticks (RoomInstance::update; nothing else does).
-    animation::AdvanceResult update(std::uint64_t ticks) noexcept;
+    animation::AdvanceResult update(std::uint64_t ticks) noexcept { return artwork_.update(ticks, reporter()); }
     // Advances playback by engine time through the object's own animation clock (see
     // ActorInstance::advanceAnimation).
-    animation::AdvanceResult advanceAnimation(double seconds) noexcept { return update(clock_.advance(seconds)); }
-    [[nodiscard]] const animation::AnimationClock& animationClock() const noexcept { return clock_; }
+    animation::AdvanceResult advanceAnimation(double seconds) noexcept { return artwork_.advance(seconds, reporter()); }
+    [[nodiscard]] const animation::AnimationClock& animationClock() const noexcept { return artwork_.clock(); }
 
     // Session snapshots (Snapshots.md): the object's own state. The image override is set
     // separately (setImage); the text appearance is checked by the caller (fonts).
@@ -210,8 +216,8 @@ private:
     friend class RoomInstance;
     RoomObject(const RoomObjectDefinition& definition, script::ObjectRef handle,
                std::shared_ptr<const ObjectAnimationSet> animations);
-    [[nodiscard]] Status requireAnimated(std::string_view operation) const;
-    void reportPlaybackChange(std::uint64_t before) noexcept;
+    [[nodiscard]] PlaybackReporter reporter() const noexcept { return {handle_, events_}; }
+    [[nodiscard]] std::string what() const;
 
     std::string name_;
     const RoomObjectDefinition* definition_;
@@ -220,12 +226,8 @@ private:
     bool visible_ = true;
     bool interactive_;
     std::optional<bool> pauseable_;
-    std::shared_ptr<const ObjectAnimationSet> animations_;
-    std::string animation_;
-    animation::AnimationPlayer player_;
-    animation::AnimationClock clock_;
+    ArtworkAnimation artwork_;
     const RoomEventSink* events_ = nullptr; // The room's (set by RoomInstance); null for snapshots.
-    std::uint64_t reportedGeneration_ = 0;
     std::optional<TextAppearance> text_;
     std::optional<ImageOverride> image_;
     mutable std::optional<TextBlock> layout_;            // Cached textBlock().
@@ -239,7 +241,7 @@ struct ScenePlacement {
     std::size_t index;
 };
 
-[[nodiscard]] std::vector<ScenePlacement> scenePlacements(std::span<const RoomProp> props,
+[[nodiscard]] std::vector<ScenePlacement> scenePlacements(std::span<const SceneryLayer> layers,
                                                           std::span<const RoomObject> objects,
                                                           std::size_t additional = 0);
 void sortScenePlacements(std::vector<ScenePlacement>& placements);
@@ -327,6 +329,14 @@ public:
     // nullptr if the room has no script.
     [[nodiscard]] const std::shared_ptr<const script::Program>& script() const noexcept { return room_.script; }
 
+    // In the order of the resource's layers.
+    [[nodiscard]] std::span<SceneryLayer> layers() noexcept { return layers_; }
+    [[nodiscard]] std::span<const SceneryLayer> layers() const noexcept { return layers_; }
+    // nullptr if there is no such layer (in this instance).
+    [[nodiscard]] SceneryLayer* layer(std::string_view id) noexcept;
+    [[nodiscard]] SceneryLayer* layer(script::ObjectRef handle) noexcept;
+    [[nodiscard]] const SceneryLayer* layer(script::ObjectRef handle) const noexcept;
+
     // In the order of the resource's objects.
     [[nodiscard]] std::span<RoomObject> objects() noexcept { return objects_; }
     [[nodiscard]] std::span<const RoomObject> objects() const noexcept { return objects_; }
@@ -367,13 +377,13 @@ public:
     [[nodiscard]] Result<MovementRequest> replanWalk(ActorInstance& actor, MovementRequestId request, Vec2 destination);
     // The room's navigation (null if it has no walkable areas).
     [[nodiscard]] const navigation::NavigationMap* navigation() const noexcept { return room_.navigation.get(); }
-    // The background, props, visible objects and visible actors, in drawing order (RoomDrawList.h).
+    // The visible layers, objects and actors, in drawing order (RoomDrawList.h).
     [[nodiscard]] RoomDrawList drawList() const;
     [[nodiscard]] Extent2D imageSize(const AssetPath& path) const noexcept;
     // The sizes of the room's images (RoomObject::sprite).
     [[nodiscard]] const std::map<AssetPath, Extent2D>& imageSizes() const noexcept { return room_.imageSizes; }
-    // The foremost eligible entity at a room-space point. A prop can occlude the point,
-    // in which case this returns the same null entity reference as a miss.
+    // The foremost eligible entity at a room-space point. A blocking layer can occlude the point,
+    // in which case this returns the same null entity reference as a miss. Never a layer.
     [[nodiscard]] script::Value entityAt(Vec2 position) const;
 
     // The integration point for event dispatch: invokes the handler `event` of the object with
@@ -424,6 +434,7 @@ public:
     [[nodiscard]] bool pauseable() const noexcept { return pauseable_; }
     void setPauseable(bool pauseable) noexcept { pauseable_ = pauseable; }
     [[nodiscard]] bool isPauseable(const RoomObject& object) const noexcept { return object.pauseable().value_or(pauseable_); }
+    [[nodiscard]] bool isPauseable(const SceneryLayer& layer) const noexcept { return layer.pauseable().value_or(pauseable_); }
     [[nodiscard]] script::PauseKey pauseKey() const noexcept { return pauseKey_; }
     // The execution owner of the room's own coroutines (and what they spawn).
     [[nodiscard]] script::ExecutionOwner owner() const noexcept { return owner_; }
@@ -463,6 +474,7 @@ private:
     bool pauseable_;
     RoomEventSink events_;         // Shared by the actors and objects (stable address).
     TextMetricsProvider* textMetrics_ = nullptr;
+    std::vector<SceneryLayer> layers_;
     std::vector<RoomObject> objects_;
     std::vector<std::unique_ptr<ActorInstance>> actors_;
     std::shared_ptr<script::GlobalState> globals_;

@@ -196,8 +196,8 @@ void validateGameProgram(GameBuild& build)
     }
 }
 
-// The authored identities of the discovered resources, in a fixed order: actors and objects room
-// by room, then items, then interfaces and their objects.
+// The authored identities of the discovered resources, in a fixed order: actors, layers and
+// objects room by room, then items, then interfaces with their layers and objects.
 Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources& sources)
 {
     struct Identity {
@@ -240,6 +240,11 @@ Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources&
                 return std::unexpected(status.error());
             }
         }
+        for (const room::SceneryLayerDefinition& layer : room.resource->layers) {
+            if (auto status = add(layer.id, script::ScriptType::Layer, "layer", room.path.view()); !status) {
+                return std::unexpected(status.error());
+            }
+        }
         for (const room::RoomObjectDefinition& object : room.resource->objects) {
             if (auto status = add(object.id, script::ScriptType::Object, "object", room.path.view()); !status) {
                 return std::unexpected(status.error());
@@ -256,6 +261,11 @@ Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources&
         const std::string_view where = sources.game.interfaces[i].view();
         if (auto status = add(scene.id, script::ScriptType::Interface, "interface", where); !status) {
             return std::unexpected(status.error());
+        }
+        for (const room::SceneryLayerDefinition& layer : scene.layers) {
+            if (auto status = add(layer.id, script::ScriptType::Layer, "interface layer", where); !status) {
+                return std::unexpected(status.error());
+            }
         }
         for (const room::RoomObjectDefinition& object : scene.objects) {
             if (auto status = add(object.id, script::ScriptType::Object, "interface object", where); !status) {

@@ -4,10 +4,10 @@
   "position": [200, 105],
   "visible": false,
   "modal": true,
-  "layer": 40,
+  "order": 40,
   "script": "Scripts/MainMenu.sch",
-  "props": [
-    { "id": "main_menu_panel", "sprite": "Interface/menu-panel.png", "position": [0, 0], "pivot": [0, 0] }
+  "layers": [
+    { "id": "main_menu_panel", "sprite": "Interface/menu-panel.png", "position": [0, 0], "pivot": [0, 0], "blocks_picking": true }
   ],
   "objects": [
     { "id": "main_menu_title", "position": [120, 16], "interactive": false,

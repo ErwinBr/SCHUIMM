@@ -51,8 +51,8 @@ bytes:
 
 * **program:** the compiled program;
 * **resources:** the game resource, its rooms, the actors placed in them, the animation
-  resources of actors and objects, the interfaces and the items;
-* **media:** room backgrounds, prop and object sprites, animation frame images, item sprites,
+  resources of actors, objects and scenery layers, the interfaces and the items;
+* **media:** scenery layer and object sprites, animation frame images, item sprites,
   cursor artwork, fonts and audio recordings.
 
 Script sources, unreferenced files, documentation, preferences, saves, caches, absolute paths and
@@ -263,6 +263,7 @@ index in its domain:
 | owner | the session, the room, an actor of the room, or an interface |
 | movement request | the actors' last movement requests, in actor order |
 | sound | the session's playbacks (music included), in the order they were started |
+| layer | the active room's scenery layers, then each loaded interface's layers, interface by interface |
 
 Entities are restored by authored id, so references to them are remapped to the new handles.
 A reference to an entity that no longer existed when the snapshot was taken (an actor of a room
@@ -282,9 +283,13 @@ What is recorded:
   distance travelled along its segment), and the behaviour. The flip and the clip are derived again from the animation and facing.
 * **Objects** (room and interface): name, position, visibility, interactivity, pauseability,
   flags, the text appearance, the animation and its playback, the run-time image (`set_image`:
-  an image record and the display size), and the behaviour. Props have no run-time state.
-* **Interfaces:** id, position, visibility, modality, layer, pauseability, opacity, the fade in
-  progress (target, rate, token), the behaviour and the objects.
+  an image record and the display size), and the behaviour.
+* **Scenery layers** (room and interface), by id: position, visibility, pauseability
+  (`null` inherits), `blocks_picking`, and for an animated layer the logical animation, its
+  playback and the animation clock's remainder. A static layer's record carries no animation;
+  one that does, or that names an animation the layer does not have, is rejected.
+* **Interfaces:** id, position, visibility, modality, order, pauseability, opacity, the fade in
+  progress (target, rate, token), the behaviour, the layers and the objects.
 * **Items:** name, visibility, interactivity, pauseability, position, the interface they are
   placed in, and the behaviour; the possessed items in possession order; whether an
   `inventory_changed()` is still due.

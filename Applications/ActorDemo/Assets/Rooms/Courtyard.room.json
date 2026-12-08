@@ -3,14 +3,13 @@
   "id": "courtyard",
   "size": { "width": 960, "height": 540 },
   "script": "Rooms/Courtyard/Courtyard.sch",
-  "background": { "image": "Rooms/Courtyard/background.png" },
-  "props": [
-    { "id": "column_left", "sprite": "Rooms/Courtyard/column.png", "position": [640, 262], "pivot": [14, 128] },
-    { "id": "column_right", "sprite": "Rooms/Courtyard/column.png", "position": [900, 262], "pivot": [14, 128] },
-    { "id": "fountain", "sprite": "Rooms/Courtyard/fountain.png", "position": [500, 452], "pivot": [75, 96] },
-    { "id": "crate_back", "sprite": "Rooms/Courtyard/crate.png", "position": [780, 330], "pivot": [20, 36] },
-    { "id": "crate_front", "sprite": "Rooms/Courtyard/crate.png", "position": [300, 490], "pivot": [20, 36],
-      "blocks_picking": false }
+  "layers": [
+    { "id": "courtyard_background", "sprite": "Rooms/Courtyard/background.png", "position": [0, 0] },
+    { "id": "column_left", "sprite": "Rooms/Courtyard/column.png", "position": [640, 262], "pivot": [14, 128], "blocks_picking": true },
+    { "id": "column_right", "sprite": "Rooms/Courtyard/column.png", "position": [900, 262], "pivot": [14, 128], "blocks_picking": true },
+    { "id": "fountain", "sprite": "Rooms/Courtyard/fountain.png", "position": [500, 452], "pivot": [75, 96], "blocks_picking": true },
+    { "id": "crate_back", "sprite": "Rooms/Courtyard/crate.png", "position": [780, 330], "pivot": [20, 36], "blocks_picking": true },
+    { "id": "crate_front", "sprite": "Rooms/Courtyard/crate.png", "position": [300, 490], "pivot": [20, 36] }
   ],
   "objects": [
     { "id": "key_pickup", "name": "Brass key", "sprite": "Items/key.png", "position": [190, 491], "pivot": [12, 19],

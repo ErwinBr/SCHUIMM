@@ -40,8 +40,8 @@ Error worldInvalid(std::string record, std::string field, std::string message)
 }
 
 // The domains the host's identities live in (the script's own are the script snapshot's).
-constexpr std::array hostDomains{Domain::Actor, Domain::Object, Domain::Item,     Domain::Interface, Domain::Sound,
-                                 Domain::Room,  Domain::PauseKey, Domain::Owner, Domain::MovementRequest};
+constexpr std::array hostDomains{Domain::Actor, Domain::Object,   Domain::Item,  Domain::Interface,       Domain::Sound,
+                                 Domain::Room,  Domain::PauseKey, Domain::Owner, Domain::MovementRequest, Domain::Layer};
 
 constexpr bool isEntityDomain(Domain domain) noexcept
 {
@@ -72,6 +72,7 @@ public:
         if (const auto found = table.find(handle.id); found != table.end()) return Reference::live(domain, found->second);
         return identities_.stale(domain, handle.id);
     }
+    [[nodiscard]] bool isLive(Domain domain, std::uint64_t key) const { return live_[index(domain)].contains(key); }
     // The live entity of any domain with `key` as handle, if there is one.
     [[nodiscard]] std::optional<Reference> anyEntity(std::uint64_t key) const
     {
@@ -157,7 +158,7 @@ public:
         : identities_(live, stale)
     {
         for (const Domain domain : {Domain::Actor, Domain::Object, Domain::Item, Domain::Interface, Domain::Sound, Domain::Room,
-                                    Domain::PauseKey}) {
+                                    Domain::PauseKey, Domain::Layer}) {
             identities_.setStaleAllocator(domain, [](SnapshotId) { return script::allocateEntityHandle().id; });
         }
         identities_.setStaleAllocator(Domain::MovementRequest, [](SnapshotId) { return room::allocateMovementRequest(); });
@@ -201,15 +202,21 @@ snap::ReferenceShape shapeOf(const SessionSnapshot& snapshot)
     const WorldSnapshot& world = snapshot.world;
     snap::ReferenceShape shape;
     std::size_t objects = 0;
+    std::size_t layers = 0;
     if (world.room) {
         shape.live[index(Domain::Actor)] = world.room->actors.size();
         objects = world.room->objects.size();
+        layers = world.room->layers.size();
         for (const ActorRecord& actor : world.room->actors) {
             if (!actor.movementRequest.isNull()) ++shape.live[index(Domain::MovementRequest)];
         }
     }
-    for (const InterfaceRecord& scene : world.interfaces) objects += scene.objects.size();
+    for (const InterfaceRecord& scene : world.interfaces) {
+        objects += scene.objects.size();
+        layers += scene.layers.size();
+    }
     shape.live[index(Domain::Object)] = objects;
+    shape.live[index(Domain::Layer)] = layers;
     shape.live[index(Domain::Interface)] = world.interfaces.size();
     shape.live[index(Domain::Item)] = world.items.size();
     shape.live[index(Domain::Room)] = world.rooms.size();
@@ -318,12 +325,14 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
             mapper.addOwner(room_->actorOwner(actors[i].id()), {OwnerRecord::Kind::Actor, static_cast<std::uint32_t>(i)});
         }
         for (const room::RoomObject& object : room_->objects()) mapper.addLive(Domain::Object, object.handle().id);
+        for (const room::SceneryLayer& layer : room_->layers()) mapper.addLive(Domain::Layer, layer.handle().id);
     }
     for (std::size_t i = 0; i < interfaces_.size(); ++i) {
         const InterfaceScene& scene = *interfaces_[i];
         mapper.addLive(Domain::Interface, scene.handle().id);
         mapper.addOwner(scene.owner(), {OwnerRecord::Kind::Interface, static_cast<std::uint32_t>(i)});
         for (const room::RoomObject& object : scene.objects()) mapper.addLive(Domain::Object, object.handle().id);
+        for (const room::SceneryLayer& layer : scene.layers()) mapper.addLive(Domain::Layer, layer.handle().id);
     }
     for (const ItemInstance& item : inventory_.items()) mapper.addLive(Domain::Item, item.handle.id);
     const std::vector<GameAudio::Saved> sounds = audio_->capture();
@@ -368,6 +377,7 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
             record.state.movement.request = 0;
             room.actors.push_back(std::move(record));
         }
+        for (const room::SceneryLayer& layer : room_->layers()) room.layers.push_back({layer.id(), layer.captureState()});
         for (const room::RoomObject& entity : room_->objects()) {
             auto record = object(entity, room_->objectScript(entity.id()));
             if (!record) return std::unexpected(record.error());
@@ -386,7 +396,7 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         record.position = state.position;
         record.visible = state.visible;
         record.modal = state.modal;
-        record.layer = state.layer;
+        record.order = state.order;
         record.pauseable = state.pauseable;
         record.opacity = state.opacity;
         record.fadeTarget = state.fadeTarget;
@@ -397,6 +407,7 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         auto own = behaviour(scene->script());
         if (!own) return std::unexpected(own.error());
         record.behaviour = *own;
+        for (const room::SceneryLayer& layer : scene->layers()) record.layers.push_back({layer.id(), layer.captureState()});
         for (const room::RoomObject& entity : scene->objects()) {
             auto objectRecord = object(entity, scene->behaviour(&entity));
             if (!objectRecord) return std::unexpected(objectRecord.error());
@@ -503,7 +514,10 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
     for (const auto& playback : context.playbacks_) {
         auto playbackToken = token(playback.token);
         if (!playbackToken) return std::unexpected(playbackToken.error());
-        operations.playbacks.push_back({mapper.entity(playback.actor ? Domain::Actor : Domain::Object, playback.entity),
+        const Domain domain = playback.actor                                   ? Domain::Actor
+                              : mapper.isLive(Domain::Layer, playback.entity.id) ? Domain::Layer
+                                                                                 : Domain::Object;
+        operations.playbacks.push_back({mapper.entity(domain, playback.entity),
                                         playback.persistent, playback.generation, *playbackToken});
     }
     for (const auto& line : context.speech_) {
@@ -689,6 +703,24 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         return behaviourOf(record.behaviour, instance, &expected, name);
     };
 
+    // A layer record against a layer of the same definition (a scratch instance).
+    const auto checkLayer = [&](const LayerRecord& record, room::SceneryLayer& scratch, const std::string& owner) -> Status {
+        const std::string name = concat(owner, " layer '", record.id, "'");
+        if (record.id != scratch.id()) return std::unexpected(worldInvalid(name, "id", concat("expected '", scratch.id(), "'")));
+        if (auto status = scratch.restoreState(record.state); !status) {
+            return std::unexpected(worldInvalid(name, "state", status.error().message));
+        }
+        return {};
+    };
+    const auto checkLayers = [&](std::span<const LayerRecord> records, std::span<room::SceneryLayer> layers,
+                                 const std::string& owner) -> Status {
+        if (records.size() != layers.size()) return std::unexpected(worldInvalid(owner, "layers", "not its layers"));
+        for (std::size_t i = 0; i < layers.size(); ++i) {
+            if (auto status = checkLayer(records[i], layers[i], owner); !status) return status;
+        }
+        return {};
+    };
+
     std::set<SnapshotId> requests;
     // Rooms: the session's, by authored id.
     if (world.rooms.size() != context.rooms_.size()) return std::unexpected(worldInvalid({}, "rooms", "not the game's rooms"));
@@ -748,6 +780,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
             const snap::ValueRecord expected = self(script::ScriptType::Actor, Domain::Actor, i);
             if (auto status = behaviourOf(actor.behaviour, instance.actorScript(actor.id), &expected, actorName); !status) return status;
         }
+        if (auto status = checkLayers(record.layers, instance.layers(), name); !status) return status;
         auto objects = instance.objects();
         if (record.objects.size() != objects.size()) return std::unexpected(worldInvalid(name, "objects", "not the room's objects"));
         for (std::size_t i = 0; i < objects.size(); ++i) {
@@ -771,7 +804,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
                                               game_.pixelPerfect);
         if (!scratch) return std::unexpected(worldInvalid(name, {}, scratch.error().message));
         InterfaceScene& scene = **scratch;
-        if (auto status = scene.restoreState({record.position, record.visible, record.modal, record.layer, record.pauseable,
+        if (auto status = scene.restoreState({record.position, record.visible, record.modal, record.order, record.pauseable,
                                               record.opacity, record.fadeTarget, record.fadeRate, {}});
             !status) {
             return std::unexpected(worldInvalid(name, "state", status.error().message));
@@ -790,6 +823,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         }
         const snap::ValueRecord expected = self(script::ScriptType::Interface, Domain::Interface, i);
         if (auto status = behaviourOf(record.behaviour, scene.script(), &expected, name); !status) return status;
+        if (auto status = checkLayers(record.layers, scene.layers(), name); !status) return status;
         auto objects = scene.objects();
         if (record.objects.size() != objects.size()) return std::unexpected(worldInvalid(name, "objects", "not the interface's objects"));
         for (std::size_t o = 0; o < objects.size(); ++o) {
@@ -1043,14 +1077,17 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
     for (std::size_t i = 0; i < operations.playbacks.size(); ++i) {
         const PlaybackRecord& playback = operations.playbacks[i];
         const std::string name = concat("playback ", i);
-        if (playback.entity.domain != Domain::Actor && playback.entity.domain != Domain::Object) {
-            return fail(name, "entity", "not an actor or object");
+        const Domain domain = playback.entity.domain;
+        if (domain != Domain::Actor && domain != Domain::Object && domain != Domain::Layer) {
+            return fail(name, "entity", "not an actor, object or layer");
         }
-        if (auto status = reference(playback.entity, playback.entity.domain, false, name, "entity"); !status) return status;
+        if (auto status = reference(playback.entity, domain, false, name, "entity"); !status) return status;
         if (playback.entity.state == Reference::State::Live) {
-            const bool inInterface = playback.entity.domain == Domain::Object && world.room
-                                         ? playback.entity.id >= world.room->objects.size()
-                                         : playback.entity.domain == Domain::Object;
+            const std::size_t inRoom = !world.room              ? 0
+                                       : domain == Domain::Object ? world.room->objects.size()
+                                       : domain == Domain::Layer  ? world.room->layers.size()
+                                                                  : world.room->actors.size();
+            const bool inInterface = domain != Domain::Actor && playback.entity.id >= inRoom;
             if (playback.persistent != inInterface) return fail(name, "persistent", "does not match the entity");
         }
         if (auto status = reference(playback.token, Domain::Token, false, name, "token"); !status) return status;
@@ -1308,6 +1345,7 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         if (auto status = bind(Domain::Room, i, context.rooms_[i].handle.id); !status) return status;
     }
     std::vector<room::RoomObject*> objects;
+    std::vector<room::SceneryLayer*> layers;
     if (room_) {
         const auto actors = room_->actors();
         for (std::size_t i = 0; i < actors.size(); ++i) {
@@ -1318,13 +1356,18 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
             if (auto status = bind(Domain::MovementRequest, request.id, room::allocateMovementRequest()); !status) return status;
         }
         for (room::RoomObject& object : room_->objects()) objects.push_back(&object);
+        for (room::SceneryLayer& layer : room_->layers()) layers.push_back(&layer);
     }
     for (std::size_t i = 0; i < interfaces_.size(); ++i) {
         if (auto status = bind(Domain::Interface, i, interfaces_[i]->handle().id); !status) return status;
         for (room::RoomObject& object : interfaces_[i]->objects()) objects.push_back(&object);
+        for (room::SceneryLayer& layer : interfaces_[i]->layers()) layers.push_back(&layer);
     }
     for (std::size_t i = 0; i < objects.size(); ++i) {
         if (auto status = bind(Domain::Object, i, objects[i]->handle().id); !status) return status;
+    }
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        if (auto status = bind(Domain::Layer, i, layers[i]->handle().id); !status) return status;
     }
     const auto items = inventory_.items();
     for (std::size_t i = 0; i < items.size(); ++i) {
@@ -1415,6 +1458,10 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         for (std::size_t i = 0; i < roomObjects.size(); ++i) {
             if (auto status = restoreObject(roomObjects[i], world.room->objects[i]); !status) return status;
         }
+        auto roomLayers = room_->layers();
+        for (std::size_t i = 0; i < roomLayers.size(); ++i) {
+            if (auto status = roomLayers[i].restoreState(world.room->layers[i].state); !status) return status;
+        }
     }
     for (std::size_t i = 0; i < world.interfaces.size(); ++i) {
         const InterfaceRecord& record = world.interfaces[i];
@@ -1425,7 +1472,7 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
             if (!token) return std::unexpected(token.error());
             fadeToken = std::move(*token);
         }
-        if (auto status = scene.restoreState({record.position, record.visible, record.modal, record.layer, record.pauseable,
+        if (auto status = scene.restoreState({record.position, record.visible, record.modal, record.order, record.pauseable,
                                               record.opacity, record.fadeTarget, record.fadeRate, std::move(fadeToken)});
             !status) {
             return status;
@@ -1433,6 +1480,10 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         auto sceneObjects = scene.objects();
         for (std::size_t o = 0; o < sceneObjects.size(); ++o) {
             if (auto status = restoreObject(sceneObjects[o], record.objects[o]); !status) return status;
+        }
+        auto sceneLayers = scene.layers();
+        for (std::size_t l = 0; l < sceneLayers.size(); ++l) {
+            if (auto status = sceneLayers[l].restoreState(record.layers[l].state); !status) return status;
         }
     }
     for (std::size_t i = 0; i < world.items.size(); ++i) {

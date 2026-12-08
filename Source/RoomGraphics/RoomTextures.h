@@ -1,7 +1,7 @@
 #pragma once
 
-// The GPU textures a room needs: its background, props and object sprites, and every image used by
-// any clip of the animation resources of the room's actors and animated objects, made through the engine's TextureCache (so images shared by several
+// The GPU textures a room needs: its layer and object sprites, and every image used by any clip
+// of the animation resources of the room's actors, animated objects and animated layers, made through the engine's TextureCache (so images shared by several
 // actors, clips or rooms get one texture). Prepared once when the room is loaded, never during
 // playback: changing frames only changes which texture region is drawn.
 //
@@ -42,6 +42,7 @@ private:
     [[nodiscard]] static Result<RoomTextures> prepareArtwork(
         TextureCache& textures, const std::map<AssetPath, Extent2D>& sizes,
         std::span<const std::shared_ptr<const ObjectAnimationSet>> objectAnimations,
+        std::span<const std::shared_ptr<const ObjectAnimationSet>> layerAnimations,
         std::span<const std::shared_ptr<const ActorResource>> actors, TextureSettings settings);
 
     std::map<AssetPath, std::shared_ptr<const Texture>> textures_;

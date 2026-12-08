@@ -476,7 +476,7 @@ SCHUIMM_TEST(Bytecode_ObjectsRoundTrip)
     }
     CHECK(encodeModule(*read) == bytes);
     const std::string listing = disassemble(*read);
-    CHECK(listing.find("; SCHUIMM bytecode 4.6, language 4.6") != std::string::npos);
+    CHECK(listing.find("; SCHUIMM bytecode 4.7, language 4.7") != std::string::npos);
     CHECK(listing.find("  object blender: look_at -> f2 use -> f3\n  object cupboard: look_at -> f4\n") != std::string::npos);
     CHECK(listing.find("function f3 blender.use(object) -> bool") != std::string::npos);
     CHECK(listing.find("EqRef") != std::string::npos);

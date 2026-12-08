@@ -7,7 +7,7 @@
 //   program    the compiled program (.schb)
 //   resource   the authored JSON resources: the game, rooms, actors, animations, interfaces,
 //              items
-//   media      the images (backgrounds, props, sprites, animation frames, item sprites, cursor
+//   media      the images (layer and object sprites, animation frames, item sprites, cursor
 //              artwork), fonts and audio recordings
 //
 // Script sources, documentation, preferences, saves and caches are not part of it, and nothing

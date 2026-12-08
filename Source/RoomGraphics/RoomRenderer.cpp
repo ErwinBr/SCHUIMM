@@ -51,15 +51,11 @@ Status drawRoom(Renderer2D& renderer, const RoomDrawList& list, const RoomTextur
         }
         return {};
     };
-    if (list.background) {
-        if (auto status = check(*list.background); !status) return status;
-    }
     for (const RoomDrawItem& item : list.items) {
         if (item.sprite) {
             if (auto status = check(*item.sprite); !status) return status;
         }
     }
-    if (list.background) renderer.drawSprite(makeSprite(*list.background, textures, layer, dynamic));
     for (const RoomDrawItem& item : list.items) {
         if (item.sprite) {
             renderer.drawSprite(makeSprite(*item.sprite, textures, layer, dynamic));

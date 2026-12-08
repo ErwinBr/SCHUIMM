@@ -24,7 +24,7 @@ A small, native, testable engine core built from one source tree on Windows, mac
 * cooperative coroutines (wait, yield, instruction budgets) driven by the game loop.
 
 **Room resources** ([Rooms.md](Rooms.md)) start the adventure layer:
-* a versioned JSON room format (size, background, props, interactive objects, scale map,
+* a versioned JSON room format (size, scriptable scenery layers, interactive objects, scale map,
   walkable areas, regions, optional compiled script), parsed and validated without a window;
 * matching of the room script's `object` declarations against the room's objects;
 * `RoomInstance`: live objects with their own handles and state, sharing the immutable resource

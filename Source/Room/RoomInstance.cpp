@@ -25,15 +25,6 @@ bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale)
     return locatePoint(local, std::get<std::vector<Vec2>>(area)) != PointLocation::Outside;
 }
 
-namespace {
-
-RoomSprite frameSprite(ActorRenderState state)
-{
-    return {std::move(state.image), state.source, state.destination, state.flipX, nullptr};
-}
-
-} // namespace
-
 Result<std::unique_ptr<RoomInstance>> RoomInstance::create(LoadedRoom room, script::ScriptHost& host,
                                                            std::shared_ptr<script::GlobalState> globals)
 {
@@ -66,6 +57,19 @@ Result<std::unique_ptr<RoomInstance>> RoomInstance::create(LoadedRoom room, scri
                                     resolved ? "animations for a static object" : "the animations are not resolved"));
         }
     }
+    const auto& layerDefinitions = room.resource->layers;
+    if (!room.layerAnimations.empty() && room.layerAnimations.size() != layerDefinitions.size()) {
+        return makeError(ErrorCode::InvalidArgument, concat("room '", room.resource->id, "': ", layerDefinitions.size(),
+                                                            " layers but ", room.layerAnimations.size(), " layer animation sets"));
+    }
+    for (std::size_t i = 0; i < layerDefinitions.size(); ++i) {
+        const bool resolved = i < room.layerAnimations.size() && room.layerAnimations[i] != nullptr;
+        if (layerDefinitions[i].animation.has_value() != resolved) {
+            return makeError(ErrorCode::InvalidArgument,
+                             concat("room '", room.resource->id, "': layers[", i, "] ('", layerDefinitions[i].id, "'): ",
+                                    resolved ? "animations for a static layer" : "the animations are not resolved"));
+        }
+    }
     // Every actor is created before the instance exists: a failure publishes nothing.
     const auto& placements = room.resource->actors;
     std::vector<std::unique_ptr<ActorInstance>> actors;
@@ -92,6 +96,12 @@ RoomInstance::RoomInstance(LoadedRoom room, script::ScriptHost& host, std::share
     , actors_(std::move(actors))
     , globals_(std::move(globals))
 {
+    const auto& layers = room_.resource->layers;
+    layers_.reserve(layers.size());
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        layers_.push_back(SceneryLayer::create(layers[i], i < room_.layerAnimations.size() ? room_.layerAnimations[i] : nullptr));
+        layers_.back().setPlaybackEventSink(&events_);
+    }
     const auto& definitions = room_.resource->objects;
     objects_.reserve(definitions.size());
     for (std::size_t i = 0; i < definitions.size(); ++i) {
@@ -177,16 +187,14 @@ RoomObject::RoomObject(const RoomObjectDefinition& definition, script::ObjectRef
     , position_(definition.position)
     , interactive_(definition.interactive)
     , pauseable_(definition.pauseable)
-    , animations_(std::move(animations))
+    , artwork_(std::move(animations))
     , text_(definition.text)
 {
-    if (animations_) {
-        // Validated when loading: the default animation exists.
-        animation_ = animations_->defaultAnimation;
-        const animation::AnimationClipRef* clip = animations_->find(animation_);
-        SCHUIMM_ASSERT(clip != nullptr, "the default animation is validated when the room is loaded");
-        if (clip != nullptr) player_.play(*clip);
-    }
+}
+
+std::string RoomObject::what() const
+{
+    return concat("object '", id(), "'");
 }
 
 RoomObject::RoomObject(const RoomObject& other)
@@ -198,11 +206,7 @@ RoomObject::RoomObject(const RoomObject& other)
     , visible_(other.visible_)
     , interactive_(other.interactive_)
     , pauseable_(other.pauseable_)
-    , animations_(other.animations_)
-    , animation_(other.animation_)
-    , player_(other.player_)
-    , clock_(other.clock_)
-    , reportedGeneration_(other.reportedGeneration_)
+    , artwork_(other.artwork_)
     , text_(other.text_)
     , image_(other.image_)
 {
@@ -236,25 +240,6 @@ std::optional<RectF> RoomObject::textBounds(TextMetricsProvider* fonts, Vec2 anc
     return RectF{topLeft.x, topLeft.y, block->size.x, block->size.y};
 }
 
-void RoomObject::reportPlaybackChange(std::uint64_t before) noexcept
-{
-    if (player_.playbackGeneration() == before || reportedGeneration_ == before) return;
-    reportedGeneration_ = before;
-    if (events_ != nullptr) events_->playbackEnded(handle_, false, before, PlaybackOutcome::Replaced);
-}
-
-animation::AdvanceResult RoomObject::update(std::uint64_t ticks) noexcept
-{
-    const animation::AdvanceResult result = player_.advance(ticks);
-    if (result.finished) {
-        reportedGeneration_ = player_.playbackGeneration();
-        if (events_ != nullptr) {
-            events_->playbackEnded(handle_, false, player_.playbackGeneration(), PlaybackOutcome::Finished);
-        }
-    }
-    return result;
-}
-
 Status RoomObject::setPosition(Vec2 position)
 {
     const auto valid = [](float c) { return std::isfinite(c) && std::fabs(c) <= maxActorCoordinate; };
@@ -277,10 +262,11 @@ RoomObject::State RoomObject::captureState() const
     state.pauseable = pauseable_;
     for (const auto& [flag, value] : flags) state.flags.emplace_back(flag, value);
     state.text = text_;
-    state.animation = animation_;
-    state.playback = player_.state();
-    state.clockRemainder = clock_.remainder();
-    state.reportedGeneration = reportedGeneration_;
+    const ArtworkAnimation::State artwork = artwork_.captureState();
+    state.animation = artwork.animation;
+    state.playback = artwork.playback;
+    state.clockRemainder = artwork.clockRemainder;
+    state.reportedGeneration = artwork.reportedGeneration;
     return state;
 }
 
@@ -292,21 +278,9 @@ Status RoomObject::restoreState(const State& state)
     const auto valid = [](float c) { return std::isfinite(c) && std::fabs(c) <= maxActorCoordinate; };
     if (!valid(state.position.x) || !valid(state.position.y)) return fail("invalid position");
     if (state.text.has_value() != text_.has_value()) return fail("the text appearance does not match the object");
-    animation::AnimationClipRef clip;
-    if (animations_) {
-        if (state.playback.hasClip || !state.animation.empty()) {
-            const animation::AnimationClipRef* found = animations_->find(state.animation);
-            if (found == nullptr) return fail(concat("no animation '", state.animation, "'"));
-            if (state.playback.hasClip) clip = *found;
-        }
-    } else if (!state.animation.empty() || state.playback != animation::AnimationPlayer::State{} || state.reportedGeneration != 0) {
-        // (Its clock runs with the room all the same: the remainder is kept.)
-        return fail("a static object has no animation state");
-    }
-    animation::AnimationClock clock;
-    if (!clock.restoreRemainder(state.clockRemainder)) return fail("invalid animation clock");
-    animation::AnimationPlayer player;
-    if (!player.restoreState(clip, state.playback)) return fail("the animation state does not fit its clip");
+    auto artwork = artwork_.restored({state.animation, state.playback, state.clockRemainder, state.reportedGeneration},
+                                     what());
+    if (!artwork) return std::unexpected(artwork.error());
     std::map<std::string, bool, std::less<>> restoredFlags;
     for (const auto& [flag, value] : state.flags) {
         if (!restoredFlags.emplace(flag, value).second) return fail(concat("flag '", flag, "' twice"));
@@ -321,64 +295,33 @@ Status RoomObject::restoreState(const State& state)
         text_ = state.text;
         layout_.reset();
     }
-    animation_ = state.animation;
-    player_ = std::move(player);
-    clock_ = clock;
-    reportedGeneration_ = state.reportedGeneration;
+    artwork_ = std::move(*artwork);
     return {};
-}
-
-Status RoomObject::requireAnimated(std::string_view operation) const
-{
-    if (animations_) return {};
-    return makeError(ErrorCode::InvalidState,
-                     concat("object '", id(), "' has no animations (", operation, " needs an animated object)"));
 }
 
 Status RoomObject::playAnimation(std::string_view name)
 {
-    if (auto status = requireAnimated("playing an animation"); !status) return status;
-    const animation::AnimationClipRef* clip = animations_->find(name);
-    if (clip == nullptr) {
-        return makeError(ErrorCode::NotFound, concat("object '", id(), "' has no animation '", name, "'"));
-    }
-    const std::uint64_t before = player_.playbackGeneration();
-    player_.play(*clip);
-    reportPlaybackChange(before);
-    animation_ = std::string(name);
-    return {};
+    return artwork_.play(name, reporter(), what());
 }
 
 Status RoomObject::restartAnimation()
 {
-    if (auto status = requireAnimated("restarting an animation"); !status) return status;
-    const std::uint64_t before = player_.playbackGeneration();
-    player_.restart();
-    reportPlaybackChange(before);
-    return {};
+    return artwork_.restart(reporter(), what());
 }
 
 Status RoomObject::pauseAnimation()
 {
-    if (auto status = requireAnimated("pausing an animation"); !status) return status;
-    player_.pause();
-    return {};
+    return artwork_.pause(what());
 }
 
 Status RoomObject::resumeAnimation()
 {
-    if (auto status = requireAnimated("resuming an animation"); !status) return status;
-    player_.resume();
-    return {};
+    return artwork_.resume(what());
 }
 
 Status RoomObject::stopAnimation()
 {
-    if (auto status = requireAnimated("stopping an animation"); !status) return status;
-    const std::uint64_t before = player_.playbackGeneration();
-    player_.stop();
-    reportPlaybackChange(before);
-    return {};
+    return artwork_.stop(reporter(), what());
 }
 
 RoomObject* RoomInstance::object(std::string_view id) noexcept
@@ -403,6 +346,24 @@ RoomObject* RoomInstance::object(script::ObjectRef handle) noexcept
 const RoomObject* RoomInstance::object(script::ObjectRef handle) const noexcept
 {
     return const_cast<RoomInstance*>(this)->object(handle);
+}
+
+SceneryLayer* RoomInstance::layer(std::string_view id) noexcept
+{
+    const auto found = std::ranges::find_if(layers_, [id](const SceneryLayer& l) { return l.id() == id; });
+    return found == layers_.end() ? nullptr : &*found;
+}
+
+SceneryLayer* RoomInstance::layer(script::ObjectRef handle) noexcept
+{
+    if (handle.isNull()) return nullptr;
+    const auto found = std::ranges::find(layers_, handle, &SceneryLayer::handle);
+    return found == layers_.end() ? nullptr : &*found;
+}
+
+const SceneryLayer* RoomInstance::layer(script::ObjectRef handle) const noexcept
+{
+    return const_cast<RoomInstance*>(this)->layer(handle);
 }
 
 ActorInstance* RoomInstance::actor(std::string_view id) noexcept
@@ -446,6 +407,9 @@ void RoomInstance::update(double deltaSeconds, bool gamePaused)
     }
     for (RoomObject& object : objects_) {
         if (!(gamePaused && isPauseable(object))) object.advanceAnimation(deltaSeconds);
+    }
+    for (SceneryLayer& layer : layers_) {
+        if (!(gamePaused && isPauseable(layer))) layer.advanceAnimation(deltaSeconds);
     }
 }
 
@@ -528,17 +492,17 @@ Result<MovementRequest> RoomInstance::planWalk(ActorInstance& actor, Vec2 destin
 }
 
 
-std::vector<ScenePlacement> scenePlacements(std::span<const RoomProp> props, std::span<const RoomObject> objects,
+std::vector<ScenePlacement> scenePlacements(std::span<const SceneryLayer> layers, std::span<const RoomObject> objects,
                                              std::size_t additional)
 {
     std::vector<ScenePlacement> order;
-    order.reserve(props.size() + objects.size() + additional);
-    for (std::size_t i = 0; i < props.size(); ++i) {
-        order.push_back({RoomDrawKind::Prop, props[i].position.y, i, i});
+    order.reserve(layers.size() + objects.size() + additional);
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        if (layers[i].visible()) order.push_back({RoomDrawKind::Layer, layers[i].position().y, i, i});
     }
     for (std::size_t i = 0; i < objects.size(); ++i) {
         if (objects[i].visible()) {
-            order.push_back({RoomDrawKind::Object, objects[i].position().y, props.size() + i, i});
+            order.push_back({RoomDrawKind::Object, objects[i].position().y, layers.size() + i, i});
         }
     }
     return order;
@@ -553,8 +517,8 @@ void sortScenePlacements(std::vector<ScenePlacement>& placements)
 
 std::vector<ScenePlacement> RoomInstance::sceneOrder() const
 {
-    auto order = scenePlacements(resource().props, objects_, actors_.size());
-    const auto firstActor = resource().props.size() + objects_.size();
+    auto order = scenePlacements(layers_, objects_, actors_.size());
+    const auto firstActor = layers_.size() + objects_.size();
     for (std::size_t i = 0; i < actors_.size(); ++i) {
         if (actors_[i]->visible()) order.push_back({RoomDrawKind::Actor, actors_[i]->position().y, firstActor + i, i});
     }
@@ -603,9 +567,7 @@ Vec2 RoomObject::imageHotspot(const std::map<AssetPath, Extent2D>& sizes) const
 
 std::optional<RoomSprite> RoomObject::artworkSprite(const std::map<AssetPath, Extent2D>& sizes) const
 {
-    if (player().hasClip()) {
-        return frameSprite(makeActorRenderState(player().currentFrame(), position(), 1.0f, false));
-    }
+    if (auto frame = artwork_.frameSprite(position())) return frame;
     if (definition().sprite) return makeStaticSceneSprite(sizes, *definition().sprite, position(), definition().pivot);
     return std::nullopt;
 }
@@ -613,10 +575,7 @@ std::optional<RoomSprite> RoomObject::artworkSprite(const std::map<AssetPath, Ex
 std::optional<RoomSprite> RoomInstance::spriteFor(const ScenePlacement& item) const
 {
     switch (item.kind) {
-    case RoomDrawKind::Prop: {
-        const RoomProp& prop = resource().props[item.index];
-        return sizedSprite(prop.sprite, prop.position, prop.pivot);
-    }
+    case RoomDrawKind::Layer: return layers_[item.index].sprite(room_.imageSizes);
     case RoomDrawKind::Object: return objects_[item.index].sprite(room_.imageSizes);
     case RoomDrawKind::Actor: return frameSprite(actors_[item.index]->renderState());
     case RoomDrawKind::Item: return std::nullopt;
@@ -646,7 +605,6 @@ std::optional<RectF> RoomInstance::artworkBounds(const RoomObject& object) const
 RoomDrawList RoomInstance::drawList() const
 {
     RoomDrawList list;
-    if (resource().background) list.background = sizedSprite(*resource().background, {0, 0}, {0, 0});
     const auto order = sceneOrder();
     list.items.reserve(order.size());
     for (const ScenePlacement& item : order) {
@@ -752,8 +710,8 @@ script::Value RoomInstance::entityAt(Vec2 position) const
             if (object.interactive() && hits(item, object.definition().hitArea, object.position(), 1.0f)) {
                 return script::Value::fromObject(object.handle());
             }
-        } else if (resource().props[item.index].blocksPicking && spriteHits(item)) {
-            break; // Everything behind this prop is occluded at this position.
+        } else if (item.kind == RoomDrawKind::Layer && layers_[item.index].blocksPicking() && spriteHits(item)) {
+            break; // Everything behind this layer is occluded at this position.
         }
     }
     return script::Value::fromObject({});

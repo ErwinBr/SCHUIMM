@@ -2584,11 +2584,19 @@ SCHUIMM_TEST(Runtime_InterfaceResourcesAndScriptsAreValidated)
     const auto actors = compile();
     REQUIRE(!actors.has_value());
     CHECK(actors.error().message.contains("actors"));
-    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","props":[
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","layers":[
         {"id":"box","sprite":"Art/missing.png","position":[0,0]}]})");
     const auto art = compile();
     REQUIRE(!art.has_value());
-    CHECK(art.error().message.contains("props[0].sprite"));
+    CHECK(art.error().message.contains("layers[0].sprite"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","layer":3})");
+    const auto renamed = compile();
+    REQUIRE(!renamed.has_value());
+    CHECK(renamed.error().message.contains("layer: unknown property")); // The stacking order is "order".
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","props":[]})");
+    const auto props = compile();
+    REQUIRE(!props.has_value());
+    CHECK(props.error().message.contains("props: unknown property"));
 
     g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","script":"Rooms/Kitchen.sch"})");
     const auto role = compile();
@@ -2618,7 +2626,7 @@ SCHUIMM_TEST(Runtime_InterfaceSceneStateAndPlaybackPersistAcrossRooms)
 {
     Game g;
     g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Other.interface.json"])"));
-    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","script":"UI/Panel.sch","position":[10,20],"modal":true,"layer":20,
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","script":"UI/Panel.sch","position":[10,20],"modal":true,"order":20,
        "objects":[{"id":"panel_button","name":"Panel button","position":[1,2],
        "animation_resources":{"main":"Art/button.anim.json"},
        "animations":{"idle":{"resource":"main","clip":"idle"},"flash":{"resource":"main","clip":"flash"}},
@@ -2638,7 +2646,7 @@ SCHUIMM_TEST(Runtime_InterfaceSceneStateAndPlaybackPersistAcrossRooms)
 	func visit():
 		visits += 1
 		print(visits)
-		print(get_layer(self))
+		print(get_order(self))
 		print(get_position(self))
 		print(is_modal(self))
 
@@ -2669,7 +2677,7 @@ func begin_interface():
 	print(has_event(saved_scene, "visit"))
 	print(trigger_event(saved_scene, "visit"))
 	set_position(saved_scene, vec2(11, 22))
-	set_layer(saved_scene, 9000000000)
+	set_order(saved_scene, 9000000000)
 	set_modal(saved_scene, False)
 	set_visible(saved_scene, True)
 	set_visible(saved_button, False)
@@ -2761,7 +2769,7 @@ SCHUIMM_TEST(Runtime_InterfaceDrawingUsesVirtualCoordinatesAndStableLayers)
     test::FakeRenderer renderer;
     Camera2D camera;
     Game g(R"(func change_layers():
-	set_layer(get_interface("first"), 9)
+	set_order(get_interface("first"), 9)
 	set_visible(get_interface("hidden"), True)
 	set_position(get_interface("second"), vec2(100, 25))
 )", &camera);
@@ -2770,10 +2778,10 @@ SCHUIMM_TEST(Runtime_InterfaceDrawingUsesVirtualCoordinatesAndStableLayers)
         "cursors":[{"id":"arrow","image":"Art/cursor.png","hotspot":[0,0]}],"default_cursor":"arrow")"));
     g.write("Art/cursor.png", test::opaquePng(4, 4));
     g.write("Art/hidden.png", test::opaquePng(8, 8));
-    g.write("UI/First.interface.json", R"({"version":1,"persistent":true,"id":"first","position":[10,5],"visible":true,"layer":1,
+    g.write("UI/First.interface.json", R"({"version":1,"persistent":true,"id":"first","position":[10,5],"visible":true,"order":1,
                 "objects":[{"id":"first_button","position":[4,12],"sprite":"Art/sheet.png"}],
-                "props":[{"id":"panel","position":[2,8],"sprite":"Art/sheet.png"}]})");
-    g.write("UI/Second.interface.json", R"({"version":1,"persistent":true,"id":"second","position":[20,5],"visible":true,"layer":1,
+                "layers":[{"id":"panel","position":[2,8],"sprite":"Art/sheet.png","blocks_picking":true}]})");
+    g.write("UI/Second.interface.json", R"({"version":1,"persistent":true,"id":"second","position":[20,5],"visible":true,"order":1,
                 "objects":[{"id":"second_button","position":[4,12],"sprite":"Art/sheet.png"}]})");
     g.write("UI/Hidden.interface.json", R"({"version":1,"persistent":true,"id":"hidden","position":[30,5],
                 "objects":[{"id":"hidden_button","position":[4,12],"sprite":"Art/hidden.png"}]})");
@@ -2825,7 +2833,7 @@ SCHUIMM_TEST(Runtime_PixelPerfectSnapsInterfaceDrawingAndPickingTogether)
     g.write("Art/tile.png", test::opaquePng(4, 4));
     g.write("Items/Key.item.json", R"({"version":1,"id":"key","name":"Key","sprite":"Art/tile.png","hotspot":[0.75,0.75]})");
     g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","visible":true,"position":[10.25,20.25],
-       "props":[{"id":"trim","sprite":"Art/tile.png","position":[0,0],"pivot":[0.75,0.75]}],
+       "layers":[{"id":"trim","sprite":"Art/tile.png","position":[0,0],"pivot":[0.75,0.75],"blocks_picking":true}],
        "objects":[{"id":"under","position":[-1,-1],"hit_area":{"type":"rectangle","position":[0,0],"size":[8,8]}},
          {"id":"painted","sprite":"Art/tile.png","position":[10,0.25],"pivot":[0.75,0.75]},
          {"id":"shaped","sprite":"Art/tile.png","position":[20,0.25],"pivot":[0.75,0.75],
@@ -2861,11 +2869,11 @@ SCHUIMM_TEST(Runtime_PixelPerfectSnapsInterfaceDrawingAndPickingTogether)
     }
 }
 
-SCHUIMM_TEST(Runtime_InterfaceLocalPickingUsesObjectAreasAndBlockingProps)
+SCHUIMM_TEST(Runtime_InterfaceLocalPickingUsesObjectAreasAndBlockingLayers)
 {
     Game g;
     g.write("UI/Picking.interface.json", R"({"version":1,"persistent":true,"id":"picking","position":[50,30],"visible":true,
-        "props":[{"id":"cover","sprite":"Art/sheet.png","position":[0,10]}],
+        "layers":[{"id":"cover","sprite":"Art/sheet.png","position":[0,10],"blocks_picking":true}],
         "objects":[
             {"id":"behind","position":[0,0],"sprite":"Art/sheet.png"},
             {"id":"rectangle","position":[5,15],"hit_area":{"type":"rectangle","position":[0,0],"size":[10,10]}},
@@ -2905,10 +2913,10 @@ func probe_positions():
 	print(get_name(get_mouse_over()))
 
 func raise_bottom():
-	set_layer(get_interface("bottom"), 11)
+	set_order(get_interface("bottom"), 11)
 
 func restore_bottom():
-	set_layer(get_interface("bottom"), 10)
+	set_order(get_interface("bottom"), 10)
 
 func move_top():
 	set_position(get_interface("top"), vec2(40, 30))
@@ -2925,14 +2933,14 @@ func hide_top():
     const auto png = test::testAssetLocator().readBytes(asset("Images/rgba_4x2.png"));
     REQUIRE(png.has_value());
     g.write("Art/coverage.png", *png);
-    g.write("UI/Bottom.interface.json", R"({"version":1,"persistent":true,"id":"bottom","visible":true,"layer":10,
+    g.write("UI/Bottom.interface.json", R"({"version":1,"persistent":true,"id":"bottom","visible":true,"order":10,
       "objects":[{"id":"bottom_target","name":"Bottom","position":[0,0],
                   "hit_area":{"type":"rectangle","position":[0,0],"size":[120,90]}}]})");
-    g.write("UI/Top.interface.json", R"({"version":1,"persistent":true,"id":"top","visible":true,"layer":10,"position":[20,10],
+    g.write("UI/Top.interface.json", R"({"version":1,"persistent":true,"id":"top","visible":true,"order":10,"position":[20,10],
       "objects":[{"id":"top_target","name":"Top","position":[0,0],
                   "hit_area":{"type":"rectangle","position":[0,0],"size":[8,8]}}],
-      "props":[{"id":"cover","sprite":"Art/coverage.png","position":[0,10]},
-               {"id":"window","sprite":"Art/coverage.png","position":[10,10],"blocks_picking":false}]})");
+      "layers":[{"id":"cover","sprite":"Art/coverage.png","position":[0,10],"blocks_picking":true},
+               {"id":"window","sprite":"Art/coverage.png","position":[10,10]}]})");
     g.write("Rooms/Kitchen.room.json", R"({"version":1,"id":"kitchen","size":{"width":200,"height":150},
       "script":"Rooms/Kitchen.sch","objects":[
        {"id":"mug","name":"Room mug","position":[0,0],"hit_area":{"type":"rectangle","position":[0,0],"size":[200,150]}},
@@ -2947,9 +2955,9 @@ func hide_top():
         return hit && hit->object != nullptr ? hit->object->name() : "";
     };
     CHECK_EQ(pickName({22, 12}), std::string("Top"));
-    CHECK(pickName({20.5f, 20.5f}).empty());             // Opaque blocking prop.
-    CHECK_EQ(pickName({22.5f, 20.5f}), std::string("Bottom")); // Transparent pixel in the same prop.
-    CHECK_EQ(pickName({30.5f, 20.5f}), std::string("Bottom")); // Opaque pixel in a click-through prop.
+    CHECK(pickName({20.5f, 20.5f}).empty());             // Opaque blocking layer.
+    CHECK_EQ(pickName({22.5f, 20.5f}), std::string("Bottom")); // Transparent pixel in the same layer.
+    CHECK_EQ(pickName({30.5f, 20.5f}), std::string("Bottom")); // Opaque pixel in a click-through layer.
     CHECK_EQ(pickName({150, 22}), std::string("Room mug"));
     runtime.collectInput(MouseMovedEvent{{22, 12}});
     g.frames();
@@ -4509,11 +4517,11 @@ namespace {
 // A hidden persistent "panel" with a sprite button, an opaque "top" above it, a temporary "note".
 void addInterfaceFades(Game& g)
 {
-    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","layer":1,
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","order":1,
         "objects":[{"id":"knob","position":[10,10],"sprite":"Art/sheet.png",
           "hit_area":{"type":"rectangle","position":[0,0],"size":[20,20]}}]})");
-    g.write("UI/Top.interface.json", R"({"version":1,"persistent":true,"id":"top","visible":true,"layer":2,
-        "props":[{"id":"badge","position":[300,300],"sprite":"Art/sheet.png"}]})");
+    g.write("UI/Top.interface.json", R"({"version":1,"persistent":true,"id":"top","visible":true,"order":2,
+        "layers":[{"id":"badge","position":[300,300],"sprite":"Art/sheet.png","blocks_picking":true}]})");
     g.write("UI/Note.interface.json", R"({"version":1,"id":"note","visible":true})");
     g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Top.interface.json",
         "UI/Note.interface.json"])"));
@@ -6918,8 +6926,8 @@ SCHUIMM_TEST(Pause_InvalidPauseablePropertiesAreRejected)
     g.write("Bad/Room.room.json", R"({ "version": 1, "id": "bad", "size": { "width": 10, "height": 10 }, "pauseable": 1 })");
     g.write("Bad/Object.room.json", R"({ "version": 1, "id": "bad", "size": { "width": 10, "height": 10 },
         "objects": [ { "id": "o", "position": [1, 1], "pauseable": "no" } ] })");
-    g.write("Bad/Prop.room.json", R"({ "version": 1, "id": "bad", "size": { "width": 10, "height": 10 },
-        "props": [ { "id": "p", "position": [1, 1], "sprite": "Art/sheet.png", "pauseable": false } ] })");
+    g.write("Bad/Layer.room.json", R"({ "version": 1, "id": "bad", "size": { "width": 10, "height": 10 },
+        "layers": [ { "id": "p", "position": [1, 1], "sprite": "Art/sheet.png", "pauseable": 0 } ] })");
     g.write("Bad/Menu.interface.json", R"({"version":1,"id":"menu","pauseable":"yes"})");
     const auto room = room::loadRoomResource(*g.locator, asset("Bad/Room.room.json"));
     REQUIRE(!room.has_value());
@@ -6927,9 +6935,9 @@ SCHUIMM_TEST(Pause_InvalidPauseablePropertiesAreRejected)
     const auto object = room::loadRoomResource(*g.locator, asset("Bad/Object.room.json"));
     REQUIRE(!object.has_value());
     CHECK(object.error().message.contains("objects[0].pauseable"));
-    const auto prop = room::loadRoomResource(*g.locator, asset("Bad/Prop.room.json"));
-    REQUIRE(!prop.has_value()); // Props have nothing that progresses: no pauseability.
-    CHECK(prop.error().message.contains("pauseable"));
+    const auto layer = room::loadRoomResource(*g.locator, asset("Bad/Layer.room.json"));
+    REQUIRE(!layer.has_value());
+    CHECK(layer.error().message.contains("layers[0].pauseable"));
     const auto menu = room::loadInterfaceResource(*g.locator, asset("Bad/Menu.interface.json"));
     REQUIRE(!menu.has_value());
     CHECK(menu.error().message.contains("pauseable"));
@@ -8013,4 +8021,236 @@ SCHUIMM_TEST(Capture_ASaveGetsTheFrameDrawnAtItsBoundary)
     auto given = saves.readThumbnail("given");
     REQUIRE((given.has_value() && given->has_value()));
     CHECK((*given)->size() == (Extent2D{40, 23})); // The caller's image, not the game's bounds.
+}
+
+// --- Scenery layers (Rooms.md, "Scenery layers") -------------------------------------------------
+
+namespace {
+
+constexpr std::string_view layerScript = R"(var kept_sky: layer
+var kept_frame: layer
+
+func probe_layers():
+	var found: layer = get_layer("sky")
+	print(is_valid(found))
+	print(found == sky)
+	print(get_layer("mug") == None)
+	print(get_layer("panel_frame") == None)
+	print(get_position(sky))
+	set_position(sky, vec2(5, 6))
+	print(get_position(sky))
+	set_visible(sky, False)
+	print(is_visible(sky))
+	print(blocks_picking(sky))
+	set_blocks_picking(sky, True)
+	print(blocks_picking(sky))
+	print(get_size(sky))
+	print(get_hotspot(sky))
+	var widened: entity = sky
+	print(as_layer(widened) == sky)
+	print(as_object(widened) == None)
+	print(as_layer(get_object("mug")) == None)
+	var missing: layer
+	print(is_valid(missing))
+	var all: array[layer] = [sky, flag]
+	print(len(all))
+	print(all[1] == flag)
+	print(get_animation(flag))
+	print(is_pauseable(flag))
+	set_pauseable(flag, False)
+	print(is_pauseable(flag))
+	kept_sky = sky
+
+func name_layer():
+	print(get_name(sky))
+
+func make_interactive():
+	set_interactive(sky, True)
+
+func speak_layer():
+	say(sky, "Hello")
+
+func walk_to_layer():
+	walk_to_entity(get_actor("cook"), sky)
+
+func animate_static_layer():
+	play_animation(sky, "wave")
+
+func play_once():
+	wait(play_animation(flag, "once"))
+	print("flag done")
+
+func stop_flag():
+	stop_animation(flag)
+
+func hold_flag():
+	pause_animation(flag)
+
+func release_flag():
+	resume_animation(flag)
+
+func check_kept():
+	print(is_valid(kept_sky))
+	print(kept_sky == get_layer("sky"))
+
+func probe_interface_layers():
+	var frame: layer = get_interface_layer(get_interface("panel"), "panel_frame")
+	print(frame == panel_frame)
+	print(get_interface_layer(get_interface("panel"), "missing") == None)
+	set_position(frame, vec2(7, 8))
+	kept_frame = frame
+
+func check_interface_layer():
+	print(is_valid(kept_frame))
+	print(get_position(kept_frame))
+	print(kept_frame == panel_frame)
+)";
+
+constexpr std::string_view layeredKitchen = R"({ "version": 1, "id": "kitchen", "size": { "width": 400, "height": 300 },
+  "script": "Rooms/Kitchen.sch",
+  "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [400, 0], [400, 300], [0, 300]] } ] },
+  "layers": [ { "id": "sky", "sprite": "Art/sheet.png", "position": [0, 0] },
+              { "id": "flag", "position": [300, 40], "animation_resources": { "main": "Art/flag.anim.json" },
+                "animations": { "wave": { "resource": "main", "clip": "wave" }, "once": { "resource": "main", "clip": "once" } },
+                "default_animation": "wave" } ],
+  "objects": [ { "id": "mug", "position": [50, 50] }, { "id": "oven", "position": [200, 50] } ],
+  "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [100, 100] },
+              { "id": "cook_2", "actor": "Actors/Cook.actor.json", "position": [300, 200] } ] })";
+
+constexpr std::string_view flagAnimation = R"({ "version": 1, "clips": {
+  "wave": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 8, 8], "pivot": [4, 8], "duration": 6 } ] },
+  "once": { "loop": false, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 8, 8], "pivot": [4, 8], "duration": 3 },
+                                      { "image": "Art/sheet.png", "source": [8, 0, 8, 8], "pivot": [4, 8], "duration": 3 } ] }
+} })";
+
+void writeLayeredGame(Game& g)
+{
+    g.write("Scripts/Interface.sch", concat(interfaceScript, "\n", layerScript));
+    g.write("Art/flag.anim.json", flagAnimation);
+    g.write("Rooms/Kitchen.room.json", layeredKitchen);
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","visible":true,
+        "layers":[{"id":"panel_frame","sprite":"Art/sheet.png","position":[1,2]}]})");
+    g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Panel.interface.json"])"));
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    (void)g.joined();
+}
+
+} // namespace
+
+SCHUIMM_TEST(Layers_ScriptsFindAndControlLayers)
+{
+    Game g;
+    writeLayeredGame(g);
+    REQUIRE(g.runtime->start("probe_layers").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\nTrue\nTrue\nTrue\nvec2(0.0, 0.0)\nvec2(5.0, 6.0)\nFalse\nFalse\nTrue\n"
+                                     "vec2(64.0, 64.0)\nvec2(0.0, 0.0)\nTrue\nTrue\nTrue\nFalse\n2\nTrue\nwave\nTrue\nFalse\n"));
+    const room::SceneryLayer* sky = g.runtime->activeRoom()->layer("sky");
+    REQUIRE(sky != nullptr);
+    CHECK(sky->position() == (Vec2{5, 6}));
+    CHECK(!sky->visible());
+    CHECK(sky->blocksPicking());
+    CHECK(sky->definition().position == (Vec2{0, 0})); // The definition never changes.
+}
+
+SCHUIMM_TEST(Layers_AreNotInteractive)
+{
+    Game g;
+    writeLayeredGame(g);
+    for (const char* name : {"name_layer", "make_interactive", "speak_layer", "walk_to_layer"}) {
+        REQUIRE(g.runtime->start(name).has_value());
+        g.frames();
+        const std::string text = g.joined();
+        if (!text.contains("scenery layers do not support this operation")) std::fprintf(stderr, "%s: %s\n", name, text.c_str());
+        CHECK(text.contains("scenery layers do not support this operation"));
+    }
+    REQUIRE(g.runtime->start("animate_static_layer").has_value());
+    g.frames();
+    CHECK(g.joined().contains("layer 'sky' has no animations"));
+}
+
+SCHUIMM_TEST(Layers_AnimationsFinishPauseAndCancel)
+{
+    Game g;
+    writeLayeredGame(g);
+    // Six ticks: the playback finishes within the first frame (0.1 s).
+    REQUIRE(g.runtime->start("play_once").has_value());
+    g.frames(2);
+    CHECK_EQ(g.joined(), std::string("flag done\n"));
+
+    // Paused playbacks wait; resumed ones finish.
+    REQUIRE(g.runtime->start("play_once").has_value());
+    REQUIRE(g.runtime->start("hold_flag").has_value());
+    g.frames(3);
+    CHECK_EQ(g.joined(), std::string());
+    REQUIRE(g.runtime->start("release_flag").has_value());
+    g.frames(2);
+    CHECK_EQ(g.joined(), std::string("flag done\n"));
+
+    // Stopping cancels the waiter.
+    REQUIRE(g.runtime->start("play_once").has_value());
+    REQUIRE(g.runtime->start("stop_flag").has_value());
+    g.frames(3);
+    CHECK(!g.joined().contains("flag done"));
+
+    // Leaving the room ends the layer, and its playback with it.
+    REQUIRE(g.runtime->start("play_once").has_value());
+    g.enter("Rooms/Garden.room.json");
+    g.frames(3);
+    CHECK(!g.joined().contains("flag done"));
+}
+
+SCHUIMM_TEST(Layers_HandlesExpireWithTheirRoomAndNeverRebind)
+{
+    Game g;
+    writeLayeredGame(g);
+    REQUIRE(g.runtime->start("probe_layers").has_value());
+    g.frames();
+    (void)g.joined();
+    g.enter("Rooms/Garden.room.json");
+    REQUIRE(g.runtime->start("check_kept").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\nFalse\n")); // Stale is not null: no layer in the garden.
+    g.enter("Rooms/Kitchen.room.json");
+    (void)g.joined();
+    REQUIRE(g.runtime->start("check_kept").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("False\nFalse\n")); // A new instance: the old handle stays stale.
+    // Authored defaults return with the new instance.
+    const room::SceneryLayer* sky = g.runtime->activeRoom()->layer("sky");
+    REQUIRE(sky != nullptr);
+    CHECK(sky->position() == (Vec2{0, 0}));
+    CHECK(sky->visible());
+}
+
+SCHUIMM_TEST(Layers_PersistentInterfaceLayersKeepTheirState)
+{
+    Game g;
+    writeLayeredGame(g);
+    REQUIRE(g.runtime->start("probe_interface_layers").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\nTrue\n"));
+    g.enter("Rooms/Garden.room.json");
+    (void)g.joined();
+    REQUIRE(g.runtime->start("check_interface_layer").has_value());
+    g.frames();
+    CHECK_EQ(g.joined(), std::string("True\nvec2(7.0, 8.0)\nTrue\n"));
+}
+
+SCHUIMM_TEST(Layers_PauseFreezesPauseableLayers)
+{
+    Game g;
+    writeLayeredGame(g);
+    room::RoomInstance& room = *g.runtime->activeRoom();
+    room::SceneryLayer& flag = *room.layer("flag");
+    g.runtime->context().setGamePaused(true);
+    const auto ticks = flag.player().elapsedTicks();
+    g.frames(1, 0.05); // Three ticks: half of the looping clip.
+    CHECK_EQ(flag.player().elapsedTicks(), ticks); // Inherits the room's pauseability.
+    flag.setPauseable(false);
+    g.frames(1, 0.05); // Three ticks: half of the looping clip.
+    CHECK(flag.player().elapsedTicks() > ticks);
+    g.runtime->context().setGamePaused(false);
 }

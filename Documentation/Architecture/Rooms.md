@@ -1,6 +1,6 @@
 # Rooms: room resources and room instances
 
-A room is the place an adventure scene happens: a background, decoration, interactive objects,
+A room is the place an adventure scene happens: scenery layers (the background and decoration), interactive objects,
 walkable floor, named areas and, optionally, a compiled script that says what the objects do.
 This document describes the room resource file format and how rooms are loaded, validated, shared
 and instantiated (`Source/Room`, library `schuimm_room`). Actors and their placements in rooms are
@@ -10,7 +10,7 @@ Room resources are written by hand for now. A future Development Kit will author
 and generate these files. The format belongs to the runtime, not to the editor: the
 Development Kit is one producer of it, and the engine does not depend on it.
 
-Rooms are drawn (background, props, objects and actors in one depth order, see
+Rooms are drawn (scenery layers, objects and actors in one depth order, see
 [Actors.md](Actors.md#rendering)). Actors walk through the walkable areas
 ([Navigation.md](Navigation.md)) and are scaled by the scale map ([Actors.md](Actors.md#perspective)).
 
@@ -42,9 +42,10 @@ script [`Kitchen.sch`](../Rooms/Examples/Kitchen.sch). Both are loaded by the te
     "id": "kitchen",
     "size": { "width": 2560, "height": 1440 },
     "script": "Rooms/Kitchen/Kitchen.sch",
-    "background": { "image": "Rooms/Kitchen/Assets/background.png" },
-    "props": [
-        { "id": "table", "sprite": "Rooms/Kitchen/Assets/table.png", "position": [800, 500], "pivot": [0, 0] }
+    "layers": [
+        { "id": "kitchen_background", "sprite": "Rooms/Kitchen/Assets/background.png", "position": [0, 0] },
+        { "id": "table", "sprite": "Rooms/Kitchen/Assets/table.png", "position": [800, 500], "pivot": [0, 0],
+          "blocks_picking": true }
     ],
     "objects": [
         { "id": "blender", "sprite": "Rooms/Kitchen/Assets/blender.png", "position": [420, 310], "pivot": [24, 60] },
@@ -79,25 +80,34 @@ property may be left out or set to `null` (the two mean the same).
 | `size` | `{ "width", "height" }`, **required** | integers from 1 to 65536: the room's size in pixels |
 | `camera` | `{ "position": [x, y], "zoom": z }` | where the camera starts when the room is entered: the view centre in room coordinates (default (0, 0)) and the zoom (0.05 to 64, default 1). The camera is kept inside the room ([Adventure.md](Adventure.md#functions)) |
 | `script` | asset path | the room's script source (`.sch`): its identity in the game program. The build compiles it; the runtime does not read it |
-| `background` | `{ "image": asset path }` | the background image, drawn at the room origin |
-| `props` | array of props | non-interactive images (see below) |
+| `layers` | array of scenery layers | non-interactive artwork: the background, decoration, foreground (see below) |
 | `objects` | array of objects | interactive objects (see below) |
 | `scale_map` | scale map | character scale by ground position (see below) |
 | `navigation` | `{ "walkable_areas": [...] }` | walkable polygons (see below) |
 | `regions` | array of regions | named geometry (see below) |
 | `actors` | array of actor placements | where and how actors appear ([Actors.md](Actors.md#placements)) |
 
-**Props** (`props[]`): `{ "id", "sprite", "position", "pivot", "blocks_picking" }`.
-- `id`: identifier, required.
-- `sprite`: asset path, required.
+**Scenery layers** (`layers[]`): non-interactive artwork that scripts can still name, move,
+show, hide, pause and animate (see [Scenery layers](#scenery-layers)). A room has no separate
+background: the background is a layer at the room origin, usually the first one.
+- `id`: identifier, required. It is an [authored identifier](../Scripting/Language.md#38-authored-identifiers)
+  of type `layer`, unique in the game like object ids.
+- artwork, required: either a static `sprite` (asset path) with an optional `pivot` (point,
+  default `[0, 0]`), or an animation configuration (`animation_resources`, `animations`,
+  `default_animation`, as for objects; no `pivot`). A layer has no `text`.
 - `position`: point, required.
-- `pivot`: point, default `[0, 0]`.
-- `blocks_picking`: boolean, defaults to `true`. Set it to `false` for click-through artwork.
+- `visible`: boolean, default `true`.
+- `pauseable`: boolean; when left out the layer follows its room (or interface).
+- `blocks_picking`: boolean, default `false`. A blocking layer stops picking behind its
+  non-transparent pixels; set it on foreground artwork that should hide what is behind it.
+
+A layer has no `name`, `interactive`, `hit_area`, `interaction` or `speech`: those keys are
+rejected.
 
 **Objects** (`objects[]`): `{ "id", "position", ... }` can include a string `name` for the
 initial display name, which defaults to the object ID. `set_name` changes the name for the
 current instance. Each object can have one of three visuals:
-- a **static sprite**: `sprite` (asset path) and `pivot`, as for props;
+- a **static sprite**: `sprite` (asset path) and `pivot`, as for layers;
 - an **animation configuration**:
   - `animation_resources`: `{ name: .anim.json path }`;
   - `animations`: `{ name: { "resource", "clip" } }`, with no directions;
@@ -168,16 +178,16 @@ that room position. Screen-space input and `get_entity_at_screen` search the vis
 scenes before consulting the room. [Unified picking](Adventure.md#unified-picking)
 
 Room hit tests follow drawing order. Greater ground y is in front. At equal
-depth, props draw first, then objects, then actors. Later placements of the same kind are in
-front. If the query encounters a blocking prop's nonzero alpha before it finds an eligible
-entity, it returns a null entity. Transparent prop pixels and props with
-`"blocks_picking": false` let picks pass through. Props are decorative and have no entity
-reference or script handlers. The room background lets picks pass through.
+depth, layers draw first, then objects, then actors. Later placements of the same kind are in
+front. Picking never returns a layer. If the query encounters the nonzero alpha of a visible
+layer with `blocks_picking` before it finds an eligible entity, it returns a null entity.
+Transparent layer pixels, hidden layers and layers without `blocks_picking` (the default, as
+for a background) let picks pass through.
 
 Sprites use the current frame and source rectangle, translated by the sprite pivot, scaled
 as drawn and flipped when the frame is mirrored. A source pixel with any nonzero alpha is
 hittable. The sprite's right and bottom edges are excluded. The room holds one CPU-side bit
-per source pixel. Props, objects and animation frames share the same mask when they use the
+per source pixel. Layers, objects and animation frames share the same mask when they use the
 same image. Masks use decoded image alpha and need no graphics device.
 
 A custom area replaces the sprite test. An object without artwork is selectable only if it
@@ -196,7 +206,7 @@ positive dimensions. Polygons must be simple and may be concave. Rectangle edges
 boundaries are included. Polygons use the engine's standard local geometry tolerance. The area
 moves with the origin and scales with the actor's effective scale. Facing, sprite mirroring
 and animation frames leave a custom area unchanged. Moving or hiding an object without artwork
-affects its pickable area. Artwork painted into the room background stays in place.
+affects its pickable area. Artwork painted into a background layer stays in place.
 
 ### Room geometry
 
@@ -231,8 +241,8 @@ Either winding order is accepted, as are concave polygons and collinear points t
 - **Asset path**: see [Asset paths](#asset-paths).
 
 **Identifier uniqueness**:
-- Props and objects share one namespace, since both are things in the room that later systems and scripts may name. So a prop and an object cannot both be called `table`.
-- Walkable areas, regions and props have their own namespaces. Object and actor placement ids are [authored identifiers](../Scripting/Language.md#38-authored-identifiers): the game build checks that they are unique in the whole game (another room's objects and actors, interfaces, interface objects and items included), except for a recurring actor. A single room file cannot check that.
+- Layers and objects share one namespace, since scripts name both. So a layer and an object cannot both be called `table`.
+- Walkable areas and regions have their own namespaces. Layer, object and actor placement ids are [authored identifiers](../Scripting/Language.md#38-authored-identifiers): the game build checks that they are unique in the whole game (another room's layers, objects and actors, interfaces, interface layers and objects, and items included), except for a recurring actor. A single room file cannot check that.
 - Room ids should be unique within a game. A single file cannot check that, so it is the job of the game's room list (and later the Development Kit).
 
 **Unknown properties are errors**, at every level. An unknown property is almost always a typo (`"sprtie"`), and silently ignoring it would hide the mistake. Duplicate keys in a JSON object are errors too.
@@ -392,6 +402,39 @@ destroyed ([Runtime.md](../Scripting/Runtime.md#script-state-global-and-instance
 
 `dispatchActor(actorId, event, arguments)` runs a handler of an actor's `actor:` declaration (its actor resource's script) for that actor, owned by the actor ([Actors.md](Actors.md#scripts)). Destroying the room cancels the coroutines of the room and of every one of its actors.
 
+## Scenery layers
+
+A scenery layer (`room::SceneryLayer`, `Room/SceneryLayer.h`) is the live instance of a
+`layers[]` entry, in a room or an [interface scene](Adventure.md#interface-scenes). It is the one
+kind of artwork that is not interactive: a background, a column, a sky, fog, a foreground post.
+It replaces the earlier `background` and `props`, which had no run-time instance.
+
+- **Identity.** A layer has a handle from the same process-wide counter as objects and actors,
+  never reused. Its script type is `layer`, a subtype of `entity`
+  ([Language.md](../Scripting/Language.md#33-entity-types)). Its id is an authored identifier;
+  `get_layer(id)` finds a layer in the active room and `get_interface_layer(scene, id)` one in an
+  interface scene. A handle becomes stale with its room or interface instance and never names a
+  later instance's layer: entering the room again creates new layers with authored defaults.
+- **State.** Position, visibility, pauseability (`null` follows the owner), `blocks_picking`, and
+  for an animated layer its animation playback. Changing state never changes the resource.
+- **What scripts can do.** `get_position`/`set_position`, `is_visible`/`set_visible`,
+  `is_pauseable`/`set_pauseable`, `get_width`/`get_height`/`get_size`/`get_hotspot` (the
+  unscaled artwork), the animation natives (`play_animation`, `get_animation`, `stop_animation`,
+  `pause_animation`, `resume_animation`; a static layer has no animations),
+  `blocks_picking`/`set_blocks_picking`, `is_valid` and `as_layer`.
+- **What they cannot.** Everything interactive: names, `set_interactive`, speech, interaction
+  positions, approach (`walk_to_entity`), handlers and events. Those natives take an `entity`
+  and stop the script with "scenery layers do not support this operation: they are not
+  interactive (use an object)". Picking never returns a layer.
+- **Order.** Layers take part in the room's one depth order with objects and actors
+  ([Actors.md](Actors.md#rendering)): ground y, then layers before objects before actors, then
+  file order. A background at the origin is at depth 0, behind everything standing in the room.
+- **Pause.** A layer freezes its animation while the game is paused if its own `pauseable`, or
+  when that is unset its room's or interface's, says so.
+- **Snapshots.** Room and interface records carry each layer's state by id
+  ([Snapshots.md](Snapshots.md)); references to layers in script values keep their identity
+  across a save and load.
+
 ## Operation events
 
 A room reports the end of each operation to one optional listener
@@ -442,7 +485,8 @@ when another one starts right after.
 - **Parsing:** a minimal room, a full room and `null` optional properties.
 - **Rejection, each with its property path:**
   - every required property; unsupported versions; invalid dimensions;
-  - invalid and duplicate identifiers, including the shared prop/object namespace;
+  - invalid and duplicate identifiers, including the shared layer/object namespace;
+  - layer artwork rules, and the removed `background` and `props` keys;
   - every scale-map and polygon rule; region shapes;
   - invalid asset paths; malformed JSON with line and column; duplicate keys; unknown properties.
 - **Assets:** missing-asset checks without image decoding.

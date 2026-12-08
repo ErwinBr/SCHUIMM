@@ -40,8 +40,10 @@ enum class Domain : std::uint8_t {
     Room,
     PauseKey,
     MovementRequest,
+    Layer, // Room and interface scenery layers.
 };
-inline constexpr std::size_t domainCount = static_cast<std::size_t>(Domain::MovementRequest) + 1;
+inline constexpr Domain lastDomain = Domain::Layer;
+inline constexpr std::size_t domainCount = static_cast<std::size_t>(lastDomain) + 1;
 [[nodiscard]] const char* toString(Domain domain) noexcept;
 
 using SnapshotId = std::uint32_t;

@@ -47,6 +47,7 @@ Value entityValue(ScriptType type, ObjectRef reference)
     switch (type) {
     case ScriptType::Actor: return Value::fromActor(reference);
     case ScriptType::Item: return Value::fromItem(reference);
+    case ScriptType::Layer: return Value::fromLayer(reference);
     case ScriptType::Interface: return Value::fromInterface(reference);
     case ScriptType::Sound: return Value::fromSound(reference);
     case ScriptType::Room: return Value::fromRoom(reference);
@@ -74,6 +75,7 @@ std::optional<Domain> referenceDomain(ScriptType type) noexcept
     case ScriptType::Actor: return Domain::Actor;
     case ScriptType::Object: return Domain::Object;
     case ScriptType::Item: return Domain::Item;
+    case ScriptType::Layer: return Domain::Layer;
     case ScriptType::Interface: return Domain::Interface;
     case ScriptType::Sound: return Domain::Sound;
     case ScriptType::Room: return Domain::Room;
@@ -192,6 +194,7 @@ Result<ValueRecord> ScriptCapture::value(const Value& value)
     case ScriptType::Actor:
     case ScriptType::Object:
     case ScriptType::Item:
+    case ScriptType::Layer:
     case ScriptType::Interface:
     case ScriptType::Sound:
     case ScriptType::Room: {
@@ -488,6 +491,7 @@ private:
         case ScriptType::Actor:
         case ScriptType::Object:
         case ScriptType::Item:
+        case ScriptType::Layer:
         case ScriptType::Interface:
         case ScriptType::Sound:
         case ScriptType::Room: return reference(*referenceDomain(value.type), true);
@@ -988,6 +992,7 @@ Result<Value> ScriptRestore::value(const ValueRecord& record)
     case ScriptType::Actor:
     case ScriptType::Object:
     case ScriptType::Item:
+    case ScriptType::Layer:
     case ScriptType::Interface:
     case ScriptType::Sound:
     case ScriptType::Room: {

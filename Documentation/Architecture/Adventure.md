@@ -380,7 +380,7 @@ func flashback():
 | `fade_out()`, `fade_out(duration: float)`, `fade_out(duration, color: string)` | suspending | covers the room; omitted values: the game's `"transition"` duration and colour |
 | `fade_in()`, `fade_in(duration: float)`, `fade_in(duration, color: string)` | suspending | reveals the room (from the given colour) |
 
-* **What fades:** the room presentation only (background, props, objects, actors), as a colour
+* **What fades:** the room presentation only (scenery layers, objects, actors), as a colour
   over the virtual screen. Interfaces, inventory items in them, speech, narration and the cursor
   are never covered. The camera does not move it. Fading changes no visibility, interactivity,
   animation, walking or audio: a covered room goes on living. It also works without a room.
@@ -468,13 +468,14 @@ files.
 
 ## Entity references
 
-`get_actor(id)` and `get_object(id)` look an entity up in the active room by its id. They return
-a null reference if there is no such entity (or no active room). `get_item(id)` looks up a
-declared item anywhere in the session. All three use opaque, process-unique handles
-(`ObjectRef`).
+`get_actor(id)`, `get_object(id)` and `get_layer(id)` look an entity up in the active room by its
+id. They return a null reference if there is no such entity (or no active room). `get_item(id)`
+looks up a declared item anywhere in the session. All use opaque, process-unique handles
+(`ObjectRef`). A `layer` is a [scenery layer](Rooms.md#scenery-layers): an entity that scripts
+can move, show, hide and animate but that is never interactive.
 
-The engine resolves actor and object references against the room and item references against
-the session.
+The engine resolves actor, object and layer references against the room (or the interface
+scenes) and item references against the session.
 
 | Reference | Result |
 |---|---|
@@ -483,8 +484,8 @@ the session.
 | a live actor, room object or item | the call proceeds if the entity supports the operation |
 
 `is_valid(e)` never fails; it is false for null and expired references. Functions declared for
-`actor` accept only actors, and the compiler enforces it. Use `as_actor(e)`, `as_object(e)` or
-`as_item(e)` to get a matching live reference. Each returns a typed null for a different
+`actor` accept only actors, and the compiler enforces it. Use `as_actor(e)`, `as_object(e)`,
+`as_item(e)` or `as_layer(e)` to get a matching live reference. Each returns a typed null for a different
 entity kind or an expired reference. Room movement, position and animation operations require
 a suitable room entity.
 
@@ -559,7 +560,7 @@ and inventory removal.
 
 A visible scene draws its possessed, assigned, visible items directly from their authored
 sprites. The item's hotspot sits at the scene origin plus its local position. Within a
-scene, greater local Y draws in front. At equal Y, props draw before objects and items,
+scene, greater local Y draws in front. At equal Y, layers draw before objects and items,
 and items draw in inventory order. The picker traverses the same order backward and uses
 item alpha and interactivity. A placed item becomes eligible again when reacquired if its
 visibility is still enabled.
@@ -667,7 +668,7 @@ interface:
 Authored identifiers follow: after loading, `inventory` names the new scene and its objects;
 after unloading, `None`. A captured `interface` reference stays with the old scene (invalid).
 
-The scene has a virtual-screen origin. Its objects and props use local positions, so moving the
+The scene has a virtual-screen origin. Its layers and objects use local positions, so moving the
 scene offsets all of its artwork. A scene and its objects retain their identities, display names,
 private state and playback across room changes. Hiding a scene leaves its object visibility
 settings intact and its scripts and animations continue to advance.
@@ -676,17 +677,18 @@ settings intact and its scripts and animations continue to advance.
 |---|---|
 | `get_interface(id: string) -> interface` | Look up a scene, or return a typed null. |
 | `get_interface_object(scene: interface, id: string) -> object` | Look up an object by its ID within that scene. |
+| `get_interface_layer(scene: interface, id: string) -> layer` | Look up a [scenery layer](Rooms.md#scenery-layers) by its ID within that scene. |
 | `get_position` / `set_position` | Read or move the scene origin in virtual-screen coordinates. For an interface object the position is local to its scene. |
 | `is_visible` / `set_visible` | Read or change the visibility of the scene or object. |
 | `is_valid(scene: interface)` | Check whether a scene handle is live in this session. |
 | `is_modal` / `set_modal` | Read or change whether a visible scene stops picking through empty space. |
-| `get_layer` / `set_layer` | Read or change the scene's signed integer drawing layer. |
+| `get_order` / `set_order` | Read or change the scene's signed integer stacking order (`"order"` in the resource). |
 | `has_event` / `trigger_event` | Query or invoke handlers on a scene or one of its objects. |
 
 Draw the active room, call `AdventureRuntime::drawInterfaces`, then draw the cursor. The
 interface pass uses the virtual-screen view and restores the renderer's previous view.
-Higher layers draw later. Equal layers draw in manifest order, with later declarations in
-front. Props and objects use the room's Y-depth convention. Texture preparation happens when
+Higher orders draw later. Equal orders draw in manifest order, with later declarations in
+front. Within a scene, layers and objects use the room's Y-depth convention. Texture preparation happens when
 a visible scene first draws. Unified picking uses this same order from front to back.
 [Unified picking](#unified-picking)
 
@@ -923,7 +925,9 @@ image goes at the first frame after nothing holds the image any more.
 
 | Function | Category | Notes |
 |---|---|---|
-| `get_actor(id: string) -> actor`, `get_object(id: string) -> object` | immediate | null reference if missing |
+| `get_actor(id: string) -> actor`, `get_object(id: string) -> object`, `get_layer(id: string) -> layer` | immediate | null reference if missing |
+| `set_blocks_picking(target: layer, blocks: bool)`, `blocks_picking(target: layer) -> bool` | immediate | whether a scenery layer's non-transparent pixels stop picking behind it |
+| `as_layer(e: entity) -> layer` | immediate | the entity as a scenery layer, or a null layer |
 | `is_valid(target: entity) -> bool` | immediate | |
 | `has_event(target: entity, event: string) -> bool` | immediate | whether the target's behaviour has the named handler |
 | `trigger_event(target: entity, event: string, ...arguments) -> bool` | suspending | invokes a handler with validated arguments and waits for completion |
@@ -1011,7 +1015,7 @@ as `PAGE_UP`. Wheel deltas use lines, with positive y away from the player.
 
 Each button event captures a room position and a unified pick together when the native
 transition arrives. Use the captured position as a walking destination and the captured
-target to dispatch an event. Scripts receive a null entity for a miss, a blocking prop or
+target to dispatch an event. Scripts receive a null entity for a miss, a blocking layer or
 uncovered modal space. The handler still runs in each case.
 
 ```python
@@ -1060,7 +1064,7 @@ overlays, then draws the software cursor using the current virtual-screen mouse 
 the selection after that frame's scripts. The runtime samples hover every
 update even when the mouse is stationary. A notification is queued when the picked
 entity identity changes, including switching to a null entity when the pick is blocked
-by a prop or visible modal scene, or when the pointer leaves the viewport. The script query recalculates immediately, including
+by a blocking layer or visible modal scene, or when the pointer leaves the viewport. The script query recalculates immediately, including
 after a scripted mutation. Changes made by scripts during the scheduler step are
 sampled for notifications on the following update.
 
@@ -1068,10 +1072,10 @@ sampled for notifications on the following update.
 
 Native pointer input uses the focused virtual viewport, accounting for DPI and letterboxing.
 The picker visits visible interface scenes from front to back. Each scene tests its objects
-items and props in reverse draw order, using the scene origin to convert to local
-coordinates. When an eligible interactive object or item is hit, the picker returns its handle. A blocking prop's
-covered pixels stop the search and return a null entity. Transparent pixels and click-through
-props allow the search to continue. A visible modal scene also stops the search at empty
+items and layers in reverse draw order, using the scene origin to convert to local
+coordinates. When an eligible interactive object or item is hit, the picker returns its handle. A visible blocking layer's
+covered pixels stop the search and return a null entity. Transparent pixels and layers without
+`blocks_picking` allow the search to continue; a layer is never returned. A visible modal scene also stops the search at empty
 space. Otherwise the picker converts the point through the room camera and applies the room's
 existing hit tests. [Room hit tests](Rooms.md#picking-entities)
 
@@ -1183,7 +1187,7 @@ remain available across room changes. The renderer places the artwork at the vir
 pointer position minus the authored hotspot. It uses the standard texture cache and
 premultiplied-alpha drawing, independent of the room camera and hit testing.
 `"pixel_perfect": true` rounds the cursor anchor, the camera's screen translation,
-and the final top-left of interface props, objects, and items to whole virtual pixels.
+and the final top-left of interface layers, objects, and items to whole virtual pixels.
 Interface picking uses the same snapped placements. Authored hit areas move with the
 artwork, and an artwork-free object's hit area follows its snapped anchor. Script positions
 and the pointer coordinates used for input and picking retain their precision.

@@ -9,22 +9,23 @@ namespace schuimm::room {
 
 Result<RoomTextures> RoomTextures::prepare(TextureCache& textures, const LoadedRoom& room, TextureSettings settings)
 {
-    return prepareArtwork(textures, room.imageSizes, room.objectAnimations, room.actors, settings);
+    return prepareArtwork(textures, room.imageSizes, room.objectAnimations, room.layerAnimations, room.actors, settings);
 }
 
 Result<RoomTextures> RoomTextures::prepareScene(TextureCache& textures, const SceneArtwork& artwork,
                                                  TextureSettings settings)
 {
-    return prepareArtwork(textures, artwork.imageSizes, artwork.objectAnimations, {}, settings);
+    return prepareArtwork(textures, artwork.imageSizes, artwork.objectAnimations, artwork.layerAnimations, {}, settings);
 }
 
 Result<RoomTextures> RoomTextures::prepareArtwork(
     TextureCache& textures, const std::map<AssetPath, Extent2D>& sizes,
     std::span<const std::shared_ptr<const ObjectAnimationSet>> objectAnimations,
+    std::span<const std::shared_ptr<const ObjectAnimationSet>> layerAnimations,
     std::span<const std::shared_ptr<const ActorResource>> actors, TextureSettings settings)
 {
     RoomTextures prepared;
-    // Background, props and objects: their size must match the header size they are placed with.
+    // Layers and objects: their size must match the header size they are placed with.
     for (const auto& [image, size] : sizes) {
         auto texture = textures.load(ResourceId<Image>(image), settings);
         if (!texture) return std::unexpected(texture.error());
@@ -35,7 +36,7 @@ Result<RoomTextures> RoomTextures::prepareArtwork(
         }
         prepared.textures_.emplace(image, std::move(*texture));
     }
-    // Every clip of every animation resource an actor or animated object uses.
+    // Every clip of every animation resource an actor, animated object or animated layer uses.
     std::vector<std::pair<const AssetPath*, const animation::AnimationResource*>> resources;
     for (const auto& actor : actors) {
         if (!actor) continue;
@@ -43,9 +44,11 @@ Result<RoomTextures> RoomTextures::prepareArtwork(
             resources.emplace_back(&animationResource.path, animationResource.resource.get());
         }
     }
-    for (const auto& set : objectAnimations) {
-        if (!set) continue;
-        for (const auto& [path, resource] : set->resources) resources.emplace_back(&path, resource.get());
+    for (const auto animations : {objectAnimations, layerAnimations}) {
+        for (const auto& set : animations) {
+            if (!set) continue;
+            for (const auto& [path, resource] : set->resources) resources.emplace_back(&path, resource.get());
+        }
     }
     for (const auto& [path, resource] : resources) {
         for (const animation::AnimationClip& clip : resource->clips) {

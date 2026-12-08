@@ -5,9 +5,9 @@
   "visible": false,
   "persistent": true,
   "modal": true,
-  "layer": 30,
-  "props": [
-    { "id": "dialogue_frame", "sprite": "Interface/dialogue-panel.png", "position": [0, 0], "pivot": [0, 0] }
+  "order": 30,
+  "layers": [
+    { "id": "dialogue_frame", "sprite": "Interface/dialogue-panel.png", "position": [0, 0], "pivot": [0, 0], "blocks_picking": true }
   ],
   "objects": [
     { "id": "reply_1", "position": [16, 10],

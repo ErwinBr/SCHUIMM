@@ -340,6 +340,7 @@ SCHUIMM_TEST(World_ReferencesKeepTheirIdentity)
                                      "inventory 2 Brass key\n"
                                      "cursor True False\n"
                                      "picture 3 words 3\n"
+                                     "layers True 3 True True\n"
                                      "paused False cook pauseable False\n"));
     // Authored identifiers resolve to the restored entities.
     InterfaceScene* note = w.runtime().interfaceScene("note");
@@ -387,6 +388,16 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
     rejects("owner", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.owners.push_back({OwnerRecord::Kind::Actor, 9}); });
     rejects("globals", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.script.globals.pop_back(); });
     rejects("image", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].imageSize.x = -1.0f; });
+    rejects("layers", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers.pop_back(); });
+    rejects("layer id", ErrorCode::InvalidData, [](SessionSnapshot& s) { std::swap(s.world.room->layers[0].id, s.world.room->layers[1].id); });
+    rejects("layer position", ErrorCode::InvalidData, [](SessionSnapshot& s) {
+        s.world.room->layers[0].state.position.x = std::numeric_limits<float>::infinity();
+    });
+    rejects("layer animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers[1].state.artwork.animation = "missing"; });
+    rejects("static layer animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->layers[0].state.artwork.animation = "flutter"; });
+    rejects("interface layers", ErrorCode::InvalidData, [](SessionSnapshot& s) {
+        for (InterfaceRecord& record : s.world.interfaces) record.layers.clear();
+    });
     // A valid snapshot still restores afterwards.
     REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
 }

@@ -210,6 +210,7 @@ void Value::copyPayload(const Value& other) noexcept
     case ScriptType::Object:
     case ScriptType::Actor:
     case ScriptType::Item:
+    case ScriptType::Layer:
     case ScriptType::Interface:
     case ScriptType::Sound: object_ = other.object_; break;
     case ScriptType::Room: object_ = other.object_; break;
@@ -365,6 +366,14 @@ Value Value::fromItem(ObjectRef item) noexcept
     return v;
 }
 
+Value Value::fromLayer(ObjectRef layer) noexcept
+{
+    Value v;
+    v.type_ = ScriptType::Layer;
+    v.object_ = layer.id;
+    return v;
+}
+
 Value Value::fromActor(ObjectRef actor) noexcept
 {
     Value v;
@@ -409,6 +418,7 @@ std::string toDisplayString(const Value& value)
     case ScriptType::Object: return "object#" + std::to_string(value.asObject().id);
     case ScriptType::Actor: return "actor#" + std::to_string(value.asReference().id);
     case ScriptType::Item: return "item#" + std::to_string(value.asReference().id);
+    case ScriptType::Layer: return "layer#" + std::to_string(value.asReference().id);
     case ScriptType::Interface: return "interface#" + std::to_string(value.asReference().id);
     case ScriptType::Sound: return "sound#" + std::to_string(value.asReference().id);
     case ScriptType::Room: return "room#" + std::to_string(value.asReference().id);

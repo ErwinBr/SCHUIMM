@@ -138,6 +138,7 @@ bool usesReference(ScriptType type) noexcept
     case ScriptType::Object:
     case ScriptType::Actor:
     case ScriptType::Item:
+    case ScriptType::Layer:
     case ScriptType::Interface:
     case ScriptType::Sound:
     case ScriptType::Room:
@@ -171,7 +172,7 @@ void encodeReference(ByteWriter& out, const Reference& reference)
 
 bool decodeReference(SnapshotDecoder& in, Reference& reference)
 {
-    if (!in.enumeration(reference.domain, Domain::MovementRequest, "a reference domain") ||
+    if (!in.enumeration(reference.domain, lastDomain, "a reference domain") ||
         !in.enumeration(reference.state, Reference::State::Stale, "a reference state") || !in.u32(reference.id, "a reference id")) {
         return false;
     }

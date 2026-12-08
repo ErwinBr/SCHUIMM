@@ -4,7 +4,7 @@
   "position": [320, 8],
   "visible": false,
   "persistent": true,
-  "layer": 50,
+  "order": 50,
   "pauseable": false,
   "objects": [
     { "id": "notice_text", "position": [0, 0], "interactive": false,

@@ -19,9 +19,9 @@ struct InterfaceResource {
     // Loaded when the game starts and kept across room changes (until unloaded); otherwise loaded
     // with load_interface() and destroyed when the room changes.
     bool persistent = false;
-    std::int64_t layer = 0;
+    std::int64_t order = 0; // Stacking among interfaces: higher is in front.
     bool pauseable = true; // Whether the interface freezes while the game is paused.
-    std::vector<RoomProp> props;
+    std::vector<SceneryLayerDefinition> layers;
     std::vector<RoomObjectDefinition> objects;
 };
 

@@ -1,0 +1,86 @@
+#include "Room/SceneryLayer.h"
+
+#include "Core/Common/StringBuilder.h"
+#include "Room/ActorInstance.h"
+#include "Script/Runtime/EntityHandles.h"
+
+#include <cmath>
+#include <utility>
+
+namespace schuimm::room {
+
+SceneryLayer SceneryLayer::create(const SceneryLayerDefinition& definition,
+                                  std::shared_ptr<const ObjectAnimationSet> animations)
+{
+    return SceneryLayer(definition, script::allocateEntityHandle(), std::move(animations));
+}
+
+SceneryLayer::SceneryLayer(const SceneryLayerDefinition& definition, script::ObjectRef handle,
+                           std::shared_ptr<const ObjectAnimationSet> animations)
+    : definition_(&definition)
+    , handle_(handle)
+    , position_(definition.position)
+    , visible_(definition.visible)
+    , pauseable_(definition.pauseable)
+    , blocksPicking_(definition.blocksPicking)
+    , artwork_(std::move(animations))
+{
+}
+
+SceneryLayer::SceneryLayer(const SceneryLayer& other)
+    : definition_(other.definition_)
+    , handle_(other.handle_)
+    , position_(other.position_)
+    , visible_(other.visible_)
+    , pauseable_(other.pauseable_)
+    , blocksPicking_(other.blocksPicking_)
+    , artwork_(other.artwork_)
+{
+}
+
+std::string SceneryLayer::what() const
+{
+    return concat("layer '", id(), "'");
+}
+
+Status SceneryLayer::setPosition(Vec2 position)
+{
+    const auto valid = [](float c) { return std::isfinite(c) && std::fabs(c) <= maxActorCoordinate; };
+    if (!valid(position.x) || !valid(position.y)) {
+        return makeError(ErrorCode::InvalidArgument,
+                         concat(what(), ": position (", position.x, ", ", position.y, ") must be finite and within ",
+                                static_cast<double>(maxActorCoordinate), " pixels of the origin"));
+    }
+    position_ = position;
+    return {};
+}
+
+std::optional<RoomSprite> SceneryLayer::sprite(const std::map<AssetPath, Extent2D>& sizes) const
+{
+    if (auto frame = artwork_.frameSprite(position_)) return frame;
+    if (definition_->sprite) return makeStaticSceneSprite(sizes, *definition_->sprite, position_, definition_->pivot);
+    return std::nullopt;
+}
+
+SceneryLayer::State SceneryLayer::captureState() const
+{
+    return {position_, visible_, pauseable_, blocksPicking_, artwork_.captureState()};
+}
+
+Status SceneryLayer::restoreState(const State& state)
+{
+    const auto valid = [](float c) { return std::isfinite(c) && std::fabs(c) <= maxActorCoordinate; };
+    if (!valid(state.position.x) || !valid(state.position.y)) {
+        return makeError(ErrorCode::InvalidData, concat(what(), ": invalid position"));
+    }
+    auto artwork = artwork_.restored(state.artwork, what());
+    if (!artwork) return std::unexpected(artwork.error());
+    position_ = state.position;
+    visible_ = state.visible;
+    pauseable_ = state.pauseable;
+    blocksPicking_ = state.blocksPicking;
+    artwork_ = std::move(*artwork);
+    return {};
+}
+
+} // namespace schuimm::room

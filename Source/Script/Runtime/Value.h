@@ -119,6 +119,7 @@ public:
     [[nodiscard]] static Value fromObject(ObjectRef object) noexcept; // A room-object reference.
     [[nodiscard]] static Value fromActor(ObjectRef actor) noexcept;
     [[nodiscard]] static Value fromItem(ObjectRef item) noexcept;
+    [[nodiscard]] static Value fromLayer(ObjectRef layer) noexcept; // A scenery layer reference.
     [[nodiscard]] static Value fromInterface(ObjectRef scene) noexcept;
     [[nodiscard]] static Value fromSound(ObjectRef playback) noexcept; // A sound playback handle.
     [[nodiscard]] static Value fromRoom(ObjectRef room) noexcept;      // An authored room (per session).

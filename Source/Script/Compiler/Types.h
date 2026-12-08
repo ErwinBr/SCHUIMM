@@ -32,7 +32,8 @@ enum class Type : std::uint32_t {
     Sound,
     Room,
     Image,
-    Entity,    // An actor or a room object.
+    Layer,     // A scenery layer of a room or interface.
+    Entity,    // An actor, object, item or layer.
     Vec2,
     Coroutine,
     Operation,
@@ -64,7 +65,7 @@ inline constexpr std::uint32_t maxEnumTypes = 0x10000;
 }
 [[nodiscard]] constexpr bool isReference(Type type) noexcept
 {
-    return type == Type::Object || type == Type::Actor || type == Type::Item || type == Type::Entity;
+    return type == Type::Object || type == Type::Actor || type == Type::Item || type == Type::Layer || type == Type::Entity;
 }
 
 // The spelling of a built-in type; "enum" for enum types (callers that know the enum names
@@ -104,7 +105,7 @@ struct ConstantValue {
 [[nodiscard]] inline bool isNumeric(Type type) noexcept { return type == Type::Int || type == Type::Float; }
 
 // Whether a value of type `from` may be stored where `to` is expected: identical types, the
-// implicit int -> float and actor/object -> entity widenings, the value None into the nullable
+// implicit int -> float and actor/object/item/layer -> entity widenings, the value None into the nullable
 // types, anything (but None) into Any, and Error either way.
 [[nodiscard]] bool isAssignable(Type from, Type to) noexcept;
 

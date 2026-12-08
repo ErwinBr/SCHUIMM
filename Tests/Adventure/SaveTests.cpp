@@ -239,7 +239,7 @@ SCHUIMM_TEST(Codec_MalformedPrimitivesAreRejected)
     CHECK(rejectsValue(bytes({99}), "unknown type"));
     CHECK(rejectsValue(bytes({5}), "declared-only type"));
     CHECK(rejectsValue(bytes({2, 1, 2, 3}), "truncated"));
-    CHECK(rejectsValue(bytes({12, 14, 1, 0, 0, 0, 0}), "reference domain"));
+    CHECK(rejectsValue(bytes({12, 15, 1, 0, 0, 0, 0}), "reference domain"));
     CHECK(rejectsValue(bytes({12, 2, 3, 0, 0, 0, 0}), "reference state"));
     CHECK(rejectsValue(bytes({12, 2, 0, 1, 0, 0, 0}), "null reference with an id"));
     CHECK(rejectsValue(bytes({4, 0xFF, 0xFF, 0xFF, 0x7F}), "-byte"));

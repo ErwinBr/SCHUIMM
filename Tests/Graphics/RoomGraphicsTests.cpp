@@ -118,7 +118,7 @@ SCHUIMM_TEST(RoomGraphics_RejectsFramesThatDoNotFitTheTexture)
     actor.animationResources.at("main").resource = changedAnimation;
     LoadedRoom room = scene.room;
     room.actors = {std::make_shared<const ActorResource>(actor)};
-    room.resource = std::make_shared<const RoomResource>(RoomResource{resource.id, resource.size, {}, {}, {}, {}, {}, {},
+    room.resource = std::make_shared<const RoomResource>(RoomResource{resource.id, resource.size, {}, {}, {}, {}, {},
                                                                       {}, {resource.actors[0]}});
 
     FakeRenderer renderer;
@@ -186,14 +186,21 @@ SCHUIMM_TEST(RoomGraphics_MissingTexturesSubmitNothing)
     CHECK(renderer.sprites.empty());
 }
 
-SCHUIMM_TEST(RoomGraphics_DrawsTheBackgroundFirstAndRoomArtwork)
+SCHUIMM_TEST(RoomGraphics_DrawsLayersAndRoomArtworkInDepthOrder)
 {
     Scene scene;
     RoomResource resource = *scene.room.resource;
     const AssetPath background = AssetPath::parse("Images/rgb_3x1.png").value();
     const AssetPath sheet = AssetPath::parse("Images/rgba_4x2.png").value();
-    resource.background = background;
-    resource.props.push_back(RoomProp{"rock", sheet, {20, 60}, {2, 2}}); // In front of "front" (y 50).
+    SceneryLayerDefinition backdrop;
+    backdrop.id = "backdrop";
+    backdrop.sprite = background; // At the origin (y 0): behind everything else.
+    SceneryLayerDefinition rock;
+    rock.id = "rock";
+    rock.sprite = sheet;
+    rock.position = {20, 60}; // In front of "front" (y 50).
+    rock.pivot = {2, 2};
+    resource.layers = {backdrop, rock};
     LoadedRoom room = scene.room;
     room.resource = std::make_shared<const RoomResource>(resource);
     room.imageSizes = {{background, {3, 1}}, {sheet, {4, 2}}};
@@ -203,7 +210,7 @@ SCHUIMM_TEST(RoomGraphics_DrawsTheBackgroundFirstAndRoomArtwork)
     ResourceCache<Image> images(locator, loadImage);
     TextureCache textures(renderer, images);
     const auto prepared = RoomTextures::prepare(textures, room).value();
-    CHECK_EQ(prepared.size(), std::size_t{2}); // The prop shares the actors' sheet.
+    CHECK_EQ(prepared.size(), std::size_t{2}); // The rock shares the actors' sheet.
     const auto instance = RoomInstance::create(room, scene.host).value();
     REQUIRE(drawRoom(renderer, instance->drawList(), prepared).has_value());
     REQUIRE(renderer.sprites.size() == 4);

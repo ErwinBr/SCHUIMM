@@ -8,10 +8,10 @@
   "visible": true,
   "persistent": true,
   "modal": false,
-  "layer": 10,
-  "props": [
+  "order": 10,
+  "layers": [
     {
-      "id": "frame",
+      "id": "verb_bar_frame",
       "sprite": "Interface/bar.png",
       "position": [
         0,
@@ -20,7 +20,8 @@
       "pivot": [
         0,
         0
-      ]
+      ],
+      "blocks_picking": true
     }
   ],
   "objects": [

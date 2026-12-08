@@ -129,7 +129,7 @@ private:
     [[nodiscard]] bool isReservedVariableName(const std::string& name) const
     {
         const auto intrinsic = intrinsicFromName(name);
-        return (intrinsic && *intrinsic < Intrinsic::ArrayLength) || (name != "item" && name != "interface" && name != "sound" && name != "room" && name != "image" && typeFromName(name)) || name == "range";
+        return (intrinsic && *intrinsic < Intrinsic::ArrayLength) || (name != "item" && name != "interface" && name != "sound" && name != "room" && name != "image" && name != "layer" && typeFromName(name)) || name == "range";
     }
 
     [[nodiscard]] std::string quoted(Type type) const { return concat("'", model_.typeName(type), "'"); }
@@ -233,6 +233,7 @@ private:
         case ScriptType::Sound: return Type::Sound;
         case ScriptType::Room: return Type::Room;
         case ScriptType::Image: return Type::Image;
+        case ScriptType::Layer: return Type::Layer;
         case ScriptType::Entity: return Type::Entity;
         case ScriptType::Vec2: return Type::Vec2;
         case ScriptType::Coroutine: return Type::Coroutine;
@@ -354,7 +355,8 @@ private:
                 type = enumType(found->second);
             } else {
                 error(syntax.range, concat("Unknown type '", syntax.name, "'."),
-                      {"The types are int, float, bool, string, vec2, entity, actor, object, coroutine, operation, enums "
+                      {"The types are int, float, bool, string, vec2, entity, actor, object, item, layer, interface, sound, room, "
+                       "image, coroutine, operation, enums "
                        "and array[element_type]."});
                 return Type::Error;
             }
@@ -1372,7 +1374,7 @@ private:
                 model_.expressions_[&none].type = left == Type::Null ? right : left;
             } else if (isReference(left) && isReference(right)) {
                 if (left != right && left != Type::Entity && right != Type::Entity) {
-                    incompatible({left != Type::Item && right != Type::Item
+                    incompatible({(left == Type::Actor || left == Type::Object) && (right == Type::Actor || right == Type::Object)
                                       ? "An actor is never the same entity as a room object."
                                       : "References of different concrete entity types cannot identify the same entity."});
                 }

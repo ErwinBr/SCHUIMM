@@ -28,7 +28,7 @@ public:
     enum class Lifecycle : std::uint8_t { AwaitingInit, Initializing, Ready, Exiting };
     [[nodiscard]] Lifecycle lifecycle() const noexcept { return lifecycle_; }
     void setLifecycle(Lifecycle lifecycle) noexcept { lifecycle_ = lifecycle; }
-    // The scene's own handle and those of its objects.
+    // The scene's own handle and those of its layers and objects.
     [[nodiscard]] std::vector<script::ObjectRef> handles() const;
     [[nodiscard]] script::ObjectRef handle() const noexcept { return handle_; }
     [[nodiscard]] Vec2 position() const noexcept { return position_; }
@@ -47,8 +47,9 @@ public:
     void updateFade(double deltaSeconds, std::vector<script::CompletionRef>& recorded);
     [[nodiscard]] bool modal() const noexcept { return modal_; }
     void setModal(bool modal) noexcept { modal_ = modal; }
-    [[nodiscard]] std::int64_t layer() const noexcept { return layer_; }
-    void setLayer(std::int64_t layer) noexcept { layer_ = layer; }
+    // Stacking among interfaces ("order"): higher is drawn in front and picked first.
+    [[nodiscard]] std::int64_t order() const noexcept { return order_; }
+    void setOrder(std::int64_t order) noexcept { order_ = order; }
     // Pausing: the scene's pauseability (the resource's, replaced by set_pauseable); an object
     // inherits it unless it has its own. The scene's coroutines carry its handle as pause key.
     [[nodiscard]] bool pauseable() const noexcept { return pauseable_; }
@@ -57,6 +58,15 @@ public:
     {
         return object.pauseable().value_or(pauseable_);
     }
+    [[nodiscard]] bool isPauseable(const room::SceneryLayer& layer) const noexcept
+    {
+        return layer.pauseable().value_or(pauseable_);
+    }
+    // Layers in resource order.
+    [[nodiscard]] std::span<const room::SceneryLayer> layers() const noexcept { return layers_; }
+    [[nodiscard]] std::span<room::SceneryLayer> layers() noexcept { return layers_; }
+    [[nodiscard]] room::SceneryLayer* layer(std::string_view id) noexcept;
+    [[nodiscard]] room::SceneryLayer* layer(script::ObjectRef handle) noexcept;
     // Objects in resource order.
     [[nodiscard]] std::span<const room::RoomObject> objects() const noexcept { return objects_; }
     [[nodiscard]] std::span<room::RoomObject> objects() noexcept { return objects_; }
@@ -68,7 +78,7 @@ public:
         Vec2 position;
         bool visible = true;
         bool modal = false;
-        std::int64_t layer = 0;
+        std::int64_t order = 0;
         bool pauseable = true;
         float opacity = 1.0f;
         float fadeTarget = 1.0f;
@@ -101,7 +111,7 @@ public:
     [[nodiscard]] RectF itemScreenBounds(const ItemInstance& item) const;
     // The ids of the fonts its text objects use that `known` rejects (empty if all are known).
     [[nodiscard]] std::vector<std::string> unknownFonts(const std::function<bool(std::string_view)>& known) const;
-    // Advances its objects' animations; while `gamePaused` the pauseable objects are frozen.
+    // Advances its objects' and layers' animations; while `gamePaused` the pauseable ones are frozen.
     void update(double seconds, bool gamePaused = false);
 
     struct PickResult {
@@ -135,13 +145,14 @@ private:
     bool visible_;
     bool modal_;
     const bool pixelPerfect_;
-    std::int64_t layer_;
+    std::int64_t order_;
     bool pauseable_;
     float opacity_ = 1.0f;
     float fadeTarget_ = 1.0f;
     double fadeRate_ = 0.0;
     script::CompletionRef fadeToken_;
     room::RoomEventSink events_;
+    std::vector<room::SceneryLayer> layers_;
     std::vector<room::RoomObject> objects_;
     std::vector<std::shared_ptr<script::BehaviourInstance>> objectScripts_;
     std::shared_ptr<script::BehaviourInstance> script_;

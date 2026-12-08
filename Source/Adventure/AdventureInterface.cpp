@@ -113,6 +113,10 @@ const script::NativeInterface& adventureInterface()
         // Lookup.
         add("get_actor", {String}, Actor, immediate, "The actor with this id in the active room; a null reference if none.");
         add("get_object", {String}, Object, immediate, "The room object with this id in the active room; a null reference if none.");
+        add("get_layer", {String}, Layer, immediate, "The scenery layer with this id in the active room; a null reference if none.");
+        add("set_blocks_picking", {Layer, Bool}, None, immediate,
+            "Whether the layer's artwork stops picking of what is behind it.");
+        add("blocks_picking", {Layer}, Bool, immediate, "Whether the layer's artwork stops picking of what is behind it.");
         add("get_item", {String}, Item, immediate, "The declared item with this id, or a null reference.");
         // Rooms: authored identities, valid whether or not they are entered.
         add("get_room", {String}, Room, immediate, "The game's room with this id, or a null reference.");
@@ -123,11 +127,11 @@ const script::NativeInterface& adventureInterface()
         add("pause_game", {}, None, immediate, "Freezes everything pauseable; non-pauseable resources go on.");
         add("resume_game", {}, None, immediate, "Lets everything pauseable progress again.");
         add("is_game_paused", {}, Bool, immediate, "Whether the game is paused.");
-        add("set_pauseable", {Entity, Bool}, None, immediate, "Whether the actor, object or item freezes while the game is paused.");
+        add("set_pauseable", {Entity, Bool}, None, immediate, "Whether the actor, object, item or layer freezes while the game is paused.");
         add("set_pauseable", {Interface, Bool}, None, immediate, "Whether the interface (and objects inheriting it) freezes while paused.");
         add("set_pauseable", {Room, Bool}, None, immediate, "Whether the active room (and objects inheriting it) freezes while paused.");
         add("set_pauseable", {Coroutine, Bool}, None, immediate, "Whether the coroutine (and what it spawns from now on) freezes while paused.");
-        add("is_pauseable", {Entity}, Bool, immediate, "Whether the actor, object or item freezes while the game is paused.");
+        add("is_pauseable", {Entity}, Bool, immediate, "Whether the actor, object, item or layer freezes while the game is paused.");
         add("is_pauseable", {Interface}, Bool, immediate, "Whether the interface freezes while the game is paused.");
         add("is_pauseable", {Room}, Bool, immediate, "Whether the active room freezes while the game is paused.");
         add("is_pauseable", {Coroutine}, Bool, immediate, "Whether the coroutine freezes while the game is paused (False once it has ended).");
@@ -195,6 +199,7 @@ const script::NativeInterface& adventureInterface()
         add("as_actor", {Entity}, Actor, immediate, "Return the entity as an actor, or a null actor.");
         add("as_object", {Entity}, Object, immediate, "Return the entity as a room object, or a null object.");
         add("as_item", {Entity}, Item, immediate, "Return the entity as an item, or a null item.");
+        add("as_layer", {Entity}, Layer, immediate, "Return the entity as a scenery layer, or a null layer.");
         add("get_name", {Entity}, String, immediate, "Return the entity's current display name.");
         add("set_name", {Entity, String}, None, immediate, "Change the display name while keeping the entity's authored id.");
         add("add_inventory", {Item}, None, immediate, "Append an item unless it is already possessed.");
@@ -363,6 +368,7 @@ const script::NativeInterface& adventureInterface()
         add("get_interface", {Item}, Interface, immediate, "The item's assigned interface, or None.");
         add("get_interface", {String}, Interface, immediate, "Find a persistent interface scene by id.");
         add("get_interface_object", {Interface, String}, Object, immediate, "Find an object in the given interface.");
+        add("get_interface_layer", {Interface, String}, Layer, immediate, "Find a scenery layer in the given interface.");
         add("is_valid", {Interface}, Bool, immediate, "Whether the interface is live in this session.");
         add("get_position", {Interface}, Vec2, immediate, "Origin of the scene in virtual screen coordinates.");
         add("set_position", {Interface, Vec2}, None, immediate, "Set the virtual-screen origin of the interface.");
@@ -370,8 +376,8 @@ const script::NativeInterface& adventureInterface()
         add("set_visible", {Interface, Bool}, None, immediate, "Change the interface visibility.");
         add("is_modal", {Interface}, Bool, immediate, "Read the interface modality.");
         add("set_modal", {Interface, Bool}, None, immediate, "Change the interface modality.");
-        add("get_layer", {Interface}, Int, immediate, "Read the interface drawing layer.");
-        add("set_layer", {Interface, Int}, None, immediate, "Change the interface drawing layer.");
+        add("get_order", {Interface}, Int, immediate, "Read the interface stacking order (higher is in front).");
+        add("set_order", {Interface, Int}, None, immediate, "Change the interface stacking order (higher is in front).");
         add("has_event", {Interface, String}, Bool, immediate, "Whether the interface implements the given handler.");
         add("trigger_event", {Interface, String}, Bool, NativeCategory::Suspending, "Invoke an interface handler with typed arguments and await it.", true);
         return result;

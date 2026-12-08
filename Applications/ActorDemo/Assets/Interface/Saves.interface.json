@@ -4,10 +4,10 @@
   "position": [80, 20],
   "visible": false,
   "modal": true,
-  "layer": 45,
+  "order": 45,
   "pauseable": false,
-  "props": [
-    { "id": "saves_panel", "sprite": "Interface/saves-panel.png", "position": [0, 0], "pivot": [0, 0] }
+  "layers": [
+    { "id": "saves_panel", "sprite": "Interface/saves-panel.png", "position": [0, 0], "pivot": [0, 0], "blocks_picking": true }
   ],
   "objects": [
     { "id": "saves_title", "position": [240, 12], "interactive": false,

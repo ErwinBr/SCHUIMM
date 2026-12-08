@@ -107,9 +107,10 @@ draw or graphical cursor selection prepares the GPU texture.
   "visible": false,
   "persistent": true,
   "modal": true,
-  "layer": 20,
-  "props": [
-    {"id": "panel", "sprite": "Interface/inventory_panel.png", "position": [200, 100]}
+  "order": 20,
+  "layers": [
+    {"id": "inventory_panel", "sprite": "Interface/inventory_panel.png", "position": [200, 100],
+     "blocks_picking": true}
   ],
   "objects": [
     {"id": "close_button", "sprite": "Interface/close.png", "position": [780, 120]}
@@ -118,11 +119,36 @@ draw or graphical cursor selection prepares the GPU texture.
 ```
 
 Only `version` and `id` are required. Position defaults to `[0, 0]`, visibility,
-persistence and modality to `false`, layer to `0` and `pauseable` to `true`. A persistent scene is created when the
+persistence and modality to `false`, `order` (the stacking order among visible scenes, greater in front) to `0` and `pauseable` to `true`. A persistent scene is created when the
 game starts and kept across room changes; a temporary one is created by `load_interface` and
 destroyed at the next room change ([Adventure.md](Adventure.md#interface-lifecycle)). The optional script is an interface source. The
-prop and object lists share an ID namespace within the scene. Their artwork, names, hit
-areas and animations follow the room definitions. Scene origins use the game's virtual screen. Props and objects are positioned relative to that origin. [Room property definitions](Rooms.md#properties)
+`layers` ([scenery layers](Rooms.md#scenery-layers)) and `objects` share an ID namespace, and
+their ids are authored identifiers unique in the game. Their artwork, names, hit
+areas and animations follow the room definitions. Scene origins use the game's virtual screen. Layers and objects are positioned relative to that origin. [Room property definitions](Rooms.md#properties)
+
+### Scenery layers replace backgrounds and props (Milestone 4.9)
+
+Rooms no longer have `background` or `props`, and interfaces no longer have `props` or
+`layer`; all are rejected as unknown properties. Move them to `layers`:
+
+```json
+"background": { "image": "Rooms/Hall/background.png" },
+"props": [ { "id": "column", "sprite": "Rooms/Hall/column.png", "position": [640, 262], "pivot": [14, 128] } ]
+```
+
+becomes
+
+```json
+"layers": [
+  { "id": "hall_background", "sprite": "Rooms/Hall/background.png", "position": [0, 0] },
+  { "id": "column", "sprite": "Rooms/Hall/column.png", "position": [640, 262], "pivot": [14, 128],
+    "blocks_picking": true }
+]
+```
+
+Props blocked picking by default; layers do not, so a prop that relied on that default needs
+`"blocks_picking": true`. Layer ids are authored identifiers, unique in the whole game. An
+interface's `"layer": n` becomes `"order": n`.
 
 ## Pre-release resource format and compatibility policy
 
@@ -156,8 +182,7 @@ and placement overrides are resolved when the room instance is created.
 ([Adventure.md](Adventure.md#game-pausing)). Room objects and interface objects take the same
 property, but omitting it means *inherit the containing room or interface* (dynamically, also
 after `set_pauseable` changes the parent), not `true`. An actor's value is its own, independent
-of the room. Props have no `pauseable`: nothing about a prop progresses on its own, so the key
-is rejected as unknown. A value that is not a boolean is rejected with the property's path.
+of the room. Scenery layers take the same optional, inheriting `pauseable`. A value that is not a boolean is rejected with the property's path.
 
 ```json
 {

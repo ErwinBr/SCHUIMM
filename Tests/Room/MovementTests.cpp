@@ -647,9 +647,9 @@ SCHUIMM_TEST(Perspective_CrossesScaleMapIntervalsConsistently)
 namespace {
 
 constexpr std::string_view sceneRoom = R"({ "version": 1, "id": "scene", "size": { "width": 400, "height": 300 },
-  "background": { "image": "Rooms/back.png" },
   "scale_map": { "type": "linear", "points": [ { "y": 0, "scale": 0.5 }, { "y": 300, "scale": 2.0 } ] },
-  "props": [ { "id": "pillar", "sprite": "Rooms/pillar.png", "position": [100, 150], "pivot": [10, 60] },
+  "layers": [ { "id": "back", "sprite": "Rooms/back.png", "position": [0, 0] },
+              { "id": "pillar", "sprite": "Rooms/pillar.png", "position": [100, 150], "pivot": [10, 60] },
              { "id": "rug", "sprite": "Rooms/rug.png", "position": [200, 200] } ],
   "objects": [ { "id": "chest", "sprite": "Rooms/chest.png", "position": [300, 150], "pivot": [12, 20] },
                { "id": "hotspot", "position": [50, 50] } ],
@@ -670,32 +670,32 @@ std::unique_ptr<RoomInstance> sceneRoomInstance(MovementFixture& fixture)
 
 } // namespace
 
-SCHUIMM_TEST(RoomDrawing_BackgroundPropsObjectsAndActorsInOneOrder)
+SCHUIMM_TEST(RoomDrawing_LayersObjectsAndActorsInOneOrder)
 {
     MovementFixture fixture;
     const auto room = sceneRoomInstance(fixture);
     const RoomDrawList list = room->drawList();
-    REQUIRE(list.background.has_value());
-    CHECK(list.background->destination == (RectF{0, 0, 400, 300}));
-    // Depths: far 120, pillar 150 (prop), chest 150 (object), hero 150 (actor), rug 200, near 250.
-    // At equal depth: props, then objects, then actors.
-    REQUIRE(list.items.size() == 6);
-    const RoomDrawKind expected[] = {RoomDrawKind::Actor, RoomDrawKind::Prop, RoomDrawKind::Object,
-                                     RoomDrawKind::Actor, RoomDrawKind::Prop, RoomDrawKind::Actor};
-    for (std::size_t i = 0; i < 6; ++i) CHECK(list.items[i].kind == expected[i]);
-    CHECK_EQ(list.items[0].index, std::size_t{1}); // far
-    CHECK_EQ(list.items[3].index, std::size_t{0}); // hero
-    CHECK_EQ(list.items[5].index, std::size_t{2}); // near
-    // Pivots: the prop and object stand on their positions; the rug's default pivot is its corner.
-    CHECK(list.items[1].sprite->destination == (RectF{90, 90, 20, 60}));
-    CHECK(list.items[2].sprite->destination == (RectF{288, 130, 24, 20}));
-    CHECK(list.items[4].sprite->destination == (RectF{200, 200, 50, 10}));
+    // Depths: back 0 (layer), far 120, pillar 150 (layer), chest 150 (object), hero 150 (actor),
+    // rug 200 (layer), near 250. At equal depth: layers, then objects, then actors.
+    REQUIRE(list.items.size() == 7);
+    const RoomDrawKind expected[] = {RoomDrawKind::Layer, RoomDrawKind::Actor, RoomDrawKind::Layer, RoomDrawKind::Object,
+                                     RoomDrawKind::Actor, RoomDrawKind::Layer, RoomDrawKind::Actor};
+    for (std::size_t i = 0; i < 7; ++i) CHECK(list.items[i].kind == expected[i]);
+    CHECK_EQ(list.items[0].index, std::size_t{0}); // back
+    CHECK(list.items[0].sprite->destination == (RectF{0, 0, 400, 300}));
+    CHECK_EQ(list.items[1].index, std::size_t{1}); // far
+    CHECK_EQ(list.items[4].index, std::size_t{0}); // hero
+    CHECK_EQ(list.items[6].index, std::size_t{2}); // near
+    // Pivots: the pillar and the chest stand on their positions; the rug's default pivot is its corner.
+    CHECK(list.items[2].sprite->destination == (RectF{90, 90, 20, 60}));
+    CHECK(list.items[3].sprite->destination == (RectF{288, 130, 24, 20}));
+    CHECK(list.items[5].sprite->destination == (RectF{200, 200, 50, 10}));
     // Actors at their effective scale around their feet: s(150) = 1.25, s(250) = 1.75.
-    const RectF hero = list.items[3].sprite->destination;
+    const RectF hero = list.items[4].sprite->destination;
     CHECK(std::fabs(hero.width - 16.0f * 1.25f) < 1e-4f);
     CHECK(std::fabs(hero.x + 8.0f * 1.25f - 150.0f) < 1e-4f);
     CHECK(std::fabs(hero.y + hero.height - 150.0f) < 1e-4f);
-    CHECK(std::fabs(list.items[5].sprite->destination.height - 32.0f * 1.75f) < 1e-4f);
+    CHECK(std::fabs(list.items[6].sprite->destination.height - 32.0f * 1.75f) < 1e-4f);
 }
 
 SCHUIMM_TEST(RoomDrawing_RuntimeStateAndReadOnlyDrawing)
@@ -710,7 +710,7 @@ SCHUIMM_TEST(RoomDrawing_RuntimeStateAndReadOnlyDrawing)
     chest.setVisible(false);
     room->actor("near")->setVisible(false);
     list = room->drawList();
-    CHECK_EQ(list.items.size(), std::size_t{4});
+    CHECK_EQ(list.items.size(), std::size_t{5}); // Three layers, two actors.
     for (const RoomDrawItem& item : list.items) CHECK(!(item.kind == RoomDrawKind::Object));
     // Drawing changes nothing: no movement, no animation.
     ActorInstance& hero = *room->actor("hero");

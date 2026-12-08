@@ -628,7 +628,45 @@ SCHUIMM_TEST(Bytecode_ImageTypesRequireFormat46)
     REQUIRE(bytes.has_value());
     auto read = readBytecode(*bytes);
     REQUIRE(read.has_value());
-    CHECK(read->formatMinor == 6);
+    CHECK(read->formatMinor == 7);
     m.formatMinor = 5;
     CHECK(rejected(m, "image types require bytecode 4.6"));
+}
+
+// --- Scenery layers (format 4.7) -----------------------------------------------------------------
+
+namespace {
+const std::string layerExterns = "extern func find_layer(id: int) -> layer\n";
+}
+
+SCHUIMM_TEST(Language_LayerTypeRules)
+{
+    const auto errors = [](const std::string& text) { return compileSource(layerExterns + entityExterns + text); };
+    // A layer is an entity: it widens to entity, sits in arrays, and has a typed null.
+    CHECK(errors("func f(l: layer) -> entity:\n\treturn l\n").result.success);
+    CHECK(errors("func f() -> int:\n\tvar all: array[layer] = [find_layer(1), find_layer(2)]\n\treturn len(all)\n").result.success);
+    CHECK(errors("func f() -> bool:\n\tvar none: layer\n\treturn none == None\n").result.success);
+    CHECK(errors("func f(a: layer, b: layer) -> bool:\n\treturn a == b\n").result.success);
+    // `layer` is a type name, but variables may still be called layer.
+    CHECK(errors("func f() -> int:\n\tvar layer: int = 1\n\treturn layer\n").result.success);
+    // No implicit conversions between entity types, or narrowing from entity.
+    CHECK(errors("func f():\n\tvar l: layer = find_object(1)\n").has("Cannot assign a value of type 'object' to variable 'l' of type 'layer'"));
+    CHECK(errors("func f(e: entity):\n\tvar l: layer = e\n").has("Cannot assign a value of type 'entity' to variable 'l' of type 'layer'"));
+    CHECK(errors("func f(l: layer) -> actor:\n\treturn l\n").has("Cannot return a value of type 'layer'"));
+    CHECK(errors("func f(l: layer) -> bool:\n\treturn l < l\n").has("Operator '<'"));
+}
+
+SCHUIMM_TEST(Bytecode_LayerTypesRequireFormat47)
+{
+    const Compiled c = compileSource(layerExterns + "func main():\n\tvar l = find_layer(1)\n\tprint(l == find_layer(2))\n", false);
+    REQUIRE(c.result.success);
+    Module m = c.result.module;
+    REQUIRE(validateModule(m).has_value());
+    auto bytes = writeBytecode(m);
+    REQUIRE(bytes.has_value());
+    auto read = readBytecode(*bytes);
+    REQUIRE(read.has_value());
+    CHECK(read->formatMinor == 7);
+    m.formatMinor = 6;
+    CHECK(rejected(m, "layer types require bytecode 4.7"));
 }

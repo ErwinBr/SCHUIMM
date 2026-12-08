@@ -213,12 +213,39 @@ bool decodeObject(SnapshotDecoder& in, ObjectRecord& object)
            decodeVec2(in, object.imageSize, "an image size") && decodeReference(in, object.behaviour);
 }
 
+void encodeLayer(ByteWriter& out, const LayerRecord& layer)
+{
+    const room::SceneryLayer::State& s = layer.state;
+    out.string(layer.id);
+    encodeVec2(out, s.position);
+    out.boolean(s.visible);
+    encodeOptional(out, s.pauseable, [](ByteWriter& o, bool v) { o.boolean(v); });
+    out.boolean(s.blocksPicking);
+    out.string(s.artwork.animation);
+    encodePlayback(out, s.artwork.playback);
+    out.u64(s.artwork.clockRemainder);
+    out.u64(s.artwork.reportedGeneration);
+}
+
+bool decodeLayer(SnapshotDecoder& in, LayerRecord& layer)
+{
+    room::SceneryLayer::State& s = layer.state;
+    return in.string(layer.id, "a layer id") && decodeVec2(in, s.position, "a layer position") &&
+           in.boolean(s.visible, "a layer visibility") &&
+           decodeOptional(in, s.pauseable, "a layer pauseability flag",
+                          [](SnapshotDecoder& d, bool& v) { return d.boolean(v, "a layer pauseability"); }) &&
+           in.boolean(s.blocksPicking, "a layer picking flag") && in.string(s.artwork.animation, "a layer animation") &&
+           decodePlayback(in, s.artwork.playback) && in.u64(s.artwork.clockRemainder, "an animation clock") &&
+           in.u64(s.artwork.reportedGeneration, "a reported generation");
+}
+
 void encodeRoom(ByteWriter& out, const RoomRecord& room)
 {
     out.string(room.id);
     out.boolean(room.pauseable);
     encodeReference(out, room.behaviour);
     encodeVector(out, room.actors, encodeActor);
+    encodeVector(out, room.layers, encodeLayer);
     encodeVector(out, room.objects, encodeObject);
 }
 
@@ -226,6 +253,7 @@ bool decodeRoom(SnapshotDecoder& in, RoomRecord& room)
 {
     return in.string(room.id, "a room id") && in.boolean(room.pauseable, "a room pauseability") && decodeReference(in, room.behaviour) &&
            decodeVector(in, room.actors, maxRecordsPerDomain, 60, recordCost, "actors", decodeActor) &&
+           decodeVector(in, room.layers, maxRecordsPerDomain, 30, recordCost, "layers", decodeLayer) &&
            decodeVector(in, room.objects, maxRecordsPerDomain, 40, recordCost, "objects", decodeObject);
 }
 
@@ -235,13 +263,14 @@ void encodeInterface(ByteWriter& out, const InterfaceRecord& record)
     encodeVec2(out, record.position);
     out.boolean(record.visible);
     out.boolean(record.modal);
-    out.i64(record.layer);
+    out.i64(record.order);
     out.boolean(record.pauseable);
     out.f32(record.opacity);
     out.f32(record.fadeTarget);
     out.f64(record.fadeRate);
     encodeReference(out, record.fadeToken);
     encodeReference(out, record.behaviour);
+    encodeVector(out, record.layers, encodeLayer);
     encodeVector(out, record.objects, encodeObject);
 }
 
@@ -249,10 +278,11 @@ bool decodeInterface(SnapshotDecoder& in, InterfaceRecord& record)
 {
     return in.string(record.id, "an interface id") && decodeVec2(in, record.position, "an interface position") &&
            in.boolean(record.visible, "an interface visibility") && in.boolean(record.modal, "an interface modality") &&
-           in.i64(record.layer, "an interface layer") && in.boolean(record.pauseable, "an interface pauseability") &&
+           in.i64(record.order, "an interface order") && in.boolean(record.pauseable, "an interface pauseability") &&
            in.f32(record.opacity, "an interface opacity") && in.f32(record.fadeTarget, "an interface fade target") &&
            in.f64(record.fadeRate, "an interface fade rate") && decodeReference(in, record.fadeToken) &&
            decodeReference(in, record.behaviour) &&
+           decodeVector(in, record.layers, maxRecordsPerDomain, 30, recordCost, "interface layers", decodeLayer) &&
            decodeVector(in, record.objects, maxRecordsPerDomain, 40, recordCost, "interface objects", decodeObject);
 }
 

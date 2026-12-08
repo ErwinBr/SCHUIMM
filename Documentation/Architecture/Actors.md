@@ -519,29 +519,30 @@ destination = { x − px·scale, y − pivot.y·scale, w·scale, h·scale }
 
 The ground point therefore stays fixed across frames, sizes, pivots, mirroring and scale.
 
-**Draw list:** `RoomInstance::drawList()` (`Room/RoomDrawList.h`) describes the whole room:
-- **The background** first, at the room origin.
-- **The other items**, back to front by ground y in one order:
-  - every prop;
-  - every *visible* room object that has a sprite, at its runtime position;
-  - every *visible* actor, at its effective scale.
-- **Ties** at equal depth go to props, then objects, then actors, each in file order, so the order
-  is deterministic.
+**Draw list:** `RoomInstance::drawList()` (`Room/RoomDrawList.h`) describes the whole room,
+back to front by ground y in one order:
+- every *visible* [scenery layer](Rooms.md#scenery-layers) (a background is a layer at the
+  origin, depth 0), at its runtime position and current frame;
+- every *visible* room object that has a sprite, at its runtime position;
+- every *visible* actor, at its effective scale.
 
-So actors are drawn in front of some props and behind others, not above everything. Invisible
-actors are not in the list, but they keep animating. Props and objects are placed with their pivot
+**Ties** at equal depth go to layers, then objects, then actors, each in file order, so the order
+is deterministic. There is no separate background pass.
+
+So actors are drawn in front of some layers and behind others, not above everything. Invisible
+actors are not in the list, but they keep animating. Layers and objects are placed with their pivot
 on their position, using the image size from its header (`LoadedRoom::imageSizes`).
 
 **`Source/RoomGraphics`** (library `schuimm_room_graphics`) is the only place where rooms meet
 graphics:
 - **`RoomTextures::prepare(textureCache, loadedRoom)`** creates, through the engine's
-  `TextureCache`, one texture for the background, each prop and object sprite, and each image any
-  of the room's actor clips uses. Images shared by
+  `TextureCache`, one texture for each layer and object sprite, and each image any
+  of the room's actor, object and layer clips uses. Images shared by
   actors, clips or rooms get a single texture. It also checks each frame against its texture's
   real size. This happens once per room load; playback never decodes images or creates textures.
   Afterwards the decoded images may be unloaded. Destroying a room or its `RoomTextures` never
   invalidates a texture still in use elsewhere.
-- **`drawRoom(renderer, list, textures, layer)`** submits the background, then one `Sprite` per
+- **`drawRoom(renderer, list, textures, layer)`** submits one `Sprite` per
   item in list order, on one layer. `Sprite::flipX` mirrors the texture inside the destination
   rectangle.
 

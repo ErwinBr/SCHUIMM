@@ -1063,7 +1063,6 @@ SCHUIMM_TEST(RoomActors_DrawListIsSortedAndSkipsInvisibleActors)
     const auto room = instantiate(library, fixture.host, "Rooms/Hall.room.json");
     // y: hero 500, guard_01 450, guard_02 450 (invisible), door 300. The door object has no sprite.
     RoomDrawList list = room->drawList();
-    CHECK(!list.background.has_value());
     auto& items = list.items;
     REQUIRE(items.size() == 3);
     for (const RoomDrawItem& item : items) CHECK(item.kind == RoomDrawKind::Actor);

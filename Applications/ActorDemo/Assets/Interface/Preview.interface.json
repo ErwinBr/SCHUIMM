@@ -3,11 +3,11 @@
   "id": "preview",
   "position": [12, 12],
   "visible": false,
-  "layer": 35,
+  "order": 35,
   "pauseable": false,
   "script": "Scripts/Preview.sch",
-  "props": [
-    { "id": "preview_panel", "sprite": "Interface/menu-panel.png", "position": [0, 0], "pivot": [0, 0] }
+  "layers": [
+    { "id": "preview_panel", "sprite": "Interface/menu-panel.png", "position": [0, 0], "pivot": [0, 0], "blocks_picking": true }
   ],
   "objects": [
     { "id": "preview_large", "position": [8, 8], "interactive": false },

@@ -173,6 +173,7 @@ Value Program::nullValue(TypeRef type) noexcept
     switch (type.kind) {
     case ScriptType::Object: return Value::fromObject(ObjectRef{});
     case ScriptType::Item: return Value::fromItem(ObjectRef{});
+    case ScriptType::Layer: return Value::fromLayer(ObjectRef{});
     case ScriptType::Interface: return Value::fromInterface(ObjectRef{});
     case ScriptType::Sound: return Value::fromSound(ObjectRef{});
     case ScriptType::Room: return Value::fromRoom(ObjectRef{});

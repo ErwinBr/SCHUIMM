@@ -3,7 +3,9 @@
   "id": "garden",
   "size": { "width": 640, "height": 360 },
   "script": "Rooms/Garden/Garden.sch",
-  "background": { "image": "Rooms/Garden/background.png" },
+  "layers": [
+    { "id": "garden_background", "sprite": "Rooms/Garden/background.png", "position": [0, 0] }
+  ],
   "objects": [
     { "id": "garden_kitchen_door", "name": "kitchen door", "position": [560, 172],
       "animation_resources": { "door": "Rooms/Shared/door.anim.json" },

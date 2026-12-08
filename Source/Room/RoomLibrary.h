@@ -28,6 +28,7 @@ namespace schuimm::room {
 struct SceneArtwork {
     std::map<AssetPath, Extent2D> imageSizes;
     std::vector<std::shared_ptr<const ObjectAnimationSet>> objectAnimations;
+    std::vector<std::shared_ptr<const ObjectAnimationSet>> layerAnimations; // As objectAnimations, per layer.
     std::map<AssetPath, std::shared_ptr<const AlphaMask>> alphaMasks;
 };
 
@@ -48,11 +49,13 @@ struct LoadedRoom {
     std::vector<std::shared_ptr<const ActorResource>> actors;
     // Built once per room resource from its walkable areas; null if it has none.
     std::shared_ptr<const navigation::NavigationMap> navigation;
-    // Sizes of the background, prop and object images (from their headers), for placing them.
+    // Sizes of the layer and object images (from their headers), for placing them.
     std::map<AssetPath, Extent2D> imageSizes;
     // Per object (objectAnimations[i] for resource->objects[i]): its resolved animations, or
     // null for a static or invisible object.
     std::vector<std::shared_ptr<const ObjectAnimationSet>> objectAnimations;
+    // Per layer, likewise (null for a layer with a static sprite).
+    std::vector<std::shared_ptr<const ObjectAnimationSet>> layerAnimations = {};
     std::map<AssetPath, std::shared_ptr<const AlphaMask>> alphaMasks = {};
 };
 
@@ -77,7 +80,7 @@ public:
     [[nodiscard]] Result<LoadedRoom> load(const AssetPath& room);
 
     [[nodiscard]] Result<std::vector<LoadedInterface>> loadInterfaces(std::span<const AssetPath> paths);
-    [[nodiscard]] Result<SceneArtwork> loadSceneArtwork(const AssetPath& source, std::span<const RoomProp> props,
+    [[nodiscard]] Result<SceneArtwork> loadSceneArtwork(const AssetPath& source, std::span<const SceneryLayerDefinition> layers,
                                                         std::span<const RoomObjectDefinition> objects);
     [[nodiscard]] Result<std::shared_ptr<const AlphaMask>> loadAlphaMask(const AssetPath& path);
     void unloadAll();
@@ -89,9 +92,8 @@ public:
 
 private:
     Status loadActors(const AssetPath& room, LoadedRoom& loaded);
-    [[nodiscard]] Result<SceneArtwork> loadArtwork(const AssetPath& source, std::span<const RoomProp> props,
+    [[nodiscard]] Result<SceneArtwork> loadArtwork(const AssetPath& source, std::span<const SceneryLayerDefinition> layers,
                                                    std::span<const RoomObjectDefinition> objects,
-                                                   const std::optional<AssetPath>& background,
                                                    std::span<const std::shared_ptr<const ActorResource>> actors,
                                                    std::span<const ActorPlacement> placements);
     Result<std::shared_ptr<const navigation::NavigationMap>> navigationFor(const AssetPath& room,

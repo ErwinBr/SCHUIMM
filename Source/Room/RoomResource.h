@@ -30,19 +30,6 @@ namespace schuimm::room {
 // before release, see Documentation/Architecture/ResourceFormats.md).
 inline constexpr int roomResourceVersion = 1;
 
-// A non-interactive image placed in the room. `position` is where `pivot` (in sprite pixels,
-// from the sprite's top-left corner) lands in room space.
-struct RoomProp {
-    std::string id;
-    AssetPath sprite;
-    Vec2 position;
-    Vec2 pivot;
-
-    bool blocksPicking = true;
-
-    friend bool operator==(const RoomProp&, const RoomProp&) = default;
-};
-
 // A logical animation of a room object: one clip of one of its animation resources. Objects
 // have no facings, so there are no directional variants.
 struct ObjectClipMapping {
@@ -88,6 +75,25 @@ struct RoomObjectDefinition {
     std::optional<bool> pauseable = std::nullopt;
 
     friend bool operator==(const RoomObjectDefinition&, const RoomObjectDefinition&) = default;
+};
+
+// A scenery layer (Rooms.md, "Scenery layers"): non-interactive artwork of a room or interface
+// that scripts can change (position, visibility, animation) but that has no handlers, no name and
+// no interaction. Its artwork is a static sprite placed with `pivot`, or an animation
+// configuration (each frame carries its own pivot); exactly one of them. `position` is where the
+// pivot lands. A blocking layer stops picking where its artwork covers the point.
+struct SceneryLayerDefinition {
+    std::string id;
+    std::optional<AssetPath> sprite;
+    std::optional<ObjectAnimationConfig> animation;
+    Vec2 position;
+    Vec2 pivot;
+    bool visible = true;
+    // nullopt: as its room (or interface) does; an explicit value overrides the parent.
+    std::optional<bool> pauseable = std::nullopt;
+    bool blocksPicking = false;
+
+    friend bool operator==(const SceneryLayerDefinition&, const SceneryLayerDefinition&) = default;
 };
 
 struct ScalePoint {
@@ -169,8 +175,7 @@ struct RoomResource {
     std::string id;
     Extent2D size;
     std::optional<AssetPath> script;     // The room's script source (.sch), if any (a source of the game program).
-    std::optional<AssetPath> background; // Background image, if any.
-    std::vector<RoomProp> props;
+    std::vector<SceneryLayerDefinition> layers;
     std::vector<RoomObjectDefinition> objects;
     std::optional<ScaleMap> scaleMap;
     std::vector<WalkableArea> walkableAreas;

@@ -232,6 +232,7 @@ struct Validator {
         if (type.kind == ScriptType::Item && module.formatMinor == 0) return bad("item types require bytecode 4.1");
         if (type.kind == ScriptType::Room && module.formatMinor < 5) return bad("room types require bytecode 4.5");
         if (type.kind == ScriptType::Image && module.formatMinor < 6) return bad("image types require bytecode 4.6");
+        if (type.kind == ScriptType::Layer && module.formatMinor < 7) return bad("layer types require bytecode 4.7");
         if (type.kind == ScriptType::Array) {
             if (!isArrayElement(type.elementKind) || (type.elementKind != ScriptType::Enum && type.enumIndex != 0)) {
                 return bad("invalid array element type");
@@ -730,9 +731,9 @@ struct Validator {
             if (left == Image && right == Image) return {};
             if (!isEntityReference(left) || !isEntityReference(right)) return bad("operands must be entity references");
             if (left != right && left != Entity && right != Entity) {
-                return bad(left == Item || right == Item
-                               ? "entity references of different concrete types cannot be compared"
-                               : "an actor reference is compared with an object reference");
+                return bad((left == Actor || left == Object) && (right == Actor || right == Object)
+                               ? "an actor reference is compared with an object reference"
+                               : "entity references of different concrete types cannot be compared");
             }
             return {};
         }

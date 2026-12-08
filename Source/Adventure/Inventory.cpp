@@ -178,12 +178,13 @@ void AdventureContext::addInventoryNatives(std::unordered_map<std::string, scrip
     const auto narrow = [this](ScriptType type) {
         return [this, type](NativeContext&, Arguments args) {
             const auto& ref = args[0];
-            return NativeResult::returnValue(ref.is(type) && resolve(ref) ? ref : script::Program::nullValue(type));
+            return NativeResult::returnValue(ref.is(type) && resolve(ref, true) ? ref : script::Program::nullValue(type));
         };
     };
     natives["as_actor"] = narrow(ScriptType::Actor);
     natives["as_object"] = narrow(ScriptType::Object);
     natives["as_item"] = narrow(ScriptType::Item);
+    natives["as_layer"] = narrow(ScriptType::Layer);
 
     natives["get_name"] = [this](NativeContext&, Arguments args) {
         const auto entity = resolve(args[0]);

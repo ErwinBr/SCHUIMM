@@ -9,6 +9,7 @@ add_library(schuimm_room STATIC
     ActorLibrary.cpp
     ActorMovement.cpp
     ActorRenderState.cpp
+    ArtworkAnimation.cpp
     ObjectAnimation.cpp
     ActorResource.cpp
     ActorResourceLoader.cpp
@@ -21,6 +22,7 @@ add_library(schuimm_room STATIC
     RoomLibrary.cpp
     RoomResourceLoader.cpp
     RoomScript.cpp
+    SceneryLayer.cpp
     SpeechStyleLoader.cpp)
 add_library(Schuimm::Room ALIAS schuimm_room)
 target_link_libraries(schuimm_room

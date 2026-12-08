@@ -102,10 +102,13 @@ void AdventureContext::addPauseNatives(std::unordered_map<std::string, script::N
             if (value) room_->setPauseable(*value);
             return value ? NativeResult::returnValue() : NativeResult::returnValue(Value::fromBool(room_->pauseable()));
         }
-        auto entity = resolveEventTarget(target);
+        auto entity = resolveEventTarget(target, true);
         if (!entity) return NativeResult::error(entity.error().message);
         bool result = true;
-        if (entity->item != nullptr) {
+        if (entity->layer != nullptr) {
+            if (value) entity->layer->setPauseable(*value);
+            result = entity->scene != nullptr ? entity->scene->isPauseable(*entity->layer) : room_->isPauseable(*entity->layer);
+        } else if (entity->item != nullptr) {
             if (value) entity->item->pauseable = *value;
             result = entity->item->pauseable;
         } else if (entity->actor != nullptr) {

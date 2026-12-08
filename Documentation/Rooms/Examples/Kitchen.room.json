@@ -3,13 +3,14 @@
     "id": "kitchen",
     "size": { "width": 2560, "height": 1440 },
     "script": "Rooms/Kitchen/Kitchen.sch",
-    "background": { "image": "Rooms/Kitchen/Assets/background.png" },
-    "props": [
+    "layers": [
+        { "id": "kitchen_background", "sprite": "Rooms/Kitchen/Assets/background.png", "position": [0, 0] },
         {
             "id": "table",
             "sprite": "Rooms/Kitchen/Assets/table.png",
             "position": [800, 500],
-            "pivot": [0, 0]
+            "pivot": [0, 0],
+            "blocks_picking": true
         }
     ],
     "objects": [

@@ -4,11 +4,11 @@
   "position": [200, 75],
   "visible": false,
   "modal": true,
-  "layer": 40,
+  "order": 40,
   "pauseable": false,
   "script": "Scripts/PauseMenu.sch",
-  "props": [
-    { "id": "pause_menu_panel", "sprite": "Interface/pause-panel.png", "position": [0, 0], "pivot": [0, 0] }
+  "layers": [
+    { "id": "pause_menu_panel", "sprite": "Interface/pause-panel.png", "position": [0, 0], "pivot": [0, 0], "blocks_picking": true }
   ],
   "objects": [
     { "id": "pause_menu_title", "position": [120, 16], "interactive": false,

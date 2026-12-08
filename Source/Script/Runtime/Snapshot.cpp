@@ -27,6 +27,7 @@ const char* toString(Domain domain) noexcept
     case Domain::Room: return "room";
     case Domain::PauseKey: return "pause key";
     case Domain::MovementRequest: return "movement request";
+    case Domain::Layer: return "layer";
     }
     return "unknown";
 }

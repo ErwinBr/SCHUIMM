@@ -106,7 +106,7 @@ Everything below is scripted (`Scripts/Game.sch`, the room scripts, `Scripts/Mai
 | **Use** the chest | The hero approaches it and the console prints “I don't know how to use that.” |
 | **M** | Moves the invisible rectangular hotspot from one painted plate near the hero's starting position to the other. Hover or Look at each plate to check which is active. Using the active plate also moves the hotspot. |
 | **Talk** to the moving gardener | The hero adjusts its approach as the gardener walks and turns, then the gardener answers after a short wait. |
-| **Hover** over the courtyard lamp | The lamp stays visible and animated while the pointer uses the default arrow. The decorative props do not offer actions. The front crate lets clicks through its artwork. |
+| **Hover** over the courtyard lamp | The lamp stays visible and animated while the pointer uses the default arrow. The decorative scenery layers (columns, fountain, crates) do not offer actions. The front crate lets clicks through its artwork. |
 | **S** | Explicitly cancels the current interaction and stops a walk. |
 | **P** | Starts the courtyard walkthrough. Watch the hero walk to the reachable point below the balcony, press the button and set the fan spinning. The camera zooms in and back while the gardener changes patrol. Press P again to restart or left-click to interrupt. |
 | **G** | Shows walkable polygons, visibility edges, current paths, and requested and resolved approach points. |
@@ -149,7 +149,7 @@ bar, `coin_walk` … `coin_talk` on the verb coin, and the bar's status light is
    hover over the edges of the plaque behind the left balcony column, then over its
    center. The plaque is selectable at its sides. With **Walk** selected, click the
    column over the plaque's center at floor height. The hero walks toward the clicked
-   point even though the prop blocks the plaque. The inventory tray's front lip also
+   point even though the column layer blocks the plaque. The inventory tray's front lip layer also
    occludes the bottom of the tethered key sprite.
 
 ### The kitchen: speech, conversations and audio
@@ -448,7 +448,7 @@ at arrival and cancellation without affecting a replacement walk.
 during hidden-scene playback, stale handles, display names, local picking and draw order.
 The renderer double exercises virtual-screen positions, lazy texture creation and cursor order.
 Fractional placements exercise interface rendering and picking with pixel snapping enabled
-and disabled, including prop occlusion, authored hit areas and item hotspots. A roomless
+and disabled, including layer occlusion, authored hit areas and item hotspots. A roomless
 title screen fixture checks that interface initialization sees the configured virtual
 resolution and that motion, wheel and button events reach its scripts.
 
@@ -481,6 +481,6 @@ after a handler suspends.
 
 Run the room and adventure suites with `ctest --preset macos-clang-debug -R '^(Room|Adventure)Tests$'`
 or the corresponding platform preset. The picking fixtures include transparent and partially
-transparent sprite pixels, blocking and click-through props, artwork-free areas, and a mirrored
-actor. The unified fixtures cover layer changes, scene movement, equal-layer declaration order,
+transparent sprite pixels, blocking and click-through scenery layers, artwork-free areas, and a mirrored
+actor. The unified fixtures cover order changes, scene movement, equal-order declaration order,
 modal and non-modal holes, alpha-occlusion boundaries and picking with no active room.

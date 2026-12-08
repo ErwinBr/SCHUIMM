@@ -18,12 +18,13 @@ namespace schuimm::script {
 // adds item references and item behaviours. Version 4.3 adds external symbols (the Externals
 // section and LoadExternal), for the authored identifiers of a game. Version 4.4 adds the
 // sound type (playback handles); 4.5 the room type (authored rooms); 4.6 the image type
-// (immutable pixels, e.g. captured thumbnails). Earlier major formats require
+// (immutable pixels, e.g. captured thumbnails); 4.7 the layer type (scenery layers). Earlier
+// major formats require
 // recompilation.
 inline constexpr std::uint16_t bytecodeFormatMajor = 4;
-inline constexpr std::uint16_t bytecodeFormatMinor = 6;
+inline constexpr std::uint16_t bytecodeFormatMinor = 7;
 inline constexpr std::uint16_t languageVersionMajor = 4;
-inline constexpr std::uint16_t languageVersionMinor = 6;
+inline constexpr std::uint16_t languageVersionMinor = 7;
 inline constexpr std::uint32_t compilerVersion = 0x000400; // 0.4.0 as (major << 16 | minor << 8 | patch)
 
 struct Instruction {

@@ -233,11 +233,13 @@ public:
         room::ActorInstance* actor = nullptr;
         room::RoomObject* object = nullptr;
         ItemInstance* item = nullptr;
-        InterfaceScene* scene = nullptr;
+        InterfaceScene* scene = nullptr; // The interface of an interface object or layer.
+        room::SceneryLayer* layer = nullptr;
     };
     // Null, expired (not in the active room) or no active room: an error message naming the
-    // reference.
-    [[nodiscard]] Result<Entity> resolve(const script::Value& reference) const;
+    // reference. A layer reference resolves only for operations that apply to scenery layers
+    // (`layers` true); others fail with a message saying layers do not support them.
+    [[nodiscard]] Result<Entity> resolve(const script::Value& reference, bool layers = false) const;
 
     // The game's rooms in this session (AdventureRuntime::create): authored identities, valid
     // whether or not a room is entered. Each session gives its rooms fresh handles, so a room
@@ -285,6 +287,8 @@ private:
     friend class AdventureRuntime;
 
     [[nodiscard]] Result<Entity> resolveRoomEntity(const script::Value& reference) const;
+    // A live layer of the active room or of a loaded interface.
+    [[nodiscard]] Result<Entity> resolveLayer(const script::Value& reference) const;
     [[nodiscard]] Result<ItemInstance*> resolveItem(const script::Value& reference) const;
     void addInventoryNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addTextNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
@@ -367,7 +371,7 @@ private:
     [[nodiscard]] Result<TextTarget> resolveText(const script::Value& reference) const;
     [[nodiscard]] InterfaceScene* findInterface(std::string_view id) const noexcept;
     [[nodiscard]] Result<InterfaceScene*> resolveInterface(const script::Value& reference) const;
-    [[nodiscard]] Result<Entity> resolveEventTarget(const script::Value& reference) const;
+    [[nodiscard]] Result<Entity> resolveEventTarget(const script::Value& reference, bool layers = false) const;
     void addInterfaceNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void setCursorGame(const GameResource* game) noexcept;
     [[nodiscard]] std::vector<InterfaceScene*> visibleInterfaces() const;
@@ -501,7 +505,7 @@ private:
         std::vector<script::ObjectRef> handles;             // Per slot: the current entity.
         std::unordered_map<std::string, std::uint32_t> slots; // id -> slot.
     };
-    std::array<ExternalTable, 5> externals_{}; // Actor, Object, Item, Interface, Room.
+    std::array<ExternalTable, 6> externals_{}; // Actor, Object, Item, Interface, Room, Layer.
 
     std::vector<SessionRoom> rooms_;  // The session's rooms (empty outside a session).
     script::ObjectRef currentRoom_;   // The entered room's identity, or none.

@@ -69,8 +69,8 @@ An ended coroutine releases both with its frames. Reading a variable without the
 - `vec2`: two doubles (`Value::fromVec2`, `vec2X()`, `vec2Y()`), a plain value;
 - enum: the enum's index in the module's enum table and the member ordinal
   (`Value::fromEnum`, `enumIndex()`, `enumOrdinal()`);
-- references: `actor`, `object` and `item` (`Value::fromActor`, `Value::fromObject` and
-  `Value::fromItem`), each holding an
+- references: `actor`, `object`, `item` and `layer` (`Value::fromActor`, `Value::fromObject`,
+  `Value::fromItem` and `Value::fromLayer`; displayed `layer#N`), each holding an
   `ObjectRef { std::uint64_t id; }`. That is an opaque handle chosen by the engine (see
   [Object handlers](#behaviour-handlers-and-dispatch)); it owns nothing, and id 0 is the null
   reference. A register declared `entity` holds any of these kinds. An `interface` register holds a separate scene handle.

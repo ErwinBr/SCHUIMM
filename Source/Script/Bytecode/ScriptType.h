@@ -19,7 +19,7 @@ enum class ScriptType : std::uint8_t {
     Any = 5,       // Native parameters only: accepts any value except None (e.g. print).
     Object = 6,    // Reference to a live interactive room object (ObjectRef).
     Actor = 7,     // Reference to a live actor (ObjectRef).
-    Entity = 8,    // Declared type only: an actor or an object reference (values are Actor or Object).
+    Entity = 8,    // Declared type only: an actor, object, item or layer reference (values are one of those).
     Vec2 = 9,      // Two floats (x, y), a value type.
     Enum = 10,     // A value of a scoped enum; the enum is identified by TypeRef::enumIndex.
     Coroutine = 11, // Reference to one coroutine invocation.
@@ -30,6 +30,7 @@ enum class ScriptType : std::uint8_t {
     Sound = 16,     // Reference to one playback of a recording (format 4.4).
     Room = 17,      // An authored room definition, valid whether or not it is entered (format 4.5).
     Image = 18,     // Reference to immutable RGBA pixels (format 4.6).
+    Layer = 19,     // Reference to a live scenery layer of a room or interface (format 4.7).
 };
 
 [[nodiscard]] const char* toString(ScriptType type) noexcept;
@@ -37,10 +38,12 @@ enum class ScriptType : std::uint8_t {
 // Decodes a serialised type; nullopt for unknown values.
 [[nodiscard]] std::optional<ScriptType> scriptTypeFromByte(std::uint8_t value) noexcept;
 
-// References to engine entities: actor and object values, and the entity type both widen to.
+// References to engine entities: actor, object, item and layer values, and the entity type they
+// widen to.
 [[nodiscard]] constexpr bool isEntityReference(ScriptType type) noexcept
 {
-    return type == ScriptType::Object || type == ScriptType::Actor || type == ScriptType::Item || type == ScriptType::Entity;
+    return type == ScriptType::Object || type == ScriptType::Actor || type == ScriptType::Item || type == ScriptType::Layer ||
+           type == ScriptType::Entity;
 }
 
 // A type as it appears in signatures and register tables: the kind, and for Enum the index of
@@ -75,7 +78,7 @@ struct TypeRef {
 
 [[nodiscard]] constexpr bool isArrayElement(ScriptType type) noexcept
 {
-    return type == ScriptType::Item || type == ScriptType::Interface || type == ScriptType::Sound || type == ScriptType::Room || type == ScriptType::Image || (type >= ScriptType::Bool && type < ScriptType::Array && type != ScriptType::Any);
+    return type == ScriptType::Item || type == ScriptType::Interface || type == ScriptType::Sound || type == ScriptType::Room || type == ScriptType::Image || type == ScriptType::Layer || (type >= ScriptType::Bool && type < ScriptType::Array && type != ScriptType::Any);
 }
 
 // Whether a value statically typed `from` may be stored where `to` is declared, without any

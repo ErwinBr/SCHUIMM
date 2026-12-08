@@ -40,9 +40,16 @@ public:
         return {};
     }
 
-    Status scene(std::span<const room::RoomProp> props, std::span<const room::RoomObjectDefinition> objects)
+    Status scene(std::span<const room::SceneryLayerDefinition> layers, std::span<const room::RoomObjectDefinition> objects)
     {
-        for (const auto& prop : props) add(prop.sprite, ManifestRole::Media);
+        for (const auto& layer : layers) {
+            if (layer.sprite) add(*layer.sprite, ManifestRole::Media);
+            if (layer.animation) {
+                for (const auto& [name, path] : layer.animation->resources) {
+                    if (auto status = animation(path); !status) return status;
+                }
+            }
+        }
         for (const auto& object : objects) {
             if (object.sprite) add(*object.sprite, ManifestRole::Media);
             if (object.animation) {
@@ -125,8 +132,7 @@ Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetP
         auto room = room::loadRoomResource(locator, roomPath);
         if (!room) return std::unexpected(room.error());
         collector.add(roomPath, ManifestRole::Resource);
-        if (room->background) collector.add(*room->background, ManifestRole::Media);
-        if (auto status = collector.scene(room->props, room->objects); !status) return std::unexpected(status.error());
+        if (auto status = collector.scene(room->layers, room->objects); !status) return std::unexpected(status.error());
         for (const auto& placement : room->actors) {
             if (auto status = collector.actor(placement.actor); !status) return std::unexpected(status.error());
         }
@@ -135,7 +141,7 @@ Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetP
         auto scene = room::loadInterfaceResource(locator, interfacePath);
         if (!scene) return std::unexpected(scene.error());
         collector.add(interfacePath, ManifestRole::Resource);
-        if (auto status = collector.scene(scene->props, scene->objects); !status) return std::unexpected(status.error());
+        if (auto status = collector.scene(scene->layers, scene->objects); !status) return std::unexpected(status.error());
     }
     auto items = loadGameItems(locator, resource->items);
     if (!items) return std::unexpected(items.error());

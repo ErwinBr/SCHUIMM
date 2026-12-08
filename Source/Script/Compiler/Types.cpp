@@ -21,6 +21,7 @@ const char* toString(Type type) noexcept
     case Type::Sound: return "sound";
     case Type::Room: return "room";
     case Type::Image: return "image";
+    case Type::Layer: return "layer";
     case Type::Entity: return "entity";
     case Type::Vec2: return "vec2";
     case Type::Coroutine: return "coroutine";
@@ -50,6 +51,7 @@ TypeRef toTypeRef(Type type) noexcept
     case Type::Sound: return ScriptType::Sound;
     case Type::Room: return ScriptType::Room;
     case Type::Image: return ScriptType::Image;
+    case Type::Layer: return ScriptType::Layer;
     case Type::Entity: return ScriptType::Entity;
     case Type::Vec2: return ScriptType::Vec2;
     case Type::Coroutine: return ScriptType::Coroutine;
@@ -71,6 +73,7 @@ std::optional<Type> typeFromName(std::string_view name) noexcept
     if (name == "sound") return Type::Sound;
     if (name == "room") return Type::Room;
     if (name == "image") return Type::Image;
+    if (name == "layer") return Type::Layer;
     if (name == "vec2") return Type::Vec2;
     if (name == "coroutine") return Type::Coroutine;
     if (name == "operation") return Type::Operation;

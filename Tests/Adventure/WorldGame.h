@@ -154,6 +154,10 @@ struct WorldGame {
         write("Rooms/Kitchen.room.json", R"({ "version": 1, "id": "kitchen", "size": { "width": 800, "height": 600 },
   "script": "Rooms/Kitchen.sch",
   "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [800, 0], [800, 600], [0, 600]] } ] },
+  "layers": [
+    { "id": "backdrop", "sprite": "Art/sheet.png", "position": [0, 0] },
+    { "id": "pennant", "position": [400, 90], "animation_resources": { "main": "Art/fan.anim.json" },
+      "animations": { "flutter": { "resource": "main", "clip": "spin" } }, "default_animation": "flutter" } ],
   "objects": [
     { "id": "mug", "position": [50, 50], "sprite": "Art/sheet.png" },
     { "id": "fan", "position": [200, 100], "interaction": {"offset": [0, 40], "direction": "north"}, "animation_resources": { "main": "Art/fan.anim.json" },
@@ -217,6 +221,7 @@ object mug:
 		print("garden exit")
 )");
         write("UI/Hud.interface.json", R"({"version":1,"persistent":true,"id":"hud","visible":true,"script":"UI/Hud.sch",
+  "layers":[{"id":"hud_frame","sprite":"Art/sheet.png","position":[0,0]}],
   "objects":[{"id":"button","position":[1,1],"sprite":"Art/sheet.png"}]})");
         write("UI/Hud.sch", R"(interface:
 	var opened: int = 0
@@ -252,6 +257,8 @@ var cook_ref: actor
 var note_ref: interface
 var picture: image
 var words: array[string] = ["a", "b"]
+var pennant_ref: layer
+var scenery: array[layer]
 
 func start_game():
 	handlers += 1
@@ -302,10 +309,18 @@ func mutate(shown: image):
 	set_narration_position(vec2(10, 20), SpeechSpace.SCREEN)
 	note_ref = load_interface("note")
 	set_position(note_ref, vec2(5, 6))
-	set_layer(note_ref, 3)
+	set_order(note_ref, 3)
 	set_pauseable(get_interface("hud"), False)
 	unload_interface(get_interface("panel"))
 	append(words, "c")
+	pennant_ref = get_layer("pennant")
+	scenery = [backdrop, pennant, hud_frame]
+	set_position(backdrop, vec2(3, 4))
+	set_visible(backdrop, False)
+	set_blocks_picking(backdrop, True)
+	set_pauseable(pennant, False)
+	pause_animation(pennant)
+	set_blocks_picking(get_interface_layer(get_interface("hud"), "hud_frame"), True)
 
 func report():
 	print("old cook valid " + str(is_valid(old_cook)) + " same " + str(old_cook == old_cook_copy))
@@ -315,6 +330,7 @@ func report():
 	print("inventory " + str(get_inventory_count()) + " " + get_name(get_inventory_item(1)))
 	print("cursor " + str(get_cursor_item() == get_item("coin")) + " " + str(is_cursor_visible()))
 	print("picture " + str(get_image_width(picture)) + " words " + str(len(words)))
+	print("layers " + str(pennant_ref == pennant) + " " + str(len(scenery)) + " " + str(scenery[2] == hud_frame) + " " + str(blocks_picking(scenery[0])))
 	print("paused " + str(is_game_paused()) + " cook pauseable " + str(is_pauseable(cook_ref)))
 
 func act():
@@ -667,6 +683,14 @@ inline std::string describeObject(const room::RoomObject& object)
     return text + "\n";
 }
 
+inline std::string describeLayer(const room::SceneryLayer& layer)
+{
+    return concat("  layer ", layer.id(), " ", layer.position().x, ",", layer.position().y, " visible ", layer.visible(),
+                  " pauseable ", layer.pauseable() ? (*layer.pauseable() ? 1 : 0) : -1, " blocks ", layer.blocksPicking(),
+                  " animation ", layer.animation(), " status ", static_cast<int>(layer.player().status()), " elapsed ",
+                  layer.player().state().elapsed, "\n");
+}
+
 inline std::string describeBehaviour(const std::shared_ptr<script::BehaviourInstance>& instance, std::string_view variable)
 {
     if (!instance) return " -";
@@ -692,6 +716,7 @@ inline std::string describe(WorldGame& w)
                            actor.baseScale(), " speed ", actor.walkSpeed(), " animation ", actor.animation(), " elapsed ",
                            actor.player().state().elapsed, describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
         }
+        for (const room::SceneryLayer& layer : room->layers()) text += describeLayer(layer);
         for (const room::RoomObject& object : room->objects()) {
             text += describeObject(object);
             text += describeBehaviour(room->objectScript(object.id()), "looks") + "\n";
@@ -700,9 +725,10 @@ inline std::string describe(WorldGame& w)
     for (const char* id : {"hud", "panel", "note"}) {
         InterfaceScene* scene = runtime.interfaceScene(id);
         if (scene == nullptr) continue;
-        text += concat("interface ", id, " ", scene->position().x, ",", scene->position().y, " layer ", scene->layer(), " visible ", scene->visible(), " pauseable ",
+        text += concat("interface ", id, " ", scene->position().x, ",", scene->position().y, " order ", scene->order(), " visible ", scene->visible(), " pauseable ",
                        scene->pauseable(), " opacity ", scene->opacity(), " lifecycle ", static_cast<int>(scene->lifecycle()),
                        describeBehaviour(scene->script(), "opened"), "\n");
+        for (const room::SceneryLayer& layer : scene->layers()) text += describeLayer(layer);
         for (const room::RoomObject& object : scene->objects()) {
             text += describeObject(object);
             text += describeBehaviour(scene->behaviour(&object), "presses") + "\n";

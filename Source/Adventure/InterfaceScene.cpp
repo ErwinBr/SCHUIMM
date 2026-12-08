@@ -23,9 +23,15 @@ InterfaceScene::InterfaceScene(room::LoadedInterface loaded, script::ScriptHost&
     , visible_(loaded_.resource->visible)
     , modal_(loaded_.resource->modal)
     , pixelPerfect_(pixelPerfect)
-    , layer_(loaded_.resource->layer)
+    , order_(loaded_.resource->order)
     , pauseable_(loaded_.resource->pauseable)
 {
+    const auto& layers = loaded_.resource->layers;
+    layers_.reserve(layers.size());
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        layers_.push_back(room::SceneryLayer::create(layers[i], loaded_.artwork.layerAnimations[i]));
+        layers_.back().setPlaybackEventSink(&events_);
+    }
     const auto& definitions = loaded_.resource->objects;
     objects_.reserve(definitions.size());
     for (std::size_t i = 0; i < definitions.size(); ++i) {
@@ -85,6 +91,19 @@ Status InterfaceScene::setPosition(Vec2 position)
     }
     position_ = position;
     return {};
+}
+
+room::SceneryLayer* InterfaceScene::layer(std::string_view id) noexcept
+{
+    const auto found = std::ranges::find_if(layers_, [id](const auto& entry) { return entry.id() == id; });
+    return found == layers_.end() ? nullptr : &*found;
+}
+
+room::SceneryLayer* InterfaceScene::layer(script::ObjectRef handle) noexcept
+{
+    if (handle.isNull()) return nullptr;
+    const auto found = std::ranges::find(layers_, handle, &room::SceneryLayer::handle);
+    return found == layers_.end() ? nullptr : &*found;
 }
 
 room::RoomObject* InterfaceScene::object(std::string_view id) noexcept
@@ -163,6 +182,7 @@ void InterfaceScene::updateFade(double deltaSeconds, std::vector<script::Complet
 std::vector<script::ObjectRef> InterfaceScene::handles() const
 {
     std::vector<script::ObjectRef> out{handle_};
+    for (const room::SceneryLayer& layer : layers_) out.push_back(layer.handle());
     for (const room::RoomObject& object : objects_) out.push_back(object.handle());
     return out;
 }
@@ -189,6 +209,9 @@ void InterfaceScene::update(double seconds, bool gamePaused)
     for (auto& object : objects_) {
         if (!(gamePaused && isPauseable(object))) object.advanceAnimation(seconds);
     }
+    for (auto& layer : layers_) {
+        if (!(gamePaused && isPauseable(layer))) layer.advanceAnimation(seconds);
+    }
 }
 
 Status InterfaceScene::prepareTextures(TextureCache& textures)
@@ -202,8 +225,8 @@ Status InterfaceScene::prepareTextures(TextureCache& textures)
 
 std::vector<room::ScenePlacement> InterfaceScene::sceneOrder(std::span<ItemInstance* const> items) const
 {
-    auto order = room::scenePlacements(loaded_.resource->props, objects_, items.size());
-    const auto firstItem = loaded_.resource->props.size() + objects_.size();
+    auto order = room::scenePlacements(layers_, objects_, items.size());
+    const auto firstItem = layers_.size() + objects_.size();
     for (std::size_t i = 0; i < items.size(); ++i) {
         order.push_back({room::RoomDrawKind::Item, items[i]->position.y, firstItem + i, i});
     }
@@ -213,10 +236,7 @@ std::vector<room::ScenePlacement> InterfaceScene::sceneOrder(std::span<ItemInsta
 
 std::optional<room::RoomSprite> InterfaceScene::sprite(const room::ScenePlacement& entry) const
 {
-    if (entry.kind == room::RoomDrawKind::Prop) {
-        const auto& prop = loaded_.resource->props[entry.index];
-        return room::makeStaticSceneSprite(loaded_.artwork.imageSizes, prop.sprite, prop.position, prop.pivot);
-    }
+    if (entry.kind == room::RoomDrawKind::Layer) return layers_[entry.index].sprite(loaded_.artwork.imageSizes);
     return objects_[entry.index].sprite(loaded_.artwork.imageSizes);
 }
 
@@ -294,8 +314,8 @@ InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition, std::span<I
         return frame && room::sceneSpriteCovers(screenSprite(*frame), screenPosition, loaded_.artwork.alphaMasks);
     };
     for (auto entry = order.rbegin(); entry != order.rend(); ++entry) {
-        if (entry->kind == room::RoomDrawKind::Prop) {
-            if (loaded_.resource->props[entry->index].blocksPicking && spriteHits(*entry)) return {.blocked = true};
+        if (entry->kind == room::RoomDrawKind::Layer) {
+            if (layers_[entry->index].blocksPicking() && spriteHits(*entry)) return {.blocked = true};
         } else if (entry->kind == room::RoomDrawKind::Item) {
             const auto& item = *items[entry->index];
             if (item.interactive && room::sceneSpriteCovers(screenSprite(item.sprite()), screenPosition, *item.mask)) {
@@ -455,6 +475,12 @@ void AdventureContext::addInterfaceNatives(std::unordered_map<std::string, scrip
         const auto* object = (*scene)->object(args[1].asString());
         return NativeResult::returnValue(Value::fromObject(object != nullptr ? object->handle() : script::ObjectRef{}));
     };
+    natives["get_interface_layer"] = [this](NativeContext&, Arguments args) {
+        auto scene = resolveInterface(args[0]);
+        if (!scene) return NativeResult::error(scene.error().message);
+        const auto* layer = (*scene)->layer(args[1].asString());
+        return NativeResult::returnValue(Value::fromLayer(layer != nullptr ? layer->handle() : script::ObjectRef{}));
+    };
     natives["is_modal"] = [this](NativeContext&, Arguments args) {
         const auto scene = resolveInterface(args[0]);
         if (!scene) return NativeResult::error(scene.error().message);
@@ -466,22 +492,22 @@ void AdventureContext::addInterfaceNatives(std::unordered_map<std::string, scrip
         (*scene)->setModal(args[1].asBool());
         return NativeResult::returnValue();
     };
-    natives["get_layer"] = [this](NativeContext&, Arguments args) {
+    natives["get_order"] = [this](NativeContext&, Arguments args) {
         const auto scene = resolveInterface(args[0]);
         if (!scene) return NativeResult::error(scene.error().message);
-        return NativeResult::returnValue(Value::fromInt((*scene)->layer()));
+        return NativeResult::returnValue(Value::fromInt((*scene)->order()));
     };
-    natives["set_layer"] = [this](NativeContext&, Arguments args) {
+    natives["set_order"] = [this](NativeContext&, Arguments args) {
         const auto scene = resolveInterface(args[0]);
         if (!scene) return NativeResult::error(scene.error().message);
-        (*scene)->setLayer(args[1].asInt());
+        (*scene)->setOrder(args[1].asInt());
         return NativeResult::returnValue();
     };
 }
 
 InterfaceScene::State InterfaceScene::captureState() const
 {
-    return {position_, visible_, modal_, layer_, pauseable_, opacity_, fadeTarget_, fadeRate_, fadeToken_};
+    return {position_, visible_, modal_, order_, pauseable_, opacity_, fadeTarget_, fadeRate_, fadeToken_};
 }
 
 Status InterfaceScene::restoreState(State state)
@@ -493,7 +519,7 @@ Status InterfaceScene::restoreState(State state)
     if (auto status = setPosition(state.position); !status) return status;
     visible_ = state.visible;
     modal_ = state.modal;
-    layer_ = state.layer;
+    order_ = state.order;
     pauseable_ = state.pauseable;
     opacity_ = state.opacity;
     fadeTarget_ = state.fadeTarget;

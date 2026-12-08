@@ -62,6 +62,8 @@ struct SnapshotCompatibility {
 //   actor      WorldSnapshot::room->actors (the room's placements, in resource order);
 //   object     the room's objects (resource order), then each interface's objects, interface by
 //              interface in WorldSnapshot::interfaces order;
+//   layer      the room's layers (resource order), then each interface's layers, interface by
+//              interface in WorldSnapshot::interfaces order;
 //   interface  WorldSnapshot::interfaces (load order);
 //   item       WorldSnapshot::items (the game's items, in declaration order);
 //   room       WorldSnapshot::rooms (the game's rooms, in declaration order);
@@ -87,11 +89,18 @@ struct ObjectRecord {
     SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
 };
 
+// A scenery layer: its mutable state (its definition comes from the resource).
+struct LayerRecord {
+    std::string id;
+    room::SceneryLayer::State state;
+};
+
 struct RoomRecord {
     std::string id; // The session room (WorldSnapshot::rooms).
     bool pauseable = true;
     SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
     std::vector<ActorRecord> actors;
+    std::vector<LayerRecord> layers;
     std::vector<ObjectRecord> objects;
 };
 
@@ -100,13 +109,14 @@ struct InterfaceRecord {
     Vec2 position;
     bool visible = true;
     bool modal = false;
-    std::int64_t layer = 0;
+    std::int64_t order = 0;
     bool pauseable = true;
     float opacity = 1.0f;
     float fadeTarget = 1.0f;
     double fadeRate = 0.0;
     SnapshotReference fadeToken = SnapshotReference::null(script::snapshot::Domain::Token);
     SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
+    std::vector<LayerRecord> layers;
     std::vector<ObjectRecord> objects;
 };
 
@@ -219,7 +229,7 @@ struct InteractionRecord {
     SnapshotReference handler = SnapshotReference::null(script::snapshot::Domain::Coroutine); // Once dispatched.
 };
 
-// play_animation()'s operation of an actor or object playback.
+// play_animation()'s operation of an actor, object or layer playback.
 struct PlaybackRecord {
     SnapshotReference entity; // An actor or object (room or interface).
     bool persistent = false;  // An interface object's: it outlives the room.

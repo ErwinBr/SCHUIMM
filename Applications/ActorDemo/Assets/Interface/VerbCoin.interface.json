@@ -8,11 +8,10 @@
   "visible": false,
   "persistent": true,
   "modal": false,
-  "layer": 15,
-  "props": [
+  "order": 15,
+  "layers": [
     {
-      "id": "frame",
-      "blocks_picking": false,
+      "id": "verb_coin_frame",
       "sprite": "Interface/coin-frame.png",
       "position": [
         0,

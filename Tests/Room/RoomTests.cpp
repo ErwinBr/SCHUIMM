@@ -48,9 +48,10 @@ const char* const fullRoom = R"({
     "id": "kitchen",
     "size": { "width": 2560, "height": 1440 },
     "script": "Rooms/Kitchen/Kitchen.sch",
-    "background": { "image": "Rooms/Kitchen/Assets/background.png" },
-    "props": [
-        { "id": "table", "sprite": "Rooms/Kitchen/Assets/table.png", "position": [800, 500], "pivot": [0, 0] }
+    "layers": [
+        { "id": "kitchen_background", "sprite": "Rooms/Kitchen/Assets/background.png", "position": [0, 0] },
+        { "id": "table", "sprite": "Rooms/Kitchen/Assets/table.png", "position": [800, 500], "pivot": [0, 0],
+          "blocks_picking": true }
     ],
     "objects": [
         { "id": "blender", "sprite": "Rooms/Kitchen/Assets/blender.png", "position": [420, 310], "pivot": [16, 40] },
@@ -213,8 +214,7 @@ SCHUIMM_TEST(Room_MinimalRoom)
     CHECK_EQ(room->id, std::string("hall"));
     CHECK(room->size == (Extent2D{640, 360}));
     CHECK(!room->script.has_value());
-    CHECK(!room->background.has_value());
-    CHECK(room->props.empty());
+    CHECK(room->layers.empty());
     CHECK(room->objects.empty());
     CHECK(!room->scaleMap.has_value());
     CHECK(room->walkableAreas.empty());
@@ -230,18 +230,21 @@ SCHUIMM_TEST(Room_FullRoom)
     CHECK(room->size == (Extent2D{2560, 1440}));
     REQUIRE(room->script.has_value());
     CHECK_EQ(room->script->string(), std::string("Rooms/Kitchen/Kitchen.sch"));
-    REQUIRE(room->background.has_value());
-    CHECK_EQ(room->background->string(), std::string("Rooms/Kitchen/Assets/background.png"));
-    REQUIRE(room->props.size() == 1);
-    CHECK_EQ(room->props[0].id, std::string("table"));
-    CHECK(room->props[0].position == (Vec2{800.0f, 500.0f}));
+    REQUIRE(room->layers.size() == 2);
+    CHECK_EQ(room->layers[0].id, std::string("kitchen_background"));
+    REQUIRE(room->layers[0].sprite.has_value());
+    CHECK_EQ(room->layers[0].sprite->string(), std::string("Rooms/Kitchen/Assets/background.png"));
+    CHECK(!room->layers[0].blocksPicking);
+    CHECK_EQ(room->layers[1].id, std::string("table"));
+    CHECK(room->layers[1].position == (Vec2{800.0f, 500.0f}));
+    CHECK(room->layers[1].blocksPicking);
     REQUIRE(room->objects.size() == 2);
     CHECK_EQ(room->objects[0].id, std::string("blender"));
     CHECK(room->objects[0].pivot == (Vec2{16.0f, 40.0f}));
     CHECK(room->objects[1].position == (Vec2{720.5f, 280.0f}));
     CHECK(room->objects[1].pivot == (Vec2{0.0f, 0.0f})); // Default.
     CHECK(room->findObject("cupboard") == &room->objects[1]);
-    CHECK(room->findObject("table") == nullptr); // A prop, not an object.
+    CHECK(room->findObject("table") == nullptr); // A layer, not an object.
     REQUIRE(room->scaleMap.has_value());
     REQUIRE(room->scaleMap->points.size() == 2);
     CHECK(room->scaleMap->points[0] == (ScalePoint{200.0f, 0.55f}));
@@ -260,14 +263,12 @@ SCHUIMM_TEST(Room_OptionalPropertiesMayBeNull)
 {
     auto room = decode(mutated([](Json& j) {
         j["script"] = nullptr;
-        j["background"] = nullptr;
         j["scale_map"] = nullptr;
         j["objects"][0]["sprite"] = nullptr; // An invisible object (hotspot).
         j["objects"][0]["pivot"] = nullptr;
     }));
     REQUIRE(room.has_value());
     CHECK(!room->script.has_value());
-    CHECK(!room->background.has_value());
     CHECK(!room->scaleMap.has_value());
     CHECK(!room->objects[0].sprite.has_value());
     CHECK(room->objects[0].pivot == (Vec2{0.0f, 0.0f}));
@@ -291,8 +292,8 @@ SCHUIMM_TEST(Room_VersionAndRequiredFields)
     CHECK_ERROR(mutated([](Json& j) { j.erase("size"); }), "size: missing required property");
     CHECK_ERROR(mutated([](Json& j) { j["size"].erase("height"); }), "size.height: missing required property");
     CHECK_ERROR(mutated([](Json& j) { j["objects"][1].erase("position"); }), "objects[1].position: missing required property");
-    CHECK_ERROR(mutated([](Json& j) { j["props"][0].erase("sprite"); }), "props[0].sprite: missing required property");
-    CHECK_ERROR(mutated([](Json& j) { j["background"].erase("image"); }), "background.image: missing required property");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1].erase("sprite"); }), "layers[1]: a layer needs artwork");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][0].erase("id"); }), "layers[0].id: missing required property");
     CHECK_ERROR(mutated([](Json& j) { j["regions"][0].erase("type"); }), "regions[0].type: missing required property");
 }
 
@@ -323,11 +324,11 @@ SCHUIMM_TEST(Room_DuplicateIdentifiers)
 {
     CHECK_ERROR(mutated([](Json& j) { j["objects"][1]["id"] = "blender"; }),
                 "Rooms/Kitchen/Kitchen.room.json: objects[1].id: duplicate identifier 'blender' (first used by objects[0])");
-    CHECK_ERROR(mutated([](Json& j) { j["props"].push_back(j["props"][0]); }),
-                "props[1].id: duplicate identifier 'table' (first used by props[0])");
-    // Props and objects share one namespace.
+    CHECK_ERROR(mutated([](Json& j) { j["layers"].push_back(j["layers"][1]); }),
+                "layers[2].id: duplicate identifier 'table' (first used by layers[1])");
+    // Layers and objects share one namespace.
     CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["id"] = "table"; }),
-                "objects[0].id: duplicate identifier 'table' (first used by props[0])");
+                "objects[0].id: duplicate identifier 'table' (first used by layers[1])");
     CHECK_ERROR(mutated([](Json& j) {
                     j["navigation"]["walkable_areas"].push_back(j["navigation"]["walkable_areas"][0]);
                 }),
@@ -413,9 +414,9 @@ SCHUIMM_TEST(Room_AssetPaths)
     CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["sprite"] = "../Shared/blender.png"; }),
                 "objects[0].sprite: invalid asset path '../Shared/blender.png': leaves the asset root");
     CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["sprite"] = "C:/blender.png"; }), "objects[0].sprite: invalid asset path 'C:/blender.png'");
-    CHECK_ERROR(mutated([](Json& j) { j["props"][0]["sprite"] = "Rooms\\Kitchen\\table.png"; }), "props[0].sprite: invalid asset path");
-    CHECK_ERROR(mutated([](Json& j) { j["background"]["image"] = "/Rooms/bg.png"; }),
-                "background.image: invalid asset path '/Rooms/bg.png': must be relative to the asset root");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1]["sprite"] = "Rooms\\Kitchen\\table.png"; }), "layers[1].sprite: invalid asset path");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][0]["sprite"] = "/Rooms/bg.png"; }),
+                "layers[0].sprite: invalid asset path '/Rooms/bg.png': must be relative to the asset root");
     CHECK_ERROR(mutated([](Json& j) { j["script"] = "Rooms/Kitchen/Kitchen.schb"; }),
                 "script: must name a script source (.sch), found 'Rooms/Kitchen/Kitchen.schb'");
     CHECK_ERROR(mutated([](Json& j) { j["script"] = 5; }), "script: expected a string, found the number 5");
@@ -464,15 +465,15 @@ SCHUIMM_TEST(Room_AssetsAreVerifiedWithoutDecoding)
     CHECK(status.error().code == ErrorCode::NotFound);
     CHECK(contains(status.error().message, "Kitchen.room.json: objects[1].sprite: asset 'Rooms/Kitchen/Assets/missing.png' not found"));
 
-    decoded = decode(mutated([](Json& j) { j["background"]["image"] = "Rooms/Kitchen/Assets/sky.png"; }));
+    decoded = decode(mutated([](Json& j) { j["layers"][0]["sprite"] = "Rooms/Kitchen/Assets/sky.png"; }));
     status = verifyRoomAssets(*decoded, locator, roomName);
     REQUIRE(!status.has_value());
-    CHECK(contains(status.error().message, "background.image: asset 'Rooms/Kitchen/Assets/sky.png' not found"));
+    CHECK(contains(status.error().message, "layers[0].sprite: asset 'Rooms/Kitchen/Assets/sky.png' not found"));
 
-    decoded = decode(mutated([](Json& j) { j["props"][0]["sprite"] = "Rooms/Kitchen"; })); // A directory.
+    decoded = decode(mutated([](Json& j) { j["layers"][1]["sprite"] = "Rooms/Kitchen"; })); // A directory.
     status = verifyRoomAssets(*decoded, locator, roomName);
     REQUIRE(!status.has_value());
-    CHECK(contains(status.error().message, "props[0].sprite: asset 'Rooms/Kitchen' is not a regular file"));
+    CHECK(contains(status.error().message, "layers[1].sprite: asset 'Rooms/Kitchen' is not a regular file"));
 
     // Images are only checked for existence, not decoded: a file that is not an image passes.
     fixture.writeText("Rooms/Kitchen/Assets/table.png", "not a png");
@@ -956,22 +957,55 @@ SCHUIMM_TEST(RoomLoader_ValidatesObjectHitAreasAndInteractivity)
     CHECK_ERROR(mutated([](Json& j) {
                     j["objects"][0]["hit_area"] = {{"type", "polygon"}, {"points", {{0, 0}, {3, 0}, {4, 0}}}};
                 }), "area");
-    CHECK_ERROR(mutated([](Json& j) { j["props"][0]["interactive"] = true; }), "props[0].interactive:");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1]["interactive"] = true; }), "layers[1].interactive:");
 }
 
 
-SCHUIMM_TEST(RoomLoader_ValidatesPropPickingOcclusion)
+SCHUIMM_TEST(RoomLoader_ReadsAndValidatesSceneryLayers)
 {
-    const auto defaults = decode(fullRoom);
+    const auto defaults = decode(mutated([](Json& j) { j["layers"][1].erase("blocks_picking"); }));
     REQUIRE(defaults.has_value());
-    CHECK(defaults->props.front().blocksPicking);
+    const SceneryLayerDefinition& table = defaults->layers[1];
+    CHECK(!table.blocksPicking); // Layers let clicks through unless they say otherwise.
+    CHECK(table.visible);
+    CHECK(!table.pauseable.has_value());
+    CHECK(!table.animation.has_value());
+    CHECK(table.pivot == (Vec2{0.0f, 0.0f}));
 
-    const auto clickThrough = decode(mutated([](Json& j) { j["props"][0]["blocks_picking"] = false; }));
-    REQUIRE(clickThrough.has_value());
-    CHECK(!clickThrough->props.front().blocksPicking);
+    const auto configured = decode(mutated([](Json& j) {
+        j["layers"][1]["visible"] = false;
+        j["layers"][1]["pauseable"] = false;
+        j["layers"][1]["pivot"] = {4, 8};
+    }));
+    REQUIRE(configured.has_value());
+    CHECK(!configured->layers[1].visible);
+    CHECK(configured->layers[1].pauseable == std::optional<bool>{false});
+    CHECK(configured->layers[1].pivot == (Vec2{4.0f, 8.0f}));
 
-    CHECK_ERROR(mutated([](Json& j) { j["props"][0]["blocks_picking"] = "false"; }),
-                "props[0].blocks_picking:");
+    const auto animated = decode(mutated([](Json& j) {
+        j["layers"][1].erase("sprite");
+        j["layers"][1].erase("pivot");
+        j["layers"][1]["animation_resources"] = {{"main", "Anim/flag.anim.json"}};
+        j["layers"][1]["animations"] = {{"wave", {{"resource", "main"}, {"clip", "wave"}}}};
+        j["layers"][1]["default_animation"] = "wave";
+    }));
+    if (!animated) std::fprintf(stderr, "  %s\n", animated.error().message.c_str());
+    REQUIRE(animated.has_value());
+    REQUIRE(animated->layers[1].animation.has_value());
+    CHECK(!animated->layers[1].sprite.has_value());
+    CHECK(animated->layers[1].animation->defaultAnimation == std::string("wave"));
+
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1]["blocks_picking"] = "false"; }), "layers[1].blocks_picking:");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1].erase("sprite"); }), "layers[1]");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1]["text"] = "Hello"; }), "layers[1].text:");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1]["name"] = "Table"; }), "layers[1].name:");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1]["id"] = "kitchen_background"; }), "layers[1].id:");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1]["id"] = "blender"; }), "id:");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1]["position"] = {1e9, 0}; }), "layers[1].position[0]:");
+    // Backgrounds and props are gone: a background is a layer at the room origin.
+    CHECK_ERROR(mutated([](Json& j) { j["background"] = {{"image", "Rooms/Kitchen/Assets/background.png"}}; }),
+                "background:");
+    CHECK_ERROR(mutated([](Json& j) { j["props"] = Json::array(); }), "props:");
 }
 
 SCHUIMM_TEST(RoomLoader_ValidatesObjectInteractionPositionsAndDirections)
@@ -989,8 +1023,8 @@ SCHUIMM_TEST(RoomLoader_ValidatesObjectInteractionPositionsAndDirections)
                 "objects[0].interaction.offset: expected a point");
     CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["interaction"] = {{"direction", "left"}}; }),
                 "objects[0].interaction.direction: unknown facing 'left'");
-    CHECK_ERROR(mutated([](Json& j) { j["props"][0]["interaction"] = Json::object(); }),
-                "props[0].interaction: unknown property");
+    CHECK_ERROR(mutated([](Json& j) { j["layers"][1]["interaction"] = Json::object(); }),
+                "layers[1].interaction: unknown property");
 }
 
 SCHUIMM_TEST(RoomLoader_ReadsTextAppearances)

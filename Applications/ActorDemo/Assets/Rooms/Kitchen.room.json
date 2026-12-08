@@ -3,7 +3,9 @@
   "id": "kitchen",
   "size": { "width": 640, "height": 360 },
   "script": "Rooms/Kitchen/Kitchen.sch",
-  "background": { "image": "Rooms/Kitchen/background.png" },
+  "layers": [
+    { "id": "kitchen_background", "sprite": "Rooms/Kitchen/background.png", "position": [0, 0] }
+  ],
   "objects": [
     { "id": "stove", "name": "stove", "sprite": "Rooms/Kitchen/stove.png", "position": [560, 214], "pivot": [48, 92],
       "interaction": { "offset": [-70, 30], "direction": "east" } },

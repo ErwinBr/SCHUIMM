@@ -1,12 +1,15 @@
-# SCHUIMM Script — language specification (version 4.6)
+# SCHUIMM Script — language specification (version 4.7)
 
 SCHUIMM Script is a small, statically typed scripting language with Python-inspired syntax,
 made for 2D adventure games: readable scripts that call engine functions and wait without
 blocking the game. It is **not** Python; see [Differences from Python](#differences-from-python).
 
 This document describes the language as implemented by `schuimmc` and the SCHUIMM runtime.
-The language version (4.6) is recorded in every bytecode file and is independent of the bytecode
+The language version (4.7) is recorded in every bytecode file and is independent of the bytecode
 format version ([Bytecode.md](Bytecode.md)).
+
+Version 4.7 adds the `layer` type: a reference to a non-interactive scenery layer of a room or
+interface scene, a kind of `entity` (§3.3, §3.8).
 
 Version 4.6 adds the `image` type: immutable pixels, such as a captured thumbnail (§3.3).
 
@@ -172,7 +175,8 @@ More examples: [Examples/](Examples/).
 | `object` | a reference to a room object, e.g. `self` in a handler (§3.3, [§8.4](#85-self)) |
 | `item` | a reference to a persistent inventory item (§3.3) |
 | `interface` | a reference to a persistent interface scene (§3.3) |
-| `entity` | a reference to an actor, a room or interface object, or an item (§3.3) |
+| `layer` | a reference to a scenery layer of a room or interface scene (§3.3) |
+| `entity` | a reference to an actor, a room or interface object, an item or a scenery layer (§3.3) |
 | enum types | the members of a scoped enum, e.g. `Direction.NORTH` (§3.4) |
 | `coroutine` | a reference to one running invocation, made by `spawn` (§9.2) |
 | `operation` | a reference to one engine operation, e.g. an animation playback, returned by engine functions (§9.4) |
@@ -181,7 +185,7 @@ More examples: [Examples/](Examples/).
 
 `None` is also the return type of functions declared without `->`; a call of such a function has
 no value and can only be used as a statement. As a value, `None` is the *null* handle of the
-types `actor`, `object`, `item`, `interface`, `entity`, `coroutine` and `operation` (§3.6).
+types `actor`, `object`, `item`, `layer`, `interface`, `entity`, `coroutine` and `operation` (§3.6).
 
 ### 3.1 Type inference and annotations
 
@@ -195,8 +199,8 @@ types `actor`, `object`, `item`, `interface`, `entity`, `coroutine` and `operati
 
 ### 3.2 Conversions
 
-There are two implicit conversions, both widening: **int → float**, and **actor → entity** and
-**object → entity** (§3.3). They apply where the wider type is expected and the narrower one is
+There are two implicit conversions, both widening: **int → float**, and **actor**, **object**,
+**item** and **layer → entity** (§3.3). They apply where the wider type is expected and the narrower one is
 given: assignment, arguments and `return`. There is no implicit narrowing.
 
 Int → float also applies to operands. It applies where a `float` is expected and an `int` is
@@ -231,21 +235,26 @@ in a handler, or the result of an engine function. A script cannot make a refere
 | `actor` | an actor |
 | `object` | a room or interface object |
 | `item` | an inventory item instance |
-| `entity` | an actor, a room or interface object, or an item |
+| `layer` | a scenery layer of a room or interface scene: artwork that is never interactive |
+| `entity` | an actor, a room or interface object, an item, or a scenery layer |
 
 `get_entity_at(position)` picks in room coordinates. `get_entity_at_screen(position)` and
 `get_mouse_over()` pick across visible interface scenes and the active room. Button handlers
 receive the captured entity in their third parameter. Use `is_valid(target)` to check
 whether a reference still names a live entity. [Global input handlers](../Architecture/Adventure.md#global-input-handlers)
 
-* `actor`, `object` and `item` widen implicitly to `entity`. To obtain a concrete live
-  reference, use `as_actor(e)`, `as_object(e)` or `as_item(e)`. A different entity kind, an
+* `actor`, `object`, `item` and `layer` widen implicitly to `entity`. To obtain a concrete live
+  reference, use `as_actor(e)`, `as_object(e)`, `as_item(e)` or `as_layer(e)`. A different entity kind, an
   expired reference or a null argument produces a typed null.
 * References can be stored in variables, passed, returned and compared with `==` and `!=`
   (§4.3). They have no other operators or members.
 * A reference only names an entity. The entity's state belongs to the engine and is read and
   changed through engine functions. A reference to an entity that no longer exists does not move
   to another entity: an engine function given it reports an error.
+* A `layer` can be moved, shown, hidden, paused and animated through the entity functions, but it
+  is never interactive: picking never returns one, and functions about names, speech,
+  interaction or approach stop the script with an error when given a layer.
+  [Scenery layers](../Architecture/Rooms.md#scenery-layers)
 
 A `sound` handle refers to one playback of a recording (`play_sound`). It is nullable, can be
 compared with `==` and `!=` and waited for with `wait(sound)`. A playback that ended keeps its
@@ -401,8 +410,8 @@ mutation functions return no value. Direct iteration uses a snapshot (§5.2).
 
 In a game, every entity that a resource declares has an id, and the scripts can use that id as
 a name. The game build ([Adventure.md](../Architecture/Adventure.md#the-game-build)) declares
-one **authored identifier** for each room, actor placement, room object, interface scene,
-interface object and inventory item, with its type:
+one **authored identifier** for each room, actor placement, room object, scenery layer, interface
+scene, interface object, interface layer and inventory item, with its type:
 
 | Declared in | Example | Type |
 |---|---|---|
@@ -410,6 +419,7 @@ interface object and inventory item, with its type:
 | a room's `actors` | `hero` | `actor` |
 | a room's `objects` | `radio` | `object` |
 | an interface's `objects` | `close_button` | `object` |
+| a room's or an interface's `layers` | `sky` | `layer` |
 | the game's `items` | `brass_key` | `item` |
 | the game's `interfaces` | `inventory` | `interface` |
 
@@ -1103,7 +1113,7 @@ Deliberate, so that scripts stay predictable and fast to check:
 * Function parameters require types; there are no default or keyword arguments.
 * `wait`/`yield` are functions provided by the engine, not keywords.
 
-## 12. Limitations (version 4.6)
+## 12. Limitations (version 4.7)
 
 * No nested arrays, array slicing, dictionaries or general structures.
 * No `break`/`continue`, `//=` or `%=`.

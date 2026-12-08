@@ -13,8 +13,8 @@ namespace {
 
 using script::ScriptType;
 
-constexpr std::array<ScriptType, 5> externalTypes{ScriptType::Actor, ScriptType::Object, ScriptType::Item,
-                                                  ScriptType::Interface, ScriptType::Room};
+constexpr std::array<ScriptType, 6> externalTypes{ScriptType::Actor, ScriptType::Object, ScriptType::Item,
+                                                  ScriptType::Interface, ScriptType::Room, ScriptType::Layer};
 
 std::size_t tableIndex(ScriptType type) noexcept
 {
@@ -23,7 +23,8 @@ std::size_t tableIndex(ScriptType type) noexcept
     case ScriptType::Object: return 1;
     case ScriptType::Item: return 2;
     case ScriptType::Room: return 4;
-    default: return 3; // Interface (bindExternals registers only these five types).
+    case ScriptType::Layer: return 5;
+    default: return 3; // Interface (bindExternals registers only these six types).
     }
 }
 
@@ -34,6 +35,7 @@ script::Value referenceValue(ScriptType type, script::ObjectRef handle) noexcept
     case ScriptType::Object: return script::Value::fromObject(handle);
     case ScriptType::Item: return script::Value::fromItem(handle);
     case ScriptType::Room: return script::Value::fromRoom(handle);
+    case ScriptType::Layer: return script::Value::fromLayer(handle);
     default: return script::Value::fromInterface(handle);
     }
 }
@@ -94,6 +96,16 @@ script::ObjectRef AdventureContext::findAuthored(ScriptType type, std::string_vi
         if (interfaces_ != nullptr) {
             for (const auto& scene : *interfaces_) {
                 if (const auto* object = scene->object(id)) return object->handle();
+            }
+        }
+        return {};
+    case ScriptType::Layer:
+        if (room_ != nullptr) {
+            if (const auto* layer = room_->layer(id)) return layer->handle();
+        }
+        if (interfaces_ != nullptr) {
+            for (const auto& scene : *interfaces_) {
+                if (const auto* layer = scene->layer(id)) return layer->handle();
             }
         }
         return {};

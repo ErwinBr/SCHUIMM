@@ -25,6 +25,11 @@ other game content (program, resources, media, native API) is refused, never mig
 version fields exist so that an incompatible file is recognised and refused instead of being
 misread; they are raised only when the meaning of bytes changes.
 
+Milestone 4.9 added scenery layer records to room and interface records (after the actors in a
+room, before the objects in an interface) without raising `snapshotEncodingVersion`: the same
+change added natives, so the native API hash in the metadata's compatibility record differs, and
+`readSaveSnapshot` refuses an older save as `Incompatible` before it decodes its snapshot.
+
 ## Snapshot encoding
 
 `encodeSessionSnapshot` writes every field of every record explicitly, in declaration order;

@@ -43,8 +43,8 @@ constexpr std::string_view customActor = R"({
 
 constexpr std::string_view roomText = R"({
     "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
-    "props": [
-        { "id": "cover", "sprite": "art.png", "position": [10, 12], "pivot": [0, 2], "blocks_picking": false }
+    "layers": [
+        { "id": "cover", "sprite": "art.png", "position": [10, 12], "pivot": [0, 2] }
     ],
     "objects": [
         { "id": "static", "sprite": "art.png", "position": [10, 11], "pivot": [0, 1] },
@@ -102,7 +102,7 @@ struct HitScene {
 
 } // namespace
 
-SCHUIMM_TEST(RoomHit_UsesAlphaAndSkipsClickThroughPropsAndIneligibleEntities)
+SCHUIMM_TEST(RoomHit_UsesAlphaAndSkipsClickThroughLayersAndIneligibleEntities)
 {
     HitScene scene;
     auto room = scene.create();
@@ -130,11 +130,11 @@ SCHUIMM_TEST(RoomHit_UsesAlphaAndSkipsClickThroughPropsAndIneligibleEntities)
     CHECK(front({10, 20}).isNull());
 }
 
-SCHUIMM_TEST(RoomHit_BlockingPropsOccludeByAlphaAndRespectDrawOrder)
+SCHUIMM_TEST(RoomHit_BlockingLayersOccludeByAlphaAndRespectDrawOrder)
 {
     HitScene scene(R"({
         "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
-        "props": [ { "id": "cover", "sprite": "art.png", "position": [10, 12], "pivot": [0, 2] } ],
+        "layers": [ { "id": "cover", "sprite": "art.png", "position": [10, 12], "pivot": [0, 2], "blocks_picking": true } ],
         "objects": [
             { "id": "target", "position": [10, 11],
               "hit_area": { "type": "rectangle", "position": [0, -2], "size": [5, 4] } }
@@ -142,18 +142,30 @@ SCHUIMM_TEST(RoomHit_BlockingPropsOccludeByAlphaAndRespectDrawOrder)
     })");
     const auto loaded = scene.library.load(test::assetPath("test.room.json"));
     REQUIRE(loaded.has_value());
-    // The prop is the only artwork in this room.
+    // The layer is the only artwork in this room.
     CHECK_EQ(loaded->alphaMasks.size(), std::size_t{1});
 
     auto room = scene.create();
-    CHECK(room->object("cover") == nullptr);
+    CHECK(room->object("cover") == nullptr); // A layer, never an object.
+    room::SceneryLayer* cover = room->layer("cover");
+    REQUIRE(cover != nullptr);
+    CHECK(cover->blocksPicking());
     auto* target = room->object("target");
     REQUIRE(target != nullptr);
     const auto front = [&room](Vec2 position) { return room->entityAt(position).asObject(); };
-    CHECK(front({10.5f, 10.5f}).isNull()); // Opaque prop pixel.
-    CHECK(front({11.5f, 10.5f}).isNull()); // Partially transparent prop pixel.
-    CHECK(front({12.5f, 10.5f}) == target->handle()); // Fully transparent prop pixel.
-    CHECK(front({14.5f, 10.5f}) == target->handle()); // Outside prop bounds.
+    CHECK(front({10.5f, 10.5f}).isNull()); // Opaque layer pixel.
+    CHECK(front({11.5f, 10.5f}).isNull()); // Partially transparent layer pixel.
+    CHECK(front({12.5f, 10.5f}) == target->handle()); // Fully transparent layer pixel.
+    CHECK(front({14.5f, 10.5f}) == target->handle()); // Outside layer bounds.
+
+    // Scripts switch blocking at run time; a hidden layer never blocks.
+    cover->setBlocksPicking(false);
+    CHECK(front({10.5f, 10.5f}) == target->handle());
+    cover->setBlocksPicking(true);
+    CHECK(front({10.5f, 10.5f}).isNull());
+    cover->setVisible(false);
+    CHECK(front({10.5f, 10.5f}) == target->handle());
+    cover->setVisible(true);
 
     REQUIRE(target->setPosition({10, 12}).has_value());
     CHECK(front({10.5f, 10.5f}) == target->handle()); // Same depth, object drawn later.

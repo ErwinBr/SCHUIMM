@@ -1,6 +1,6 @@
 # Known limitations
 
-Scope limits and platform caveats as of Milestone 4.6. Where a limit belongs to a low-level
+Scope limits and platform caveats as of Milestone 4.9. Where a limit belongs to a low-level
 engine class rather than to what a game sees, the class is named.
 
 ## Scope
@@ -143,7 +143,6 @@ See [Rooms.md](Rooms.md).
   entered again, as without a snapshot.
 * Game pausing is one flag (`pause_game`/`resume_game`), not a stack: nested pause requests
   (a menu opened from a paused cut-scene) are the game's to count.
-* Props have no `pauseable`: nothing about a prop progresses on its own.
 * A sound keeps the pause context of the coroutine that started it, as it was then: a later
   `set_pauseable` on that coroutine or entity is seen through the key, but a sound started by a
   coroutine that ended does not follow a new coroutine.
@@ -178,7 +177,10 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
 * Changing to a different directional clip restarts it (the phase is not carried over), also
   when a walk turns at a waypoint.
 * Room depth is based on ground y. Rendering has no per-pixel depth or authored occlusion
-  masks. Foreground props can block [picking](Rooms.md#picking-entities) by their sprite alpha.
+  masks. Foreground [scenery layers](Rooms.md#scenery-layers) with `blocks_picking` can block
+  [picking](Rooms.md#picking-entities) by their sprite alpha. In Milestone 4.9 Stage A layers sort
+  by their ground y like everything else; authored depth, depth lines, parallax and appearance
+  (opacity, tint, rotation, flipping) follow in the next stages.
 * Animation supports one track and has no animation events, blending, state machines or
   skeletal animation. A script can wait for a non-looping playback to finish.
 
