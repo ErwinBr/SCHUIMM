@@ -571,6 +571,43 @@ position is the top centre of its projected artwork. The text itself is not scal
 **Interface scenes** have no camera: their layers and objects can be turned, mirrored and
 coloured, their items coloured; `parallax` and `zoom_factor` are rejected there.
 
+**A worked example.** ActorDemo's street (`Applications/ActorDemo/Assets/Rooms/Street.room.json`
+and `Street/Street.sch`) is a 1280 x 440 room built from layers, in this spirit:
+
+```json
+"layers": [
+  { "id": "street_sky", "sprite": "Rooms/Street/sky.png", "position": [-130, -70], "depth": -3000,
+    "parallax": [0.1, 0.1], "zoom_factor": 0.2 },
+  { "id": "street_houses", "sprite": "Rooms/Street/street.png", "position": [0, 0], "depth": -1000 },
+  { "id": "market_stall", "sprite": "Rooms/Street/stall.png", "position": [380, 330], "pivot": [90, 139],
+    "depth_line": [[-75, 0], [70, 0], [130, -60]] },
+  { "id": "street_fog", "sprite": "Rooms/Street/fog.png", "position": [0, 320], "depth": 3000,
+    "opacity": 0.45, "tint": "#C8D8FF" },
+  { "id": "lamp_post", "sprite": "Rooms/Street/post.png", "position": [880, 600], "pivot": [24, 560],
+    "depth": 5000, "parallax": [1.3, 1], "zoom_factor": 1.4, "blocks_picking": true },
+  { "id": "street_frame", "sprite": "Rooms/Street/frame.png", "position": [0, 0], "depth": 100000,
+    "parallax": [0, 0], "zoom_factor": 0 }
+]
+```
+
+- Distant artwork gets a small parallax and zoom factor, and is made larger than the screen by
+  how far it moves: at parallax `p` it shifts by `p` times the camera's travel.
+- Fixed depths put the sky, the houses and the fog behind or in front of everything; the stall
+  sorts against walkers by its depth line, so they pass behind its counter and its side.
+- The lamp post blocks clicks where it is drawn, which is not where its position is: the coins
+  behind it are covered only while the camera is near the middle of the street.
+- A script changes the same properties at run time, and a save keeps them:
+
+```text
+set_parallax(street_mountains, vec2(1, 1))
+set_zoom_factor(street_mountains, 1)
+set_tint(street_fog, "#FFFFFF")
+set_opacity(street_fog, 0.8)
+set_rotation(inn_sign, get_rotation(inn_sign) + 15)
+set_flip_x(street_banner, True)
+set_depth(street_tree, 2000)
+```
+
 ## Operation events
 
 A room reports the end of each operation to one optional listener

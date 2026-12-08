@@ -1,0 +1,160 @@
+# The street's room script: scenery layers and scene composition.
+#
+# The room is wider and taller than the screen and the camera follows the visitor, so the layers'
+# parallax shows: the sky and the mountains move more slowly than the houses, the lamp post in
+# front more quickly. The frame around the screen does not move at all (parallax and zoom factor
+# 0). The stall and the railing have depth lines: the visitor and the ghost walk in front of and
+# behind them. Keys (street_key, called by Interface.sch) change the layers; F5 and F9 save and
+# load them.
+
+var street_coins_taken: bool = False
+var street_zoomed: bool = False
+var tree_in_front: bool = False
+var fog_style: int = 0
+var mountains_flat: bool = False
+var flag_paused: bool = False
+var stall_moved: bool = False
+
+
+# The ghost's rounds: behind the stall, then in front of it, crossing its depth line both ways.
+func haunt(walker: actor):
+	while True:
+		walk_to(walker, vec2(620, 240))
+		walk_to(walker, vec2(620, 380))
+		walk_to(walker, vec2(150, 380))
+		walk_to(walker, vec2(150, 240))
+
+
+# A number with at most two decimals, for the log.
+func decimals(value: float) -> string:
+	return str(float(int(value * 100.0 + 0.5)) / 100.0)
+
+
+func vec2_text(v: vec2) -> string:
+	return "(" + decimals(v.x) + ", " + decimals(v.y) + ")"
+
+
+# The street's layers, in a line for the log: the tour prints it before saving and after loading.
+func describe_street() -> string:
+	var text = "stall " + vec2_text(get_position(market_stall))
+	text += ", tree depth " + str(get_depth(street_tree))
+	text += ", fog " + str(is_visible(street_fog)) + " " + get_tint(street_fog) + " " + decimals(get_opacity(street_fog))
+	text += ", mountains " + vec2_text(get_parallax(street_mountains)) + " zoom " + decimals(get_zoom_factor(street_mountains))
+	text += ", sign " + str(get_rotation(inn_sign))
+	text += ", banner flipped " + str(is_flipped_x(street_banner))
+	text += ", old sign flipped " + str(is_flipped_y(old_sign))
+	text += ", flag " + get_animation(street_flag)
+	if flag_paused:
+		text += " (paused)"
+	return text
+
+
+# The street's keys. Returns whether the key was one of them (only while in the street).
+func street_key(key: Key) -> bool:
+	if not is_valid(market_stall):
+		return False
+	if key == Key.U:
+		# The camera zoom: the sky and mountains follow it less, the lamp post more.
+		street_zoomed = not street_zoomed
+		if street_zoomed:
+			set_camera_zoom(1.6)
+		else:
+			set_camera_zoom(1.0)
+	elif key == Key.H:
+		# Moving the stall moves its depth line with it.
+		stall_moved = not stall_moved
+		if stall_moved:
+			set_position(market_stall, get_position(market_stall) + vec2(0, 60))
+		else:
+			set_position(market_stall, get_position(market_stall) - vec2(0, 60))
+	elif key == Key.J:
+		# A fixed depth: the tree in front of everyone, or back at its foot.
+		tree_in_front = not tree_in_front
+		if tree_in_front:
+			set_depth(street_tree, 2000)
+		else:
+			set_depth(street_tree, 222)
+	elif key == Key.L:
+		# The fog: tinted and faint, white and thick, or gone.
+		fog_style = (fog_style + 1) % 3
+		set_visible(street_fog, fog_style != 2)
+		if fog_style == 0:
+			set_tint(street_fog, "#C8D8FF")
+			set_opacity(street_fog, 0.45)
+		else:
+			set_tint(street_fog, "#FFFFFF")
+			set_opacity(street_fog, 0.8)
+	elif key == Key.O:
+		# The mountains flattened onto the houses (parallax 1, zoom factor 1), or in the distance.
+		mountains_flat = not mountains_flat
+		if mountains_flat:
+			set_parallax(street_mountains, vec2(1, 1))
+			set_zoom_factor(street_mountains, 1)
+		else:
+			set_parallax(street_mountains, vec2(0.3, 0.15))
+			set_zoom_factor(street_mountains, 0.5)
+	elif key == Key.Y:
+		set_rotation(inn_sign, get_rotation(inn_sign) + 15)
+	elif key == Key.W:
+		set_flip_x(street_banner, not is_flipped_x(street_banner))
+		set_flip_y(old_sign, not is_flipped_y(old_sign))
+	elif key == Key.D:
+		flag_paused = not flag_paused
+		if flag_paused:
+			pause_animation(street_flag)
+		else:
+			resume_animation(street_flag)
+	else:
+		return False
+	print("street: " + describe_street())
+	return True
+
+
+room:
+	func init():
+		set_visible(dropped_coins, not street_coins_taken)
+		place_at_entry(visitor)
+		set_camera_target(visitor)
+		street_zoomed = False
+
+	func ready():
+		rooms_entered += 1
+		play_music("courtyard_theme", 1.5)
+		print("street: U zoom, H stall, J tree, L fog, O mountains, Y sign, W flips, D flag")
+		spawn haunt(ghost)
+		if touring:
+			smoke()
+
+	# The graphical smoke run (auto_tour): every key once, then the tour saves and loads.
+	func smoke():
+		for key in [Key.H, Key.J, Key.L, Key.O, Key.Y, Key.W, Key.D]:
+			street_key(key)
+
+
+object inn_sign:
+	func look_at():
+		print("The inn's sign hangs crooked from its chains.")
+
+	func use():
+		set_rotation(self, 0)
+		print("You straighten the sign. (Y turns it again.)")
+
+
+# The lamp post in front hides the coins when the camera is near the middle of the street: they
+# cannot be clicked through it, while the fog over them does not stop a click.
+object dropped_coins:
+	func look_at():
+		print("A few coins, lying between the cobbles.")
+
+	func use():
+		street_coins_taken = True
+		set_visible(self, False)
+		change_money(2)
+
+
+object street_courtyard_door:
+	func look_at():
+		print("A door back to the courtyard.")
+
+	func use():
+		go_through(self, courtyard, "courtyard_kitchen_door", "Back to the courtyard.")

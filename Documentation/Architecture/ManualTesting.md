@@ -75,7 +75,7 @@ Everything below is scripted (`Scripts/Game.sch`, the room scripts, `Scripts/Mai
    interfaces). In the kitchen the hero stands in front of the door it came in by, facing south.
 2. **Music** plays on across rooms: the courtyard's theme continues from the menu into the
    courtyard and garden, and crossfades into the kitchen's.
-3. **Tab** fades to the next room (courtyard, hall, garden, kitchen); **R** enters the current
+3. **Tab** fades to the next room (courtyard, hall, garden, kitchen, street); **R** enters the current
    room again at once.
 4. **B** loads the inventory (a temporary interface) and fades it in; **B** or **Close** unloads
    it. Its `init()` places the items again, the selected item stays on the cursor.
@@ -185,6 +185,37 @@ sound.
 
 `Adventure_TheDemoKitchenConversations` drives the same scripts headlessly.
 
+### The street: scenery layers (Milestone 4.9)
+
+Tab from the kitchen leads to the street (`Rooms/Street.room.json`, `Rooms/Street/Street.sch`);
+its door goes back to the courtyard. The room is 1280 x 440 and the camera follows the visitor,
+so walk from one end to the other and watch the layers:
+
+* **Parallax.** The sky (parallax 0.1, zoom factor 0.2) and the mountains (0.3 across, 0.15 down,
+  zoom factor 0.5) move more slowly than the houses; the lamp post in front (1.3, zoom factor
+  1.4) moves more quickly. Walking to the back and front of the plaza moves the camera a little
+  vertically: the mountains move less down than across. The dark frame around the screen
+  (parallax 0, zoom factor 0) never moves.
+* **Zoom.** **U** zooms the camera in to 1.6 and out again, **Z** to 0.67: the sky and mountains
+  grow and shrink less than the street, the lamp post more, the frame not at all.
+* **Depth.** The ghost (a tinted, translucent mover) walks behind the market stall and then in
+  front of it; its side runs back diagonally, so the ghost passes behind it there too (a depth
+  line with three points). Walk the visitor behind and in front of the diagonal railing (a
+  two-point depth line). The tree stands at a fixed depth: in front of the visitor below its foot,
+  behind above it.
+* **Picking.** With the camera near the middle of the street the lamp post covers the coins: a
+  click on the post finds nothing, while the coins' visible edge is still clickable; the fog over
+  them never stops a click. Pick the coins up with **use**. The inn sign is rotated: look at it
+  and use it where it is drawn (using it straightens it).
+* **Keys.** **H** moves the stall forward and back (its depth line moves with it), **J** puts the
+  tree in front of everyone and back, **L** cycles the fog (tinted and faint, white and thick,
+  hidden), **O** flattens the mountains onto the houses (parallax 1, zoom factor 1) and back,
+  **Y** turns the inn sign by 15 degrees, **W** flips the pennant horizontally and the old sign
+  vertically (it is authored upside down), **D** pauses and resumes the flag. Each key prints the
+  street's state (`street: ...`).
+* **Saving.** Change several of them, save (F5), change them again, load (F9): every layer,
+  object and actor is back as saved, the flag paused or waving as it was.
+
 ### Saving and loading
 
 Everything here except Shift+F5/Shift+F9 is ActorDemo's own policy, written in
@@ -229,16 +260,18 @@ engine has no save menu, slots or quicksave of its own; another game lays them o
   the same from the command line.
 
 `ActorDemoSmoke` runs `ActorDemo --auto`, which starts the game's `auto_tour()`: the menu, the
-courtyard's and kitchen's smoke callbacks, both doors, the inventory, the hall and the pause menu,
+courtyard's and kitchen's smoke callbacks, both doors, the inventory, the hall, the street (its
+smoke callback presses each street key once) and the pause menu,
 with two thumbnail captures shown in the preview while paused (the tour runs in a coroutine that
-is not pauseable); it ends with `quit_game()`, so the run lasts as long as the tour (about 17
+is not pauseable); it ends with `quit_game()`, so the run lasts as long as the tour (about 20
 seconds). Every two seconds of the tour the host captures a session snapshot and restores it at
 once (walking, with sounds and crossfading music, in the pause menu), and every five seconds it
 relaunches from disk: it saves as `auto_relaunch`, destroys the session, creates a fresh one and
 loads the save (log: `Relaunch: the game was saved, closed, started again and loaded`). In the
-hall the tour saves itself (`save_and_load_tour()` in `Game.sch`: `tour: saved, loading the
+street the tour prints the layers' state (`tour: before saving, ...`), saves itself (`save_and_load_tour()` in `Game.sch`: `tour: saved, loading the
 save`), loads that save and continues from inside its own `save_game()` call (`tour: continued
-after loading the save`). A rejected restore or load, or a tour without a restore or a
+after loading the save`) and prints the state again (`tour: after loading, ...`), which must
+match. A rejected restore or load, or a tour without a restore or a
 relaunch, fails the run. The test passes `--save-dir` with a folder in the build tree.
 `ActorDemoRelaunch` then runs `ActorDemo --load tour` with the same folder: a new process loads
 the tour's save, prints `tour: continued after loading the save` again and finishes the tour.
@@ -246,6 +279,9 @@ the tour's save, prints `tour: continued after loading the save` again and finis
 inventory, the pause menu (the game paused, the lamp frozen, the beacon flickering), restart and
 quit headlessly through a `GameSession`.
 `Adventure_TheDemoGameRunsThroughItsRooms` covers the complete walkthrough headlessly.
+`Adventure_TheDemoStreetPicksAndDrawsWhatItShows` checks the street headlessly: the lamp post
+hides the coins' middle at one camera position and not at another, and the visitor is drawn
+behind or in front of the railing by its depth line.
 `Adventure_DemoPointAndClickInputsAndRoomReplacement` drives the shipped scripts with
 mouse and keyboard events, then repeats room changes with interactions pending.
 `Adventure_DemoInventoryWorkflowPersistsAcrossRooms` drives the inventory walkthrough

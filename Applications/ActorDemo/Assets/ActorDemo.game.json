@@ -14,7 +14,8 @@
     "Rooms/Courtyard.room.json",
     "Rooms/Hall.room.json",
     "Rooms/Garden.room.json",
-    "Rooms/Kitchen.room.json"
+    "Rooms/Kitchen.room.json",
+    "Rooms/Street.room.json"
   ],
   "items": [
     "Items/Key.item.json",

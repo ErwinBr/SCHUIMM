@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "clips": {
+    "waving": {
+      "loop": true,
+      "frames": [
+        { "image": "Rooms/Street/flag.png", "source": [0, 0, 40, 48], "pivot": [3, 48], "duration": 8 },
+        { "image": "Rooms/Street/flag.png", "source": [40, 0, 40, 48], "pivot": [3, 48], "duration": 8 },
+        { "image": "Rooms/Street/flag.png", "source": [80, 0, 40, 48], "pivot": [3, 48], "duration": 8 },
+        { "image": "Rooms/Street/flag.png", "source": [120, 0, 40, 48], "pivot": [3, 48], "duration": 8 }
+      ]
+    }
+  }
+}

@@ -162,6 +162,52 @@ SCHUIMM_TEST(Rendering_TextureUploadAndPremultipliedBlending)
     checkPixel(frame, 2, 0, {0, 0, 0});
 }
 
+// Scenery layers and objects (Milestone 4.9) are drawn as sprites tinted with (r, g, b, opacity),
+// straight in the API: the GPU result must be the premultiplied composition of artwork, tint and
+// opacity, and a filtered edge next to transparent texels must not pick up their colour.
+SCHUIMM_TEST(Rendering_TintedTranslucentSpritesArePremultiplied)
+{
+    Context ctx;
+    REQUIRE(ctx.create());
+    auto texels = makeTexture(ctx.renderer(), {2, 1}, {255, 255, 255, 255, 255, 255, 255, 128});
+    // Opaque red beside transparent white: filtered, the edge fades without a white fringe.
+    auto edge = makeTexture(ctx.renderer(), {2, 1}, {255, 0, 0, 255, 255, 255, 255, 0}, {TextureFilter::Linear});
+    REQUIRE(texels != nullptr && edge != nullptr);
+    const Image frame = ctx.renderFrame([&](Renderer2D& r) {
+        r.clear(Color{0, 0, 1, 1});
+        Sprite opaque;
+        opaque.texture = texels.get();
+        opaque.source = RectF{0, 0, 1, 1};
+        opaque.destination = {0, 0, 1, 1};
+        opaque.tint = Color{1, 0.5f, 0, 0.5f}; // tint (255, 128, 0), opacity 0.5
+        r.drawSprite(opaque);
+        Sprite translucent = opaque;
+        translucent.source = RectF{1, 0, 1, 1}; // the texel at alpha 0.5
+        translucent.destination = {2, 0, 1, 1};
+        translucent.tint = Color{0.5f, 1, 1, 0.5f};
+        r.drawSprite(translucent);
+        Sprite filtered;
+        filtered.texture = edge.get();
+        filtered.destination = {0, 2, 8, 1};
+        filtered.tint = Color{1, 1, 1, 0.5f};
+        r.drawSprite(filtered);
+    });
+    REQUIRE(!frame.isEmpty());
+    checkPixel(frame, 0, 0, {128, 64, 128});  // half the tinted white over half the blue
+    checkPixel(frame, 2, 0, {32, 64, 255});   // alpha 0.25: (0.5, 1, 1)·0.25 + blue·0.75
+    int previousRed = 256;
+    for (int x = 0; x < 8; ++x) {
+        const Rgb pixel = scenePixel(frame, x, 2);
+        CHECK(pixel[1] <= 2);                 // no white bleeding into green
+        CHECK(pixel[0] <= previousRed);       // the red fades towards the transparent side
+        CHECK(pixel[0] <= 130);               // never more than the opacity allows
+        CHECK(pixel[0] + pixel[2] >= 250);    // what the red does not cover stays blue
+        previousRed = pixel[0];
+    }
+    checkPixel(frame, 0, 2, {128, 0, 128});
+    checkPixel(frame, 7, 2, {0, 0, 255});
+}
+
 SCHUIMM_TEST(Rendering_NearestLinearAndWrapModes)
 {
     Context ctx;

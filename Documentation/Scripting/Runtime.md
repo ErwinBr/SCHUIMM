@@ -78,7 +78,7 @@ An ended coroutine releases both with its frames. Reading a variable without the
   `asImage()`).
 
 `Value::matches(TypeRef)` decides whether a value fits a declared type: `any` takes everything
-but None, `entity` takes actor, object and item references, and an enum value must belong to the
+but None, `entity` takes actor, object, item and layer references, and an enum value must belong to the
 declared enum. An array must have the exact declared element type.
 
 Strings are `StringObject`s: immutable, with an intrusive, **non-atomic** reference count; a
@@ -233,11 +233,12 @@ extern func play_sound(name: string, volume: float)   # in the script
 * Arguments arrive already checked against the declared types; the return value is checked
   against the declared return type (a mismatch is a `Native` error).
 * `ScriptType::Any` accepts every value but None (used by `print`).
-* `ScriptType::Actor` and `ScriptType::Object` parameters and results carry `ObjectRef` handles
-  (`arguments[0].asReference()`, `Value::fromActor(ref)`, `Value::fromObject(ref)`). An `Entity`
-  parameter accepts either; `value.type()` tells which. This is how scripts reach entity state:
+* `ScriptType::Actor`, `ScriptType::Object`, `ScriptType::Item` and `ScriptType::Layer`
+  parameters and results carry `ObjectRef` handles (`arguments[0].asReference()`,
+  `Value::fromActor(ref)`, `Value::fromObject(ref)`, `Value::fromLayer(ref)`). An `Entity`
+  parameter accepts any of them; `value.type()` tells which. This is how scripts reach entity state:
   the engine resolves the handle to its own entity. A native declared to return `entity`
-  can return either concrete reference type, including a null reference. `any` is valid only
+  can return any of these reference types, including a null reference. `any` is valid only
   as a native parameter.
 * An implementation returns `NativeResult::returnValue(v)`, `waitFor(nanoseconds)`,
   `yieldNow()`, `await(token, abandonCancels)` or `error(message)`. `waitFor`, `yieldNow` and

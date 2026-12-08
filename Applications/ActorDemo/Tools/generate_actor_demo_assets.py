@@ -48,6 +48,11 @@ Menus (Interface/menu-panel.png, 240 x 150): the panel of the main and pause men
 
 Garden and hall (Rooms/Garden/background.png, Rooms/Hall/background.png, 640 x 360): a sky over a
 lawn with a hedge, and a panelled wall over a tiled floor.
+
+Street (Rooms/Street/*.png): the scenery layers of a 1280 x 440 room wider and taller than the
+screen: a sky and mountains for the distance, the houses and plaza, a market stall, a diagonal
+railing, a tree, a lamp post for the foreground, fog streaks, a frame fixed to the screen, a
+waving flag (four 40 x 48 frames), an inn sign, an old sign, a pennant and a plank.
 """
 
 import math
@@ -662,6 +667,199 @@ def hall_background():
     return canvas
 
 
+# The street (Rooms/Street/*.png): a 1280 x 440 room seen through scenery layers. Each image is
+# one layer or object of Rooms/Street.room.json; transparent pixels let the layers behind show.
+STREET_SKY = (120, 160, 214, 255)
+STONE = (168, 150, 128, 255)
+PLASTER = (206, 182, 150, 255)
+ROOF = (128, 70, 58, 255)
+LEAF = (64, 122, 70, 255)
+BARK = (96, 66, 44, 255)
+
+
+def street_sky():
+    random = Random(2024)
+    canvas = Canvas(900, 520)
+    for y in range(0, 520, 8):  # Darker above, paler towards the horizon.
+        canvas.rect(0, y, 900, 8, shade(STREET_SKY, y // 8 - 30))
+    for (x, y) in [(120, 70), (430, 40), (700, 110)]:  # Clouds.
+        for _ in range(14):
+            w = random.range(30, 70)
+            canvas.rect(x + random.range(0, 90), y + random.range(0, 24), w, 12, (236, 240, 246, 255))
+    canvas.rect(610, 60, 36, 36, (250, 226, 150, 255))  # The sun.
+    canvas.rect(616, 54, 24, 48, (250, 226, 150, 255))
+    canvas.rect(604, 66, 48, 24, (250, 226, 150, 255))
+    return canvas
+
+
+def street_mountains():
+    canvas = Canvas(1100, 300)
+    peaks = [(0, 150), (160, 40), (300, 130), (430, 20), (600, 140), (760, 60), (900, 150), (1100, 70)]
+    for x in range(1100):
+        for (x0, y0), (x1, y1) in zip(peaks, peaks[1:]):
+            if x0 <= x < x1:
+                top = y0 + (y1 - y0) * (x - x0) // (x1 - x0)
+        canvas.rect(x, top, 1, 300 - top, (98, 112, 140, 255))
+        if top < 70:  # Snow on the highest peaks.
+            canvas.rect(x, top, 1, 70 - top, (236, 240, 248, 255))
+    return canvas
+
+
+def street_main():
+    random = Random(77)
+    canvas = Canvas(1280, 500)  # The plaza runs on below the room, seen when zoomed out.
+    # Houses along the back of the plaza; above their roofs the image is transparent.
+    houses = [(0, 90, 210), (210, 120, 170), (380, 70, 240), (620, 110, 200), (820, 90, 260), (1080, 110, 200)]
+    for index, (x, top, width) in enumerate(houses):
+        wall = shade(PLASTER, (index % 3) * 14 - 14)
+        canvas.rect(x, top, width, 200 - top, wall)
+        for step in range(24):  # A gable roof.
+            canvas.rect(x + step * width // 48, top - step * 2, width - step * width // 24, 2, ROOF)
+        for wx in range(x + 24, x + width - 40, 56):
+            for wy in range(top + 24, 160, 56):
+                canvas.outlined(wx, wy, 26, 34, (70, 90, 120, 255))
+                canvas.rect(wx + 12, wy + 1, 2, 32, (50, 62, 80, 255))
+    canvas.rect(0, 190, 1280, 10, shade(STONE, -40))
+    # The plaza: cobbles from the houses to the front.
+    canvas.rect(0, 200, 1280, 300, STONE)
+    for y in range(200, 500, 14):
+        offset = 0 if (y // 14) % 2 == 0 else 10
+        for x in range(-offset, 1280, 20):
+            canvas.rect(x + 1, y + 1, 18, 12, shade(STONE, random.range(-16, 10)))
+    return canvas
+
+
+def market_stall():
+    # A counter seen from the front-left: its front runs level, its side runs back to the right.
+    canvas = Canvas(220, 140)
+    for x in range(20, 160):  # The front of the counter.
+        canvas.rect(x, 70, 1, 70, WOOD if x % 20 else shade(WOOD, -40))
+    for x in range(160, 220):  # The side, running back (up) to the right.
+        rise = (x - 160)
+        canvas.rect(x, 70 - rise, 1, 70, shade(WOOD, -24) if x % 12 else shade(WOOD, -50))
+    canvas.rect(16, 62, 148, 10, shade(WOOD, 30))  # The counter top.
+    for x in range(160, 220):
+        rise = (x - 160)
+        canvas.rect(x, 62 - rise, 1, 10, shade(WOOD, 18))
+    for (x, colour) in [(30, (220, 70, 60, 255)), (60, (240, 180, 60, 255)), (92, (120, 190, 80, 255)), (126, (220, 120, 40, 255))]:
+        canvas.rect(x, 50, 22, 14, colour)  # Fruit crates on the counter.
+        canvas.rect(x, 50, 22, 2, OUTLINE)
+    canvas.rect(14, 0, 156, 14, (190, 60, 60, 255))  # The awning, on two poles.
+    for x in range(14, 170, 26):
+        canvas.rect(x, 0, 13, 14, (240, 236, 228, 255))
+    canvas.rect(18, 14, 4, 50, IRON)
+    canvas.rect(160, 14, 4, 50, IRON)
+    return canvas
+
+
+def railing():
+    # A low fence running diagonally: from (0, 0) at the back to (200, 100) at the front.
+    canvas = Canvas(210, 150)
+    for x in range(0, 205, 25):  # Posts.
+        base = 40 + x // 2
+        canvas.rect(x, base - 40, 5, 42, IRON)
+    for x in range(0, 205):  # Two rails.
+        base = 40 + x // 2
+        canvas.rect(x, base - 38, 1, 3, shade(IRON, 30))
+        canvas.rect(x, base - 18, 1, 3, shade(IRON, 30))
+    return canvas
+
+
+def street_tree():
+    random = Random(5)
+    canvas = Canvas(120, 220)
+    canvas.rect(52, 110, 16, 110, BARK)
+    canvas.rect(56, 110, 4, 110, shade(BARK, 20))
+    for _ in range(90):  # The crown.
+        x = random.range(8, 96)
+        y = random.range(6, 110)
+        if (x - 52) ** 2 + (y - 60) ** 2 < 52 ** 2:
+            canvas.rect(x, y, 14, 12, shade(LEAF, random.range(-25, 25)))
+    return canvas
+
+
+def lamp_post():
+    # A post close to the viewer: tall, dark, with a lantern at the top.
+    canvas = Canvas(48, 560)
+    canvas.rect(18, 40, 12, 520, (40, 42, 50, 255))
+    canvas.rect(21, 40, 3, 520, (70, 72, 82, 255))
+    canvas.rect(8, 10, 32, 34, (40, 42, 50, 255))
+    canvas.rect(12, 14, 24, 26, (250, 220, 140, 255))
+    canvas.rect(14, 0, 20, 10, (40, 42, 50, 255))
+    return canvas
+
+
+def street_fog():
+    random = Random(31)
+    canvas = Canvas(1280, 140)
+    for _ in range(260):  # Soft white streaks; the layer's opacity and tint make them fog.
+        w = random.range(40, 160)
+        canvas.rect(random.range(-40, 1260), random.range(10, 130), w, random.range(4, 12), (255, 255, 255, 255))
+    return canvas
+
+
+def street_frame():
+    # Fixed to the screen (parallax 0, zoom factor 0): dark corners around a transparent middle.
+    canvas = Canvas(640, 360)
+    edge = (16, 14, 20, 255)
+    canvas.rect(0, 0, 640, 6, edge)
+    canvas.rect(0, 354, 640, 6, edge)
+    canvas.rect(0, 0, 6, 360, edge)
+    canvas.rect(634, 0, 6, 360, edge)
+    for step in range(24):  # Rounded corners.
+        inset = 24 - int(math.sqrt(24 * 24 - (24 - step) ** 2))
+        for (x, y) in [(6, 6 + step), (634 - inset, 6 + step), (6, 353 - step), (634 - inset, 353 - step)]:
+            canvas.rect(x, y, inset, 1, edge)
+    return canvas
+
+
+def street_flag():
+    # Four frames of a flag waving on a pole, 40 x 48 each.
+    canvas = Canvas(160, 48)
+    for frame in range(4):
+        ox = frame * 40
+        canvas.rect(ox + 2, 0, 3, 48, IRON)
+        for x in range(30):
+            wave = int(3 * math.sin((x / 6.0) + frame * math.pi / 2))
+            canvas.rect(ox + 5 + x, 4 + wave, 1, 9, (200, 50, 60, 255))
+            canvas.rect(ox + 5 + x, 13 + wave, 1, 9, (240, 236, 228, 255))
+    return canvas
+
+
+def inn_sign():
+    canvas = Canvas(64, 34)
+    canvas.rect(14, 0, 2, 8, IRON)  # Chains.
+    canvas.rect(48, 0, 2, 8, IRON)
+    canvas.outlined(0, 8, 64, 26, (120, 70, 40, 255))
+    lettering(canvas, "INN", 14, 14, GOLD, 3)
+    return canvas
+
+
+def old_sign():
+    canvas = Canvas(88, 22)
+    canvas.outlined(0, 0, 88, 22, (70, 100, 80, 255))
+    lettering(canvas, "TOBACCO", 4, 4, CREAM, 3)
+    return canvas
+
+
+def street_banner():
+    # A pennant pointing right; the room flips it to point left, at the plaza's way out.
+    canvas = Canvas(70, 30)
+    canvas.rect(0, 0, 3, 30, IRON)
+    for x in range(64):
+        half = 12 - x * 12 // 64
+        canvas.rect(3 + x, 15 - half, 1, 2 * half + 1, (70, 110, 190, 255))
+    canvas.rect(10, 13, 20, 4, CREAM)
+    return canvas
+
+
+def plank():
+    canvas = Canvas(90, 14)
+    canvas.outlined(0, 0, 90, 14, (170, 120, 70, 255))
+    canvas.rect(4, 6, 82, 1, (140, 95, 55, 255))
+    return canvas
+
+
 def write(relative, canvas):
     path = os.path.join(ROOT, relative)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -706,3 +904,17 @@ if __name__ == "__main__":
     write("../Interface/menu-panel.png", panel(240, 150))
     write("../Rooms/Garden/background.png", garden_background())
     write("../Rooms/Hall/background.png", hall_background())
+    write("../Rooms/Street/sky.png", street_sky())
+    write("../Rooms/Street/mountains.png", street_mountains())
+    write("../Rooms/Street/street.png", street_main())
+    write("../Rooms/Street/stall.png", market_stall())
+    write("../Rooms/Street/railing.png", railing())
+    write("../Rooms/Street/tree.png", street_tree())
+    write("../Rooms/Street/post.png", lamp_post())
+    write("../Rooms/Street/fog.png", street_fog())
+    write("../Rooms/Street/frame.png", street_frame())
+    write("../Rooms/Street/flag.png", street_flag())
+    write("../Rooms/Street/inn-sign.png", inn_sign())
+    write("../Rooms/Street/old-sign.png", old_sign())
+    write("../Rooms/Street/banner.png", street_banner())
+    write("../Rooms/Street/plank.png", plank())

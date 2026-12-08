@@ -300,6 +300,9 @@ func key_pressed(key: Key):
 	if key == Key.Q:
 		toggle_verb_coin()
 		return
+	# The street's keys (Street.sch), only while the street is the room.
+	if street_key(key):
+		return
 
 	var character: actor = player()
 	if not is_valid(character):

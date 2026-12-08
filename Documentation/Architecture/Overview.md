@@ -29,6 +29,9 @@ A small, native, testable engine core built from one source tree on Windows, mac
 * matching of the room script's `object` declarations against the room's objects;
 * `RoomInstance`: live objects with their own handles and state, sharing the immutable resource
   and program.
+* one composition for drawing and picking: depth (ground y, fixed depths, depth lines),
+  per-entity projection (parallax, zoom factors) and appearance (opacity, tint, rotation,
+  flipping), demonstrated by ActorDemo's street.
 
 **The adventure API** ([Adventure.md](Adventure.md)) lets scripts drive the game: actors, room
 objects, walking, animation and the camera. It is one native interface, which the compiler reads

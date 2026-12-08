@@ -86,7 +86,7 @@ func close_preview():
 	unload_interface(preview)
 
 
-# Tab: the rooms in turn (the hall can only be reached this way).
+# Tab: the rooms in turn (the hall and the street can only be reached this way).
 func next_room() -> room:
 	var current = get_current_room()
 	if current == courtyard:
@@ -95,6 +95,8 @@ func next_room() -> room:
 		return garden
 	if current == garden:
 		return kitchen
+	if current == kitchen:
+		return street
 	return courtyard
 
 
@@ -104,7 +106,7 @@ func next_room() -> room:
 # are not part of a save. The save "tour" stays for ActorDemo --load tour.
 func save_and_load_tour():
 	var marked: bool = save_game("tour_marker", "Tour marker")
-	if save_game("tour", "Tour: the hall") and has_save("tour_marker"):
+	if save_game("tour", "Tour: the street") and has_save("tour_marker"):
 		var deleted: bool = delete_save("tour_marker")
 		print("tour: saved, loading the save")
 		var loaded: bool = load_game("tour")
@@ -136,7 +138,11 @@ func tour_steps():
 	wait(2.5)
 	change_room(hall)
 	wait(1.0)
+	change_room(street)
+	wait(2.0)
+	print("tour: before saving, " + describe_street())
 	save_and_load_tour()
+	print("tour: after loading, " + describe_street())
 	toggle_pause_menu()
 	wait(0.5)
 	show_preview(0, 0)

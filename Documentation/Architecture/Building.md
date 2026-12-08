@@ -37,7 +37,7 @@ The same commands run in CI on every push; see
 | `ScriptCompilerCli`, `ScriptRunnerCli`, `ScriptCompilerCliRejectsErrors` | `unit` | `schuimmc` compiles an example, `schuimm-run` runs the bytecode, invalid source fails |
 | `AudioTests` | `unit` | `AudioDevice` and mixer through a manual backend (state, volume, looping, voice pool, ownership), and the miniaudio device on its null backend |
 | `LifecycleTests` | `integration` | real platform/window/OpenGL context/graphics device created, used, destroyed and re-created |
-| `RenderingTests` | `integration` | pixel checks of the presented frame: texture upload and premultiplied blending, filtering and wrapping, flips/rotation/view, multi-texture batches and order, render targets (incl. nested), dynamic texture updates, invalid sizes, resource counts |
+| `RenderingTests` | `integration` | pixel checks of the presented frame: texture upload and premultiplied blending, tinted translucent sprites and filtered edges without fringes, filtering and wrapping, flips/rotation/view, multi-texture batches and order, render targets (incl. nested), dynamic texture updates, invalid sizes, resource counts |
 | `EngineDemoSmoke` | `integration` | `EngineDemo --frames 30` (the full demo scene, assets deployed next to the executable) |
 | `AudioDeviceSmoke` | `audio` | plays a short tone on the default output device |
 

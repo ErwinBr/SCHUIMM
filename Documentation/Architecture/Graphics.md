@@ -111,6 +111,9 @@ minimap camera).
   [`pixel_perfect`](ResourceFormats.md#the-game-resource) configures this setting and
   aligns software cursors and interface artwork to the same virtual pixel grid.
 * The camera does not rotate.
+* Rooms derive a projection per entity from the camera (`room::sceneProjection`,
+  [Rooms.md](Rooms.md#projection-and-appearance)): parallax and a zoom factor change the centre
+  and zoom the entity is seen with. Parallax 1 and zoom factor 1 give exactly `viewTransform()`.
 
 ## Sprite batching
 
@@ -156,6 +159,13 @@ triangles of every quad. Each batch binds its textures to units 0..N−1 and iss
 
 **Allocation.** The batcher's buffers grow to their high-water mark and are reused (`clear()`
 keeps their capacity); steady-state frames do not allocate (checked by a unit test).
+
+**Rooms.** `RoomGraphics` draws each room entity as one sprite: the origin at the entity's anchor
+(its position), the rotation, the flips (the frame's flip combined with the entity's own), and the
+tint with the opacity as its alpha (the batcher premultiplies it once). Entities with the
+default projection share the camera's view and batch together; one with parallax or a zoom
+factor is drawn under its own view (`setView`, which flushes), and the caller's view is restored
+afterwards. Rotated text objects are drawn under a view that turns around their anchor.
 
 **Statistics.** `Renderer2D::lastFrameStatistics()` reports the previous frame's quads, draw
 calls, flushes and render-target switches. The demo shows them on screen.

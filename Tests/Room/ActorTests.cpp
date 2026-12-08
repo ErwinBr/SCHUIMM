@@ -1133,7 +1133,8 @@ SCHUIMM_TEST(RoomActors_DemoRoomsAreValid)
     REQUIRE(host.natives().bind(adventure::adventureInterface(), std::move(standIns)).has_value());
     // The authored identifiers resolve to null references: no entity exists for these stand-ins.
     for (const script::ScriptType type : {script::ScriptType::Actor, script::ScriptType::Object, script::ScriptType::Item,
-                                          script::ScriptType::Interface, script::ScriptType::Room}) {
+                                          script::ScriptType::Interface, script::ScriptType::Room,
+                                          script::ScriptType::Layer}) {
         script::ExternalResolver resolver;
         resolver.slot = [](std::string_view) -> Result<std::uint32_t> { return 0u; };
         resolver.load = [type](std::uint32_t) { return script::Program::nullValue(type); };

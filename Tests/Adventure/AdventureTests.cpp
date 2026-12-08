@@ -921,7 +921,10 @@ SCHUIMM_TEST(Adventure_TheDemoLifecycleIsScripted)
     CHECK(until([&] { return roomId() == "kitchen" && !runtime().isTransitioning(); }, 5.0));
     CHECK(runtime().activeRoom()->actor("hero")->position() == (Vec2{400, 236}));
 
-    // Tab and R: the rooms in turn, and the current room afresh.
+    // Tab and R: the rooms in turn (the kitchen, the street, the courtyard), and the current room
+    // afresh.
+    key(Key::Tab);
+    CHECK(until([&] { return roomId() == "street" && !runtime().isTransitioning(); }, 5.0));
     key(Key::Tab);
     CHECK(until([&] { return roomId() == "courtyard" && !runtime().isTransitioning(); }, 5.0));
     const std::uint64_t generation = runtime().roomGeneration();
@@ -1781,3 +1784,58 @@ SCHUIMM_TEST(Adventure_OnlyObjectsAndLayersAreTurnedOrFlipped)
     CHECK(!compiles("print(get_rotation(get_actor(\"hero\")))"));
 }
 
+
+// --- The ActorDemo street: scenery layers in a real room (Milestone 4.9) --------------------------
+
+SCHUIMM_TEST(Adventure_TheDemoStreetPicksAndDrawsWhatItShows)
+{
+    const std::string root = test::makeScratchDirectory("demo_street");
+    copyTree(SCHUIMM_ACTOR_DEMO_ASSET_DIR, root);
+    const AssetLocator locator = AssetLocator::create(root).value();
+    const AssetPath gamePath = AssetPath::parse("ActorDemo.game.json").value();
+    compileDemoGame(locator, gamePath);
+
+    Logger logger{LogLevel::Off};
+    script::ScriptHost host{logger};
+    auto natives = AdventureNatives::bind(host.natives());
+    REQUIRE(natives.has_value());
+    Camera2D camera{Extent2D{640, 360}};
+    auto created = AdventureRuntime::create(host, *natives, locator, gamePath, &camera);
+    REQUIRE(created.has_value());
+    AdventureRuntime& runtime = **created;
+    REQUIRE(runtime.enterRoom(AssetPath::parse("Rooms/Street.room.json").value()).has_value());
+    room::RoomInstance& street = *runtime.activeRoom();
+    const script::ObjectRef coins = street.object("dropped_coins")->handle();
+    const auto pick = [&](Vec2 point) { return runtime.context().entityAtScreen(point).asReference(); };
+
+    // The lamp post (parallax 1.3) passes the coins (parallax 1) as the camera moves: at 640 its
+    // 12 pixel wide pole covers their middle, so a click there finds nothing (the post is scenery,
+    // and the fog over the coins does not block). The coins' edge stays clickable. At 560 the
+    // post is 24 pixels further right and the coins' middle is clickable again.
+    camera.setPosition({640, 220});
+    CHECK(pick({464.5f, 332.5f}).isNull());
+    CHECK(pick({456.5f, 332.5f}) == coins);
+    camera.setPosition({560, 220});
+    CHECK(pick({544.5f, 332.5f}) == coins);
+
+    // The visitor behind the railing's depth line is drawn before it, in front of it after it.
+    const auto drawnBefore = [&](const room::ActorInstance* actor, const room::SceneryLayer* layer) {
+        const std::vector<room::RoomDrawItem> items = street.drawList(runtime.context().sceneView()).items;
+        std::optional<std::size_t> actorAt, layerAt;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (items[i].kind == room::RoomDrawKind::Actor && &street.actors()[items[i].index] == actor) actorAt = i;
+            if (items[i].kind == room::RoomDrawKind::Layer && &street.layers()[items[i].index] == layer) layerAt = i;
+        }
+        REQUIRE(actorAt.has_value() && layerAt.has_value());
+        return *actorAt < *layerAt;
+    };
+    room::ActorInstance* visitor = street.actor("visitor");
+    const room::SceneryLayer* railing = street.layer("street_railing");
+    REQUIRE(visitor != nullptr && railing != nullptr);
+    camera.setPosition({900, 260});
+    REQUIRE(visitor->setPosition({980, 280}).has_value()); // The railing is at y 302 here.
+    CHECK(drawnBefore(visitor, railing));
+    REQUIRE(visitor->setPosition({980, 320}).has_value());
+    CHECK(!drawnBefore(visitor, railing));
+    host.stopAll();
+}

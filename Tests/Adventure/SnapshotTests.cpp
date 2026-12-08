@@ -133,6 +133,11 @@ SCHUIMM_TEST(Manifest_ListsEveryReferencedFileOnceInPathOrder)
     CHECK(role("ActorDemo.game.json") == ManifestRole::Resource);
     CHECK(role("Scripts/ActorDemo.schb") == ManifestRole::Program);
     CHECK(role("Interface/cursor-default.png") == ManifestRole::Media);
+    // Scenery layers: room and interface layer artwork, and a layer's animation and its frames.
+    CHECK(role("Rooms/Street/sky.png") == ManifestRole::Media);
+    CHECK(role("Rooms/Street/flag.anim.json") == ManifestRole::Resource);
+    CHECK(role("Rooms/Street/flag.png") == ManifestRole::Media);
+    CHECK(role("Interface/menu-panel.png") == ManifestRole::Media);
     std::size_t rooms = 0, animations = 0, audio = 0, fonts = 0, images = 0;
     for (const ManifestEntry& entry : manifest.entries) {
         const std::string_view path = entry.path.view();
