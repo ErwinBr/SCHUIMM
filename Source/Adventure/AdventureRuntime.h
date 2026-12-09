@@ -320,6 +320,8 @@ private:
     std::optional<std::string> pendingFailure_;            // A failure inside a script update.
     InputFunctions inputFunctions_;
     std::unique_ptr<room::RoomInstance> room_;
+    // Lets a queued settling of pending idles (update) tell whether the runtime is still there.
+    std::shared_ptr<AdventureRuntime*> self_ = std::make_shared<AdventureRuntime*>(this);
     std::optional<AssetPath> roomPath_; // The active room's (set while one is active).
     std::uint64_t roomGeneration_ = 0;
     std::int64_t playtime_ = 0; // Nanoseconds; see playtimeNanoseconds().

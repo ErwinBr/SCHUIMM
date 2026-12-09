@@ -28,8 +28,8 @@ misread; they are raised only when the meaning of bytes changes.
 Milestone 4.9 Part I changed the snapshot records (a scenery layer reference domain, layer
 records after the actors in a room and before the objects in an interface, fixed depths and
 depth-line offsets, and the appearance of actors, objects, layers and items): schema 2. Part II
-adds the light map selection and participation and the perspective participation of objects
-and layers: schema 3 (the later stages of Part II extend
+adds the light map selection and participation, the perspective participation of objects
+and layers and the movement mode (navigated or forced): schema 3 (the later stages of Part II extend
 schema 3; there is no release in between). `readSaveSnapshot` refuses a save of an
 earlier schema as `Incompatible` before it decodes its snapshot, and the catalogue still lists
 it. The primitive encoding (`snapshotEncodingVersion`, 1) and the container are unchanged.

@@ -145,6 +145,13 @@ struct WorldGame {
                   "wave": { "any": { "resource": "main", "clip": "wave" } } },
   "default_animation": "idle", "default_facing": "south", "perspective_scale": false,
   "movement": { "speed": 100, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false } })");
+        // Walks at a speed that follows the texture scale map.
+        write("Actors/Walker.actor.json", R"({ "version": 1, "id": "walker",
+  "animation_resources": { "main": "Art/cook.anim.json" },
+  "animations": { "idle": { "any": { "resource": "main", "clip": "idle" } },
+                  "walk": { "any": { "resource": "main", "clip": "walk" } } },
+  "default_animation": "idle", "default_facing": "south",
+  "movement": { "speed": 200, "walk_animation": "walk", "idle_animation": "idle" } })");
         write("Actors/Cook.sch", R"(actor:
 	var greetings: int = 0
 
@@ -170,7 +177,8 @@ struct WorldGame {
       "animations": { "spin": { "resource": "main", "clip": "spin" } }, "default_animation": "spin" },
     { "id": "label", "position": [100, 200], "text": { "value": "Hello", "font": "ui" } } ],
   "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [100, 100] },
-              { "id": "cook_2", "actor": "Actors/Cook.actor.json", "position": [300, 200] } ] })");
+              { "id": "cook_2", "actor": "Actors/Cook.actor.json", "position": [300, 200] },
+              { "id": "walker", "actor": "Actors/Walker.actor.json", "position": [600, 300] } ] })");
         write("Rooms/Kitchen.sch", R"(room:
 	var visits: int = 0
 
@@ -532,6 +540,16 @@ func stroll(to: vec2):
 	print("strolled")
 	print(get_position(get_actor("cook_2")))
 
+func march():
+	var marcher: actor = get_actor("walker")
+	walk_to(marcher, vec2(660, 300))
+	force_walk_to(marcher, vec2(700, 300))
+	print("marched")
+	print(get_position(marcher))
+	force_walk_to(marcher, vec2(860, 300))
+	print("left")
+	print(get_position(marcher))
+
 func peek():
 	print("peeked " + str(interact(get_actor("cook"), get_object("fan"), "shoo")))
 
@@ -815,7 +833,9 @@ inline std::string describe(WorldGame& w)
     if (room::RoomInstance* room = runtime.activeRoom()) {
         for (const room::ActorInstance& actor : room->actors()) {
             text += concat("  movement ", actor.id(), " ", room::movementStatusName(actor.movementStatus()), " waypoint ",
-                           actor.movement().nextWaypoint, " travelled ", actor.movement().travelled, "\n");
+                           actor.movement().nextWaypoint, " travelled ", actor.movement().travelled, " forced ",
+                           actor.movement().mode == room::MovementMode::Forced, " request ", actor.movement().request != 0,
+                           " generation ", actor.player().playbackGeneration(), "\n");
         }
     }
     for (const GameAudio::Saved& sound : runtime.audio().capture()) {

@@ -8499,3 +8499,216 @@ SCHUIMM_TEST(Layers_AppearanceNativesCheckValuesAndCapabilities)
     CHECK(sky->appearance().opacity == 1.0f); // Failed changes change nothing.
 
 }
+
+// --- Forced and continuous walking ---
+
+namespace {
+
+std::string clipOf(const room::ActorInstance& actor) { return actor.player().clip().clip().name; }
+
+std::string chainScript()
+{
+    std::string text;
+    for (const std::string_view first : {"walk_to", "force_walk_to"}) {
+        for (const std::string_view second : {"walk_to", "force_walk_to"}) {
+            text += concat("func chain_", first, "_", second, "():\n",
+                           "\tvar cook: actor = get_actor(\"cook\")\n",
+                           "\t", first, "(cook, vec2(150, 100))\n",
+                           "\tprint(\"first \" + get_animation(cook))\n",
+                           "\t", second, "(cook, vec2(250, 100))\n",
+                           "\tprint(\"second\")\n\n");
+        }
+    }
+    return text;
+}
+
+} // namespace
+
+SCHUIMM_TEST(Runtime_ChainedWalksContinueTheWalkClip)
+{
+    Game g(chainScript());
+    g.enter("Rooms/Kitchen.room.json");
+    auto& room = *g.runtime->activeRoom();
+    room::ActorInstance& cook = *room.actor("cook");
+    room::ActorInstance& reference = *room.actor("cook_2"); // Walks one long line meanwhile.
+    for (const std::string_view first : {"walk_to", "force_walk_to"}) {
+        for (const std::string_view second : {"walk_to", "force_walk_to"}) {
+            REQUIRE(cook.setPosition({100, 100}).has_value());
+            REQUIRE(reference.setPosition({300, 200}).has_value());
+            REQUIRE(g.runtime->start(concat("chain_", first, "_", second)).has_value());
+            g.frames(1, 1.0 / 60.0);
+            REQUIRE(cook.isWalking());
+            // Started at the same point of the frame as the cook's walk.
+            REQUIRE(room.walkTo(reference, {20, 200}).has_value());
+            const std::uint64_t generation = cook.player().playbackGeneration();
+            const std::uint64_t selection = cook.animationSelection();
+            int guard = 0;
+            while (!std::ranges::contains(g.output, std::string("second")) && ++guard < 1000) {
+                g.frames(1, 1.0 / 60.0);
+                CHECK(!cook.pendingIdle()); // Settled before every frame is drawn.
+                CHECK(!g.runtime->snapshotIneligibility());
+                if (std::ranges::contains(g.output, std::string("second"))) break;
+                // Through the first arrival and the second request: one clip, never restarted.
+                CHECK(clipOf(cook) == "walk");
+                CHECK(cook.player().playbackGeneration() == generation);
+                CHECK(cook.animationSelection() == selection);
+                CHECK(cook.player().elapsedTicks() == reference.player().elapsedTicks());
+                CHECK(cook.animationClock().remainder() == reference.animationClock().remainder());
+            }
+            // The terminal arrival is idle by the end of its frame.
+            CHECK(cook.position() == (Vec2{250, 100}));
+            CHECK(clipOf(cook) == "idle");
+            CHECK(!cook.pendingIdle());
+            CHECK(cook.movement().mode == (second == "walk_to" ? room::MovementMode::Navigated : room::MovementMode::Forced));
+            // get_animation reports the logical (pending) idle right after the first arrival.
+            CHECK_EQ(g.joined(), std::string("first idle\nsecond\n"));
+        }
+    }
+}
+
+SCHUIMM_TEST(Runtime_WhatFollowsAnArrivalDecidesTheAnimation)
+{
+    Game g(R"(func then_wait():
+	walk_to(get_actor("cook"), vec2(150, 100))
+	wait(1.0)
+	print("waited")
+
+func then_animate():
+	var cook: actor = get_actor("cook")
+	force_walk_to(cook, vec2(200, 100))
+	play_animation(cook, "walk")
+	print(get_animation(cook))
+
+func then_print():
+	walk_to(get_actor("cook"), vec2(250, 100))
+	print("walked")
+
+func here():
+	var cook: actor = get_actor("cook")
+	force_walk_to(cook, get_position(cook))
+	walk_to(cook, get_position(cook))
+	print("here")
+
+func bad_force():
+	force_walk_to(get_actor("cook"), vec2(0.0, 1.0e9))
+
+func spawned():
+	spawn force_walk_to(get_actor("cook"), vec2(-40, 100))
+	print("spawned")
+)");
+    g.enter("Rooms/Kitchen.room.json");
+    auto& room = *g.runtime->activeRoom();
+    room::ActorInstance& cook = *room.actor("cook");
+
+    REQUIRE(g.runtime->start("then_wait").has_value());
+    g.frames(1, 0.0);
+    g.frames(5, 0.1); // Arrives in the fifth frame (50 px at 100 px/s).
+    CHECK(cook.movementStatus() == room::MovementStatus::Completed);
+    CHECK(clipOf(cook) == "idle");
+    // The pending idle exists only inside a frame: between the room update and the scripts.
+    REQUIRE(g.runtime->start("then_print").has_value());
+    g.frames(1, 0.0);
+    g.frames(9, 0.1);
+    g.runtime->update(0.1); // Arrives; the scripts have not run yet.
+    CHECK(cook.pendingIdle());
+    const auto reason = g.runtime->snapshotIneligibility();
+    REQUIRE(reason.has_value());
+    g.host.update(0.1);
+    CHECK(!cook.pendingIdle());
+    CHECK(!g.runtime->snapshotIneligibility());
+    CHECK(clipOf(cook) == "idle");
+    g.frames(10, 0.1);
+    CHECK_EQ(g.joined(), std::string("waited\nwalked\n"));
+
+    // An explicit animation right after the arrival wins over the pending idle.
+    REQUIRE(cook.setPosition({100, 100}).has_value());
+    REQUIRE(g.runtime->start("then_animate").has_value());
+    g.frames(1, 0.0);
+    g.frames(10, 0.1);
+    CHECK(cook.position() == (Vec2{200, 100}));
+    CHECK(clipOf(cook) == "walk");
+    g.frames(3, 0.1);
+    CHECK(clipOf(cook) == "walk");
+    CHECK_EQ(g.joined(), std::string("walk\n"));
+
+    // Zero-distance requests complete at once; an invalid one fails the caller and changes nothing.
+    REQUIRE(cook.setPosition({100, 100}).has_value());
+    REQUIRE(g.runtime->start("here").has_value());
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("here\n"));
+    CHECK(clipOf(cook) == "walk"); // Still then_animate's explicit animation: nothing changed it.
+    REQUIRE(g.runtime->start("bad_force").has_value());
+    g.frames(1, 0.0);
+    const std::string failed = g.joined();
+    CHECK(failed.contains("force_walk_to"));
+    CHECK(failed.contains("not a finite position within"));
+    CHECK(cook.position() == (Vec2{100, 100}));
+
+    // spawn: the caller goes on, the walk leaves the room.
+    REQUIRE(g.runtime->start("spawned").has_value());
+    g.frames(2, 0.0); // The spawned walk starts in the next update.
+    CHECK_EQ(g.joined(), std::string("spawned\n"));
+    CHECK(cook.isWalking());
+    g.frames(20, 0.1);
+    CHECK(cook.position() == (Vec2{-40, 100}));
+    CHECK(clipOf(cook) == "idle");
+    CHECK(g.joined().empty());
+}
+
+SCHUIMM_TEST(Runtime_ForcedWalksRespectTheGamePause)
+{
+    Game g(R"(func pauseable_walk():
+	force_walk_to(get_actor("cook"), vec2(200, 100))
+	print("cook arrived")
+
+func unpauseable_walk():
+	var other: actor = get_actor("cook_2")
+	set_pauseable(other, False)
+	force_walk_to(other, vec2(300, 150))
+	print("cook_2 arrived")
+
+func pause():
+	pause_game()
+)");
+    g.enter("Rooms/Kitchen.room.json");
+    auto& room = *g.runtime->activeRoom();
+    room::ActorInstance& cook = *room.actor("cook");
+    room::ActorInstance& other = *room.actor("cook_2");
+    REQUIRE(g.runtime->start("pauseable_walk").has_value());
+    REQUIRE(g.runtime->start("unpauseable_walk").has_value());
+    g.frames(1, 0.0);
+    REQUIRE(g.runtime->start("pause").has_value());
+    g.frames(1, 0.0);
+    g.frames(10, 0.1);
+    CHECK(cook.position() == (Vec2{100, 100})); // Frozen.
+    CHECK(cook.isWalking());
+    // The unpauseable actor arrived and turned idle, although its (pauseable) waiter is frozen.
+    CHECK(other.position() == (Vec2{300, 150}));
+    CHECK(clipOf(other) == "idle");
+    CHECK(!other.pendingIdle());
+    CHECK(g.joined().empty());
+    g.runtime->context().setGamePaused(false); // (A pauseable coroutine could not resume it.)
+    g.frames(10, 0.1);
+    CHECK(cook.position() == (Vec2{200, 100}));
+    CHECK(clipOf(cook) == "idle");
+    CHECK_EQ(g.joined(), std::string("cook_2 arrived\ncook arrived\n"));
+}
+
+SCHUIMM_TEST(Runtime_ApproachArrivalsEndIdleFacingTheTarget)
+{
+    Game g(approachScript);
+    enterApproachRoom(g);
+    room::ActorInstance& cook = *g.runtime->activeRoom()->actor("cook");
+    REQUIRE(g.runtime->start("approach_oven").has_value());
+    g.frames(1, 0.0);
+    int guard = 0;
+    while (!std::ranges::contains(g.output, std::string("arrived")) && ++guard < 100) {
+        g.frames(1, 0.1);
+        CHECK(!cook.pendingIdle());
+    }
+    CHECK(cook.position() == (Vec2{400, 80}));
+    CHECK(cook.facing() == room::Facing::West);
+    CHECK(clipOf(cook) == "idle");
+    CHECK(!cook.pendingIdle());
+    CHECK_EQ(g.joined(), std::string("arrived\n"));
+}

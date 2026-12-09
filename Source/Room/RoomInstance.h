@@ -383,8 +383,10 @@ public:
     [[nodiscard]] ActorInstance* actor(script::ObjectRef handle) noexcept;
     [[nodiscard]] const ActorInstance* actor(script::ObjectRef handle) const noexcept;
 
-    // Advances the room by `deltaSeconds` of engine time: first every walking actor along its path
-    // (position, facing, walk/idle animation), then every actor's animation playback.
+    // Advances the room by `deltaSeconds` of engine time: first it settles any idle animation
+    // still pending from the last update (settlePendingIdles), then moves every walking actor
+    // along its path (position, facing, walk animation; an arrival leaves the idle pending), then
+    // advances every actor's animation playback.
     // While `gamePaused`, the pauseable actors and objects are frozen: they neither move nor
     // animate, and keep their paths, movement requests and animation frames as they are.
     void update(double deltaSeconds, bool gamePaused = false);
@@ -401,8 +403,22 @@ public:
     [[nodiscard]] Result<MovementRequest> walkTo(ActorInstance& actor, Vec2 destination,
                                                  navigation::DestinationPolicy policy =
                                                      navigation::DestinationPolicy::NearestReachable);
-    // Replaces the path of an in-progress nearest-reachable request under the same request ID.
+    // Walks `actor` in a straight line to `destination`, ignoring the walkable areas (it may start
+    // and end anywhere, also outside the room), with everything else as walkTo: speed, perspective,
+    // facing, walk and idle animations, replacement and cancellation. Transactional:
+    //   * InvalidArgument: not this room's actor, or a destination that is not finite or lies
+    //     beyond maxActorCoordinate;
+    //   * InvalidState: the actor has no movement configuration;
+    //   * NotFound: the walk or idle animation has no clip for the facing of the line.
+    // A destination the actor is already at completes immediately.
+    [[nodiscard]] Result<MovementRequest> forceWalk(ActorInstance& actor, Vec2 destination);
+    // Replaces the path of an in-progress nearest-reachable request under the same request ID
+    // (InvalidState for a forced walk: it is never replanned).
     [[nodiscard]] Result<MovementRequest> replanWalk(ActorInstance& actor, MovementRequestId request, Vec2 destination);
+    // Continuous walking (ActorInstance.h, "Movement"): whether an actor arrived and its idle
+    // animation is still pending, and selecting it for every such actor.
+    [[nodiscard]] bool hasPendingIdles() const noexcept;
+    void settlePendingIdles() noexcept;
     // The room's navigation (null if it has no walkable areas).
     [[nodiscard]] const navigation::NavigationMap* navigation() const noexcept { return room_.navigation.get(); }
     // The visible layers, objects and actors, in drawing order (RoomDrawList.h), seen through

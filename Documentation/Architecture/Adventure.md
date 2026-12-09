@@ -955,6 +955,7 @@ image goes at the first frame after nothing holds the image any more.
 | `play_animation(target: entity, name: string) -> operation` | background | see [Animation operations](#animation-operations) |
 | `stop_animation`, `pause_animation`, `resume_animation(target: entity)` | immediate | playback controls; they never affect walking |
 | `walk_to(target: actor, destination: vec2)` | suspending | see [walk_to](#walk_to) |
+| `force_walk_to(target: actor, destination: vec2)` | suspending | a straight line that ignores the walkable areas; see [force_walk_to](#force_walk_to) |
 | `walk_to_entity(character: actor, target: entity)` | suspending | walks to the target's authored position and applies its optional facing |
 | `stop_walking(target: actor)` / `is_walking(target: actor) -> bool` | immediate | |
 | `get_scale` / `set_scale(target: actor, s: float)` | immediate | the base scale (0.001 to 1000) |
@@ -1373,6 +1374,56 @@ If the **waiting coroutine** is cancelled, for example because its room was left
 called `cancel(task)`, its walk stops where the actor is. This happens only if that walk is
 still the actor's current one: a newer walk of another coroutine is never stopped.
 
+## force_walk_to
+
+`force_walk_to(hero, vec2(-60, 820))` walks the actor in a straight line to the destination and
+suspends the caller until that walk ends, exactly as `walk_to` does
+([Actors.md](Actors.md#forced-walking)).
+- **No navigation:** the line goes through obstacles and may start or end outside the walkable
+  areas or the room, for entrances from off-screen and exits through an edge. A room needs no
+  walkable areas for it.
+- **Rejected requests** are script errors and change nothing: the actor cannot walk, the
+  destination is not finite or lies beyond ±1048576, or the walk or idle animation has no clip
+  for the line's direction.
+- **Everything else is `walk_to`'s:** walk speed and perspective speed, direction, the walk and
+  idle animations, the outcomes in the table above, cancelling the waiter, the game pause, and
+  `spawn force_walk_to(...)` for a walk the caller does not wait for.
+- **Afterwards:** `walk_to` needs walkable ground under the actor, so an actor forced off the
+  walkable areas walks back with `force_walk_to` (or is placed with `set_position`).
+- An approach (`walk_to_entity`, `interact`) is always navigated; a forced walk is never
+  replanned.
+
+## Continuous walking
+
+A walk that arrives does not switch to idle at once. The idle animation is pending until the
+scripts that the arrival resumed have run in that frame:
+
+```python
+func enter_street():
+	force_walk_to(hero, vec2(120, 640))   # in from off-screen
+	walk_to(hero, vec2(700, 640))         # on across the street, without a pause
+	force_walk_to(hero, vec2(1400, 640))  # and out through the right edge
+```
+
+- **Chained walks** in the same direction keep one walk playback: no idle frame and no restart
+  between the requests (`walk_to` and `force_walk_to` in any order). A request in another
+  direction changes the clip as a turn does.
+- **Anything else** decides too: an explicit `play_animation` (or `stop_animation`,
+  `pause_animation`, …) replaces the pending idle; `set_direction` and an approach's final facing
+  settle it in the new direction; `say` and its talking animation work as after any walk.
+- **Otherwise** the idle animation is selected after the frame's scripts, before the frame is
+  drawn; its clip starts from the beginning in the next update. `get_animation` already reports
+  the idle animation in the frame of the arrival.
+- **Pausing:** a frozen (pauseable) actor does not move, so it does not arrive. An unpauseable
+  actor that arrives during the pause turns idle in that frame even if its waiting script is
+  frozen.
+- **Timing:** time left over in the update of an arrival does not carry into a request started by
+  the resumed script; the new walk starts with the next update.
+
+The runtime settles the pending idles in a `ScriptScheduler::afterUpdate` callback that it queues
+after the room update; a snapshot boundary never has an idle pending
+([Snapshots.md](Snapshots.md)).
+
 ## Animation operations
 
 `play_animation(target, name)` changes the logical animation and returns an `operation` for the
@@ -1405,7 +1456,7 @@ How the playback ended, as the room reports it:
 
 | Call | Walk | Playback operations |
 |---|---|---|
-| `walk_to` | replaces the current walk (its waiter: "replaced") | the walk clip replaces the current playback |
+| `walk_to`, `force_walk_to` | replaces the current walk (its waiter: "replaced") | the walk clip replaces the current playback, unless the same clip continues ([Continuous walking](#continuous-walking)) |
 | `stop_walking` | stops (waiter: "stopped") | idle replaces the walk clip |
 | `set_position` (actor) | stops (waiter: "stopped") | idle replaces the walk clip |
 | `set_direction` | stops, if it succeeds | replaced if the clip changes |
@@ -1543,6 +1594,11 @@ by the game build) covers the game session:
 - old references staying invalid after a room is recreated;
 - a new session starting afresh after one ended with suspended coroutines and a pending walk;
 - natives without a session, a second session, unknown rooms, a missing or broken program.
+- forced and continuous walking (`Runtime_ChainedWalks…`, `Runtime_WhatFollowsAnArrival…`,
+  `Runtime_ForcedWalksRespectTheGamePause`, `Runtime_ApproachArrivalsEndIdle…`): the four chains
+  of `walk_to` and `force_walk_to` keeping one walk playback frame for frame, the terminal idle
+  before drawing, waits, explicit animations, zero-distance and rejected requests, `spawn`, the
+  pause with pauseable and unpauseable actors, and approach arrivals;
 - game pausing (`Pause_*`): pause contexts and inheritance, what freezes, animation phases kept to the fraction of a tick, and voices held from the `pause_game()` call;
 - thumbnails (`Capture_*`, with `FakeRenderer`): the size rule and the `"thumbnail"` setting,
   delivery after the next frame in request order, one render for several requests, no cursor in

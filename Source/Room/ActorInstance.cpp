@@ -188,6 +188,7 @@ Status ActorInstance::restoreState(const State& state)
     reportedGeneration_ = state.reportedGeneration;
     animationSelection_ = state.animationSelection;
     movement_.restore(state.movement);
+    pendingIdle_ = false;
     return {};
 }
 
@@ -236,6 +237,7 @@ void ActorInstance::reportPlaybackChange(std::uint64_t before) noexcept
 
 void ActorInstance::restartAnimation() noexcept
 {
+    settleIdle();
     const std::uint64_t before = player_.playbackGeneration();
     player_.restart();
     if (player_.playbackGeneration() != before) ++animationSelection_; // An explicit request.
@@ -244,6 +246,7 @@ void ActorInstance::restartAnimation() noexcept
 
 void ActorInstance::stopAnimation() noexcept
 {
+    settleIdle();
     const std::uint64_t before = player_.playbackGeneration();
     player_.stop();
     if (player_.playbackGeneration() != before) ++animationSelection_;
@@ -264,6 +267,7 @@ animation::AdvanceResult ActorInstance::update(std::uint64_t ticks) noexcept
 
 void ActorInstance::stopWalking()
 {
+    settleIdle();
     if (!movement_.isMoving()) return;
     endWalk(MovementOutcome::Stopped);
     // The idle animation was checked for every facing of the walk when it was accepted.
@@ -272,29 +276,38 @@ void ActorInstance::stopWalking()
 }
 
 void ActorInstance::beginWalk(MovementRequestId request, Vec2 requested, Vec2 resolved, std::vector<Vec2> path,
-                              Facing facing)
+                              Facing facing, MovementMode mode)
 {
     const bool newRequest = movement_.state().request != request;
     if (newRequest) endWalk(MovementOutcome::Replaced);
-    movement_.start(request, requested, resolved, std::move(path));
+    movement_.start(request, requested, resolved, std::move(path), mode);
     // A new request starts locomotion. Replanning an active request keeps an unchanged clip
-    // as it is, just like turning at a waypoint.
+    // as it is, just like turning at a waypoint. After an arrival whose idle is still pending
+    // the walk clip is still playing: the same clip continues (continuous walking).
+    pendingIdle_ = false;
     const Status walk = changeAnimation(resource_->movement->walkAnimation, facing,
                                         newRequest ? RestartFinished::Yes : RestartFinished::No);
     SCHUIMM_ASSERT(walk.has_value(), "the walk animation was checked for every facing of the walk");
     if (newRequest) player_.resume();
 }
 
-void ActorInstance::completeWalk(MovementRequestId request, Vec2 requested, Vec2 resolved)
+void ActorInstance::completeWalk(MovementRequestId request, Vec2 requested, Vec2 resolved, MovementMode mode)
 {
     const bool wasWalking = movement_.isMoving();
     if (movement_.state().request != request) endWalk(MovementOutcome::Replaced);
-    movement_.completeImmediately(request, requested, resolved);
+    movement_.completeImmediately(request, requested, resolved, mode);
     if (events_ != nullptr) events_->movementEnded(handle_, request, MovementOutcome::Completed);
-    if (wasWalking) {
-        const Status idle = changeAnimation(resource_->movement->idleAnimation, facing_, RestartFinished::No);
-        SCHUIMM_ASSERT(idle.has_value(), "the idle animation was checked before completing the walk");
-    }
+    // Like an arrival: the walk clip goes on until the idle settles (an idle already pending stays).
+    if (wasWalking) pendingIdle_ = true;
+}
+
+void ActorInstance::settleIdle() noexcept
+{
+    if (!pendingIdle_) return;
+    pendingIdle_ = false;
+    // The idle animation was checked for every facing of the walk when it was accepted.
+    const Status idle = changeAnimation(resource_->movement->idleAnimation, facing_, RestartFinished::No);
+    SCHUIMM_ASSERT(idle.has_value(), "the idle animation resolves for every facing of an accepted walk");
 }
 
 void ActorInstance::advanceMovement(double seconds)
@@ -308,10 +321,13 @@ void ActorInstance::advanceMovement(double seconds)
         if (events_ != nullptr) events_->movementEnded(handle_, movement_.state().request, MovementOutcome::Completed);
         // Face the way the last segment was walked, even if it was entered and finished within this
         // update (so the final facing does not depend on the update rate).
+        // The walk clip turns there and plays on; the idle animation is selected once the frame's
+        // scripts had their chance to walk on (settleIdle).
         Facing facing = facing_;
         if (step.lastDirection) facing = facingFromDirection(*step.lastDirection).value_or(facing_);
-        const Status idle = changeAnimation(config.idleAnimation, facing, RestartFinished::No);
-        SCHUIMM_ASSERT(idle.has_value(), "the idle animation resolves for every facing of an accepted walk");
+        const Status walk = changeAnimation(config.walkAnimation, facing, RestartFinished::No);
+        SCHUIMM_ASSERT(walk.has_value(), "the walk animation was checked for every facing of the walk");
+        pendingIdle_ = true;
     } else if (step.segmentChanged) {
         if (const auto facing = facingFromDirection(movement_.segmentDirection())) {
             const Status walk = changeAnimation(config.walkAnimation, *facing, RestartFinished::No);
@@ -326,9 +342,10 @@ Status ActorInstance::changeAnimation(std::string_view name, Facing facing, Rest
     auto clip = resource_->resolve(name, facing);
     if (!clip) return std::unexpected(clip.error());
     // `name` may refer to animation_ itself (setFacing): compare and copy before assigning.
-    const bool otherAnimation = name != animation_;
+    const bool otherAnimation = name != animation();
     std::string animation(name);
     animation_ = std::move(animation);
+    pendingIdle_ = false; // Whatever was pending, this animation is the one selected now.
     facing_ = facing;
     flipX_ = clip->flipX;
     bool restarted = false;
@@ -356,7 +373,8 @@ Status ActorInstance::setAnimation(std::string_view name, Facing facing)
 
 Status ActorInstance::setFacing(Facing facing)
 {
-    auto status = changeAnimation(animation_, facing, RestartFinished::No);
+    // A pending idle settles in the new facing (an approach ends idle, facing its target).
+    auto status = changeAnimation(animation(), facing, RestartFinished::No);
     if (status) endWalk(MovementOutcome::Stopped);
     return status;
 }

@@ -10,6 +10,7 @@
 #include "Adventure/GameManifest.h"
 #include "Adventure/GameSession.h"
 #include "Adventure/SessionSnapshot.h"
+#include "Adventure/SessionSnapshotCodec.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
@@ -466,6 +467,14 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
     });
     rejects("actor depth", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.depth = 5e7f; });
     rejects("interface depth", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].objects[0].state.depth = 1.0f; });
+    rejects("movement mode", ErrorCode::InvalidData, [](SessionSnapshot& s) {
+        s.world.room->actors[0].state.movement.mode = static_cast<room::MovementMode>(7);
+    });
+    rejects("forced before walking", ErrorCode::InvalidData, [](SessionSnapshot& s) {
+        room::MovementState& movement = s.world.room->actors[2].state.movement; // The walker never walked.
+        REQUIRE(movement.status == room::MovementStatus::Idle);
+        movement.mode = room::MovementMode::Forced;
+    });
     rejects("interface layers", ErrorCode::InvalidData, [](SessionSnapshot& s) {
         for (InterfaceRecord& record : s.world.interfaces) record.layers.clear();
     });
@@ -547,6 +556,59 @@ SCHUIMM_TEST(Operations_ARestoredGameContinuesEveryOperationExactly)
     CHECK(seen.recorded);
     CHECK(seen.approaching);
     CHECK(seen.handler);
+}
+
+// Forced and chained walks over the texture scale map: captured after any frame, restored, and
+// continued exactly as the uninterrupted game (the mode, the walk clip and the waiting script).
+SCHUIMM_TEST(Operations_ForcedAndChainedWalksRoundTrip)
+{
+    constexpr int marchFrames = 24;
+    std::vector<std::string> straight;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call("march");
+        straight = trace(w, marchFrames);
+        std::string all;
+        for (const std::string& frame : straight) all += frame;
+        CHECK(all.contains("marched\nvec2(700.0, 300.0)"));
+        CHECK(all.contains("left\nvec2(860.0, 300.0)"));
+    }
+    bool forced = false;
+    bool navigated = false;
+    for (int k = 1; k < marchFrames; ++k) {
+        WorldGame w;
+        (void)w.joined();
+        w.call("march");
+        (void)trace(w, k);
+        auto snapshot = w.session->captureSnapshot();
+        if (!snapshot) std::fprintf(stderr, "frame %d: %s\n", k, snapshot.error().message.c_str());
+        REQUIRE(snapshot.has_value());
+        const room::MovementState& movement = snapshot->world.room->actors[2].state.movement;
+        if (movement.status == room::MovementStatus::Moving) {
+            forced |= movement.mode == room::MovementMode::Forced;
+            navigated |= movement.mode == room::MovementMode::Navigated;
+        }
+        // A snapshot that goes through the codec as a save does.
+        const std::vector<std::byte> encoded = encodeSessionSnapshot(*snapshot);
+        auto decoded = decodeSessionSnapshot(encoded);
+        REQUIRE(decoded.has_value());
+        CHECK(encodeSessionSnapshot(*decoded) == encoded);
+        const Status restored = w.session->restoreSnapshot(*decoded);
+        if (!restored) std::fprintf(stderr, "frame %d: %s\n", k, restored.error().message.c_str());
+        REQUIRE(restored.has_value());
+        const std::vector<std::string> after = trace(w, marchFrames - k);
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (after[i] != straight[static_cast<std::size_t>(k) + i]) {
+                std::fprintf(stderr, "captured after frame %d, frame %zu differs:\n--- straight\n%s--- restored\n%s", k,
+                             static_cast<std::size_t>(k) + i, straight[static_cast<std::size_t>(k) + i].c_str(), after[i].c_str());
+                CHECK(false);
+                break;
+            }
+        }
+    }
+    CHECK(forced);
+    CHECK(navigated);
 }
 
 SCHUIMM_TEST(Operations_RestoredOperationsEndWithTheirCallers)

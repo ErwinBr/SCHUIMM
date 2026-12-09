@@ -418,6 +418,50 @@ outcome even after a newer request has started. Nothing keeps a movement history
   explicit animation wins, and no idle is selected. One that fails changes nothing, and the walk
   goes on.
 
+### Forced walking
+
+`RoomInstance::forceWalk(actor, destination)` walks in one straight line and ignores the walkable
+areas: through obstacles, from or to a point outside them, even outside the room (an entrance
+from off-screen, an exit through the edge). There is no navigation query and no nearest-reachable
+resolution: requested and resolved destination are the same point.
+
+**Checks** (transactional, as for `walkTo`):
+1. The actor must belong to this room, and the destination must be finite and within
+   ±`maxActorCoordinate` on both axes (`InvalidArgument`).
+2. The actor needs a `movement` block (`InvalidState`). The room needs no walkable areas.
+3. The walk and idle animations must resolve for the facing of the line (`NotFound`).
+
+Everything else is a walk like any other: speed and perspective speed, facing, the walk and idle
+animations, the request id and its reported end, replacement by either kind of request, stopping,
+`setPosition`, the game pause and room destruction. A destination the actor is already at
+completes immediately.
+
+**Mode.** `MovementState::mode` records how the latest request was made (`Navigated` or
+`Forced`). `replanWalk` refuses a forced walk (`InvalidState`): it never follows a moving target.
+Snapshots keep the mode, so a restored forced walk goes on in its straight line.
+
+### Continuous walking
+
+On arrival the walk clip keeps playing, in the facing of the last segment, and the idle animation
+is only **pending** (`ActorInstance::pendingIdle()`). The next request decides:
+- **Another walk** (`walkTo` or `forceWalk`, in either order) in the same frame continues the walk
+  clip untouched when it resolves to the same clip: the same playback generation, elapsed time,
+  frame and clock remainder. A different direction clip changes as a turn at a waypoint does.
+- **An explicit animation** (`setAnimation`, `playAnimation`, `restart`/`stop`/`pause`/`resume`)
+  replaces the pending idle: it is never selected over it.
+- **`setFacing`** settles the idle in the new facing (an approach ends idle, facing its target).
+  `stopWalking` and `setPosition` settle it at once.
+- **A request that needs no walking** leaves the idle pending; one made during a walk makes it
+  pending as an arrival does.
+- **Nothing:** `RoomInstance::settlePendingIdles()` selects the idle animation, in the current
+  facing. The adventure layer calls it once the scripts resumed by the arrival have run in that
+  frame, before drawing ([Adventure.md](Adventure.md#continuous-walking)). `RoomInstance::update`
+  also settles whatever is still pending before it moves anything, for hosts without the
+  adventure layer.
+
+While the idle is pending, `animation()` already reports the idle animation (the logical state),
+while the player still holds the walk clip. A snapshot is never taken with an idle pending.
+
 ### Timing
 
 Movement is time-based (seconds, the engine's update delta) and independent of animation ticks.
@@ -446,9 +490,10 @@ on the compass directions.
   continues it if it was playing.
 - **At each waypoint:** the walk animation, in the new facing. The same clip keeps playing,
   mirrored or not. A different clip starts over; directional clips are not phase-synchronised.
-- **On completion or cancellation:** the idle animation, keeping the last facing. On completion that
-  is the facing of the last segment walked, even when that segment was entered and finished within
-  one update, so the final facing does not depend on the update rate.
+- **On cancellation:** the idle animation, keeping the last facing.
+- **On completion:** the walk animation turns to the facing of the last segment walked, even when
+  that segment was entered and finished within one update (so the final facing does not depend on
+  the update rate), and the idle animation becomes pending ([Continuous walking](#continuous-walking)).
 - **Non-looping walk clips** are allowed. They hold their last frame for the rest of the walk; a
   new walk, or a turn into a different clip, starts them again.
 - **The same clip for walking and idling:** arriving leaves it playing, by the unchanged-clip rule.
@@ -507,15 +552,18 @@ There is no new loop or service. In a game's `ApplicationListener`, each frame r
 
 1. **`onUpdate(dt)`:** game logic and input (walk requests included), then `room->update(dt)`.
    Room changes happen here too, outside the script update. Within `update`:
-   1. Every walking actor moves along its path by `dt` seconds: position, then facing and the
-      walk or idle animation.
-   2. Every actor's own `AnimationClock` turns `dt` into ticks, and its playback advances by
+   1. An idle animation still pending from the last update is selected.
+   2. Every walking actor moves along its path by `dt` seconds: position, then facing and the
+      walk animation. An arrival leaves the idle pending.
+   3. Every actor's own `AnimationClock` turns `dt` into ticks, and its playback advances by
       those ticks, visible or not (an actor frozen by the game pause skips both).
 
-   An actor that arrives during an update spends that update's ticks on its idle clip. Movement
-   time and animation ticks are separate, and each is advanced exactly once per update.
+   An actor that arrives during an update spends that update's ticks on its walk clip; the idle
+   clip starts from its beginning when it is selected. Movement time and animation ticks are
+   separate, and each is advanced exactly once per update.
 2. **`ScriptHost::update(dt)`:** called by `Application` after `onUpdate`. A script change to an
-   actor will appear in the same frame's drawing and advance from the next update.
+   actor will appear in the same frame's drawing and advance from the next update. In a game
+   session the pending idles settle at the end of this step.
 3. **`onRender`:** `room->drawList()`, then `drawRoom(renderer, list, textures)`.
 
 Rendering only reads: drawing several times without an update draws the same frames.
@@ -634,5 +682,9 @@ its automatic sequence.
   - cancelling, replacing, failed requests, nearest-reachable destinations, repositioning;
   - animation ownership, the walk and idle clips along a path, mirroring, missing animations;
   - perspective (scale maps, base and perspective scale, perspective speed);
+  - forced walks: through obstacles and off the walkable areas or the room, validation, the same
+    motion as a navigated walk, replacement, stopping, pause and room destruction;
+  - continuous walking: the pending idle, clip continuity across all four request chains, and
+    what settles or replaces the idle;
   - room drawing order.
 - `Tests/Graphics/RoomGraphicsTests.cpp`: textures and sprite submission on a fake renderer.

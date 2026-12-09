@@ -297,6 +297,8 @@ const script::NativeInterface& adventureInterface()
         // Movement.
         add("walk_to", {Actor, Vec2}, None, NativeCategory::Suspending,
             "Walks to the nearest reachable point of the destination and waits until the actor arrives.");
+        add("force_walk_to", {Actor, Vec2}, None, NativeCategory::Suspending,
+            "Walks in a straight line to the destination, ignoring the walkable areas, and waits until the actor arrives.");
         add("walk_to_entity", {Actor, Entity}, None, NativeCategory::Suspending,
             "Waits for the actor to approach the target's authored interaction point and apply its optional facing.");
         add("stop_walking", {Actor}, None, immediate, "Stops the actor where it is (a coroutine waiting for the walk is cancelled).");

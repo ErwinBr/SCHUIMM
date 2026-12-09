@@ -249,14 +249,16 @@ MovementRequestId allocateMovementRequest() noexcept
     return next.fetch_add(1, std::memory_order_relaxed);
 }
 
-void MovementController::start(MovementRequestId request, Vec2 requested, Vec2 resolved, std::vector<Vec2> path)
+void MovementController::start(MovementRequestId request, Vec2 requested, Vec2 resolved, std::vector<Vec2> path,
+                               MovementMode mode)
 {
-    state_ = MovementState{MovementStatus::Moving, request, requested, resolved, std::move(path), 1, 0.0};
+    state_ = MovementState{MovementStatus::Moving, request, requested, resolved, std::move(path), 1, 0.0, mode};
 }
 
-void MovementController::completeImmediately(MovementRequestId request, Vec2 requested, Vec2 resolved)
+void MovementController::completeImmediately(MovementRequestId request, Vec2 requested, Vec2 resolved,
+                                             MovementMode mode)
 {
-    state_ = MovementState{MovementStatus::Completed, request, requested, resolved, {resolved}, 0, 0.0};
+    state_ = MovementState{MovementStatus::Completed, request, requested, resolved, {resolved}, 0, 0.0, mode};
 }
 
 void MovementController::cancel() noexcept
@@ -278,6 +280,8 @@ bool MovementController::valid(const MovementState& state, float maxCoordinate) 
     if (static_cast<int>(state.status) < 0 || static_cast<int>(state.status) > static_cast<int>(MovementStatus::Cancelled)) {
         return false;
     }
+    if (state.mode != MovementMode::Navigated && state.mode != MovementMode::Forced) return false;
+    if (state.status == MovementStatus::Idle && state.mode != MovementMode::Navigated) return false;
     if (!point(state.requested) || !point(state.resolved) || !std::isfinite(state.travelled) || state.travelled < 0.0) return false;
     for (const Vec2 p : state.path) {
         if (!point(p)) return false;

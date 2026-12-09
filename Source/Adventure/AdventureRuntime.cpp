@@ -592,6 +592,14 @@ void AdventureRuntime::update(double deltaSeconds)
     const bool roomFrozen = context().frozen(context().roomPauseKey());
     context().prepareApproaches();
     if (room_) room_->update(deltaSeconds, paused);
+    // Continuous walking (Adventure.md): an actor that arrived keeps its walk clip until the
+    // scripts resumed by the arrival had their turn in this frame; whatever they did not replace
+    // with another walk or animation turns idle then, before the frame is drawn.
+    if (room_ && room_->hasPendingIdles()) {
+        host_.scheduler().afterUpdate([self = std::weak_ptr<AdventureRuntime*>(self_)] {
+            if (const auto runtime = self.lock(); runtime && (*runtime)->room_) (*runtime)->room_->settlePendingIdles();
+        });
+    }
     // The camera follows its target (set_camera_target) once the actors have moved.
     if (Camera2D* camera = context().camera(); camera != nullptr && room_ && !roomFrozen && !context().cameraTarget_.isNull()) {
         if (const room::ActorInstance* target = room_->actor(context().cameraTarget_)) {

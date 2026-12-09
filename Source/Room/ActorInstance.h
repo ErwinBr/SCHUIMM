@@ -156,10 +156,21 @@ public:
     void setLightMapEnabled(bool enabled) noexcept { lightMapEnabled_ = enabled; }
 
     // --- Movement ------------------------------------------------------------------------------
-    // Walking is requested through RoomInstance::walkTo (it needs the room's navigation).
+    // Walking is requested through RoomInstance::walkTo (it needs the room's navigation) or
+    // RoomInstance::forceWalk (a straight line).
+    //
+    // Continuous walking: on arrival the walk clip keeps playing and the idle animation is only
+    // pending (pendingIdle()), so that a walk requested next, in the same frame, continues the
+    // clip without an idle frame or a restart. RoomInstance::settlePendingIdles selects the idle
+    // animation (the adventure layer calls it once the frame's scripts have run, before drawing;
+    // RoomInstance::update does it first otherwise). An explicit animation request (setAnimation,
+    // playAnimation, restart/stop/pause/resume) replaces the pending idle; setFacing and
+    // stopWalking settle it at once (in the new facing). While pending, animation() already
+    // reports the idle animation.
     [[nodiscard]] bool canWalk() const noexcept { return resource_->movement.has_value(); }
     [[nodiscard]] const MovementState& movement() const noexcept { return movement_.state(); }
     [[nodiscard]] bool isWalking() const noexcept { return movement_.isMoving(); }
+    [[nodiscard]] bool pendingIdle() const noexcept { return pendingIdle_; }
     [[nodiscard]] MovementStatus movementStatus() const noexcept { return movement_.state().status; }
     // Stops a walk where the actor is (Cancelled) and selects the idle animation; no effect when
     // not walking.
@@ -171,7 +182,11 @@ public:
     [[nodiscard]] Status setWalkSpeed(float speed);
 
     // --- Animation -----------------------------------------------------------------------------
-    [[nodiscard]] const std::string& animation() const noexcept { return animation_; }
+    // The logical animation: the idle animation while it is pending (see Movement).
+    [[nodiscard]] const std::string& animation() const noexcept
+    {
+        return pendingIdle_ ? resource_->movement->idleAnimation : animation_;
+    }
     // The logical animation request's identity (see the class comment).
     [[nodiscard]] std::uint64_t animationSelection() const noexcept { return animationSelection_; }
     // Whether the resolved clip is drawn mirrored.
@@ -181,8 +196,16 @@ public:
     // (setAnimation, setFacing and playAnimation cancel a walk when they succeed: an explicit
     // animation request wins, and the walk does not override it at its next waypoint.)
     void restartAnimation() noexcept;
-    void pauseAnimation() noexcept { player_.pause(); }
-    void resumeAnimation() noexcept { player_.resume(); }
+    void pauseAnimation() noexcept
+    {
+        settleIdle();
+        player_.pause();
+    }
+    void resumeAnimation() noexcept
+    {
+        settleIdle();
+        player_.resume();
+    }
     void stopAnimation() noexcept;
     [[nodiscard]] animation::PlaybackStatus playbackStatus() const noexcept { return player_.status(); }
     [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return player_; }
@@ -199,7 +222,7 @@ public:
     [[nodiscard]] ActorRenderState renderState() const;
 
     // Session snapshots (Snapshots.md): the actor's own state, without its movement (restored
-    // separately). The clip and mirroring follow from the animation and facing.
+    // separately). Never captured with an idle pending (snapshots are taken after it settled). The clip and mirroring follow from the animation and facing.
     struct State {
         std::string name;
         Vec2 position;
@@ -228,9 +251,13 @@ private:
     friend class RoomInstance;
     enum class RestartFinished { No, Yes };
 
-    // For RoomInstance::walkTo, after it validated the request.
-    void beginWalk(MovementRequestId request, Vec2 requested, Vec2 resolved, std::vector<Vec2> path, Facing facing);
-    void completeWalk(MovementRequestId request, Vec2 requested, Vec2 resolved);
+    // For RoomInstance::walkTo and forceWalk, after they validated the request.
+    void beginWalk(MovementRequestId request, Vec2 requested, Vec2 resolved, std::vector<Vec2> path, Facing facing,
+                   MovementMode mode = MovementMode::Navigated);
+    void completeWalk(MovementRequestId request, Vec2 requested, Vec2 resolved,
+                      MovementMode mode = MovementMode::Navigated);
+    // Selects the pending idle animation in the current facing (no effect when none is pending).
+    void settleIdle() noexcept;
     // For RoomInstance::update: moves along the path, turning and switching to idle on arrival.
     void advanceMovement(double seconds);
 
@@ -271,6 +298,7 @@ private:
     const RoomEventSink* events_ = nullptr;
     std::uint64_t reportedGeneration_ = 0;
     std::uint64_t animationSelection_ = 0;
+    bool pendingIdle_ = false; // Arrived; the walk clip plays until the idle is selected.
 };
 
 } // namespace schuimm::room

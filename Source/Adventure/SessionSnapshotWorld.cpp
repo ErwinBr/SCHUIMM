@@ -283,6 +283,8 @@ std::optional<std::string> AdventureRuntime::snapshotIneligibility(bool forSave)
     if (transition_ || context.transitioning_ || context.roomFade_.transitionOwned) return "a room transition is in progress";
     if (!pendingUnloads_.empty() || destroyingTemporaryScenes_) return "interfaces are being unloaded";
     if (!context.captures_.empty()) return "a thumbnail capture is pending";
+    // Settled after the scripts of the frame of an arrival (never at a boundary).
+    if (room_ && room_->hasPendingIdles()) return "an actor's idle animation is pending";
     for (const auto& interaction : context.interactions_) {
         // Queued dispatches run after the script update that queued them (never at a boundary).
         if (interaction.dispatchQueued && interaction.completion->isPending()) return "an interaction is being dispatched";

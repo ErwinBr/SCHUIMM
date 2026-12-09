@@ -249,6 +249,14 @@ SCHUIMM_TEST(Movement_WalksASegmentAtItsSpeedAndArrivesExactly)
     CHECK(hero.position() == (Vec2{300, 100}));
     CHECK(hero.movementStatus() == MovementStatus::Completed);
     CHECK(hero.movement().request == request->id);
+    // The walk clip plays on until the idle settles (continuous walking); animation() already
+    // reports idle.
+    CHECK(hero.pendingIdle());
+    CHECK(room->hasPendingIdles());
+    CHECK(clipName(hero) == "walk_east");
+    CHECK(hero.animation() == "idle");
+    room->settlePendingIdles();
+    CHECK(!hero.pendingIdle());
     CHECK(clipName(hero) == "idle_east"); // Idle, keeping the last facing.
     CHECK(hero.facing() == Facing::East);
     room->update(1.0);
@@ -459,6 +467,7 @@ SCHUIMM_TEST(Movement_FacingAndAnimationAlongThePath)
     CHECK(hero.facing() == Facing::NorthEast);
     CHECK(clipName(hero) == "walk_south");
     room->update(100.0);
+    room->settlePendingIdles();
     CHECK(hero.facing() == Facing::NorthEast);
     CHECK(clipName(hero) == "idle_south"); // Idle north-east falls back to south as well.
 }
@@ -474,6 +483,7 @@ SCHUIMM_TEST(Movement_WestUsesTheMirroredEastClip)
     CHECK(hero.flipX());
     CHECK(hero.renderState().flipX);
     room->update(10.0);
+    room->settlePendingIdles();
     CHECK(clipName(hero) == "idle_east");
     CHECK(hero.flipX());
 }
@@ -1182,6 +1192,7 @@ SCHUIMM_TEST(Movement_FinalFacingDoesNotDependOnTheUpdateRate)
         REQUIRE(room->walkTo(hero, {320, 230}).has_value());
         REQUIRE(hero.movement().path.size() >= 3);
         run(*room, 100.0, step);
+        room->settlePendingIdles();
         CHECK(hero.movementStatus() == MovementStatus::Completed);
         const Vec2 last = hero.movement().path.back() - hero.movement().path[hero.movement().path.size() - 2];
         CHECK(hero.facing() == facingFromDirection(last));
@@ -1382,4 +1393,256 @@ SCHUIMM_TEST(Movement_ActorsOutsideARoomReportNothing)
     CHECK(listener.events.empty());
     room.reset();
     CHECK_EQ(listener.destroyed, 0);
+}
+
+// --- Forced walking ---
+
+SCHUIMM_TEST(Movement_ForcedWalksIgnoreTheWalkableAreas)
+{
+    MovementFixture fixture;
+    RecordingListener listener; // Outlives the room, which reports its destruction.
+    const auto room = fixture.room("Yard");
+    room->setEventListener(&listener);
+    ActorInstance& steady = *room->actor("steady"); // 100 px/s, no perspective speed.
+    // Straight through the notch, which walk_to would go around.
+    const auto request = room->forceWalk(steady, {300, 150});
+    REQUIRE(request.has_value());
+    CHECK(!request->completed);
+    CHECK(request->resolved == (Vec2{300, 150}));
+    CHECK(steady.movement().mode == MovementMode::Forced);
+    CHECK_EQ(steady.movement().path.size(), std::size_t{2});
+    CHECK(steady.facing() == Facing::East);
+    room->update(1.0);
+    CHECK(near(steady.position(), {180, 150})); // Inside the notch.
+    CHECK(!room->navigation()->contains(steady.position()));
+    // Never replanned, unlike a nearest-reachable walk.
+    CHECK(room->replanWalk(steady, request->id, {300, 100}).error().code == ErrorCode::InvalidState);
+    CHECK(steady.movement().request == request->id);
+    room->update(1.2);
+    CHECK(steady.position() == (Vec2{300, 150}));
+    CHECK(steady.movementStatus() == MovementStatus::Completed);
+    CHECK_EQ(listener.count(concat("walk #", steady.handle().id, ".", request->id, " completed")), std::size_t{1});
+
+    // Out of the room, and back in.
+    REQUIRE(room->forceWalk(steady, {700, -50}).has_value());
+    room->update(100.0);
+    CHECK(steady.position() == (Vec2{700, -50}));
+    // walk_to cannot start out there; force_walk_to can.
+    CHECK(room->walkTo(steady, {300, 150}).error().code == ErrorCode::NotFound);
+    REQUIRE(room->forceWalk(steady, {100, 250}).has_value());
+    room->update(100.0);
+    CHECK(steady.position() == (Vec2{100, 250}));
+    CHECK(room->walkTo(steady, {300, 250}).has_value()); // Back on the floor.
+    CHECK(steady.movement().mode == MovementMode::Navigated);
+
+    // A room without walkable areas.
+    const auto empty = fixture.room("Void");
+    ActorInstance& hero = *empty->actor("hero");
+    CHECK(empty->walkTo(hero, {80, 50}).error().code == ErrorCode::InvalidState);
+    REQUIRE(empty->forceWalk(hero, {80, 50}).has_value());
+    empty->update(10.0);
+    CHECK(hero.position() == (Vec2{80, 50}));
+}
+
+SCHUIMM_TEST(Movement_ForcedWalksAreValidatedFirst)
+{
+    MovementFixture fixture;
+    const auto room = fixture.room("Flat");
+    const auto other = fixture.room("Flat");
+    ActorInstance& hero = *room->actor("hero");
+    ActorInstance& stiff = *room->actor("stiff");
+    CHECK(room->forceWalk(*other->actor("hero"), {200, 100}).error().code == ErrorCode::InvalidArgument);
+    CHECK(room->forceWalk(*room->actor("plant"), {200, 100}).error().code == ErrorCode::InvalidState);
+    const float nan = std::nanf("");
+    const float inf = std::numeric_limits<float>::infinity();
+    for (const Vec2 bad : {Vec2{nan, 0}, Vec2{0, inf}, Vec2{-inf, 0}, Vec2{maxActorCoordinate * 2, 0},
+                           Vec2{0, -maxActorCoordinate * 2}}) {
+        CHECK(room->forceWalk(hero, bad).error().code == ErrorCode::InvalidArgument);
+    }
+    CHECK(room->forceWalk(hero, {maxActorCoordinate, 100}).has_value()); // The limit itself is fine.
+    // Walks only south: a line east has no walk clip, and the refusal leaves the walk alone.
+    const auto south = room->forceWalk(stiff, {200, 280});
+    REQUIRE(south.has_value());
+    room->update(0.1);
+    const Vec2 there = stiff.position();
+    CHECK(room->forceWalk(stiff, {380, 150}).error().code == ErrorCode::NotFound);
+    CHECK(stiff.isWalking());
+    CHECK(stiff.movement().request == south->id);
+    CHECK(stiff.position() == there);
+    CHECK(clipName(stiff) == "walk_south");
+
+    // Zero distance: complete at once, with no animation change for an actor that stands.
+    ActorInstance& guard = *room->actor("guard");
+    const std::uint64_t generation = guard.player().playbackGeneration();
+    const auto here = room->forceWalk(guard, guard.position());
+    REQUIRE(here.has_value());
+    CHECK(here->completed);
+    CHECK(guard.movementStatus() == MovementStatus::Completed);
+    CHECK(guard.movement().mode == MovementMode::Forced);
+    CHECK(!guard.pendingIdle());
+    CHECK(guard.player().playbackGeneration() == generation);
+    CHECK(clipName(guard) == "idle_south");
+}
+
+SCHUIMM_TEST(Movement_ForcedWalksMoveLikeWalksAndEndLikeThem)
+{
+    // Over a straight walkable line both kinds of walk take the same positions (perspective speed
+    // included) at any update rate.
+    for (const double step : {1.0 / 60.0, 1.0 / 7.0}) {
+        MovementFixture navigated;
+        MovementFixture forced;
+        const auto a = navigated.room("Yard");
+        const auto b = forced.room("Yard");
+        ActorInstance& walker = *a->actor("hero");
+        ActorInstance& pusher = *b->actor("hero");
+        REQUIRE(a->walkTo(walker, {80, 280}).has_value());
+        REQUIRE(b->forceWalk(pusher, {80, 280}).has_value());
+        CHECK_EQ(walker.movement().path.size(), std::size_t{2});
+        for (int i = 0; i < 400; ++i) {
+            a->update(step);
+            b->update(step);
+            CHECK(walker.position() == pusher.position());
+            CHECK(clipName(walker) == clipName(pusher));
+        }
+        CHECK(pusher.position() == (Vec2{80, 280}));
+    }
+
+    MovementFixture fixture;
+    auto room = fixture.room("Flat");
+    RecordingListener listener;
+    room->setEventListener(&listener);
+    ActorInstance& hero = *room->actor("hero");
+    const std::string id = concat("walk #", hero.handle().id, ".");
+    const auto force = [&](Vec2 to) { return room->forceWalk(hero, to).value().id; };
+    const MovementRequestId replaced = force({300, 100});
+    const MovementRequestId walked = room->walkTo(hero, {300, 200}).value().id;
+    CHECK_EQ(listener.count(concat(id, replaced, " replaced")), std::size_t{1});
+    CHECK(hero.movement().mode == MovementMode::Navigated);
+    const MovementRequestId forcedOver = force({100, 250});
+    CHECK_EQ(listener.count(concat(id, walked, " replaced")), std::size_t{1});
+    room->update(0.1);
+    hero.stopWalking();
+    CHECK_EQ(listener.count(concat(id, forcedOver, " stopped")), std::size_t{1});
+    CHECK(clipName(hero) == "idle_south");
+    const MovementRequestId moved = force({300, 200});
+    REQUIRE(hero.setPosition({200, 200}).has_value());
+    CHECK_EQ(listener.count(concat(id, moved, " stopped")), std::size_t{1});
+    // A pauseable actor stays put while the game is paused.
+    REQUIRE(room->forceWalk(hero, {300, 200}).has_value());
+    room->update(1.0, true);
+    CHECK(hero.position() == (Vec2{200, 200}));
+    room->update(0.5);
+    CHECK(near(hero.position(), {250, 200}));
+    // Destroying the room ends the walk without reports.
+    const std::size_t before = listener.events.size();
+    room.reset();
+    CHECK_EQ(listener.events.size(), before);
+    CHECK_EQ(listener.destroyed, 1);
+}
+
+// --- Continuous walking ---
+
+SCHUIMM_TEST(Movement_ArrivingLeavesTheIdlePendingAndTheWalkClipPlaying)
+{
+    // hero walks south (walk_south: two 6-tick frames, so the frame and time are visible).
+    for (const bool forcedFirst : {false, true}) {
+        for (const bool forcedNext : {false, true}) {
+            MovementFixture fixture;
+            const auto room = fixture.room("Flat");
+            ActorInstance& hero = *room->actor("hero");
+            const auto walk = [&](bool forced, Vec2 to) {
+                return forced ? room->forceWalk(hero, to) : room->walkTo(hero, to);
+            };
+            REQUIRE(walk(forcedFirst, {100, 150}).has_value());
+            const std::uint64_t generation = hero.player().playbackGeneration();
+            const std::uint64_t selection = hero.animationSelection();
+            room->update(0.55); // Arrives after 0.5 s; the clip plays all 33 ticks.
+            CHECK(hero.movementStatus() == MovementStatus::Completed);
+            CHECK(hero.pendingIdle());
+            CHECK(clipName(hero) == "walk_south");
+            const std::uint64_t elapsed = hero.player().elapsedTicks();
+            const std::size_t frame = hero.player().frameIndex();
+            const std::uint64_t remainder = hero.animationClock().remainder();
+            CHECK_EQ(elapsed, std::uint64_t{33 % 12});
+            // The next request in the same frame continues the clip exactly as it was.
+            REQUIRE(walk(forcedNext, {100, 250}).has_value());
+            CHECK(!hero.pendingIdle());
+            CHECK(!room->hasPendingIdles());
+            CHECK(clipName(hero) == "walk_south");
+            CHECK(hero.player().playbackGeneration() == generation);
+            CHECK(hero.player().elapsedTicks() == elapsed);
+            CHECK(hero.player().frameIndex() == frame);
+            CHECK(hero.animationClock().remainder() == remainder);
+            CHECK(hero.animationSelection() == selection);
+            CHECK(hero.animation() == "walk");
+            // And then advances by exactly the frame time.
+            room->update(1.0 / 60.0);
+            CHECK(hero.player().elapsedTicks() == (elapsed + 1) % 12);
+            CHECK(hero.player().playbackGeneration() == generation);
+        }
+    }
+}
+
+SCHUIMM_TEST(Movement_PendingIdlesSettleOrGiveWay)
+{
+    MovementFixture fixture;
+    const auto room = fixture.room("Flat");
+    ActorInstance& hero = *room->actor("hero");
+    const auto arrive = [&](Vec2 to) {
+        REQUIRE(room->walkTo(hero, to).has_value());
+        room->update(100.0);
+        REQUIRE(hero.pendingIdle());
+    };
+    // Settled by the next room update, before anything advances.
+    arrive({100, 150});
+    room->update(1.0 / 60.0);
+    CHECK(!hero.pendingIdle());
+    CHECK(clipName(hero) == "idle_south");
+    CHECK_EQ(hero.player().elapsedTicks(), std::uint64_t{1});
+    // Another direction: the clip changes as a turn does.
+    arrive({300, 150});
+    CHECK(clipName(hero) == "walk_east");
+    REQUIRE(room->walkTo(hero, {300, 50}).has_value());
+    CHECK(clipName(hero) == "walk_north");
+    room->update(100.0);
+    // A facing change settles in the new facing.
+    REQUIRE(hero.setFacing(Facing::West).has_value());
+    CHECK(!hero.pendingIdle());
+    CHECK(clipName(hero) == "idle_east");
+    CHECK(hero.flipX());
+    // An explicit animation wins: the pending idle never replaces it.
+    arrive({300, 150});
+    REQUIRE(hero.setAnimation("walk", Facing::North).has_value());
+    room->settlePendingIdles();
+    room->update(0.1);
+    CHECK(clipName(hero) == "walk_north");
+    arrive({300, 50});
+    const std::uint64_t selection = hero.animationSelection();
+    REQUIRE(hero.playAnimation("walk").has_value()); // Idle was the logical animation: a new request.
+    CHECK(hero.animationSelection() != selection);
+    room->update(0.1);
+    CHECK(clipName(hero) == "walk_north");
+    // Stopping, pausing and the playback controls settle first and act on the idle clip.
+    arrive({300, 150});
+    hero.stopWalking();
+    CHECK(clipName(hero) == "idle_south");
+    arrive({300, 250});
+    hero.pauseAnimation();
+    CHECK(clipName(hero) == "idle_south");
+    CHECK(hero.playbackStatus() == animation::PlaybackStatus::Paused);
+    // A request that needs no walking keeps the idle pending; one mid-walk makes it pending.
+    REQUIRE(room->walkTo(hero, {300, 150}).has_value());
+    room->update(100.0);
+    REQUIRE(room->walkTo(hero, hero.position()).value().completed);
+    CHECK(hero.pendingIdle());
+    CHECK(clipName(hero) == "walk_north");
+    REQUIRE(room->walkTo(hero, {100, 150}).has_value());
+    room->update(0.1);
+    REQUIRE(room->forceWalk(hero, hero.position()).value().completed);
+    CHECK(hero.pendingIdle());
+    CHECK(clipName(hero) == "walk_east");
+    // Teleporting settles too.
+    REQUIRE(hero.setPosition({50, 50}).has_value());
+    CHECK(!hero.pendingIdle());
+    CHECK(clipName(hero) == "idle_east");
 }

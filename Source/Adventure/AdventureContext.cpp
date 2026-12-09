@@ -423,6 +423,20 @@ NativeResult AdventureContext::walkTo(const Value& actorValue, const Value& dest
     return NativeResult::await(watchWalk(actor, request->id), true);
 }
 
+NativeResult AdventureContext::forceWalkTo(const Value& actorValue, const Value& destinationValue)
+{
+    auto entity = resolveRoomEntity(actorValue);
+    if (!entity) return failure(entity.error());
+    room::ActorInstance& actor = *entity->actor;
+    const std::optional<Vec2> destination = toVec2(destinationValue);
+    if (!destination) return NativeResult::error("the destination is not a finite position");
+    // A straight line, wherever it leads; a rejected request changes nothing.
+    auto request = room_->forceWalk(actor, *destination);
+    if (!request) return failure(request.error());
+    if (request->completed) return NativeResult::returnValue(); // Already there.
+    return NativeResult::await(watchWalk(actor, request->id), true);
+}
+
 script::CompletionRef AdventureContext::watchWalk(room::ActorInstance& actor, room::MovementRequestId request,
                                                    std::optional<Value> target, bool playerInteraction)
 {
@@ -1014,6 +1028,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
 
     // --- Movement ---
     natives["walk_to"] = [this](NativeContext&, Arguments a) { return walkTo(a[0], a[1]); };
+    natives["force_walk_to"] = [this](NativeContext&, Arguments a) { return forceWalkTo(a[0], a[1]); };
     natives["walk_to_entity"] = [this](NativeContext&, Arguments a) { return walkToEntity(a[0], a[1]); };
     natives["stop_walking"] = [this, entityOrFail](NativeContext&, Arguments a) {
         auto e = entityOrFail(a[0]);

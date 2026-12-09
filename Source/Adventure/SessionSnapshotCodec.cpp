@@ -91,6 +91,7 @@ void encodeMovement(ByteWriter& out, const room::MovementState& movement)
     encodeVector(out, movement.path, encodeVec2);
     out.u64(movement.nextWaypoint);
     out.f64(movement.travelled);
+    out.u8(static_cast<std::uint8_t>(movement.mode));
 }
 
 bool decodeMovement(SnapshotDecoder& in, room::MovementState& movement)
@@ -101,7 +102,8 @@ bool decodeMovement(SnapshotDecoder& in, room::MovementState& movement)
         !decodeVec2(in, movement.resolved, "a resolved position") ||
         !decodeVector(in, movement.path, maxRecordsPerDomain, 8, pointCost, "path points",
                       [](SnapshotDecoder& d, Vec2& p) { return decodeVec2(d, p, "a path point"); }) ||
-        !in.u64(next, "a waypoint") || !in.f64(movement.travelled, "a travelled distance")) {
+        !in.u64(next, "a waypoint") || !in.f64(movement.travelled, "a travelled distance") ||
+        !in.enumeration(movement.mode, room::MovementMode::Forced, "a movement mode")) {
         return false;
     }
     if (next > std::numeric_limits<std::size_t>::max()) return in.fail("a waypoint out of range");

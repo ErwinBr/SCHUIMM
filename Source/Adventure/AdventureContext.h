@@ -466,6 +466,7 @@ private:
     void dispatchInteraction(const script::CompletionRef& completion);
     void publishInteractions();
     script::NativeResult walkTo(const script::Value& actor, const script::Value& destination);
+    script::NativeResult forceWalkTo(const script::Value& actor, const script::Value& destination);
     script::NativeResult walkToEntity(const script::Value& actor, const script::Value& target);
     [[nodiscard]] Result<script::CompletionRef> startApproach(room::ActorInstance& actor, const script::Value& target,
                                                             const Entity& entity, bool playerInteraction = false);

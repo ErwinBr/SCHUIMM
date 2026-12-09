@@ -464,6 +464,9 @@ void RoomInstance::update(double deltaSeconds, bool gamePaused)
     // this update plays its idle clip for this update's ticks. Each is advanced exactly once.
     // A frozen actor or object is not advanced at all: its movement, frame and the fraction of a
     // tick on its animation clock stay as they are.
+    // An idle still pending from the last update (a host without the adventure layer's settling
+    // after the scripts) is selected first, before anything advances.
+    settlePendingIdles();
     if (std::isfinite(deltaSeconds) && deltaSeconds > 0.0) {
         for (const std::unique_ptr<ActorInstance>& actor : actors_) {
             if (!(gamePaused && actor->pauseable())) actor->advanceMovement(deltaSeconds);
@@ -485,11 +488,63 @@ Result<MovementRequest> RoomInstance::walkTo(ActorInstance& actor, Vec2 destinat
     return planWalk(actor, destination, policy, 0);
 }
 
+bool RoomInstance::hasPendingIdles() const noexcept
+{
+    return std::ranges::any_of(actors_, [](const std::unique_ptr<ActorInstance>& actor) { return actor->pendingIdle(); });
+}
+
+void RoomInstance::settlePendingIdles() noexcept
+{
+    for (const std::unique_ptr<ActorInstance>& actor : actors_) actor->settleIdle();
+}
+
+Result<MovementRequest> RoomInstance::forceWalk(ActorInstance& actor, Vec2 destination)
+{
+    const auto fail = [&actor](ErrorCode code, std::string_view reason) {
+        return makeError(code, concat("actor '", actor.id(), "': ", reason));
+    };
+    if (this->actor(actor.handle()) != &actor) {
+        return makeError(ErrorCode::InvalidArgument, concat("actor '", actor.id(), "' is not in room '", resource().id, "'"));
+    }
+    const auto within = [](float value) {
+        return std::isfinite(static_cast<double>(value)) && std::fabs(value) <= maxActorCoordinate;
+    };
+    if (!within(destination.x) || !within(destination.y)) {
+        return fail(ErrorCode::InvalidArgument,
+                    concat("the destination is not a finite position within +/-", maxActorCoordinate));
+    }
+    if (!actor.resource().movement) {
+        return fail(ErrorCode::InvalidState, concat("actor resource '", actor.resource().id, "' has no movement configuration"));
+    }
+    const ActorMovementConfig& config = *actor.resource().movement;
+    const ActorResource& resource = actor.resource();
+    const Vec2 from = actor.position();
+    const MovementRequestId request = allocateMovementRequest();
+    const auto facing = facingFromDirection(destination - from);
+    if (distance(from, destination) <= geometryTolerance || !facing) {
+        if (actor.isWalking()) {
+            if (auto idle = resource.resolve(config.idleAnimation, actor.facing()); !idle) {
+                return fail(idle.error().code, idle.error().message);
+            }
+        }
+        actor.completeWalk(request, destination, destination, MovementMode::Forced);
+        return MovementRequest{request, destination, destination, true};
+    }
+    // Checked before anything changes: a refused request leaves any walk in progress alone.
+    if (auto walk = resource.resolve(config.walkAnimation, *facing); !walk) return fail(walk.error().code, walk.error().message);
+    if (auto idle = resource.resolve(config.idleAnimation, *facing); !idle) return fail(idle.error().code, idle.error().message);
+    actor.beginWalk(request, destination, destination, {from, destination}, *facing, MovementMode::Forced);
+    return MovementRequest{request, destination, destination, false};
+}
+
 Result<MovementRequest> RoomInstance::replanWalk(ActorInstance& actor, MovementRequestId request, Vec2 destination)
 {
     const auto& movement = actor.movement();
     if (request == 0 || movement.request != request || !actor.isWalking()) {
         return makeError(ErrorCode::InvalidState, concat("actor '", actor.id(), "': the movement request is no longer current"));
+    }
+    if (movement.mode == MovementMode::Forced) {
+        return makeError(ErrorCode::InvalidState, concat("actor '", actor.id(), "': a forced walk is never replanned"));
     }
     return planWalk(actor, destination, navigation::DestinationPolicy::NearestReachable, request);
 }

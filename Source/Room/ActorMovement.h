@@ -44,6 +44,13 @@ enum class MovementStatus {
 
 [[nodiscard]] const char* movementStatusName(MovementStatus status) noexcept;
 
+// How a request's path was made: through the room's navigation (walk_to), or as one straight line
+// that ignores it (force_walk_to). A forced walk is never replanned.
+enum class MovementMode {
+    Navigated,
+    Forced,
+};
+
 struct MovementState {
     MovementStatus status = MovementStatus::Idle;
     MovementRequestId request = 0; // Of the last accepted request; 0 before the first.
@@ -52,6 +59,7 @@ struct MovementState {
     std::vector<Vec2> path;        // Waypoints from the start position to `resolved`.
     std::size_t nextWaypoint = 0;  // While moving: the waypoint being walked to (path[nextWaypoint]).
     double travelled = 0.0;        // While moving: distance from path[nextWaypoint - 1].
+    MovementMode mode = MovementMode::Navigated; // Of the last accepted request.
 };
 
 class MovementController {
@@ -60,11 +68,13 @@ public:
     [[nodiscard]] bool isMoving() const noexcept { return state_.status == MovementStatus::Moving; }
 
     // Starts following `path` (at least two points; consecutive points may coincide).
-    void start(MovementRequestId request, Vec2 requested, Vec2 resolved, std::vector<Vec2> path);
+    void start(MovementRequestId request, Vec2 requested, Vec2 resolved, std::vector<Vec2> path,
+               MovementMode mode = MovementMode::Navigated);
     // Updates the requested point when it projects to the current route's destination.
     void updateRequestedDestination(Vec2 requested) noexcept { state_.requested = requested; }
     // A request that needed no walking.
-    void completeImmediately(MovementRequestId request, Vec2 requested, Vec2 resolved);
+    void completeImmediately(MovementRequestId request, Vec2 requested, Vec2 resolved,
+                             MovementMode mode = MovementMode::Navigated);
     // Moving -> Cancelled, keeping the segment and the distance travelled (position() stays where
     // the walk stopped); no effect otherwise.
     void cancel() noexcept;

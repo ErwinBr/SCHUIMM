@@ -750,7 +750,7 @@ when another one starts right after.
 |---|---|
 | `movementEnded(actor, request, Completed)` | arrival in `update`; a request that needs no walking |
 | `movementEnded(..., Stopped)` | `stopWalking`, `setPosition`, a successful `setAnimation` / `setFacing` / `playAnimation` during a walk |
-| `movementEnded(..., Replaced)` | a new `walkTo` while walking, for the old request |
+| `movementEnded(..., Replaced)` | a new `walkTo` or `forceWalk` while walking, for the old request |
 | `playbackEnded(entity, isActor, generation, Finished)` | `update`, when a non-looping clip reaches its end |
 | `playbackEnded(..., Replaced)` | a playback ending unfinished: another clip, `restart`, `stop`, a walk's automatic clip change |
 | `roomDestroyed()` | the room's destructor, first, while everything still exists |

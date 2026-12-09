@@ -206,6 +206,8 @@ the next `GameSession::update`. The game must be at rest there:
   `init()` or `exit()`); no room `init()` runs;
 * no room transition, interface unload or thumbnail capture is pending, and no restart or quit
   is requested; the session has not failed;
+* no actor's idle animation is pending ([continuous walking](Adventure.md#continuous-walking)):
+  it settles after the scripts of the frame of an arrival, so it never reaches a boundary;
 * no `save_game()` or `load_game()` is waiting: a waiting request has no record of its own. The
   save itself is captured through its own controlled path ([SaveFiles.md](SaveFiles.md),
   "Save continuation").
@@ -282,8 +284,8 @@ What is recorded:
 * **Actors:** name, position, facing, visibility, interactivity, pauseability, base scale,
   perspective scaling, walk speed, light map participation, the depth if fixed, the appearance (never a rotation or flip), the logical animation and its selection, the playback
   (clip, status, elapsed ticks, generation), the animation clock's remainder, the movement
-  (status, request, requested and resolved destinations, the path, the next waypoint and the
-  distance travelled along its segment), and the behaviour. The flip and the clip are derived again from the animation and facing.
+  (status, request, requested and resolved destinations, the path, the next waypoint, the
+  distance travelled along its segment and the mode: navigated or forced), and the behaviour. The flip and the clip are derived again from the animation and facing.
 * **Objects** (room and interface): name, position, visibility, interactivity, pauseability,
   flags, the [depth](Rooms.md#depth) if fixed (room objects only), the
   [appearance](Rooms.md#projection-and-appearance) (parallax and zoom factor in rooms only), light map and
@@ -319,8 +321,9 @@ Text layouts, textures, hit testing and the authored-identifier tables are deriv
 `OperationsSnapshot` records the engine operations in progress, so a restored game continues
 them exactly where they were; nothing is restarted, re-pathed or replayed.
 
-* **Walks** (`walk_to`, `walk_to_entity` and an interaction's approach): the actor, its
-  movement request, the token, the target entity, and whether the player started it.
+* **Walks** (`walk_to`, `force_walk_to`, `walk_to_entity` and an interaction's approach): the
+  actor, its movement request, the token, the target entity, and whether the player started it.
+  A forced walk is restored as the straight line it was and is never replanned.
 * **Interactions:** the actor, the target and event, the arguments while the handler is not yet
   dispatched, the room target, the completion token, the approach (a walk's request and the
   arrival pose: position, facing), and the handler coroutine once it runs.

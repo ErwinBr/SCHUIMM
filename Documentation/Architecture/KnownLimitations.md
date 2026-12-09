@@ -208,6 +208,13 @@ See [Navigation.md](Navigation.md) and [Actors.md](Actors.md#movement).
   suspend the calling script until the request ends. Replacing an in-progress walk cancels
   its waiter. Use `spawn walk_to(...)` to let the current script continue during the walk.
   See [Walk completion](Adventure.md#walk_to).
+* `force_walk_to` is one straight line with no navigation at all: it does not stop at walls or
+  other actors, and an actor it leaves outside the walkable areas cannot `walk_to` until it is
+  back on walkable ground.
+* [Continuous walking](Adventure.md#continuous-walking) keeps the walk playback only across
+  requests made in the frame of an arrival (the script the arrival resumes). Time left over in
+  that update is not carried into the next walk, which starts with the next update; a walk
+  requested later, or in another direction, starts its clip as usual.
 * Actors are points: no clearance, no collision or avoidance between actors (they may pass through
   one another), no acceleration.
 * Navigation is static: no dynamic obstacles, navigation links or one-way areas.
