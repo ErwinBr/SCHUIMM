@@ -138,6 +138,11 @@ SCHUIMM_TEST(Manifest_ListsEveryReferencedFileOnceInPathOrder)
     CHECK(role("Rooms/Street/sky.png") == ManifestRole::Media);
     CHECK(role("Rooms/Street/flag.anim.json") == ManifestRole::Resource);
     CHECK(role("Rooms/Street/flag.png") == ManifestRole::Media);
+    // The street's light maps (also the inactive ones) and its texture scale map.
+    for (const char* map : {"Rooms/Street/day-light.png", "Rooms/Street/dusk-light.png", "Rooms/Street/night-light.png",
+                            "Rooms/Street/slope-scale.png"}) {
+        CHECK(role(map) == ManifestRole::Media);
+    }
     CHECK(role("Interface/menu-panel.png") == ManifestRole::Media);
     std::size_t rooms = 0, animations = 0, audio = 0, fonts = 0, images = 0;
     for (const ManifestEntry& entry : manifest.entries) {

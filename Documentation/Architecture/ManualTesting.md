@@ -216,6 +216,33 @@ so walk from one end to the other and watch the layers:
 * **Saving.** Change several of them, save (F5), change them again, load (F9): every layer,
   object and actor is back as saved, the flag paused or waving as it was.
 
+### The street: light, perspective and walking (Milestone 4.9 Part II)
+
+The street has three light maps (`day`, the default, `dusk` and `night`) and a texture scale
+map (`Rooms/Street/slope-scale.png`: the street gets nearer downwards and slopes up to the east).
+
+* **Light.** **1** day, **2** dusk, **3** night, **0** no light map. The visitor, the ghost, the
+  courier, the inn sign, the stall and the plank take the light where they stand; the sky, the
+  mountains, the houses, the fog and the lamp post stay as painted. At night walk the visitor
+  towards the lamp post: it turns from moonlight blue to the lamp's warm yellow. Move the
+  camera and zoom (**U**, **Z**): the light stays where it is in the room.
+* **Who takes part.** **4** switches the inn sign's light on and off, **5** the visitor's. **7**
+  cycles the visitor's tint (white, rose, green): the tint and the light multiply, so rose at
+  night is a dim violet, and with **0** the tint shows as it is.
+* **Perspective.** The visitor and the ghost grow as they come down the street, and a little
+  as they go east. The plank on the cobbles (by the east end) is scaled by the map too; **6**
+  turns that off (it jumps to its painted size) and on again. Its picking follows what is drawn.
+* **Forced and continuous walking.** **8** sends the courier round: it comes in from beyond
+  the left edge (`force_walk_to`, off the walkable area), walks across the street (`walk_to`)
+  and leaves through the right edge (`force_walk_to`) without stopping: one walking animation,
+  no idle frame at either hand-over. A second later it comes back from the right and walks to
+  the railing, where it ends idle (`street: the courier is back`). Press 8 again during the
+  round to start over.
+* **Saving.** Press **3** and **8**, and F5 while the courier is coming in; let it go on, then F9:
+  the street is at night and the courier is mid-entrance again, still forced, and finishes the
+  round. Each key prints the street's state, now with the light map, the sign's and visitor's
+  light, the visitor's tint, the plank's scale and whether the courier walks.
+
 ### Saving and loading
 
 Everything here except Shift+F5/Shift+F9 is ActorDemo's own policy, written in
@@ -268,7 +295,8 @@ seconds). Every two seconds of the tour the host captures a session snapshot and
 once (walking, with sounds and crossfading music, in the pause menu), and every five seconds it
 relaunches from disk: it saves as `auto_relaunch`, destroys the session, creates a fresh one and
 loads the save (log: `Relaunch: the game was saved, closed, started again and loaded`). In the
-street the tour prints the layers' state (`tour: before saving, ...`), saves itself (`save_and_load_tour()` in `Game.sch`: `tour: saved, loading the
+street the tour switches to night, sends the courier round and, while the courier is still
+coming in on its forced walk, prints the street's state (`tour: before saving, ...`), saves itself (`save_and_load_tour()` in `Game.sch`: `tour: saved, loading the
 save`), loads that save and continues from inside its own `save_game()` call (`tour: continued
 after loading the save`) and prints the state again (`tour: after loading, ...`), which must
 match. A rejected restore or load, or a tour without a restore or a
@@ -280,8 +308,10 @@ inventory, the pause menu (the game paused, the lamp frozen, the beacon flickeri
 quit headlessly through a `GameSession`.
 `Adventure_TheDemoGameRunsThroughItsRooms` covers the complete walkthrough headlessly.
 `Adventure_TheDemoStreetPicksAndDrawsWhatItShows` checks the street headlessly: the lamp post
-hides the coins' middle at one camera position and not at another, and the visitor is drawn
-behind or in front of the railing by its depth line.
+hides the coins' middle at one camera position and not at another, the visitor is drawn
+behind or in front of the railing by its depth line, the night light is blue and warm by the
+lamp on lit entities and neutral on the houses, the scale map grows downwards and eastwards,
+and the courier's round keeps one walking playback from its entrance to its exit and ends idle.
 `Adventure_DemoPointAndClickInputsAndRoomReplacement` drives the shipped scripts with
 mouse and keyboard events, then repeats room changes with interactions pending.
 `Adventure_DemoInventoryWorkflowPersistsAcrossRooms` drives the inventory walkthrough

@@ -3,6 +3,9 @@
   "id": "street",
   "size": { "width": 1280, "height": 440 },
   "script": "Rooms/Street/Street.sch",
+  "light_maps": { "day": "Rooms/Street/day-light.png", "night": "Rooms/Street/night-light.png",
+                  "dusk": "Rooms/Street/dusk-light.png" },
+  "light_map": "day",
   "layers": [
     { "id": "street_sky", "sprite": "Rooms/Street/sky.png", "position": [-130, -70], "depth": -3000,
       "parallax": [0.1, 0.1], "zoom_factor": 0.2 },
@@ -19,11 +22,11 @@
     { "id": "street_tree", "sprite": "Rooms/Street/tree.png", "position": [720, 222], "pivot": [60, 218],
       "depth": 222 },
     { "id": "market_stall", "sprite": "Rooms/Street/stall.png", "position": [380, 330], "pivot": [90, 139],
-      "depth_line": [[-75, 0], [70, 0], [130, -60]] },
+      "depth_line": [[-75, 0], [70, 0], [130, -60]], "light_map_enabled": true },
     { "id": "street_railing", "sprite": "Rooms/Street/railing.png", "position": [880, 250], "pivot": [0, 40],
       "depth_line": [[0, 0], [205, 102]] },
     { "id": "street_plank", "sprite": "Rooms/Street/plank.png", "position": [1180, 400], "pivot": [45, 7],
-      "rotation": 25 },
+      "rotation": 25, "perspective_scale": true, "light_map_enabled": true },
     { "id": "street_fog", "sprite": "Rooms/Street/fog.png", "position": [0, 320], "depth": 3000,
       "opacity": 0.45, "tint": "#C8D8FF" },
     { "id": "lamp_post", "sprite": "Rooms/Street/post.png", "position": [880, 600], "pivot": [24, 560],
@@ -33,7 +36,7 @@
   ],
   "objects": [
     { "id": "inn_sign", "name": "Inn sign", "sprite": "Rooms/Street/inn-sign.png", "position": [295, 125],
-      "pivot": [32, 0], "rotation": 12,
+      "pivot": [32, 0], "rotation": 12, "light_map_enabled": true,
       "interaction": { "offset": [0, 105], "direction": "north" } },
     { "id": "dropped_coins", "name": "Coins", "sprite": "Items/coins.png", "position": [784, 380], "pivot": [12, 20],
       "interaction": { "offset": [-30, 0], "direction": "east" } },
@@ -43,10 +46,7 @@
       "animations": { "closed": { "resource": "door", "clip": "closed" }, "open": { "resource": "door", "clip": "open" } },
       "default_animation": "closed" }
   ],
-  "scale_map": {
-    "type": "linear",
-    "points": [ { "y": 200, "scale": 0.8 }, { "y": 440, "scale": 1.3 } ]
-  },
+  "scale_map": { "type": "texture", "image": "Rooms/Street/slope-scale.png", "min_scale": 0.7, "max_scale": 1.4 },
   "navigation": {
     "walkable_areas": [
       { "id": "back", "points": [[40, 220], [875, 220], [875, 266], [40, 266]] },
@@ -61,6 +61,8 @@
   "actors": [
     { "id": "visitor", "actor": "Actors/Walker/walker.actor.json", "position": [160, 380], "facing": "east" },
     { "id": "ghost", "actor": "Actors/Mover/mover.actor.json", "position": [150, 240], "interactive": false,
-      "walk_speed": 50, "tint": "#A8C8FF", "opacity": 0.6 }
+      "walk_speed": 50, "tint": "#A8C8FF", "opacity": 0.6 },
+    { "id": "courier", "actor": "Actors/Mover/mover.actor.json", "position": [-80, 390], "facing": "east",
+      "interactive": false }
   ]
 }

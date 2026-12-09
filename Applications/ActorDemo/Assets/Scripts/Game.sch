@@ -140,6 +140,10 @@ func tour_steps():
 	wait(1.0)
 	change_room(street)
 	wait(2.0)
+	# Saved at night, in the middle of the courier's forced entrance (a walk the save continues).
+	street_key(Key.DIGIT_3)
+	start_courier()
+	wait(0.8)
 	print("tour: before saving, " + describe_street())
 	save_and_load_tour()
 	print("tour: after loading, " + describe_street())

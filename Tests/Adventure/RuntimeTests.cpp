@@ -8560,8 +8560,8 @@ SCHUIMM_TEST(Runtime_ChainedWalksContinueTheWalkClip)
             CHECK(clipOf(cook) == "idle");
             CHECK(!cook.pendingIdle());
             CHECK(cook.movement().mode == (second == "walk_to" ? room::MovementMode::Navigated : room::MovementMode::Forced));
-            // get_animation reports the logical (pending) idle right after the first arrival.
-            CHECK_EQ(g.joined(), std::string("first idle\nsecond\n"));
+            // Right after the first arrival get_animation still reports the walk that is playing.
+            CHECK_EQ(g.joined(), std::string("first walk\nsecond\n"));
         }
     }
 }

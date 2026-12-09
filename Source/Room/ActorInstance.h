@@ -165,8 +165,8 @@ public:
     // animation (the adventure layer calls it once the frame's scripts have run, before drawing;
     // RoomInstance::update does it first otherwise). An explicit animation request (setAnimation,
     // playAnimation, restart/stop/pause/resume) replaces the pending idle; setFacing and
-    // stopWalking settle it at once (in the new facing). While pending, animation() already
-    // reports the idle animation.
+    // stopWalking settle it at once (in the new facing). Until it settles, animation() reports
+    // the walk animation that is still playing: a pending idle is a decision, not a change.
     [[nodiscard]] bool canWalk() const noexcept { return resource_->movement.has_value(); }
     [[nodiscard]] const MovementState& movement() const noexcept { return movement_.state(); }
     [[nodiscard]] bool isWalking() const noexcept { return movement_.isMoving(); }
@@ -182,11 +182,7 @@ public:
     [[nodiscard]] Status setWalkSpeed(float speed);
 
     // --- Animation -----------------------------------------------------------------------------
-    // The logical animation: the idle animation while it is pending (see Movement).
-    [[nodiscard]] const std::string& animation() const noexcept
-    {
-        return pendingIdle_ ? resource_->movement->idleAnimation : animation_;
-    }
+    [[nodiscard]] const std::string& animation() const noexcept { return animation_; }
     // The logical animation request's identity (see the class comment).
     [[nodiscard]] std::uint64_t animationSelection() const noexcept { return animationSelection_; }
     // Whether the resolved clip is drawn mirrored.

@@ -703,6 +703,10 @@ Actors use it by default ([Actors.md](Actors.md#perspective)); objects and layer
 `"perspective_scale": true` use it too, so a barrel or a lamp post shrinks as it is moved into the
 distance.
 
+ActorDemo's street uses both: three light maps (day, dusk, night; the actors, the inn sign, the
+stall and the plank are lit, the painted scenery is not) and a texture scale map for its sloping
+street, with the plank scaled by it ([ManualTesting.md](ManualTesting.md#the-street-light-perspective-and-walking-milestone-49-part-ii)).
+
 ```json
 {
 	"id": "street",

@@ -249,14 +249,15 @@ SCHUIMM_TEST(Movement_WalksASegmentAtItsSpeedAndArrivesExactly)
     CHECK(hero.position() == (Vec2{300, 100}));
     CHECK(hero.movementStatus() == MovementStatus::Completed);
     CHECK(hero.movement().request == request->id);
-    // The walk clip plays on until the idle settles (continuous walking); animation() already
-    // reports idle.
+    // The walk clip plays on until the idle settles (continuous walking), and the walk animation
+    // is the one reported until then.
     CHECK(hero.pendingIdle());
     CHECK(room->hasPendingIdles());
     CHECK(clipName(hero) == "walk_east");
-    CHECK(hero.animation() == "idle");
+    CHECK(hero.animation() == "walk");
     room->settlePendingIdles();
     CHECK(!hero.pendingIdle());
+    CHECK(hero.animation() == "idle");
     CHECK(clipName(hero) == "idle_east"); // Idle, keeping the last facing.
     CHECK(hero.facing() == Facing::East);
     room->update(1.0);
@@ -1618,8 +1619,9 @@ SCHUIMM_TEST(Movement_PendingIdlesSettleOrGiveWay)
     CHECK(clipName(hero) == "walk_north");
     arrive({300, 50});
     const std::uint64_t selection = hero.animationSelection();
-    REQUIRE(hero.playAnimation("walk").has_value()); // Idle was the logical animation: a new request.
-    CHECK(hero.animationSelection() != selection);
+    REQUIRE(hero.playAnimation("walk").has_value()); // Walk is still playing: it continues.
+    CHECK(hero.animationSelection() == selection);
+    CHECK(!hero.pendingIdle());
     room->update(0.1);
     CHECK(clipName(hero) == "walk_north");
     // Stopping, pausing and the playback controls settle first and act on the idle clip.

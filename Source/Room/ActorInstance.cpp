@@ -342,7 +342,7 @@ Status ActorInstance::changeAnimation(std::string_view name, Facing facing, Rest
     auto clip = resource_->resolve(name, facing);
     if (!clip) return std::unexpected(clip.error());
     // `name` may refer to animation_ itself (setFacing): compare and copy before assigning.
-    const bool otherAnimation = name != animation();
+    const bool otherAnimation = name != animation_;
     std::string animation(name);
     animation_ = std::move(animation);
     pendingIdle_ = false; // Whatever was pending, this animation is the one selected now.
@@ -374,7 +374,8 @@ Status ActorInstance::setAnimation(std::string_view name, Facing facing)
 Status ActorInstance::setFacing(Facing facing)
 {
     // A pending idle settles in the new facing (an approach ends idle, facing its target).
-    auto status = changeAnimation(animation(), facing, RestartFinished::No);
+    const std::string& animation = pendingIdle_ ? resource_->movement->idleAnimation : animation_;
+    auto status = changeAnimation(animation, facing, RestartFinished::No);
     if (status) endWalk(MovementOutcome::Stopped);
     return status;
 }

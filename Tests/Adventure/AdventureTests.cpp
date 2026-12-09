@@ -1837,5 +1837,67 @@ SCHUIMM_TEST(Adventure_TheDemoStreetPicksAndDrawsWhatItShows)
     CHECK(drawnBefore(visitor, railing));
     REQUIRE(visitor->setPosition({980, 320}).has_value());
     CHECK(!drawnBefore(visitor, railing));
+
+    // Light maps (Milestone 4.9 Part II): the actors, the inn sign, the stall and the plank take
+    // the light where they stand; the painted scenery does not.
+    const auto lightOf = [&](room::RoomDrawKind kind, const void* entity) {
+        for (const room::RoomDrawItem& item : street.drawList(runtime.context().sceneView()).items) {
+            const void* drawn = nullptr;
+            if (item.kind == room::RoomDrawKind::Actor) drawn = &street.actors()[item.index];
+            if (item.kind == room::RoomDrawKind::Layer) drawn = &street.layers()[item.index];
+            if (item.kind == room::RoomDrawKind::Object) drawn = &street.objects()[item.index];
+            if (item.kind == kind && drawn == entity) return item.light;
+        }
+        REQUIRE(false);
+        return room::neutralLight;
+    };
+    CHECK(street.lightMap() == "day");
+    REQUIRE(street.setLightMap("night").has_value());
+    REQUIRE(visitor->setPosition({200, 380}).has_value()); // Far from the lamp.
+    const room::LightColor night = lightOf(room::RoomDrawKind::Actor, visitor);
+    CHECK(night[2] > night[0]); // Moonlight is blue...
+    CHECK(night[0] < 0.9f);
+    CHECK(lightOf(room::RoomDrawKind::Layer, street.layer("street_houses")) == room::neutralLight);
+    CHECK(lightOf(room::RoomDrawKind::Layer, street.layer("market_stall")) != room::neutralLight);
+    CHECK(lightOf(room::RoomDrawKind::Object, street.object("inn_sign")) != room::neutralLight);
+    REQUIRE(visitor->setPosition({880, 330}).has_value());
+    const room::LightColor lamp = lightOf(room::RoomDrawKind::Actor, visitor);
+    CHECK(lamp[0] > night[0]); // ...and the lamp's pool of light warm.
+
+    // The texture scale map: nearer further down the street, and towards the east.
+    const room::Perspective& perspective = street.perspective();
+    REQUIRE(perspective.kind() == room::Perspective::Kind::Texture);
+    CHECK(perspective.scale({400, 400}) > perspective.scale({400, 240}));
+    CHECK(perspective.scale({1200, 300}) > perspective.scale({100, 300}));
+    const room::SceneryLayer& plank = *street.layer("street_plank");
+    CHECK(street.effectiveScale(plank) == perspective.scale(plank.position()));
+
+    // The courier's round: in from off-screen and out through the right edge in one walking
+    // playback, then back in to end idle.
+    room::ActorInstance& courier = *street.actor("courier");
+    REQUIRE(runtime.start("start_courier").has_value());
+    const auto frame = [&] {
+        runtime.update(1.0 / 60.0);
+        host.update(1.0 / 60.0);
+    };
+    frame();
+    frame(); // The spawned round starts its forced walk.
+    REQUIRE(courier.isWalking());
+    CHECK(courier.movement().mode == room::MovementMode::Forced);
+    const std::uint64_t generation = courier.player().playbackGeneration();
+    bool walked = false;
+    int guard = 0;
+    while (courier.position().x < 1360.0f && ++guard < 2000) {
+        frame();
+        if (courier.position().x < 1360.0f) CHECK(courier.player().playbackGeneration() == generation);
+        walked |= courier.isWalking() && courier.movement().mode == room::MovementMode::Navigated;
+    }
+    CHECK(walked);
+    CHECK(courier.position() == (Vec2{1360, 390}));
+    CHECK(courier.animation() == "idle"); // It waits there a second, idle (off-screen).
+    while (!(courier.position() == Vec2{1000, 400} && !courier.isWalking()) && ++guard < 4000) frame();
+    CHECK(courier.position() == (Vec2{1000, 400}));
+    CHECK(courier.animation() == "idle");
+    CHECK(!courier.pendingIdle());
     host.stopAll();
 }

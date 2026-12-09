@@ -6,6 +6,13 @@
 # 0). The stall and the railing have depth lines: the visitor and the ghost walk in front of and
 # behind them. Keys (street_key, called by Interface.sch) change the layers; F5 and F9 save and
 # load them.
+#
+# Light and perspective: the room has three light maps (day, dusk, night) that tint the actors, the
+# inn sign, the stall and the plank by where they stand; the sky, the mountains, the houses and
+# the lamp post are left as painted. The scale map is a picture: the street grows nearer
+# downwards and slopes up towards the east, and the plank on the cobbles follows it as the actors
+# do. The courier (8) comes in from off-screen, walks across and leaves through the right edge
+# in one movement, then comes back and stops.
 
 var street_coins_taken: bool = False
 var street_zoomed: bool = False
@@ -14,6 +21,8 @@ var fog_style: int = 0
 var mountains_flat: bool = False
 var flag_paused: bool = False
 var stall_moved: bool = False
+var visitor_tint: int = 0
+var courier_task: coroutine
 
 
 # The ghost's rounds: behind the stall, then in front of it, crossing its depth line both ways.
@@ -23,6 +32,26 @@ func haunt(walker: actor):
 		walk_to(walker, vec2(620, 380))
 		walk_to(walker, vec2(150, 380))
 		walk_to(walker, vec2(150, 240))
+
+
+# The courier's round. force_walk_to ignores the walkable areas, so it can start and end off the
+# street; walk_to and force_walk_to in the same direction continue one walking animation (no idle
+# in between). Coming back, the last walk ends in the idle animation.
+func courier_round():
+	set_position(courier, vec2(-80, 390))
+	force_walk_to(courier, vec2(120, 390))
+	walk_to(courier, vec2(860, 390))
+	force_walk_to(courier, vec2(1360, 390))
+	wait(1.0)
+	set_position(courier, vec2(1360, 400))
+	force_walk_to(courier, vec2(1180, 400))
+	walk_to(courier, vec2(1000, 400))
+	print("street: the courier is back")
+
+
+func start_courier():
+	cancel(courier_task)
+	courier_task = spawn courier_round()
 
 
 # A number with at most two decimals, for the log.
@@ -46,6 +75,11 @@ func describe_street() -> string:
 	text += ", flag " + get_animation(street_flag)
 	if flag_paused:
 		text += " (paused)"
+	text += ", light '" + get_light_map() + "'"
+	text += ", sign lit " + str(is_light_map_enabled(inn_sign))
+	text += ", visitor lit " + str(is_light_map_enabled(visitor)) + " tint " + get_tint(visitor)
+	text += ", plank scale " + decimals(get_effective_scale(street_plank))
+	text += ", courier walking " + str(is_walking(courier))
 	return text
 
 
@@ -104,6 +138,32 @@ func street_key(key: Key) -> bool:
 			pause_animation(street_flag)
 		else:
 			resume_animation(street_flag)
+	elif key == Key.DIGIT_1:
+		set_light_map("day")
+	elif key == Key.DIGIT_2:
+		set_light_map("dusk")
+	elif key == Key.DIGIT_3:
+		set_light_map("night")
+	elif key == Key.DIGIT_0:
+		# No light map: everything as painted (the tint stays).
+		set_light_map("")
+	elif key == Key.DIGIT_4:
+		set_light_map_enabled(inn_sign, not is_light_map_enabled(inn_sign))
+	elif key == Key.DIGIT_5:
+		set_light_map_enabled(visitor, not is_light_map_enabled(visitor))
+	elif key == Key.DIGIT_6:
+		set_perspective_scaling(street_plank, not is_perspective_scaling(street_plank))
+	elif key == Key.DIGIT_7:
+		# The tint multiplies the light: rose at night is a dim, warm violet.
+		visitor_tint = (visitor_tint + 1) % 3
+		if visitor_tint == 0:
+			set_tint(visitor, "#FFFFFF")
+		elif visitor_tint == 1:
+			set_tint(visitor, "#FFB0C0")
+		else:
+			set_tint(visitor, "#B0FFB8")
+	elif key == Key.DIGIT_8:
+		start_courier()
 	else:
 		return False
 	print("street: " + describe_street())
@@ -121,13 +181,14 @@ room:
 		rooms_entered += 1
 		play_music("courtyard_theme", 1.5)
 		print("street: U zoom, H stall, J tree, L fog, O mountains, Y sign, W flips, D flag")
+		print("street: 1 day, 2 dusk, 3 night, 0 no light, 4 sign light, 5 visitor light, 6 plank perspective, 7 tint, 8 courier")
 		spawn haunt(ghost)
 		if touring:
 			smoke()
 
 	# The graphical smoke run (auto_tour): every key once, then the tour saves and loads.
 	func smoke():
-		for key in [Key.H, Key.J, Key.L, Key.O, Key.Y, Key.W, Key.D]:
+		for key in [Key.H, Key.J, Key.L, Key.O, Key.Y, Key.W, Key.D, Key.DIGIT_2, Key.DIGIT_4, Key.DIGIT_5, Key.DIGIT_6, Key.DIGIT_7, Key.DIGIT_0, Key.DIGIT_4, Key.DIGIT_5, Key.DIGIT_6]:
 			street_key(key)
 
 

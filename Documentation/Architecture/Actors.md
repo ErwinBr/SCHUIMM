@@ -459,8 +459,10 @@ is only **pending** (`ActorInstance::pendingIdle()`). The next request decides:
   also settles whatever is still pending before it moves anything, for hosts without the
   adventure layer.
 
-While the idle is pending, `animation()` already reports the idle animation (the logical state),
-while the player still holds the walk clip. A snapshot is never taken with an idle pending.
+A pending idle is a decision, not a change of animation: until it settles, `animation()` reports
+the walk animation, which is what is playing. A request for the walk animation itself
+(`playAnimation`) therefore continues it as a no-op, and cancels the pending idle. A snapshot is
+never taken with an idle pending.
 
 ### Timing
 
@@ -661,7 +663,10 @@ actor:
 **ActorDemo** (`Applications/ActorDemo`) shows three rooms:
 - the courtyard, with click-to-walk, perspective, a debug overlay, an animated fan and a room script
   that drives the gardener and a demonstration of the adventure API ([Adventure.md](Adventure.md));
-- the hall and the garden, which share the walker and lamp resources. [ManualTesting.md](ManualTesting.md#actordemo) lists its keys. `ActorDemoSmoke` runs
+- the hall and the garden, which share the walker and lamp resources;
+- the street, whose courier (key 8) enters from off-screen, crosses and leaves through the edge
+  in one walk animation (forced and continuous walking), and whose actors scale on a texture
+  scale map and take the light of its light maps. [ManualTesting.md](ManualTesting.md#actordemo) lists its keys. `ActorDemoSmoke` runs
 its automatic sequence.
 
 **Tests:**

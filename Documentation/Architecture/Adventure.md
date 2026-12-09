@@ -1412,8 +1412,9 @@ func enter_street():
   `pause_animation`, …) replaces the pending idle; `set_direction` and an approach's final facing
   settle it in the new direction; `say` and its talking animation work as after any walk.
 - **Otherwise** the idle animation is selected after the frame's scripts, before the frame is
-  drawn; its clip starts from the beginning in the next update. `get_animation` already reports
-  the idle animation in the frame of the arrival.
+  drawn; its clip starts from the beginning in the next update. Until then `get_animation`
+  reports the walk animation, which is still the one playing: a script resumed by the arrival
+  sees `"walk"`, and `"idle"` from the next frame on.
 - **Pausing:** a frozen (pauseable) actor does not move, so it does not arrive. An unpauseable
   actor that arrives during the pause turns idle in that frame even if its waiting script is
   frozen.
