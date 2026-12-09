@@ -674,6 +674,45 @@ SCHUIMM_TEST(Operations_InconsistentOperationsAreRejected)
     rejects("request", [](SessionSnapshot& s) {
         s.world.room->actors[0].movementRequest = SnapshotReference::null(script::snapshot::Domain::MovementRequest);
     });
+    // The approaching actor (the interaction's walk): its movement must stay one the engine makes.
+    const auto approacher = [](SessionSnapshot& s) -> room::ActorInstance::State& {
+        REQUIRE(!s.operations.walks.empty());
+        REQUIRE(s.operations.walks[0].playerInteraction);
+        room::ActorInstance::State& state = s.world.room->actors[s.operations.walks[0].actor.id].state;
+        REQUIRE(state.movement.status == room::MovementStatus::Moving);
+        REQUIRE(state.movement.mode == room::MovementMode::Navigated);
+        return state;
+    };
+    rejects("waypoint past the path", [&](SessionSnapshot& s) {
+        room::MovementState& movement = approacher(s).movement;
+        movement.nextWaypoint = movement.path.size();
+        movement.travelled = 0.0;
+    });
+    rejects("off its path", [&](SessionSnapshot& s) { approacher(s).position.y += 10.0f; });
+    // Forced: a straight line from where the actor is (otherwise consistent), with a detour, and
+    // as the walk of an approach.
+    const auto straighten = [](room::ActorInstance::State& state) {
+        room::MovementState& movement = state.movement;
+        movement.mode = room::MovementMode::Forced;
+        movement.requested = movement.resolved;
+        movement.path = {state.position, movement.resolved};
+        movement.nextWaypoint = 1;
+        movement.travelled = 0.0;
+    };
+    rejects("forced detour", [&](SessionSnapshot& s) {
+        room::ActorInstance::State& state = approacher(s);
+        straighten(state);
+        state.movement.path.insert(state.movement.path.begin() + 1, state.position + Vec2{40, 30});
+    });
+    {
+        SessionSnapshot copy = *snapshot;
+        straighten(approacher(copy));
+        const Status status = w.session->restoreSnapshot(copy);
+        REQUIRE(!status.has_value());
+        CHECK(status.error().code == ErrorCode::InvalidData);
+        CHECK(status.error().message.contains("an approach is never forced"));
+        CHECK_EQ(describe(w), before);
+    }
     rejects("recorded", [](SessionSnapshot& s) { s.operations.recorded.push_back(s.operations.interactions[0].completion); });
     rejects("speech line", [](SessionSnapshot& s) {
         SpeechLineRecord line;

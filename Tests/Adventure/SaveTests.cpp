@@ -1218,6 +1218,53 @@ SCHUIMM_TEST(Persist_TheSaveBelongsToTheSession)
     CHECK(v.errors.empty());
 }
 
+SCHUIMM_TEST(Persist_ASaveWithAnImpossibleWalkIsRefused)
+{
+    // A save file whose snapshot is well formed but holds a walk the engine never makes: the
+    // cook's approach (an interaction's walk) turned into a forced straight line.
+    WorldGame w;
+    (void)w.joined();
+    w.call("act");
+    w.frames(22, 0.1); // The cook approaches the fan.
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(!snapshot->operations.walks.empty());
+    REQUIRE(snapshot->operations.walks[0].playerInteraction);
+    room::ActorInstance::State& cook = snapshot->world.room->actors[snapshot->operations.walks[0].actor.id].state;
+    REQUIRE(cook.movement.status == room::MovementStatus::Moving);
+    cook.movement.mode = room::MovementMode::Forced;
+    cook.movement.requested = cook.movement.resolved;
+    cook.movement.path = {cook.position, cook.movement.resolved};
+    cook.movement.nextWaypoint = 1;
+    cook.movement.travelled = 0.0;
+    SaveMetadata metadata;
+    metadata.id = "forced";
+    metadata.name = "A forced approach";
+    metadata.timestampNanoseconds = 1'765'000'000'000'000'000;
+    metadata.playtimeNanoseconds = snapshot->playtimeNanoseconds;
+    metadata.compatibility = snapshot->compatibility;
+    REQUIRE(w.session->saves()->write(metadata, {}, *snapshot).has_value());
+
+    const room::ActorInstance* walker = w.runtime().activeRoom()->actor("cook");
+    REQUIRE(walker != nullptr);
+    const Vec2 before = walker->position();
+    const room::MovementRequestId request = walker->movement().request;
+    (void)w.joined();
+    start(w, "load_here", {"forced"});
+    w.frames(3, 0.1);
+    const std::string text = w.joined();
+    if (!text.contains("loaded forced False")) std::fprintf(stderr, "%s", text.c_str());
+    CHECK(text.contains("loaded forced False"));
+    CHECK(text.contains("load error: "));
+    // The running game is untouched by the refused load (and goes on walking).
+    walker = w.runtime().activeRoom()->actor("cook");
+    REQUIRE(walker != nullptr);
+    CHECK(walker->movement().request == request);
+    CHECK(walker->movement().mode == room::MovementMode::Navigated);
+    CHECK(walker->position() != before); // It walked on in this frame.
+    CHECK(!w.session->failure().has_value());
+}
+
 SCHUIMM_TEST(Persist_ContinuationsOfNestedSpawnedAndFrozenCallers)
 {
     WorldGame w;

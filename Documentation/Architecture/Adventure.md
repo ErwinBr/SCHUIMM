@@ -1422,8 +1422,10 @@ func enter_street():
   the resumed script; the new walk starts with the next update.
 
 The runtime settles the pending idles in a `ScriptScheduler::afterUpdate` callback that it queues
-after the room update; a snapshot boundary never has an idle pending
-([Snapshots.md](Snapshots.md)).
+in every update with a room, after the room update. So an idle left pending by the scripts
+themselves is settled before drawing too: for example, a zero-distance `walk_to` or
+`force_walk_to` while the actor walks completes at once. The callback has run by the end of the
+frame, so a snapshot boundary never has an idle pending ([Snapshots.md](Snapshots.md)).
 
 ## Animation operations
 

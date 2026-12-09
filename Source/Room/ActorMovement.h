@@ -12,11 +12,12 @@
 //       time to travel L:          ln(1 + k L / s0) / (v k)      (L / (v s0) when k ~ 0)
 //       distance travelled in T:   s0 (exp(v k T) - 1) / k       (v s0 T when k ~ 0)
 // - A texture scale map is bilinear between texel centres, so each segment is cut where it
-//   crosses a texel line on either axis; within a piece the time is integrated numerically
-//   (adaptive Gauss-Legendre, relative tolerance 1e-9) and the distance reached is solved by
-//   safeguarded Newton iteration. Only the pieces walked in an update are visited.
-// Either way the result does not depend on how the time is split into updates (exactly for a
-// linear map up to rounding; within 1e-3 room pixels for a texture map). Time left over at a
+//   crosses a texel line on either axis; within a piece the scale is exactly quadratic in the
+//   distance, the time has a closed form (ActorMovement.cpp, TextureTravel) and the distance
+//   reached is solved on it by bracketed Newton iteration, exact to double precision. Only the
+//   pieces walked in an update are visited.
+// Either way the result does not depend on how the time is split into updates, up to rounding
+// (a relative 1e-9 over the full scale range of 0.001 to 1000). Time left over at a
 // waypoint carries on to the next segment; the final waypoint is reached exactly. The position is
 // recomputed from the segment start and the distance travelled (double), so errors do not
 // accumulate.
@@ -96,8 +97,15 @@ public:
 
     // Session snapshots: replaces the state as it was captured (checked by the actor first).
     void restore(MovementState state) { state_ = std::move(state); }
-    // Whether `state` is one a controller can be in: finite points within `maxCoordinate`, and
-    // for a moving or cancelled walk a waypoint index and distance on the path.
+    // Whether `state` is one a controller can be in (session snapshots check every restored walk):
+    // - always: known status and mode; finite points within `maxCoordinate`; travelled >= 0;
+    // - Idle: the default state (no request, no path, Navigated);
+    // - otherwise a request; a forced one has requested == resolved;
+    // - Moving and Cancelled: at least two points, the last at `resolved`;
+    //   1 <= nextWaypoint < path.size(); travelled within that segment; forced: two points;
+    // - Completed: travelled 0 and either {resolved} with nextWaypoint 0 (completed at once) or
+    //   the walked path (nextWaypoint == path.size(), the last point at `resolved`; forced: two).
+    // A valid state can be advanced: no index outside the path. (The actor checks its position.)
     [[nodiscard]] static bool valid(const MovementState& state, float maxCoordinate) noexcept;
 
     // Where the walk is: on its current segment while moving or after a cancel, the resolved

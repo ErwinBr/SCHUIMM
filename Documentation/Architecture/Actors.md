@@ -536,15 +536,22 @@ feet, when `perspective_speed` is on.
   travel a distance L is `ln(1 + kL/s0) / (v·k)`; the distance covered in a time T is
   `s0·(exp(v·k·T) − 1) / k`. Near-constant pieces use the linear forms. Any split of time into
   updates gives the same position, up to rounding.
-- **Texture map**, integrated numerically. Each segment is split where its texel coordinate
-  crosses an integer on either axis (a texel line, where the bilinear blend changes cells); within
-  a piece the scale is a smooth (quadratic) function of the distance. The time across a piece,
-  `∫ dl / (v·s(l))`, is computed by adaptive 5-point Gauss–Legendre quadrature (relative
-  tolerance 1e-9, at most 8 halvings); when the time runs out inside a piece the distance reached
-  is solved by Newton's method kept inside a bisection bracket (at most 60 steps). Only the
-  pieces walked in an update are visited, so the work per update is proportional to the texel
-  lines crossed, at most the map's width + height per segment. Any split of time into updates
-  gives the same position within 0.001 room pixels.
+- **Texture map**, also integrated exactly. Each segment is split where its texel coordinate
+  crosses an integer on either axis (a texel line, where the bilinear blend changes cells, or the
+  edge where the map is clamped). Within a piece the bilinear scale along a straight line is
+  exactly a quadratic in the distance, `s(l) = s0 + b·l + c·l²`, fitted from three samples. The
+  time across a piece, `∫ dl / (v·s(l))`, has a closed form. With `D = b² − 4·s0·c` and
+  `den = 2·s0 + b·t`, it is `ln((den + u·t)/(den − u·t)) / u` (`u = √D`) for D > 0,
+  `2·atan2(w·t, den) / w` (`w = √−D`) for D < 0, and `2t / den` for D = 0. These are evaluated so
+  that nothing cancels, so constant and linear pieces need no special case. When the time runs
+  out inside a piece, the distance reached is solved on that closed form by Newton's method inside
+  a bisection bracket that at least halves every two steps. The answer is exact to double
+  precision, never an unchecked estimate.
+  - Over the full scale range (0.001 to 1000) the times agree with the exact ones to a relative
+    1e-9.
+  - Any split of time into updates gives the same position, up to rounding.
+  - Only the pieces walked in an update are visited, so the work per update is proportional to
+    the texel lines crossed, at most the map's width + height per segment.
 - Either way, time left at a waypoint carries on to the next segment, the destination is reached
   exactly, and the position is recomputed from the segment start, so errors do not accumulate.
 

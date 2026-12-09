@@ -2,6 +2,7 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Core/Common/Assert.h"
+#include "Core/Common/GeometryPredicates.h"
 #include "Room/Perspective.h"
 #include "Script/Runtime/EntityHandles.h"
 
@@ -164,7 +165,14 @@ Status ActorInstance::restoreState(const State& state)
     animation::AnimationPlayer player;
     if (!player.restoreState(clip->clip, state.playback)) return fail("the animation state does not fit its clip");
     if (!MovementController::valid(state.movement, maxActorCoordinate)) return fail("invalid movement");
-    if (state.movement.status == MovementStatus::Moving && !canWalk()) return fail("an actor that cannot walk is walking");
+    if (state.movement.status == MovementStatus::Moving) {
+        if (!canWalk()) return fail("an actor that cannot walk is walking");
+        // A walking actor stands where its walk is (a cancelled or completed walk says nothing
+        // of where the actor has been put since).
+        MovementController walk;
+        walk.restore(state.movement);
+        if (distance(walk.position(), state.position) > geometryTolerance) return fail("a walking actor is not on its path");
+    }
     if (!EntityDepth::valid(state.depth, false, state.position.y)) return fail("invalid depth");
     if (auto status = checkAppearance(state.appearance, appearanceCapabilities(), concat("actor '", id_, "'")); !status) {
         return status;

@@ -366,8 +366,21 @@ arrives. A restore refuses these too.
   coroutine invocation; a token that cannot be awaited belongs to a looping animation's playback;
   a looping sound has no token (it never ends by itself). The consumers (the coroutines waiting)
   are checked by the script layer.
+* **Movement.** An actor's movement must be one the engine makes (`MovementController::valid`):
+  - **idle:** the default state;
+  - **walking or cancelled:** a path of at least two points ending at the resolved destination,
+    a next waypoint inside it (`1 ≤ nextWaypoint < path.size()`) and a distance on that
+    segment;
+  - **completed:** either the destination alone or the walked path;
+  - **forced, also:** the requested destination equals the resolved one, and the path is one
+    straight line of two points (or the destination alone when it completed at once).
+
+  A walking actor must stand where its walk puts it. A cancelled or completed walk says nothing
+  about the position, because the actor may have been moved since.
 * **Walks.** A walk's live movement request is its own actor's. A request that is no longer the
-  actor's is captured as stale and accepted.
+  actor's is captured as stale and accepted. An approach (`walk_to_entity`, `interact`) is never
+  a forced walk. An interaction's arrival request may be a completed forced walk: an actor that
+  was already in place made no new request.
 * **Interactions.** A live arrival request is the actor's own. A pending approach is a walk of
   the same actor that the interaction started (`playerInteraction`). A dispatched handler is a
   live coroutine whose invocation completion is the interaction's, running for the target's

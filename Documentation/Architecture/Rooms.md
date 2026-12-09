@@ -737,10 +737,10 @@ street, with the plank scaled by it ([ManualTesting.md](ManualTesting.md#the-str
   The flags are part of saves ([Snapshots.md](Snapshots.md)). Interface objects and layers have no
   perspective.
 - **Walking** over a texture map follows the scale at every point of the path: each segment is
-  cut where it crosses a texel line, the time across each piece is integrated numerically and the
-  distance reached is solved for, so a walk takes the same course at any frame rate (within
-  0.001 pixels; [KnownLimitations.md](KnownLimitations.md)). Only the pieces walked in an update
-  are visited.
+  cut where it crosses a texel line, and within a piece the scale is exactly quadratic, so the
+  time across it has a closed form and the distance reached is solved on it. A walk takes the
+  same course at any frame rate and over the whole scale range (0.001 to 1000), up to rounding
+  ([Actors.md](Actors.md#perspective)). Only the pieces walked in an update are visited.
 
 ## Operation events
 

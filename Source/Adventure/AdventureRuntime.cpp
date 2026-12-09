@@ -594,8 +594,12 @@ void AdventureRuntime::update(double deltaSeconds)
     if (room_) room_->update(deltaSeconds, paused);
     // Continuous walking (Adventure.md): an actor that arrived keeps its walk clip until the
     // scripts resumed by the arrival had their turn in this frame; whatever they did not replace
-    // with another walk or animation turns idle then, before the frame is drawn.
-    if (room_ && room_->hasPendingIdles()) {
+    // with another walk or animation turns idle then, before the frame is drawn. Queued in every
+    // update with a room, since the scripts themselves can complete a walk (a zero-distance
+    // request while walking). It is queued before any interaction dispatch of this update; those
+    // act only on a walk that has already ended, so they leave no idle pending. The queue is
+    // empty again when the frame ends, so snapshots are not held up.
+    if (room_) {
         host_.scheduler().afterUpdate([self = std::weak_ptr<AdventureRuntime*>(self_)] {
             if (const auto runtime = self.lock(); runtime && (*runtime)->room_) (*runtime)->room_->settlePendingIdles();
         });

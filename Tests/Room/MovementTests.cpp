@@ -849,6 +849,284 @@ SCHUIMM_TEST(TextureScaleMap_ZeroTimeAndLeftoverTime)
     CHECK(last.position == (Vec2{300, 100}));
 }
 
+// --- Texture maps across the full scale range (0.001 to 1000) ---
+
+namespace {
+
+// An independent high-precision reference for the full scale range: the time to walk each of
+// 512 equal parts of every segment by adaptive Simpson in double (a relative tolerance of
+// 1e-15, refined wherever the scale changes quickly), and the distance at a time by bisection on
+// the same integral. It knows nothing of texel lines or closed forms.
+class PreciseWalk {
+public:
+    PreciseWalk(const Perspective& perspective, const std::vector<Vec2>& path, double speed)
+        : perspective_(perspective), path_(path), speed_(speed)
+    {
+        times_.push_back(0.0);
+        for (std::size_t i = 1; i < path.size(); ++i) {
+            const double length = segmentLength(i);
+            starts_.push_back(times_.size() - 1);
+            for (int k = 0; k < parts; ++k) {
+                const double l0 = length * k / parts;
+                const double l1 = length * (k + 1) / parts;
+                times_.push_back(times_.back() + integral(i, l0, l1));
+            }
+        }
+    }
+
+    [[nodiscard]] double duration() const { return times_.back(); }
+
+    // The distance walked along the whole path at `time` (the path's length after arriving).
+    [[nodiscard]] double distanceAt(double time) const
+    {
+        double before = 0.0;
+        for (std::size_t i = 1; i < path_.size(); ++i) {
+            const double length = segmentLength(i);
+            const std::size_t first = starts_[i - 1];
+            if (time >= times_[first + parts]) {
+                before += length;
+                continue;
+            }
+            std::size_t k = 0;
+            while (time >= times_[first + k + 1]) ++k;
+            double low = length * k / parts;
+            double high = length * (k + 1) / parts;
+            double left = time - times_[first + k]; // Still to walk from `low`.
+            for (int round = 0; round < 56 && high - low > 1e-12 * length; ++round) {
+                const double middle = 0.5 * (low + high);
+                const double half = integral(i, low, middle);
+                if (half < left) {
+                    left -= half;
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            return before + 0.5 * (low + high);
+        }
+        return before;
+    }
+
+private:
+    static constexpr int parts = 512;
+
+    double segmentLength(std::size_t i) const
+    {
+        const double dx = static_cast<double>(path_[i].x) - static_cast<double>(path_[i - 1].x);
+        const double dy = static_cast<double>(path_[i].y) - static_cast<double>(path_[i - 1].y);
+        return std::sqrt(dx * dx + dy * dy);
+    }
+
+    double inverse(std::size_t i, double l) const
+    {
+        const double length = segmentLength(i);
+        const double f = length > 0.0 ? l / length : 0.0;
+        const double x = static_cast<double>(path_[i - 1].x) + (static_cast<double>(path_[i].x) - static_cast<double>(path_[i - 1].x)) * f;
+        const double y = static_cast<double>(path_[i - 1].y) + (static_cast<double>(path_[i].y) - static_cast<double>(path_[i - 1].y)) * f;
+        return 1.0 / (speed_ * perspective_.exactScale(x, y));
+    }
+
+    double simpson(std::size_t i, double a, double b, double fa, double fm, double fb, double whole,
+                        int depth) const
+    {
+        const double m = 0.5 * (a + b);
+        const double lm = inverse(i, 0.5 * (a + m));
+        const double rm = inverse(i, 0.5 * (m + b));
+        const double left = (m - a) / 6.0 * (fa + 4.0 * lm + fm);
+        const double right = (b - m) / 6.0 * (fm + 4.0 * rm + fb);
+        if (depth >= 40 || b - a <= 1e-10 * segmentLength(i) || std::fabs(left + right - whole) <= 1e-14 * (left + right)) {
+            return left + right + (left + right - whole) / 15.0;
+        }
+        return simpson(i, a, m, fa, lm, fm, left, depth + 1) + simpson(i, m, b, fm, rm, fb, right, depth + 1);
+    }
+
+    double integral(std::size_t i, double a, double b) const
+    {
+        if (!(b > a)) return 0.0;
+        const double fa = inverse(i, a);
+        const double fb = inverse(i, b);
+        const double fm = inverse(i, 0.5 * (a + b));
+        return simpson(i, a, b, fa, fm, fb, (b - a) / 6.0 * (fa + 4.0 * fm + fb), 0);
+    }
+
+    const Perspective& perspective_;
+    std::vector<Vec2> path_;
+    double speed_;
+    std::vector<double> times_;
+    std::vector<std::size_t> starts_;
+};
+
+// The distance a controller has walked along its path (from its state, in double).
+double walkedDistance(const MovementController& controller)
+{
+    const MovementState& state = controller.state();
+    if (state.status == MovementStatus::Completed) {
+        double total = 0.0;
+        for (std::size_t i = 1; i < state.path.size(); ++i) total += distance(state.path[i - 1], state.path[i]);
+        return total;
+    }
+    double total = state.travelled;
+    for (std::size_t i = 1; i < state.nextWaypoint; ++i) total += distance(state.path[i - 1], state.path[i]);
+    return total;
+}
+
+// Walks `path` with updates of the given (repeating) lengths, checking the distance after every
+// update against the precise reference (relative 1e-9 of the path's length) and the arrival: in
+// the update where the reference arrives, never before (relative 1e-9 of the duration).
+void checkPreciseWalk(const Perspective& perspective, const std::vector<Vec2>& path, const PreciseWalk& reference,
+                      const std::vector<double>& steps, double speed)
+{
+    double length = 0.0;
+    for (std::size_t i = 1; i < path.size(); ++i) length += distance(path[i - 1], path[i]);
+    MovementController controller;
+    controller.start(allocateMovementRequest(), path.back(), path.back(), path);
+    double time = 0.0;
+    double average = 0.0;
+    for (const double step : steps) average += step / static_cast<double>(steps.size());
+    const auto stride = std::max<std::size_t>(1, static_cast<std::size_t>(reference.duration() / average / 12.0));
+    for (std::size_t i = 0; controller.isMoving(); ++i) {
+        REQUIRE(i < 2000000);
+        const double step = steps[i % steps.size()];
+        const auto moved = controller.advance(step, speed, &perspective);
+        time += step;
+        if (moved.arrived) {
+            CHECK(moved.position == path.back());
+            CHECK(time >= reference.duration() * (1.0 - 1e-9));
+            CHECK(time - step <= reference.duration() * (1.0 + 1e-9));
+        } else {
+            CHECK(time < reference.duration() * (1.0 + 1e-9));
+            if (i % stride != 0) continue; // The reference is slow: about 12 checks per walk.
+            const double expected = reference.distanceAt(time);
+            if (std::fabs(walkedDistance(controller) - expected) > 1e-9 * length) {
+                std::fprintf(stderr, "    at %.12g s: walked %.12g, reference %.12g\n", time, walkedDistance(controller), expected);
+            }
+            CHECK(std::fabs(walkedDistance(controller) - expected) <= 1e-9 * length);
+        }
+    }
+}
+
+constexpr auto fullMin = static_cast<float>(minScaleMapScale);
+constexpr auto fullMax = static_cast<float>(maxScaleMapScale);
+
+// The 2 x 1 map from black to white over the full range: linear in x between the texel centres
+// (x = 100 and 300 in a 400-wide room), clamped outside them.
+struct FullRangeRamp {
+    double low = static_cast<double>(static_cast<float>(minScaleMapScale)); // As Perspective holds it.
+    double high = static_cast<double>(static_cast<float>(maxScaleMapScale));
+    double k = (high - low) / 200.0; // Scale per pixel from x = 100.
+    double speed = 100.0;
+
+    // From x = 100 (scale `low`) to x = 300: time to reach x, and x reached at a time.
+    [[nodiscard]] double timeTo(double x) const { return std::log1p(k * (x - 100.0) / low) / (speed * k); }
+    [[nodiscard]] double xAt(double time) const { return 100.0 + low * std::expm1(speed * k * time) / k; }
+};
+
+} // namespace
+
+SCHUIMM_TEST(TextureScaleMap_TheFullScaleRangeIsWalkedExactly)
+{
+    // The review's case: from black (0.001) to white (1000) in one texel, 200 pixels.
+    static_assert(minScaleMapScale == 0.001 && maxScaleMapScale == 1000.0, "the full scale range");
+    const auto ramp = Perspective::texture(greyMap(2, 1, {0, 255}), {400, 300}, fullMin, fullMax);
+    const FullRangeRamp exact;
+    const double duration = exact.timeTo(300.0);
+    CHECK(close(duration, 0.027631, 1e-6));
+    // 0.022 s in 1, 2, 10, 100 or 1000 updates: the same place, short of the end.
+    for (const int updates : {1, 2, 10, 100, 1000}) {
+        MovementController controller;
+        controller.start(allocateMovementRequest(), {300, 100}, {300, 100}, {{100, 100}, {300, 100}});
+        for (int i = 0; i < updates; ++i) controller.advance(0.022 / updates, exact.speed, &ramp);
+        CHECK(controller.isMoving());
+        CHECK(close(controller.state().travelled + 100.0, exact.xAt(0.022), 1e-9));
+        CHECK(close(controller.state().travelled + 100.0, 111.975, 1e-3));
+    }
+    // The arrival time: not a nanosecond early, and exactly at the end once the time is there.
+    for (const int updates : {1, 3, 1000}) {
+        MovementController early;
+        early.start(allocateMovementRequest(), {300, 100}, {300, 100}, {{100, 100}, {300, 100}});
+        for (int i = 0; i < updates; ++i) early.advance(duration * (1.0 - 1e-9) / updates, exact.speed, &ramp);
+        CHECK(early.isMoving());
+        MovementController on;
+        on.start(allocateMovementRequest(), {300, 100}, {300, 100}, {{100, 100}, {300, 100}});
+        for (int i = 0; i < updates; ++i) on.advance(duration * (1.0 + 1e-9) / updates, exact.speed, &ramp);
+        CHECK(on.state().status == MovementStatus::Completed);
+        CHECK(on.position() == (Vec2{300, 100}));
+    }
+    // Decreasing (white to black): the same times backwards.
+    MovementController back;
+    back.start(allocateMovementRequest(), {100, 100}, {100, 100}, {{300, 100}, {100, 100}});
+    back.advance(duration - exact.timeTo(250.0), exact.speed, &ramp);
+    CHECK(close(back.state().travelled, 50.0, 1e-9));
+    back.advance(exact.timeTo(250.0) * (1.0 - 1e-9), exact.speed, &ramp);
+    CHECK(back.isMoving());
+    back.advance(exact.timeTo(250.0) * 2e-9, exact.speed, &ramp);
+    CHECK(back.position() == (Vec2{100, 100}));
+    // Increasing and decreasing at any update rate, against the analytic times.
+    const std::vector<std::vector<double>> rates = {{1.0 / 240.0}, {1e-4}, {0.0031, 0.011, 1e-5, 0.0007}};
+    for (const auto& path : {std::vector<Vec2>{{100, 100}, {300, 100}}, std::vector<Vec2>{{300, 100}, {100, 100}}}) {
+        const PreciseWalk reference(ramp, path, exact.speed);
+        CHECK(close(reference.duration(), duration, 1e-12));
+        for (const auto& steps : rates) checkPreciseWalk(ramp, path, reference, steps, exact.speed);
+    }
+}
+
+SCHUIMM_TEST(TextureScaleMap_BilinearFieldsMatchAPreciseReference)
+{
+    const Extent2D room{400, 300};
+    const std::vector<std::vector<double>> rates = {{1.0 / 60.0}, {0.0031, 0.011, 1e-5, 0.0007, 0.05}};
+    // A genuinely bilinear field (opposite corners black and white) over the full range: diagonal
+    // walks see a quadratic scale.
+    const auto saddle = Perspective::texture(greyMap(2, 2, {0, 255, 255, 0}), room, fullMin, fullMax);
+    for (const auto& path : {std::vector<Vec2>{{100, 75}, {300, 225}}, std::vector<Vec2>{{290, 80}, {110, 220}},
+                             std::vector<Vec2>{{120, 210}, {280, 90}, {130, 100}, {270, 200}}, // Several segments.
+                             std::vector<Vec2>{{-50, -40}, {450, 340}}}) {                    // Through the clamped edges.
+        const PreciseWalk reference(saddle, path, 100.0);
+        for (const auto& steps : rates) checkPreciseWalk(saddle, path, reference, steps, 100.0);
+    }
+    // Extreme gradients around texel lines: black and white alternate (texel centres at x = 50,
+    // 150, 250, 350); walks that start just before a line, stop just after one, and cross several.
+    const auto stripes = Perspective::texture(greyMap(4, 1, {0, 255, 0, 255}), room, fullMin, fullMax);
+    for (const auto& path : {std::vector<Vec2>{{149.999f, 100}, {150.001f, 100}}, std::vector<Vec2>{{140, 100}, {160, 120}},
+                             std::vector<Vec2>{{60, 100}, {340, 140}}, std::vector<Vec2>{{350.5f, 100}, {49.5f, 100}}}) {
+        const PreciseWalk reference(stripes, path, 100.0);
+        for (const auto& steps : rates) checkPreciseWalk(stripes, path, reference, steps, 100.0);
+    }
+    // A constant texture map: distance is speed times scale times time.
+    const auto grey = Perspective::texture(greyMap(3, 2, {128, 128, 128, 128, 128, 128}), room, fullMin, fullMax);
+    const double scale = grey.exactScale(200, 150);
+    MovementController steady;
+    steady.start(allocateMovementRequest(), {350, 250}, {350, 250}, {{50, 50}, {350, 250}});
+    steady.advance(0.001, 100.0, &grey);
+    CHECK(close(steady.state().travelled, 100.0 * scale * 0.001, 1e-9));
+}
+
+SCHUIMM_TEST(TextureScaleMap_OneUpdateOrManyAgree)
+{
+    // One big update against a thousand small ones, through several segments of a bilinear field
+    // and a strong 5 x 4 map: the leftover time carries across the waypoints either way.
+    const Extent2D room{400, 300};
+    const auto saddle = Perspective::texture(greyMap(2, 2, {0, 255, 255, 0}), room, fullMin, fullMax);
+    const auto noisy = Perspective::texture(
+        greyMap(5, 4, {0, 40, 200, 255, 90, 30, 255, 10, 120, 60, 180, 0, 70, 220, 5, 140, 255, 100, 20, 160}), room,
+        fullMin, fullMax);
+    const std::vector<Vec2> path = {{120, 210}, {280, 90}, {130, 100}, {270, 200}, {200, 60}};
+    for (const Perspective* perspective : {&saddle, &noisy}) {
+        const PreciseWalk reference(*perspective, path, 100.0);
+        for (const double fraction : {0.1, 0.5, 0.9, 0.999}) {
+            const double time = reference.duration() * fraction;
+            MovementController once;
+            MovementController often;
+            once.start(allocateMovementRequest(), path.back(), path.back(), path);
+            often.start(allocateMovementRequest(), path.back(), path.back(), path);
+            once.advance(time, 100.0, perspective);
+            for (int i = 0; i < 1000; ++i) often.advance(time / 1000.0, 100.0, perspective);
+            CHECK(once.state().nextWaypoint == often.state().nextWaypoint);
+            CHECK(std::fabs(walkedDistance(once) - walkedDistance(often)) <= 1e-6);
+            CHECK(std::fabs(walkedDistance(once) - reference.distanceAt(time)) <= 1e-6);
+        }
+    }
+}
+
 namespace {
 
 constexpr std::string_view slopeRoom = R"({ "version": 1, "id": "slope", "size": { "width": 400, "height": 300 },
@@ -1443,6 +1721,127 @@ SCHUIMM_TEST(Movement_ForcedWalksIgnoreTheWalkableAreas)
     REQUIRE(empty->forceWalk(hero, {80, 50}).has_value());
     empty->update(10.0);
     CHECK(hero.position() == (Vec2{80, 50}));
+}
+
+SCHUIMM_TEST(Movement_RestoredStatesKeepTheirInvariants)
+{
+    const float limit = maxActorCoordinate;
+    const auto valid = [&](const MovementState& state) { return MovementController::valid(state, limit); };
+    // Every state a controller reaches is valid: idle, moving (navigated and forced), cancelled,
+    // completed by arriving and completed at once, also on a texture map.
+    const auto ramp = Perspective::texture(greyMap(2, 2, {0, 255, 255, 0}), {400, 300}, 0.001f, 1000.0f);
+    CHECK(valid(MovementState{}));
+    for (const MovementMode mode : {MovementMode::Navigated, MovementMode::Forced}) {
+        const std::vector<Vec2> path = mode == MovementMode::Forced ? std::vector<Vec2>{{100, 75}, {300, 225}}
+                                                                    : std::vector<Vec2>{{100, 75}, {200, 75}, {300, 225}};
+        MovementController walk;
+        walk.start(allocateMovementRequest(), {300, 225}, {300, 225}, path, mode);
+        CHECK(valid(walk.state()));
+        walk.advance(0.01, 100.0, &ramp);
+        CHECK(walk.isMoving());
+        CHECK(valid(walk.state()));
+        MovementController cancelled = walk;
+        cancelled.cancel();
+        CHECK(valid(cancelled.state()));
+        walk.advance(100.0, 100.0, &ramp);
+        CHECK(walk.state().status == MovementStatus::Completed);
+        CHECK(valid(walk.state()));
+        MovementController immediate;
+        immediate.completeImmediately(allocateMovementRequest(), {50, 60}, mode == MovementMode::Forced ? Vec2{50, 60} : Vec2{52, 60},
+                                      mode);
+        CHECK(valid(immediate.state()));
+    }
+
+    // And none that cannot be advanced or did not come from a request.
+    MovementState moving;
+    moving.status = MovementStatus::Moving;
+    moving.request = 1;
+    moving.requested = moving.resolved = {300, 100};
+    moving.path = {{100, 100}, {300, 100}};
+    moving.nextWaypoint = 1;
+    moving.mode = MovementMode::Forced;
+    CHECK(valid(moving));
+    const auto refused = [&](auto change) {
+        MovementState state = moving;
+        change(state);
+        return !valid(state);
+    };
+    for (const MovementStatus status : {MovementStatus::Moving, MovementStatus::Cancelled}) {
+        const auto as = [status](MovementState& state) { state.status = status; };
+        CHECK(refused([&](MovementState& m) { as(m); m.nextWaypoint = 2; }));  // == path.size(): past the end.
+        CHECK(refused([&](MovementState& m) { as(m); m.nextWaypoint = 7; }));
+        CHECK(refused([&](MovementState& m) { as(m); m.nextWaypoint = 0; }));
+        CHECK(refused([&](MovementState& m) { as(m); m.path.clear(); }));
+        CHECK(refused([&](MovementState& m) { as(m); m.path = {{300, 100}}; }));
+        CHECK(refused([&](MovementState& m) { as(m); m.travelled = -1.0; }));
+        CHECK(refused([&](MovementState& m) { as(m); m.travelled = std::nan(""); }));
+        CHECK(refused([&](MovementState& m) { as(m); m.travelled = 200.5; })); // Beyond its segment.
+        CHECK(refused([&](MovementState& m) { as(m); m.path[0].x = std::numeric_limits<float>::infinity(); }));
+        CHECK(refused([&](MovementState& m) { as(m); m.path[0].x = 2.0f * limit; }));
+        CHECK(refused([&](MovementState& m) { as(m); m.requested.y = std::nanf(""); }));
+        CHECK(refused([&](MovementState& m) { as(m); m.path[1] = {300, 140}; })); // Not ending at resolved.
+        CHECK(refused([&](MovementState& m) { as(m); m.request = 0; }));
+        // Forced: one straight line to the point asked for.
+        CHECK(refused([&](MovementState& m) { as(m); m.path = {{100, 100}, {200, 150}, {300, 100}}; }));
+        CHECK(refused([&](MovementState& m) { as(m); m.requested = {310, 100}; }));
+        // Navigated walks may have several waypoints and a resolved point apart from the request.
+        CHECK(!refused([&](MovementState& m) {
+            as(m);
+            m.mode = MovementMode::Navigated;
+            m.path = {{100, 100}, {200, 150}, {300, 100}};
+            m.nextWaypoint = 2;
+            m.requested = {310, 100};
+        }));
+    }
+    CHECK(refused([](MovementState& m) { m.status = static_cast<MovementStatus>(9); }));
+    CHECK(refused([](MovementState& m) { m.mode = static_cast<MovementMode>(5); }));
+    // Idle is the default state, nothing else.
+    CHECK(refused([](MovementState& m) { m = MovementState{}; m.path = {{1, 1}}; }));
+    CHECK(refused([](MovementState& m) { m = MovementState{}; m.mode = MovementMode::Forced; }));
+    CHECK(refused([](MovementState& m) { m = MovementState{}; m.request = 3; }));
+    CHECK(refused([](MovementState& m) { m = MovementState{}; m.resolved = {4, 4}; }));
+    // Completed: arrived (the whole path walked) or at once (the destination alone).
+    const auto completed = [](MovementState& m) {
+        m.status = MovementStatus::Completed;
+        m.nextWaypoint = 2;
+    };
+    CHECK(!refused(completed));
+    CHECK(refused([&](MovementState& m) { completed(m); m.nextWaypoint = 1; }));
+    CHECK(refused([&](MovementState& m) { completed(m); m.travelled = 3.0; }));
+    CHECK(refused([&](MovementState& m) { completed(m); m.path = {{100, 100}, {200, 150}, {300, 100}}; m.nextWaypoint = 3; }));
+    CHECK(!refused([&](MovementState& m) { completed(m); m.path = {{300, 100}}; m.nextWaypoint = 0; }));
+    CHECK(refused([&](MovementState& m) { completed(m); m.path = {{301, 100}}; m.nextWaypoint = 0; }));
+    CHECK(refused([&](MovementState& m) { completed(m); m.path = {}; m.nextWaypoint = 0; }));
+}
+
+SCHUIMM_TEST(Movement_AWalkingActorIsRestoredOnItsPath)
+{
+    MovementFixture fixture;
+    const auto room = fixture.room("Flat");
+    ActorInstance& hero = *room->actor("hero");
+    REQUIRE(room->forceWalk(hero, {300, 100}).has_value());
+    room->update(0.5);
+    REQUIRE(hero.isWalking());
+    const ActorInstance::State walking = hero.captureState();
+    // Off its path: refused, and the actor is left as it was.
+    ActorInstance::State off = walking;
+    off.position.y += 10.0f;
+    const Vec2 before = hero.position();
+    CHECK(!hero.restoreState(off).has_value());
+    CHECK(hero.position() == before);
+    CHECK(hero.isWalking());
+    // Moved after a walk was cancelled or completed: fine, those say nothing of the position.
+    REQUIRE(hero.setPosition({20, 280}).has_value()); // Cancels the walk.
+    CHECK(hero.movementStatus() == MovementStatus::Cancelled);
+    CHECK(hero.restoreState(hero.captureState()).has_value());
+    REQUIRE(room->forceWalk(hero, hero.position()).has_value());
+    REQUIRE(hero.setPosition({40, 280}).has_value());
+    CHECK(hero.movementStatus() == MovementStatus::Completed);
+    CHECK(hero.restoreState(hero.captureState()).has_value());
+    // The walking state itself restores.
+    CHECK(hero.restoreState(walking).has_value());
+    CHECK(hero.isWalking());
+    CHECK(hero.position() == walking.position);
 }
 
 SCHUIMM_TEST(Movement_ForcedWalksAreValidatedFirst)

@@ -61,10 +61,11 @@ Travel travelLinear(Vec2 a, Vec2 b, double length, double startDistance, double 
     return {used, length};
 }
 
-// Texture map: within a piece of the segment where neither texel coordinate crosses an integer,
-// the bilinear scale is a smooth (quadratic) function of the distance, so the time to walk a
-// piece, the integral of 1 / (v s(l)), is computed by adaptive 5-point Gauss-Legendre quadrature,
-// and the distance reached when time runs out inside a piece by safeguarded Newton iteration.
+// Texture map: each segment is cut where either texel coordinate crosses a texel line (or the
+// clamped edge), so within a piece the bilinear scale along the line is exactly a quadratic in the
+// distance, s(l) = s0 + b l + c l^2 (positive: the scale map's minimum is above zero). The time to
+// walk t into a piece, T(t) = integral of 1 / (v s), has a closed form; the distance reached when
+// time runs out inside a piece is solved on it by a bracketed Newton iteration.
 class TextureTravel {
 public:
     TextureTravel(const Perspective& perspective, Vec2 a, Vec2 b, double length, double speed)
@@ -89,14 +90,15 @@ public:
         // Each piece ends at a texel line or the segment end: at most width + height + 1 pieces.
         while (at < length_) {
             const double end = nextCut(at);
+            const Quadratic piece = fit(at, end);
             const double left = seconds - used;
-            const double pieceTime = time(at, end);
+            const double pieceTime = piece.time(end - at) / speed_;
             if (pieceTime <= left) {
                 used += pieceTime;
                 at = end;
                 continue;
             }
-            return {seconds, std::min(end, at + distanceIn(at, end, left))};
+            return {seconds, std::min(end, at + distanceIn(piece, end - at, left))};
         }
         return {used, length_};
     }
@@ -107,6 +109,40 @@ private:
         double origin = 0.0;
         double rate = 0.0;
         double last = 0.0;
+    };
+
+    // The scale over a piece, s(t) = s0 + b t + c t^2 for t from the piece's start.
+    struct Quadratic {
+        double s0 = 1.0;
+        double b = 0.0;
+        double c = 0.0;
+
+        [[nodiscard]] double at(double t) const { return s0 + (b + c * t) * t; }
+
+        // The integral of 1 / s from 0 to t (t >= 0), in a form that is exact for constant,
+        // linear and quadratic s alike and does not cancel. With D = b^2 - 4 s0 c and
+        // den = 2 s0 + b t, den^2 - D t^2 = 4 s0 s(t) > 0:
+        //   D > 0:  ln((den + u t) / (den - u t)) / u,   u = sqrt(D), den - u t = 4 s0 s / (den + u t)
+        //   D < 0:  2 atan2(w t, den) / w,               w = sqrt(-D)
+        //   D = 0:  2 t / den
+        // (c = 0 gives ln(1 + b t / s0) / b; b = c = 0 gives t / s0.)
+        [[nodiscard]] double time(double t) const
+        {
+            if (!(t > 0.0)) return 0.0;
+            const double d = b * b - 4.0 * s0 * c;
+            const double den = 2.0 * s0 + b * t;
+            if (d > 0.0) {
+                const double u = std::sqrt(d);
+                const double plus = den + u * t;
+                const double minus = 4.0 * s0 * std::max(at(t), 0.0) / plus;
+                const double x = 2.0 * u * t / minus;
+                if (std::isfinite(x) && u * t > 0.0) return std::log1p(x) / u;
+            } else if (d < 0.0) {
+                const double w = std::sqrt(-d);
+                if (w * t > 0.0) return 2.0 * std::atan2(w * t, den) / w;
+            }
+            return 2.0 * t / den;
+        }
     };
 
     static Axis axis(double start, double direction, double extent, int texels)
@@ -145,64 +181,56 @@ private:
 
     double scaleAt(double l) const { return perspective_.exactScale(ax_ + dx_ * l, ay_ + dy_ * l); }
 
-    // 5-point Gauss-Legendre estimate of the time from l0 to l1.
-    double gauss(double l0, double l1) const
+    // The piece's quadratic from three exact samples (start, middle, end). The rounding of c
+    // changes the time by a relative error of about eps * s_max / s_min (1e-10 at the full
+    // scale range of 0.001 to 1000).
+    Quadratic fit(double l0, double l1) const
     {
-        static constexpr double nodes[] = {0.0, 0.5384693101056831, 0.9061798459386640};
-        static constexpr double weights[] = {0.5688888888888889, 0.4786286704993665, 0.2369268850561891};
-        const double middle = 0.5 * (l0 + l1);
-        const double half = 0.5 * (l1 - l0);
-        double sum = weights[0] / scaleAt(middle);
-        for (int i = 1; i < 3; ++i) {
-            sum += weights[i] * (1.0 / scaleAt(middle - half * nodes[i]) + 1.0 / scaleAt(middle + half * nodes[i]));
-        }
-        return sum * half / speed_;
+        const double length = l1 - l0;
+        const double s0 = scaleAt(l0);
+        if (!(length > 0.0)) return {s0, 0.0, 0.0};
+        const double half = scaleAt(l0 + 0.5 * length);
+        const double s1 = scaleAt(l1);
+        return {s0, (4.0 * half - 3.0 * s0 - s1) / length, 2.0 * (s1 + s0 - 2.0 * half) / (length * length)};
     }
 
-    double adaptive(double l0, double l1, double whole, int depth) const
+    // The distance d in [0, length] walked into `piece` in `seconds` (less than the piece's time):
+    // the root of time(d) / v = seconds. Newton steps (d time / d t = 1 / s) inside a bracket that
+    // always holds the root; a step that leaves the bracket, or two rounds that do not halve it,
+    // bisect instead. So the bracket at least halves every two rounds and, if the tolerance is
+    // not met first, is below length * 2^-60 after the last round: the answer is exact to double
+    // precision, never an unchecked estimate.
+    double distanceIn(const Quadratic& piece, double length, double seconds) const
     {
-        const double middle = 0.5 * (l0 + l1);
-        const double first = gauss(l0, middle);
-        const double second = gauss(middle, l1);
-        const double halves = first + second;
-        if (depth >= maxDepth || std::fabs(halves - whole) <= tolerance * std::fabs(halves)) return halves;
-        return adaptive(l0, middle, first, depth + 1) + adaptive(middle, l1, second, depth + 1);
-    }
-
-    // Time to walk from l0 to l1 (l0 <= l1, within one piece).
-    double time(double l0, double l1) const
-    {
-        if (!(l1 > l0)) return 0.0;
-        return adaptive(l0, l1, gauss(l0, l1), 0);
-    }
-
-    // The distance d in [0, end - at] walked from `at` in `seconds` (less than the piece's time).
-    double distanceIn(double at, double end, double seconds) const
-    {
+        const double target = seconds * speed_;
         double low = 0.0;
-        double high = end - at;
-        double d = std::clamp(seconds * speed_ * scaleAt(at), low, high);
+        double high = length;
+        double d = std::clamp(target * piece.s0, low, high);
+        double checkpoint = high - low; // The bracket two rounds ago.
         for (int i = 0; i < maxIterations; ++i) {
-            const double error = time(at, at + d) - seconds;
-            if (std::fabs(error) <= tolerance * seconds) break;
+            const double error = piece.time(d) - target;
+            if (std::fabs(error) <= 4.0 * epsilon * target) break;
             if (error > 0.0) {
                 high = d;
             } else {
                 low = d;
             }
-            if (!(high - low > 0.0)) break;
-            // Newton (d time / d l = 1 / (v s)); bisect when it leaves the bracket.
-            double next = d - error * speed_ * scaleAt(at + d);
-            if (!(next > low && next < high)) next = 0.5 * (low + high);
+            if (!(high - low > epsilon * length)) {
+                d = 0.5 * (low + high);
+                break;
+            }
+            double next = d - error * piece.at(d);
+            const bool slow = i % 2 == 1 && high - low > 0.5 * checkpoint;
+            if (i % 2 == 1) checkpoint = high - low;
+            if (slow || !(next > low && next < high)) next = 0.5 * (low + high);
             if (next == d) break;
             d = next;
         }
-        return std::max(0.0, d);
+        return std::clamp(d, 0.0, length);
     }
 
-    static constexpr int maxDepth = 8;
-    static constexpr int maxIterations = 60;
-    static constexpr double tolerance = 1e-9;
+    static constexpr int maxIterations = 128;
+    static constexpr double epsilon = 2.220446049250313e-16;
 
     const Perspective& perspective_;
     double ax_;
@@ -277,24 +305,43 @@ bool MovementController::valid(const MovementState& state, float maxCoordinate) 
     const auto point = [maxCoordinate](Vec2 p) {
         return std::isfinite(p.x) && std::isfinite(p.y) && std::fabs(p.x) <= maxCoordinate && std::fabs(p.y) <= maxCoordinate;
     };
-    if (static_cast<int>(state.status) < 0 || static_cast<int>(state.status) > static_cast<int>(MovementStatus::Cancelled)) {
-        return false;
+    const auto same = [](Vec2 a, Vec2 b) { return distance(a, b) <= geometryTolerance; };
+    switch (state.status) {
+    case MovementStatus::Idle:
+    case MovementStatus::Moving:
+    case MovementStatus::Completed:
+    case MovementStatus::Cancelled: break;
+    default: return false;
     }
     if (state.mode != MovementMode::Navigated && state.mode != MovementMode::Forced) return false;
-    if (state.status == MovementStatus::Idle && state.mode != MovementMode::Navigated) return false;
     if (!point(state.requested) || !point(state.resolved) || !std::isfinite(state.travelled) || state.travelled < 0.0) return false;
     for (const Vec2 p : state.path) {
         if (!point(p)) return false;
     }
-    switch (state.status) {
-    case MovementStatus::Idle: return state.request == 0 && state.path.empty() && state.nextWaypoint == 0 && state.travelled == 0.0;
-    case MovementStatus::Completed: return state.request != 0;
-    case MovementStatus::Moving:
-    case MovementStatus::Cancelled: break;
+    const bool forced = state.mode == MovementMode::Forced;
+    if (state.status == MovementStatus::Idle) {
+        // The default state: no request yet.
+        return state.request == 0 && !forced && state.path.empty() && state.nextWaypoint == 0 && state.travelled == 0.0 &&
+               state.requested == Vec2{} && state.resolved == Vec2{};
     }
     if (state.request == 0) return false;
-    if (state.status == MovementStatus::Moving && (state.path.size() < 2 || state.nextWaypoint == 0)) return false;
-    if (state.nextWaypoint == 0 || state.nextWaypoint >= state.path.size()) return state.nextWaypoint <= state.path.size();
+    // A forced request goes straight to the point it asked for (it is never replanned).
+    if (forced && !(state.requested == state.resolved)) return false;
+    if (state.status == MovementStatus::Completed) {
+        if (state.travelled != 0.0) return false;
+        // completeImmediately: the destination alone.
+        if (state.path.size() == 1) return state.nextWaypoint == 0 && state.path[0] == state.resolved;
+        // An arrival: the whole path walked.
+        return state.path.size() >= 2 && state.nextWaypoint == state.path.size() && same(state.path.back(), state.resolved) &&
+               (!forced || state.path.size() == 2);
+    }
+    // Moving, or cancelled while moving (cancel() keeps the segment and the distance): a path of
+    // at least two points ending at the destination, a waypoint inside it and a distance on its
+    // segment. advance(), segmentDirection() and position() index only path[nextWaypoint - 1] and
+    // path[nextWaypoint].
+    if (state.path.size() < 2 || state.nextWaypoint == 0 || state.nextWaypoint >= state.path.size()) return false;
+    if (!same(state.path.back(), state.resolved)) return false;
+    if (forced && state.path.size() != 2) return false;
     const double length = distance(state.path[state.nextWaypoint - 1], state.path[state.nextWaypoint]);
     return state.travelled <= length * (1.0 + 1e-9) + 1e-9;
 }

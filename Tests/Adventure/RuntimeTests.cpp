@@ -8655,6 +8655,72 @@ func spawned():
     CHECK(g.joined().empty());
 }
 
+SCHUIMM_TEST(Runtime_AZeroDistanceWalkDuringTheScriptsEndsIdleInTheSameFrame)
+{
+    // A walk completed by the scripts themselves (a zero-distance request while walking) leaves
+    // an idle pending that no room update saw: it still settles before the frame is drawn.
+    std::string script = R"(func long_walk():
+	walk_to(get_actor("cook"), vec2(300, 100))
+	print("long walk over")
+)";
+    for (const std::string_view request : {"walk_to", "force_walk_to"}) {
+        script += concat("\nfunc stay_", request, "():\n\tvar cook: actor = get_actor(\"cook\")\n\t", request,
+                         "(cook, get_position(cook))\n\tprint(\"stayed \" + get_animation(cook))\n");
+        script += concat("\nfunc stay_and_go_", request, "():\n\tvar cook: actor = get_actor(\"cook\")\n\t", request,
+                         "(cook, get_position(cook))\n\twalk_to(cook, vec2(320, 100))\n\tprint(\"went\")\n");
+    }
+    Game g(script);
+    g.enter("Rooms/Kitchen.room.json");
+    room::ActorInstance& cook = *g.runtime->activeRoom()->actor("cook");
+    for (const std::string_view request : {"walk_to", "force_walk_to"}) {
+        for (const bool go : {false, true}) {
+            REQUIRE(cook.setPosition({100, 100}).has_value());
+            const auto longWalk = g.runtime->start("long_walk");
+            REQUIRE(longWalk.has_value());
+            g.frames(1, 0.0);
+            g.frames(5, 0.1);
+            REQUIRE(cook.isWalking());
+            const room::MovementRequestId first = cook.movement().request;
+            const std::uint64_t generation = cook.player().playbackGeneration();
+            const std::uint64_t selection = cook.animationSelection();
+            REQUIRE(g.runtime->start(concat(go ? "stay_and_go_" : "stay_", request)).has_value());
+            // The room update: still walking, nothing pending.
+            g.runtime->update(0.1);
+            CHECK(cook.isWalking());
+            CHECK(!cook.pendingIdle());
+            // The scripts replace the walk by one that completes at once.
+            g.host.update(0.1);
+            CHECK(cook.movement().request != first);
+            CHECK(!cook.pendingIdle()); // Settled after the scripts, before drawing.
+            CHECK(!g.runtime->snapshotIneligibility());
+            if (go) {
+                // The walk that follows at once keeps the walk clip playing.
+                CHECK(cook.isWalking());
+                CHECK(clipOf(cook) == "walk");
+                CHECK(cook.player().playbackGeneration() == generation);
+                CHECK(cook.animationSelection() == selection);
+                g.frames(40, 0.1);
+                CHECK_EQ(g.joined(), std::string("went\n"));
+                CHECK(clipOf(cook) == "idle");
+            } else {
+                CHECK(!cook.isWalking());
+                CHECK(cook.movementStatus() == room::MovementStatus::Completed);
+                CHECK(cook.movement().mode == (request == "walk_to" ? room::MovementMode::Navigated : room::MovementMode::Forced));
+                CHECK(clipOf(cook) == "idle");
+                CHECK(cook.animation() == "idle");
+                // The script saw the walk animation still playing right after its request.
+                CHECK_EQ(g.joined(), std::string("stayed walk\n"));
+                g.frames(1, 0.1); // The waiter of the replaced walk hears of it at the next publish.
+                CHECK(g.joined().empty());
+            }
+            // The replaced walk's waiter is cancelled ("replaced"), as for any replacement: it never
+            // printed, and it is over (cancelled, or already released).
+            const auto state = g.host.scheduler().state(*longWalk);
+            CHECK(!state.has_value() || *state == script::CoroutineState::Cancelled);
+        }
+    }
+}
+
 SCHUIMM_TEST(Runtime_ForcedWalksRespectTheGamePause)
 {
     Game g(R"(func pauseable_walk():

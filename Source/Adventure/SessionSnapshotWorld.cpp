@@ -1056,6 +1056,13 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
             !(world.room->actors[walk.actor.id].movementRequest == walk.request)) {
             return fail(name, "request", "is not its actor's walk");
         }
+        // An approach (walk_to_entity, interact) is navigated and replanned as its target moves;
+        // a forced walk is a straight line that never is.
+        const bool current = walk.request.state == Reference::State::Live && walk.actor.state == Reference::State::Live;
+        if (current && (walk.target || walk.playerInteraction) &&
+            world.room->actors[walk.actor.id].state.movement.mode == room::MovementMode::Forced) {
+            return fail(name, "request", "an approach is never forced");
+        }
         if (walk.target) {
             if (auto status = value(*walk.target, script::TypeRef(script::ScriptType::Entity), name, "target"); !status) return status;
         } else if (walk.playerInteraction) {
