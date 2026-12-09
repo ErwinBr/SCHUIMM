@@ -428,8 +428,27 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
     for (const script::ObjectRef handle : inventory_.contents()) world.inventory.push_back(mapper.entity(Domain::Item, handle));
     world.inventoryChanged = inventory_.changePending();
 
-    if (const Camera2D* camera = context.camera()) world.camera = CameraRecord{camera->position(), camera->zoom()};
-    world.cameraTarget = mapper.entity(Domain::Actor, context.cameraTarget_);
+    if (const Camera2D* camera = context.camera()) {
+        world.camera = CameraRecord{camera->position(), camera->requestedPosition(), camera->zoom()};
+    }
+    const AdventureContext::CameraDirection& direction = context.cameraDirection_;
+    world.cameraTarget = mapper.entity(Domain::Actor, direction.target);
+    world.cameraDirection.smoothing = direction.smoothing;
+    world.cameraDirection.deadZone = direction.deadZone;
+    if (direction.move) {
+        const AdventureContext::CameraMove& move = *direction.move;
+        auto moveToken = token(move.token);
+        if (!moveToken) return std::unexpected(moveToken.error());
+        world.cameraDirection.move = CameraMoveRecord{move.start, move.destination, move.duration, move.elapsed,
+                                                      static_cast<std::uint8_t>(move.easing), *moveToken};
+    }
+    if (direction.zoom) {
+        const AdventureContext::CameraZoom& zoom = *direction.zoom;
+        auto zoomToken = token(zoom.token);
+        if (!zoomToken) return std::unexpected(zoomToken.error());
+        world.cameraDirection.zoom = CameraZoomRecord{zoom.start, zoom.destination, zoom.duration, zoom.elapsed,
+                                                      static_cast<std::uint8_t>(zoom.easing), *zoomToken};
+    }
     if (context.cursor_) world.cursor = static_cast<std::uint32_t>(*context.cursor_);
     world.cursorItem = mapper.entity(Domain::Item, context.cursorItem_);
     world.cursorVisible = context.cursorVisible_;
@@ -735,6 +754,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
     if (auto status = reference(world.currentRoom, Domain::Room, true, "rooms", "currentRoom"); !status) return status;
     if (auto status = reference(world.previousRoom, Domain::Room, true, "rooms", "previousRoom"); !status) return status;
     if (auto status = reference(world.entryObject, Domain::Object, true, "rooms", "entryObject"); !status) return status;
+    std::optional<Extent2D> roomSize; // The active room's: the camera's bounds.
     if (world.room) {
         const RoomRecord& record = *world.room;
         const std::string name = concat("room '", record.id, "'");
@@ -756,6 +776,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
                                                  scratch.error().code));
         }
         room::RoomInstance& instance = **scratch;
+        roomSize = instance.resource().size;
         if (auto status = instance.setLightMap(record.lightMap); !status) {
             return std::unexpected(worldInvalid(name, "lightMap", status.error().message));
         }
@@ -880,13 +901,76 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
     }
 
     // Presentation.
+    const auto zoomInRange = [](float zoom) {
+        return std::isfinite(zoom) && zoom >= room::minRoomCameraZoom && zoom <= room::maxRoomCameraZoom;
+    };
     if (world.camera) {
-        if (!finite(world.camera->position) || !std::isfinite(world.camera->zoom) || world.camera->zoom < room::minRoomCameraZoom ||
-            world.camera->zoom > room::maxRoomCameraZoom) {
+        const CameraRecord& camera = *world.camera;
+        if (!finite(camera.position) || !finite(camera.requested) || !zoomInRange(camera.zoom)) {
             return std::unexpected(worldInvalid("camera", {}, "out of range"));
+        }
+        // The effective position is the one the requested position gives with the room's bounds,
+        // the viewport and the zoom.
+        if (const Camera2D* live = context.camera(); live != nullptr && roomSize) {
+            Camera2D expected = *live;
+            expected.setBounds(RectF{0, 0, static_cast<float>(roomSize->width), static_cast<float>(roomSize->height)});
+            expected.restore(camera.requested, camera.zoom);
+            const auto near = [](float a, float b) { return std::fabs(a - b) <= 1e-3f * std::max(1.0f, std::fabs(b)); };
+            if (!near(camera.position.x, expected.position().x) || !near(camera.position.y, expected.position().y)) {
+                return std::unexpected(worldInvalid("camera", "position", "is not where the requested position puts the camera"));
+            }
         }
     }
     if (auto status = reference(world.cameraTarget, Domain::Actor, true, "camera", "target"); !status) return status;
+    if (!world.cameraTarget.isNull() && !world.room) return std::unexpected(worldInvalid("camera", "target", "without a room"));
+    {
+        const CameraDirectionRecord& direction = world.cameraDirection;
+        const auto setting = [](float v, float maximum) { return std::isfinite(v) && v >= 0.0f && v <= maximum; };
+        if (!setting(direction.smoothing, room::maxCameraSmoothing)) {
+            return std::unexpected(worldInvalid("camera", "smoothing", "out of range"));
+        }
+        if (!setting(direction.deadZone.x, room::maxCameraDeadZone) || !setting(direction.deadZone.y, room::maxCameraDeadZone)) {
+            return std::unexpected(worldInvalid("camera", "deadZone", "out of range"));
+        }
+        // An operation in progress: a known easing, time left, and a pending token of its own.
+        const auto operation = [&](std::string_view record, double duration, double elapsed, std::uint8_t easing,
+                                   const Reference& token) -> Status {
+            const std::string name(record);
+            if (!world.room || !world.camera) return std::unexpected(worldInvalid(name, {}, "without a room and a camera"));
+            if (!validEasing(easing)) return std::unexpected(worldInvalid(name, "easing", "unknown easing"));
+            if (!std::isfinite(duration) || !(duration > 0.0) || duration > AdventureContext::maxCameraSeconds) {
+                return std::unexpected(worldInvalid(name, "duration", "out of range"));
+            }
+            if (!std::isfinite(elapsed) || elapsed < 0.0 || !(elapsed < duration)) {
+                return std::unexpected(worldInvalid(name, "elapsed", "must be less than the duration"));
+            }
+            if (auto status = reference(token, Domain::Token, false, record, "token"); !status) return status;
+            if (token.state != Reference::State::Live || snapshot.script.tokens[token.id].state != script::CompletionToken::State::Pending) {
+                return std::unexpected(worldInvalid(name, "token", "must be a pending operation"));
+            }
+            return {};
+        };
+        if (direction.move) {
+            const CameraMoveRecord& move = *direction.move;
+            if (!finite(move.start) || !finite(move.destination)) {
+                return std::unexpected(worldInvalid("camera movement", {}, "out of range"));
+            }
+            if (auto status = operation("camera movement", move.duration, move.elapsed, move.easing, move.token); !status) return status;
+            if (!world.cameraTarget.isNull()) {
+                return std::unexpected(worldInvalid("camera movement", "target", "the camera does not follow while it is moved"));
+            }
+        }
+        if (direction.zoom) {
+            const CameraZoomRecord& zoom = *direction.zoom;
+            if (!zoomInRange(zoom.start) || !zoomInRange(zoom.destination)) {
+                return std::unexpected(worldInvalid("camera zoom", {}, "out of range"));
+            }
+            if (auto status = operation("camera zoom", zoom.duration, zoom.elapsed, zoom.easing, zoom.token); !status) return status;
+        }
+        if (direction.move && direction.zoom && direction.move->token == direction.zoom->token) {
+            return std::unexpected(worldInvalid("camera zoom", "token", "belongs to two operations"));
+        }
+    }
     if (world.cursor && *world.cursor >= game_.cursors.size()) return std::unexpected(worldInvalid("cursor", "cursor", "unknown cursor"));
     if (auto status = reference(world.cursorItem, Domain::Item, true, "cursor", "item"); !status) return status;
     if (world.cursor && !world.cursorItem.isNull()) return std::unexpected(worldInvalid("cursor", {}, "both a cursor and an item"));
@@ -1024,7 +1108,8 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
     // Who resolves each token (Snapshots.md, "Relationships"): every pending token has exactly one
     // producer. An interaction and its dispatched handler, whose invocation completion it is,
     // count as one.
-    enum class Producer : std::uint8_t { Walk, Interaction, Playback, Speech, Sound, RoomFade, InterfaceFade, Invocation };
+    enum class Producer : std::uint8_t { Walk, Interaction, Playback, Speech, Sound, RoomFade, InterfaceFade, Invocation, CameraMove,
+                                         CameraZoom };
     struct Produced {
         Producer kind;
         std::size_t index;
@@ -1226,6 +1311,12 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
 
     // The fades' tokens (their progress is checked with the world).
     if (auto status = produce(world.roomFade.token, Producer::RoomFade, 0, "room fade"); !status) return status;
+    if (const auto& move = world.cameraDirection.move) {
+        if (auto status = produce(move->token, Producer::CameraMove, 0, "camera movement"); !status) return status;
+    }
+    if (const auto& zoom = world.cameraDirection.zoom) {
+        if (auto status = produce(zoom->token, Producer::CameraZoom, 0, "camera zoom"); !status) return status;
+    }
     for (std::size_t i = 0; i < world.interfaces.size(); ++i) {
         if (auto status = produce(world.interfaces[i].fadeToken, Producer::InterfaceFade, i, concat("interface ", i)); !status) {
             return status;
@@ -1705,11 +1796,39 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
     context.currentRoom_ = *current;
     context.previousRoom_ = *previous;
     context.entryObject_ = *entry;
+    // The camera as it was asked for (its effective position follows), then how it is directed:
+    // operations continue from their original start along the same easing.
     if (Camera2D* camera = context.camera(); camera != nullptr && world.camera) {
-        camera->setZoom(world.camera->zoom);
-        camera->setPosition(world.camera->position);
+        camera->restore(world.camera->requested, world.camera->zoom);
     }
-    context.cameraTarget_ = *cameraTarget;
+    {
+        const CameraDirectionRecord& record = world.cameraDirection;
+        AdventureContext::CameraDirection& direction = context.cameraDirection_;
+        direction = {};
+        direction.target = *cameraTarget;
+        direction.smoothing = record.smoothing;
+        direction.deadZone = record.deadZone;
+        const auto operationToken = [&](const Reference& ref) -> Result<script::CompletionRef> {
+            auto token = restore.token(ref);
+            if (!token) return std::unexpected(token.error());
+            (*token)->setAbandonHandler([&context, identity = token->get()] { context.abandonCameraOperation(identity); });
+            return token;
+        };
+        if (record.move) {
+            auto token = operationToken(record.move->token);
+            if (!token) return std::unexpected(token.error());
+            direction.move = AdventureContext::CameraMove{record.move->start, record.move->destination, record.move->duration,
+                                                          record.move->elapsed, static_cast<Easing>(record.move->easing),
+                                                          std::move(*token)};
+        }
+        if (record.zoom) {
+            auto token = operationToken(record.zoom->token);
+            if (!token) return std::unexpected(token.error());
+            direction.zoom = AdventureContext::CameraZoom{record.zoom->start, record.zoom->destination, record.zoom->duration,
+                                                          record.zoom->elapsed, static_cast<Easing>(record.zoom->easing),
+                                                          std::move(*token)};
+        }
+    }
     context.cursor_.reset();
     if (world.cursor) context.cursor_ = *world.cursor;
     context.cursorItem_ = *cursorItem;

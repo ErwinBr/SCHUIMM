@@ -32,12 +32,20 @@ public:
     void setPosition(Vec2 worldCentre) noexcept;
     void move(Vec2 worldDelta) noexcept { setPosition(position_ + worldDelta); }
     [[nodiscard]] Vec2 position() const noexcept { return position_; }
+    // The position last asked for, before the bounds: a later zoom-out or larger bounds can
+    // bring the effective position closer to it.
+    [[nodiscard]] Vec2 requestedPosition() const noexcept { return target_; }
+    // Puts back a camera as it was saved: the zoom (clamped), then the requested position, from
+    // which the effective one follows with the current bounds and viewport.
+    void restore(Vec2 requestedPosition, float zoom) noexcept;
 
     // Moves towards `target` with exponential smoothing: after `deltaSeconds` the remaining
     // distance is multiplied by exp(-smoothing * deltaSeconds), so the motion does not depend
     // on the frame rate. smoothing <= 0 (or a non-finite value) snaps to the target.
     // Offsets smaller than the dead zone (half extents, world units) are ignored.
     void follow(Vec2 target, double deltaSeconds, float smoothing) noexcept;
+    // The same with this dead zone (half extents, world units) instead of deadZone().
+    void follow(Vec2 target, double deltaSeconds, float smoothing, Vec2 deadZone) noexcept;
     void setDeadZone(Vec2 halfExtents) noexcept;
     [[nodiscard]] Vec2 deadZone() const noexcept { return deadZone_; }
 

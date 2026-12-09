@@ -553,6 +553,41 @@ func march():
 func peek():
 	print("peeked " + str(interact(get_actor("cook"), get_object("fan"), "shoo")))
 
+# Camera direction: following a walking actor with smoothing and a dead zone while zooming, then
+# a scripted movement with a concurrent zoom, then following again.
+func film():
+	set_camera_smoothing(2.5)
+	set_camera_dead_zone(vec2(30, 10))
+	set_camera_target(get_actor("walker"))
+	spawn amble()
+	spawn zoom_in()
+	wait(0.6)
+	move_camera_to(vec2(500, 400), 1.0, Easing.EASE_IN_OUT)
+	print("filmed")
+	print(get_camera_position())
+	set_camera_target(get_actor("walker"))
+	print("following")
+
+func amble():
+	walk_to(get_actor("walker"), vec2(420, 480))
+	print("ambled")
+
+func zoom_in():
+	zoom_camera_to(2.0, 1.2, Easing.EASE_OUT)
+	print("zoomed")
+	print(get_camera_zoom())
+	zoom_camera_to(1.25, 0.5, Easing.EASE_IN)
+	print("unzoomed")
+
+# The camera kept from its destination by the bounds (zoom 1), which a zoom-in reveals.
+func overshoot():
+	set_camera_zoom(1.0)
+	move_camera_to(vec2(790, 590), 0.5, Easing.LINEAR)
+	print("overshot")
+	print(get_camera_position())
+	zoom_camera_to(64.0, 0.3)
+	print(get_camera_position())
+
 func show_hud():
 	fade_in(get_interface("hud"), 0.5)
 	print("hud shown")
@@ -822,7 +857,22 @@ inline std::string describe(WorldGame& w)
     for (const script::ObjectRef handle : inventory.contents()) text += concat(" ", inventory.find(handle)->resource->id);
     text += concat(" changed ", inventory.changePending(), "\n");
     if (const Camera2D* camera = context.camera()) {
-        text += concat("camera ", camera->position().x, ",", camera->position().y, " zoom ", camera->zoom(), "\n");
+        text += concat("camera ", camera->position().x, ",", camera->position().y, " zoom ", camera->zoom(), " requested ",
+                       camera->requestedPosition().x, ",", camera->requestedPosition().y, "\n");
+    }
+    const AdventureContext::CameraDirection& direction = context.cameraDirection();
+    const room::ActorInstance* followed = runtime.activeRoom() != nullptr ? runtime.activeRoom()->actor(direction.target) : nullptr;
+    text += concat("camera follows ", followed != nullptr ? followed->id() : std::string("-"), " smoothing ", direction.smoothing,
+                   " dead zone ", direction.deadZone.x, ",", direction.deadZone.y, "\n");
+    if (direction.move) {
+        const auto& move = *direction.move;
+        text += concat("  camera move ", move.start.x, ",", move.start.y, " -> ", move.destination.x, ",", move.destination.y, " ",
+                       move.elapsed, "/", move.duration, " easing ", static_cast<int>(move.easing), "\n");
+    }
+    if (direction.zoom) {
+        const auto& zoom = *direction.zoom;
+        text += concat("  camera zoom ", zoom.start, " -> ", zoom.destination, " ", zoom.elapsed, "/", zoom.duration, " easing ",
+                       static_cast<int>(zoom.easing), "\n");
     }
     const ItemInstance* cursorItem = inventory.find(context.cursorItem());
     text += concat("cursor item ", cursorItem != nullptr ? cursorItem->resource->id : std::string("-"), "\n");

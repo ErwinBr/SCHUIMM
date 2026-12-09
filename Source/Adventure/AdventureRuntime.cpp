@@ -138,7 +138,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     };
     natives.context().logger_ = &host.logger();
     natives.context().roomFade_ = {};
-    natives.context().cameraTarget_ = {};
+    natives.context().cameraDirection_ = {};
     natives.context().sessionRequest_ = AdventureContext::SessionRequest::None;
     // Waiting saves and loads belong to the game that asked: a new game starts without them.
     natives.context().saveRequest_.reset();
@@ -184,7 +184,7 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().entryObject_ = {};
     natives_.context().requestTransition_ = nullptr;
     natives_.context().roomFade_ = {};
-    natives_.context().cameraTarget_ = {};
+    natives_.context().cameraDirection_ = {};
     natives_.context().transitioning_ = false;
     natives_.context().sessionRequest_ = AdventureContext::SessionRequest::None;
     natives_.context().saveRequest_.reset();
@@ -250,8 +250,9 @@ Status AdventureRuntime::enterPrepared(const AssetPath& room, const room::Loaded
     context.currentRoom_ = entered != nullptr ? entered->handle : script::ObjectRef{};
     context.entryObject_ = {};
     // Every room starts with its own camera: the authored one, or (0, 0) at zoom 1, within the
-    // room, following nobody. Nothing carries over from the previous room.
-    context.cameraTarget_ = {};
+    // room, following nobody, with the room's smoothing and dead zone and no operations. Nothing
+    // carries over from the previous room.
+    context.resetCamera(room_->resource().camera);
     if (Camera2D* camera = context.camera()) {
         const room::RoomResource& resource = room_->resource();
         camera->setBounds(RectF{0, 0, static_cast<float>(resource.size.width), static_cast<float>(resource.size.height)});
@@ -604,14 +605,9 @@ void AdventureRuntime::update(double deltaSeconds)
             if (const auto runtime = self.lock(); runtime && (*runtime)->room_) (*runtime)->room_->settlePendingIdles();
         });
     }
-    // The camera follows its target (set_camera_target) once the actors have moved.
-    if (Camera2D* camera = context().camera(); camera != nullptr && room_ && !roomFrozen && !context().cameraTarget_.isNull()) {
-        if (const room::ActorInstance* target = room_->actor(context().cameraTarget_)) {
-            camera->follow(target->position(), deltaSeconds, cameraFollowSmoothing);
-        } else {
-            context().cameraTarget_ = {};
-        }
-    }
+    // Once the actors have moved: the scripted zoom, then the scripted movement or else the
+    // following of the camera's target. Their completions are delivered by publish() below.
+    if (room_ && !roomFrozen) context().updateCamera(deltaSeconds);
     for (const auto& scene : interfaces_) scene->update(deltaSeconds, paused);
     // Speech timers run on the same clock as the room: their outcomes are delivered just below.
     // Audio first: a voiced line ends in the same update as its recording. Music fades first

@@ -4,6 +4,7 @@ schuimm_add_test(CoreTests
         CheckedMathTests.cpp
         ClockTests.cpp
         CommonTests.cpp
+        EasingTests.cpp
         ImageTests.cpp
         InputStateTests.cpp
         LoggerTests.cpp

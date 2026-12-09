@@ -2,6 +2,7 @@
   "version": 1,
   "id": "street",
   "size": { "width": 1280, "height": 440 },
+  "camera": { "smoothing": 4, "dead_zone": [80, 40] },
   "script": "Rooms/Street/Street.sch",
   "light_maps": { "day": "Rooms/Street/day-light.png", "night": "Rooms/Street/night-light.png",
                   "dusk": "Rooms/Street/dusk-light.png" },

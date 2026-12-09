@@ -289,12 +289,13 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     other.schemaVersion += 1;
     CHECK(rejects(other, "snapshot schema"));
     // The schemas before Milestone 4.9 Part I (scenery layers, depth, appearance) and Part II
-    // (light maps, perspective participation, forced walks).
-    static_assert(snapshotSchemaVersion == 3u);
-    for (const std::uint32_t old : {1u, 2u}) {
+    // (light maps, perspective participation, forced walks) and Part III (the camera's requested
+    // position, smoothing, dead zone, movement and zoom).
+    static_assert(snapshotSchemaVersion == 4u);
+    for (const std::uint32_t old : {1u, 2u, 3u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 3)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 4)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -614,6 +615,190 @@ SCHUIMM_TEST(Operations_ForcedAndChainedWalksRoundTrip)
     }
     CHECK(forced);
     CHECK(navigated);
+}
+
+namespace {
+
+// A function's trace, then for every frame of it: capture (through the codec, as a save does),
+// restore and continue; the restored game must go on exactly as the straight one.
+void expectRoundTripsAtEveryFrame(std::string_view function, int frameCount, const std::function<void(const SessionSnapshot&)>& seen = {})
+{
+    std::vector<std::string> straight;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call(function);
+        straight = trace(w, frameCount);
+    }
+    for (int k = 1; k < frameCount; ++k) {
+        WorldGame w;
+        (void)w.joined();
+        w.call(function);
+        (void)trace(w, k);
+        auto snapshot = w.session->captureSnapshot();
+        if (!snapshot) std::fprintf(stderr, "frame %d: %s\n", k, snapshot.error().message.c_str());
+        REQUIRE(snapshot.has_value());
+        if (seen) seen(*snapshot);
+        const std::vector<std::byte> encoded = encodeSessionSnapshot(*snapshot);
+        auto decoded = decodeSessionSnapshot(encoded);
+        REQUIRE(decoded.has_value());
+        CHECK(encodeSessionSnapshot(*decoded) == encoded);
+        const Status restored = w.session->restoreSnapshot(*decoded);
+        if (!restored) std::fprintf(stderr, "frame %d: %s\n", k, restored.error().message.c_str());
+        REQUIRE(restored.has_value());
+        const std::vector<std::string> after = trace(w, frameCount - k);
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (after[i] != straight[static_cast<std::size_t>(k) + i]) {
+                std::fprintf(stderr, "%.*s captured after frame %d, frame %zu differs:\n--- straight\n%s--- restored\n%s",
+                             static_cast<int>(function.size()), function.data(), k, static_cast<std::size_t>(k) + i,
+                             straight[static_cast<std::size_t>(k) + i].c_str(), after[i].c_str());
+                CHECK(false);
+                break;
+            }
+        }
+    }
+}
+
+} // namespace
+
+// Following with smoothing and a dead zone, a zoom while following, a scripted movement with a
+// concurrent zoom, and following again: every frame round-trips, and the waiters resume when
+// (and only when) their operations complete.
+SCHUIMM_TEST(Camera_DirectedCameraRoundTripsAtEveryFrame)
+{
+    constexpr int filmFrames = 24;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call("film");
+        std::string all;
+        for (const std::string& frame : trace(w, filmFrames)) all += frame;
+        CHECK(all.contains("zoomed\n2.0\n"));
+        CHECK(all.contains("filmed\nvec2(500.0, 400.0)\nfollowing\n"));
+        CHECK(all.contains("unzoomed\n"));
+        CHECK(all.contains("ambled\n"));
+    }
+    bool following = false;
+    bool both = false;
+    bool zoomWhileFollowing = false;
+    expectRoundTripsAtEveryFrame("film", filmFrames, [&](const SessionSnapshot& s) {
+        const CameraDirectionRecord& d = s.world.cameraDirection;
+        CHECK_EQ(d.smoothing, 2.5f);
+        following |= !s.world.cameraTarget.isNull();
+        both |= d.move.has_value() && d.zoom.has_value();
+        zoomWhileFollowing |= d.zoom.has_value() && !s.world.cameraTarget.isNull();
+    });
+    CHECK(following);
+    CHECK(both);
+    CHECK(zoomWhileFollowing);
+}
+
+// The bounds keep the camera from its destination; the requested position is kept, so a later
+// zoom-in reveals it, also after a restore.
+SCHUIMM_TEST(Camera_RequestedAndEffectivePositionsRoundTrip)
+{
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call("overshoot");
+        w.frames(7, 0.1);
+        const std::string text = w.joined();
+        CHECK(text.contains("overshot\n"));
+        CHECK(!text.contains("overshot\nvec2(790.0, 590.0)"));
+        const Camera2D* camera = w.runtime().context().camera();
+        REQUIRE(camera != nullptr);
+        w.frames(4, 0.1);
+        CHECK(w.joined().contains("vec2(790.0, 590.0)\n"));
+    }
+    expectRoundTripsAtEveryFrame("overshoot", 11, [](const SessionSnapshot& s) {
+        REQUIRE(s.world.camera.has_value());
+        if (!s.world.cameraDirection.move && s.world.camera->zoom == 1.0f) {
+            CHECK(s.world.camera->requested == (Vec2{790, 590}));
+            CHECK(!(s.world.camera->position == s.world.camera->requested));
+        }
+    });
+}
+
+// A camera operation saved while the game is paused kept its time: nothing passed while paused.
+// The restored game is not paused (the game pause is transient, Snapshots.md); paused again, the
+// operation waits, and it goes on from there.
+SCHUIMM_TEST(Camera_OperationsSavedWhilePausedKeepTheirTime)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("film");
+    w.frames(10, 0.1);
+    REQUIRE(w.runtime().context().cameraDirection().move.has_value());
+    const double elapsed = w.runtime().context().cameraDirection().move->elapsed;
+    w.runtime().context().setGamePaused(true);
+    w.frames(3, 0.1);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(snapshot->world.cameraDirection.move.has_value());
+    REQUIRE(snapshot->world.cameraDirection.zoom.has_value());
+    CHECK_EQ(snapshot->world.cameraDirection.move->elapsed, elapsed);
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    w.runtime().context().setGamePaused(true);
+    const Camera2D* camera = w.runtime().context().camera();
+    REQUIRE(camera != nullptr);
+    const Vec2 position = camera->position();
+    const float zoom = camera->zoom();
+    w.frames(5, 0.1);
+    CHECK(camera->position() == position);
+    CHECK_EQ(camera->zoom(), zoom);
+    REQUIRE(w.runtime().context().cameraDirection().move.has_value());
+    CHECK_EQ(w.runtime().context().cameraDirection().move->elapsed, elapsed);
+    w.runtime().context().setGamePaused(false);
+    w.frames(1, 0.1);
+    REQUIRE(w.runtime().context().cameraDirection().move.has_value());
+    CHECK(std::fabs(w.runtime().context().cameraDirection().move->elapsed - (elapsed + 0.1)) < 1e-9);
+}
+
+SCHUIMM_TEST(Camera_InconsistentCameraStateIsRejected)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("film");
+    w.frames(10, 0.1); // Moving and zooming.
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(snapshot->world.cameraDirection.move.has_value());
+    REQUIRE(snapshot->world.cameraDirection.zoom.has_value());
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    expectRejected(w, *snapshot, "requested", "camera", [&](SessionSnapshot& s) { s.world.camera->requested.x = nan; });
+    expectRejected(w, *snapshot, "effective", "requested position puts", [](SessionSnapshot& s) { s.world.camera->position.x += 40.0f; });
+    expectRejected(w, *snapshot, "smoothing", "smoothing", [](SessionSnapshot& s) { s.world.cameraDirection.smoothing = -1.0f; });
+    expectRejected(w, *snapshot, "smoothing nan", "smoothing", [&](SessionSnapshot& s) { s.world.cameraDirection.smoothing = nan; });
+    expectRejected(w, *snapshot, "dead zone", "deadZone", [](SessionSnapshot& s) { s.world.cameraDirection.deadZone.y = -0.5f; });
+    expectRejected(w, *snapshot, "easing", "easing", [](SessionSnapshot& s) { s.world.cameraDirection.move->easing = 4; });
+    expectRejected(w, *snapshot, "zoom easing", "easing", [](SessionSnapshot& s) { s.world.cameraDirection.zoom->easing = 200; });
+    expectRejected(w, *snapshot, "elapsed", "elapsed", [](SessionSnapshot& s) {
+        s.world.cameraDirection.move->elapsed = s.world.cameraDirection.move->duration;
+    });
+    expectRejected(w, *snapshot, "negative elapsed", "elapsed", [](SessionSnapshot& s) { s.world.cameraDirection.zoom->elapsed = -0.1; });
+    expectRejected(w, *snapshot, "duration", "duration", [](SessionSnapshot& s) { s.world.cameraDirection.move->duration = 0.0; });
+    expectRejected(w, *snapshot, "infinite duration", "duration", [](SessionSnapshot& s) {
+        s.world.cameraDirection.zoom->duration = std::numeric_limits<double>::infinity();
+    });
+    expectRejected(w, *snapshot, "start", "camera movement", [&](SessionSnapshot& s) { s.world.cameraDirection.move->start.y = nan; });
+    expectRejected(w, *snapshot, "zoom destination", "camera zoom", [](SessionSnapshot& s) { s.world.cameraDirection.zoom->destination = 100.0f; });
+    expectRejected(w, *snapshot, "following while moved", "does not follow", [](SessionSnapshot& s) {
+        s.world.cameraTarget = SnapshotReference::live(script::snapshot::Domain::Actor, 2);
+    });
+    expectRejected(w, *snapshot, "no token", "token", [](SessionSnapshot& s) {
+        s.world.cameraDirection.move->token = SnapshotReference::null(script::snapshot::Domain::Token);
+    });
+    expectRejected(w, *snapshot, "shared token", "token", [](SessionSnapshot& s) {
+        s.world.cameraDirection.zoom->token = s.world.cameraDirection.move->token;
+    });
+    expectRejected(w, *snapshot, "another operation's token", "token", [](SessionSnapshot& s) {
+        REQUIRE(!s.operations.walks.empty());
+        s.world.cameraDirection.move->token = s.operations.walks[0].token;
+    });
+    // The game still restores the valid snapshot and finishes the film.
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    w.frames(14, 0.1);
+    CHECK(w.joined().contains("filmed\nvec2(500.0, 400.0)\nfollowing\n"));
 }
 
 SCHUIMM_TEST(Operations_RestoredOperationsEndWithTheirCallers)

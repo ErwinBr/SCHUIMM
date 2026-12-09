@@ -99,6 +99,7 @@ const script::NativeInterface& adventureInterface()
         result.enums.push_back({"SpeechSpace", {"ROOM", "SCREEN"}});
         result.enums.push_back({"AudioBus", {"MASTER", "MUSIC", "EFFECTS", "SPEECH"}});
         result.enums.push_back({"Transition", {"IMMEDIATE", "FADE"}});
+        result.enums.push_back({"Easing", {"LINEAR", "EASE_IN", "EASE_OUT", "EASE_IN_OUT"}});
         const NativeType direction(Enum, "Direction");
         const NativeType horizontal(Enum, "HorizontalAlignment");
         const NativeType vertical(Enum, "VerticalAlignment");
@@ -315,11 +316,29 @@ const script::NativeInterface& adventureInterface()
         add("set_walk_speed", {Actor, Float}, None, immediate, "Sets the walking speed (also of a walk in progress).");
         // Camera.
         add("get_camera_position", {}, Vec2, immediate, "The centre of the camera view, in room coordinates.");
-        add("set_camera_position", {Vec2}, None, immediate, "Moves the camera at once (kept inside its bounds).");
+        add("set_camera_position", {Vec2}, None, immediate,
+            "Moves the camera at once (kept inside its bounds); stops following and a camera movement.");
         add("get_camera_zoom", {}, Float, immediate, "The camera zoom.");
-        add("set_camera_zoom", {Float}, None, immediate, "Sets the zoom at once (clamped to the camera's limits).");
-        add("set_camera_target", {Actor}, None, immediate, "The camera follows this actor (centred on it now, smoothly from then on).");
+        add("set_camera_zoom", {Float}, None, immediate, "Sets the zoom at once (clamped to the camera's limits); stops a zoom.");
+        add("set_camera_target", {Actor}, None, immediate,
+            "The camera follows this actor (centred on it now, then with its smoothing and dead zone); stops a camera movement.");
         add("clear_camera_target", {}, None, immediate, "The camera stops following; it stays where it is.");
+        add("get_camera_smoothing", {}, Float, immediate, "How quickly the camera follows its target (0: at once).");
+        add("set_camera_smoothing", {Float}, None, immediate,
+            "How quickly the camera follows: 0 at once; larger is quicker (the part of the distance left after t seconds is exp(-smoothing t)).");
+        add("get_camera_dead_zone", {}, Vec2, immediate, "The half width and height of the dead zone, in virtual-screen pixels.");
+        add("set_camera_dead_zone", {Vec2}, None, immediate,
+            "The followed actor moves freely within this half width and height (virtual-screen pixels) of the centre; 0 turns an axis off.");
+        {
+            const NativeType easing(Enum, "Easing");
+            const auto suspending = NativeCategory::Suspending;
+            add("move_camera_to", {Vec2, Float}, None, suspending,
+                "Moves the camera to this position over this many seconds (evenly); stops following. Waits until it arrives.");
+            add("move_camera_to", {Vec2, Float, easing}, None, suspending, "The same, with this easing.");
+            add("zoom_camera_to", {Float, Float}, None, suspending,
+                "Changes the zoom to this value over this many seconds (evenly); following goes on. Waits until it is done.");
+            add("zoom_camera_to", {Float, Float, easing}, None, suspending, "The same, with this easing.");
+        }
         add("get_screen_width", {}, Int, immediate, "Width of the configured virtual screen.");
         add("get_screen_height", {}, Int, immediate, "Height of the configured virtual screen.");
         add("get_screen_size", {}, Vec2, immediate, "Dimensions of the configured virtual screen.");

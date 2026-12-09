@@ -193,17 +193,24 @@ struct ActorPlacement {
     friend bool operator==(const ActorPlacement&, const ActorPlacement&) = default;
 };
 
-// Where the camera starts when the room is entered (`"camera"`): the centre of the view in room
-// coordinates and the zoom. Without it the camera starts at (0, 0) with zoom 1 (kept inside the
-// room's bounds).
+inline constexpr float minRoomCameraZoom = 0.05f; // The engine camera's zoom limits.
+inline constexpr float maxRoomCameraZoom = 64.0f;
+inline constexpr float defaultCameraSmoothing = 4.0f; // Camera following (Adventure.md, "The camera").
+inline constexpr float maxCameraSmoothing = 1.0e6f;
+inline constexpr float maxCameraDeadZone = 1.0e6f; // Virtual-screen pixels.
+
+// The room's camera when it is entered (`"camera"`): the centre of the view in room coordinates
+// and the zoom, and how the camera follows its target: the smoothing (0: at once) and the dead
+// zone's half extents in virtual-screen pixels (0: none along that axis). Without it the camera
+// starts at (0, 0) with zoom 1 (kept inside the room's bounds), smoothing 4 and no dead zone.
 struct RoomCamera {
     Vec2 position{0.0f, 0.0f};
     float zoom = 1.0f;
+    float smoothing = defaultCameraSmoothing;
+    Vec2 deadZone{0.0f, 0.0f};
 
     friend bool operator==(const RoomCamera&, const RoomCamera&) = default;
 };
-inline constexpr float minRoomCameraZoom = 0.05f; // The engine camera's zoom limits.
-inline constexpr float maxRoomCameraZoom = 64.0f;
 
 struct RoomResource {
     std::string id;

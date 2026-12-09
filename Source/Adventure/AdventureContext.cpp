@@ -120,6 +120,11 @@ void AdventureContext::cancelAll(const std::string& reason, bool includeInterfac
         }
         captures_.clear();
     }
+    // The camera's operations and its target belong to the room (its settings are reset when the
+    // next room is entered).
+    cancelCameraMove(reason);
+    cancelCameraZoom(reason);
+    cameraDirection_.target = {};
     std::vector<script::CompletionRef> recorded = std::move(recorded_);
     walks_.clear();
     interactions_.clear();
@@ -643,6 +648,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     addAudioNatives(natives);
     addRoomNatives(natives);
     addFadeNatives(natives);
+    addCameraNatives(natives);
     addInterfaceNatives(natives);
     addPauseNatives(natives);
     addCaptureNatives(natives);
@@ -1067,44 +1073,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     natives["get_walk_speed"] = actorFloat(&room::ActorInstance::walkSpeed);
     natives["set_walk_speed"] = setActorFloat(&room::ActorInstance::setWalkSpeed);
 
-    // --- Camera ---
-    natives["get_camera_position"] = [this](NativeContext&, Arguments) {
-        if (camera_ == nullptr) return NativeResult::error("there is no camera");
-        return NativeResult::returnValue(vec2Value(camera_->position()));
-    };
-    natives["set_camera_position"] = [this](NativeContext&, Arguments a) {
-        if (camera_ == nullptr) return NativeResult::error("there is no camera");
-        const std::optional<Vec2> position = toVec2(a[0]);
-        if (!position) return NativeResult::error("the camera position is not finite");
-        camera_->setPosition(*position);
-        return NativeResult::returnValue();
-    };
-    natives["get_camera_zoom"] = [this](NativeContext&, Arguments) {
-        if (camera_ == nullptr) return NativeResult::error("there is no camera");
-        return NativeResult::returnValue(Value::fromFloat(static_cast<double>(camera_->zoom())));
-    };
-    // The camera follows an actor of the room, smoothly, from where the actor is now.
-    natives["set_camera_target"] = [this, entityOrFail](NativeContext&, Arguments a) {
-        if (camera_ == nullptr) return NativeResult::error("there is no camera");
-        auto e = entityOrFail(a[0]);
-        if (!e) return failure(e.error());
-        cameraTarget_ = a[0].asReference();
-        camera_->setPosition(e->actor->position());
-        return NativeResult::returnValue();
-    };
-    natives["clear_camera_target"] = [this](NativeContext&, Arguments) {
-        cameraTarget_ = {};
-        return NativeResult::returnValue();
-    };
-    natives["set_camera_zoom"] = [this](NativeContext&, Arguments a) {
-        if (camera_ == nullptr) return NativeResult::error("there is no camera");
-        const std::optional<float> zoom = toFloat(a[0].asFloat());
-        if (!zoom || !(*zoom > 0.0f)) {
-            return NativeResult::error(concat("the zoom must be a positive number, got ", script::formatFloat(a[0].asFloat())));
-        }
-        camera_->setZoom(*zoom);
-        return NativeResult::returnValue();
-    };
+    // Camera: CameraNatives.cpp.
     return natives;
 }
 

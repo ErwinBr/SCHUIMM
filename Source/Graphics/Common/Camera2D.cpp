@@ -46,18 +46,30 @@ void Camera2D::setPosition(Vec2 worldCentre) noexcept
     applyLimits();
 }
 
+void Camera2D::restore(Vec2 requestedPosition, float zoom) noexcept
+{
+    if (std::isfinite(zoom)) zoom_ = std::clamp(zoom, minZoom_, maxZoom_);
+    setPosition(requestedPosition);
+}
+
 void Camera2D::follow(Vec2 target, double deltaSeconds, float smoothing) noexcept
+{
+    follow(target, deltaSeconds, smoothing, deadZone_);
+}
+
+void Camera2D::follow(Vec2 target, double deltaSeconds, float smoothing, Vec2 deadZone) noexcept
 {
     // Follow relative to the effective position so that a camera stopped by its bounds does not
     // accumulate a lag that has to be recovered later.
-    const Vec2 offset{applyDeadZone(target.x - position_.x, deadZone_.x),
-                      applyDeadZone(target.y - position_.y, deadZone_.y)};
+    const Vec2 offset{applyDeadZone(target.x - position_.x, std::max(0.0f, deadZone.x)),
+                      applyDeadZone(target.y - position_.y, std::max(0.0f, deadZone.y))};
     if (!(smoothing > 0.0f) || !std::isfinite(smoothing)) {
         setPosition(position_ + offset);
         return;
     }
+    // The part of the offset covered in dt: 1 - exp(-smoothing dt), as -expm1 (exact for small dt).
     const double dt = std::max(0.0, deltaSeconds);
-    const auto fraction = static_cast<float>(1.0 - std::exp(-static_cast<double>(smoothing) * dt));
+    const auto fraction = static_cast<float>(-std::expm1(-static_cast<double>(smoothing) * dt));
     setPosition(position_ + offset * fraction);
 }
 

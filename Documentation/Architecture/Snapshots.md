@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion` (3 since Milestone 4.9 Part II): the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (4 since Milestone 4.9 Part III): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -305,8 +305,18 @@ What is recorded:
 * **Items:** name, visibility, interactivity, pauseability, position, opacity and tint, the interface they are
   placed in, and the behaviour; the possessed items in possession order; whether an
   `inventory_changed()` is still due.
-* **Camera:** position and zoom, and the actor it follows; bounds and viewport are derived
-  from the room and the host.
+* **Camera:** the effective position, the requested position (before the bounds:
+  `Camera2D::requestedPosition`) and the zoom; the actor it follows, the smoothing and the dead
+  zone; and the movement and zoom operations in progress, each with its start, destination,
+  duration, elapsed time, easing and token. Bounds and viewport are derived from the room and the
+  host. A restored operation continues from its original start along the same easing; its token's
+  waiters are restored with the script state, and cancelling them stops it as before. Validation
+  refuses non-finite values, a zoom (or zoom destination) outside the limits, negative or too
+  large smoothing and dead zones, an unknown easing, a duration that is not positive (or longer
+  than 3600 s), an elapsed time outside `[0, duration)`, an operation without a room and camera,
+  an operation whose token is not a pending token of its own, a movement while the camera follows
+  an actor, and an effective position other than the one the requested position, the room's
+  bounds, the viewport and the zoom give.
 * **Cursor:** the cursor or the item shown as cursor, and whether it is visible.
 * **Speech settings:** `set_speech_*()` overrides of entities that still exist (overrides of
   destroyed entities can never apply again and are left out) and the narration position.

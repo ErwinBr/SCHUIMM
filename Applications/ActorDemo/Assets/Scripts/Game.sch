@@ -140,13 +140,19 @@ func tour_steps():
 	wait(1.0)
 	change_room(street)
 	wait(2.0)
-	# Saved at night, in the middle of the courier's forced entrance (a walk the save continues).
+	# Saved at night, in the middle of the courier's forced entrance (a walk the save continues)
+	# and of the camera cinematic: following the courier while zooming in (both continue).
 	street_key(Key.DIGIT_3)
-	start_courier()
+	street_key(Key.DIGIT_9)
 	wait(0.8)
 	print("tour: before saving, " + describe_street())
+	print("tour: before saving, " + camera_text())
 	save_and_load_tour()
 	print("tour: after loading, " + describe_street())
+	print("tour: after loading, " + camera_text())
+	# The loaded cinematic finishes (about 3.7 s are left): it zooms out while it moves, then
+	# follows the visitor.
+	wait(4.5)
 	toggle_pause_menu()
 	wait(0.5)
 	show_preview(0, 0)

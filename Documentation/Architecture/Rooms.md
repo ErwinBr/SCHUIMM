@@ -78,7 +78,7 @@ property may be left out or set to `null` (the two mean the same).
 | `version` | integer, **required** | must be `1`; checked before anything else |
 | `id` | identifier, **required** | the room's name in the game |
 | `size` | `{ "width", "height" }`, **required** | integers from 1 to 65536: the room's size in pixels |
-| `camera` | `{ "position": [x, y], "zoom": z }` | where the camera starts when the room is entered: the view centre in room coordinates (default (0, 0)) and the zoom (0.05 to 64, default 1). The camera is kept inside the room ([Adventure.md](Adventure.md#functions)) |
+| `camera` | `{ "position": [x, y], "zoom": z, "smoothing": s, "dead_zone": [w, h] }` | the camera when the room is entered: the view centre in room coordinates (default (0, 0)), the zoom (0.05 to 64, default 1), how quickly it follows its target (0 at once, up to 1000000, default 4) and the dead zone's half width and height in virtual-screen pixels (each 0 to 1000000, 0 turning that axis off; default [0, 0]). The camera is kept inside the room; scripts may change all of it, for this room instance only ([Adventure.md](Adventure.md#the-camera)) |
 | `script` | asset path | the room's script source (`.sch`): its identity in the game program. The build compiles it; the runtime does not read it |
 | `layers` | array of scenery layers | non-interactive artwork: the background, decoration, foreground (see below) |
 | `objects` | array of objects | interactive objects (see below) |

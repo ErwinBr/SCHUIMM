@@ -8778,3 +8778,529 @@ SCHUIMM_TEST(Runtime_ApproachArrivalsEndIdleFacingTheTarget)
     CHECK(!cook.pendingIdle());
     CHECK_EQ(g.joined(), std::string("arrived\n"));
 }
+
+// --- Camera direction (Adventure.md, "The camera") ------------------------------------------------
+
+namespace {
+
+// Over: cancelled, or already released.
+bool cancelled(Game& g, script::CoroutineHandle handle)
+{
+    const auto state = g.host.scheduler().state(handle);
+    return !state.has_value() || *state == script::CoroutineState::Cancelled;
+}
+
+// The kitchen (400 x 300) seen through a 200 x 100 view: at zoom 1 the camera centre stays within
+// x 100..300 and y 50..250.
+constexpr std::string_view cameraScript = R"(func follow(smoothing: float, zone: vec2):
+	set_camera_smoothing(smoothing)
+	set_camera_dead_zone(zone)
+	set_camera_target(get_actor("cook"))
+
+func follow_other():
+	set_camera_target(get_actor("cook_2"))
+
+func unfollow():
+	clear_camera_target()
+
+func glide(kind: int):
+	set_camera_position(vec2(150, 100))
+	if kind == 0:
+		move_camera_to(vec2(250, 200), 1.0)
+	if kind == 1:
+		move_camera_to(vec2(250, 200), 1.0, Easing.EASE_IN)
+	if kind == 2:
+		move_camera_to(vec2(250, 200), 1.0, Easing.EASE_OUT)
+	if kind == 3:
+		move_camera_to(vec2(250, 200), 1.0, Easing.EASE_IN_OUT)
+	if kind == 4:
+		move_camera_to(vec2(250, 200), 1.0, Easing.LINEAR)
+	print("glided")
+	print(get_camera_position())
+
+func scale(kind: int):
+	set_camera_position(vec2(200, 150))
+	set_camera_zoom(1.0)
+	if kind == 0:
+		zoom_camera_to(3.0, 1.0)
+	if kind == 1:
+		zoom_camera_to(3.0, 1.0, Easing.EASE_IN)
+	if kind == 2:
+		zoom_camera_to(3.0, 1.0, Easing.EASE_OUT)
+	if kind == 3:
+		zoom_camera_to(3.0, 1.0, Easing.EASE_IN_OUT)
+	print("scaled")
+	print(get_camera_zoom())
+
+func move(to: vec2, seconds: float):
+	move_camera_to(to, seconds)
+	print("moved")
+
+func zoom(to: float, seconds: float):
+	zoom_camera_to(to, seconds)
+	print("zoomed")
+
+func both():
+	set_camera_position(vec2(150, 100))
+	spawn zoom_camera_to(2.0, 1.0, Easing.EASE_OUT)
+	move_camera_to(vec2(250, 200), 1.0, Easing.EASE_IN_OUT)
+	print("both")
+
+func place(at: vec2):
+	set_camera_position(at)
+
+func set_zoom(to: float):
+	set_camera_zoom(to)
+
+func settings():
+	set_camera_smoothing(3.0)
+	set_camera_dead_zone(vec2(5, 6))
+
+func camera_report():
+	print(get_camera_smoothing())
+	print(get_camera_dead_zone())
+
+func bad_move():
+	move_camera_to(vec2(250, 200), -1.0)
+
+func bad_zoom():
+	zoom_camera_to(-2.0, 1.0)
+
+func long_zoom():
+	zoom_camera_to(2.0, 4000.0)
+
+func bad_smoothing():
+	set_camera_smoothing(-1.0)
+
+func bad_dead_zone():
+	set_camera_dead_zone(vec2(-1, 0))
+)";
+
+void checkNear(Vec2 actual, Vec2 expected, double tolerance = 1e-3)
+{
+    CHECK_NEAR(actual.x, expected.x, tolerance);
+    CHECK_NEAR(actual.y, expected.y, tolerance);
+}
+
+script::Value vec2Arg(Vec2 v) { return script::Value::fromVec2(static_cast<double>(v.x), static_cast<double>(v.y)); }
+
+script::CoroutineHandle startCamera(Game& g, std::string_view function, std::vector<script::Value> arguments = {})
+{
+    auto started = g.runtime->start(function, std::move(arguments));
+    if (!started) std::fprintf(stderr, "%s\n", started.error().message.c_str());
+    REQUIRE(started.has_value());
+    return *started;
+}
+
+// Runs a function to its end (or first wait) without advancing time.
+void callCamera(Game& g, std::string_view function, std::vector<script::Value> arguments = {})
+{
+    (void)startCamera(g, function, std::move(arguments));
+    g.frames(1, 0.0);
+}
+
+const AdventureContext::CameraDirection& direction(Game& g) { return g.runtime->context().cameraDirection(); }
+
+} // namespace
+
+SCHUIMM_TEST(CameraDirection_FollowingUsesSmoothingAndAScreenSpaceDeadZone)
+{
+    Camera2D camera({200, 100});
+    Game g(cameraScript, &camera);
+    g.enter("Rooms/Kitchen.room.json");
+    (void)g.joined();
+    room::ActorInstance* cook = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(cook != nullptr);
+    CHECK_EQ(direction(g).smoothing, 4.0f); // The default.
+    const auto follow = [&](double smoothing, Vec2 zone) {
+        callCamera(g, "follow", {script::Value::fromFloat(smoothing), vec2Arg(zone)});
+        CHECK(camera.position() == cook->position()); // Centred at once (within the bounds here).
+    };
+    const auto at = [&](Vec2 position) { REQUIRE(cook->setPosition(position).has_value()); };
+    const auto fraction = [](double smoothing, double dt) { return -std::expm1(-smoothing * dt); };
+
+    // Immediate.
+    follow(0.0, {0, 0});
+    at({200, 150});
+    g.frames(1, 0.1);
+    CHECK(camera.position() == (Vec2{200, 150}));
+    // Smooth, with different factors.
+    for (const double smoothing : {4.0, 8.0}) {
+        follow(smoothing, {0, 0});
+        at({250, 150});
+        g.frames(1, 0.1);
+        const double first = 200.0 + 50.0 * fraction(smoothing, 0.1);
+        CHECK_NEAR(camera.position().x, first, 1e-3);
+        g.frames(1, 0.1);
+        CHECK_NEAR(camera.position().x, first + (250.0 - first) * fraction(smoothing, 0.1), 1e-3);
+        at({200, 150});
+        follow(smoothing, {0, 0});
+    }
+    // A horizontal dead zone only: within it the camera stays; on its edge too; beyond it, the
+    // camera brings the actor to the edge. The vertical axis follows exactly.
+    at({250, 150});
+    follow(0.0, {20, 0});
+    at({265, 180});
+    g.frames(1, 0.1);
+    CHECK(camera.position() == (Vec2{250, 180}));
+    at({270, 180});
+    g.frames(1, 0.1);
+    CHECK(camera.position() == (Vec2{250, 180}));
+    at({280, 180});
+    g.frames(1, 0.1);
+    CHECK(camera.position() == (Vec2{260, 180}));
+    // A vertical one only.
+    follow(0.0, {0, 20});
+    at({270, 195});
+    g.frames(1, 0.1);
+    CHECK(camera.position() == (Vec2{270, 180}));
+    at({270, 210});
+    g.frames(1, 0.1);
+    CHECK(camera.position() == (Vec2{270, 190}));
+    // Smoothing and a dead zone: the camera eases towards the edge, not the actor.
+    follow(4.0, {20, 0});
+    at({200, 190});
+    g.frames(1, 0.1);
+    CHECK_NEAR(camera.position().x, 270.0 - 50.0 * fraction(4.0, 0.1), 1e-3);
+    // The dead zone keeps its size on the screen: half as much of the room at zoom 2, twice as
+    // much at zoom 0.5.
+    at({200, 150});
+    follow(0.0, {20, 20});
+    camera.setZoom(2.0f);
+    at({215, 150});
+    g.frames(1, 0.1);
+    CHECK(camera.position() == (Vec2{205, 150}));
+    camera.setZoom(0.5f); // The view is as wide as the room: x stays at its centre.
+    at({205, 185});
+    g.frames(1, 0.1);
+    CHECK(camera.position() == (Vec2{200, 150}));
+    at({205, 200});
+    g.frames(1, 0.1);
+    CHECK(camera.position() == (Vec2{200, 160}));
+    camera.setZoom(1.0f); // The next update follows with a dead zone of 20 room pixels again.
+    // Changing the settings while following keeps the target and the position.
+    callCamera(g, "settings");
+    CHECK(camera.position() == (Vec2{200, 180}));
+    CHECK_EQ(direction(g).smoothing, 3.0f);
+    CHECK(direction(g).deadZone == (Vec2{5, 6}));
+    CHECK(direction(g).target == cook->handle());
+    // At the bounds no lag builds up: following is relative to where the camera is.
+    follow(4.0, {0, 0});
+    at({390, 160});
+    g.frames(20, 0.1);
+    CHECK_EQ(camera.position().x, 300.0f);
+    at({250, 160});
+    g.frames(1, 0.1);
+    CHECK_NEAR(camera.position().x, 300.0 - 50.0 * fraction(4.0, 0.1), 1e-3);
+    // Another target: centred at once (within the bounds). Cleared: the camera stays.
+    callCamera(g, "follow_other");
+    CHECK(camera.position() == (Vec2{300, 200}));
+    callCamera(g, "unfollow");
+    CHECK(direction(g).target.isNull());
+    at({100, 100});
+    g.frames(3, 0.1);
+    CHECK(camera.position() == (Vec2{300, 200}));
+    CHECK(g.joined().empty());
+}
+
+SCHUIMM_TEST(CameraDirection_MovementAndZoomFollowTheirEasing)
+{
+    Camera2D camera({200, 100});
+    Game g(cameraScript, &camera);
+    g.enter("Rooms/Kitchen.room.json");
+    (void)g.joined();
+    const auto curve = [](int kind, double t) {
+        switch (kind) {
+        case 1: return t * t;
+        case 2: return 1.0 - (1.0 - t) * (1.0 - t);
+        case 3: return t < 0.5 ? 2.0 * t * t : 1.0 - 2.0 * (1.0 - t) * (1.0 - t);
+        default: return t;
+        }
+    };
+    for (int kind = 0; kind <= 4; ++kind) {
+        (void)startCamera(g, "glide", {script::Value::fromInt(kind)});
+        g.frames(1, 0.25); // The movement starts from (150, 100).
+        REQUIRE(direction(g).move.has_value());
+        CHECK(direction(g).move->easing == (kind == 0 || kind == 4 ? Easing::Linear : static_cast<Easing>(kind)));
+        for (int step = 1; step <= 3; ++step) {
+            g.frames(1, 0.25);
+            const double eased = curve(kind == 4 ? 0 : kind, 0.25 * step);
+            checkNear(camera.position(), {static_cast<float>(150.0 + 100.0 * eased), static_cast<float>(100.0 + 100.0 * eased)});
+            CHECK(g.joined().empty());
+        }
+        // The last step ends exactly, and the waiter goes on in the same frame.
+        g.frames(1, 0.25);
+        CHECK(camera.position() == (Vec2{250, 200}));
+        CHECK(!direction(g).move.has_value());
+        CHECK_EQ(g.joined(), std::string("glided\nvec2(250.0, 200.0)\n"));
+    }
+    for (int kind = 0; kind <= 3; ++kind) {
+        (void)startCamera(g, "scale", {script::Value::fromInt(kind)});
+        g.frames(1, 0.25);
+        for (int step = 1; step <= 3; ++step) {
+            g.frames(1, 0.25);
+            CHECK_NEAR(camera.zoom(), 1.0 + 2.0 * curve(kind, 0.25 * step), 1e-5);
+        }
+        g.frames(1, 0.25);
+        CHECK_EQ(camera.zoom(), 3.0f);
+        CHECK_EQ(g.joined(), std::string("scaled\n3.0\n"));
+    }
+}
+
+SCHUIMM_TEST(CameraDirection_OperationsEndExactlyAndKeepToTheirChannels)
+{
+    Camera2D camera({200, 100});
+    Game g(cameraScript, &camera);
+    g.enter("Rooms/Kitchen.room.json");
+    (void)g.joined();
+    const auto move = [&](Vec2 to, double seconds) {
+        return startCamera(g, "move", {vec2Arg(to), script::Value::fromFloat(seconds)});
+    };
+    const auto zoom = [&](double to, double seconds) {
+        return startCamera(g, "zoom", {script::Value::fromFloat(to), script::Value::fromFloat(seconds)});
+    };
+    // Exactly at the destination, whatever the steps: uneven ones, or one large update.
+    callCamera(g, "place", {vec2Arg({150, 100})});
+    (void)move({250, 200}, 1.0);
+    g.frames(1, 0.0);
+    g.frames(3, 0.3);
+    CHECK(direction(g).move.has_value());
+    g.frames(1, 0.3);
+    CHECK(camera.position() == (Vec2{250, 200}));
+    CHECK(camera.requestedPosition() == (Vec2{250, 200}));
+    CHECK_EQ(g.joined(), std::string("moved\n"));
+    (void)zoom(1.5, 1.0);
+    g.frames(1, 0.0);
+    g.frames(1, 5.0);
+    CHECK_EQ(camera.zoom(), 1.5f);
+    CHECK_EQ(g.joined(), std::string("zoomed\n"));
+    // Zero duration: at once, no operation, and the caller goes on without waiting.
+    (void)move({120, 80}, 0.0);
+    g.frames(1, 0.0);
+    CHECK(!direction(g).move.has_value());
+    CHECK(camera.position() == (Vec2{120, 80}));
+    (void)zoom(1.0, 0.0);
+    g.frames(1, 0.0);
+    CHECK_EQ(camera.zoom(), 1.0f);
+    CHECK_EQ(g.joined(), std::string("moved\nzoomed\n"));
+    // Concurrently: a spawned zoom and a movement, each with its easing.
+    (void)startCamera(g, "both");
+    g.frames(2, 0.0); // The spawned zoom starts at the next script update.
+    CHECK(direction(g).move.has_value());
+    CHECK(direction(g).zoom.has_value());
+    g.frames(4, 0.25);
+    CHECK_EQ(camera.zoom(), 2.0f);
+    CHECK(camera.position() == (Vec2{250, 200}));
+    CHECK_EQ(g.joined(), std::string("both\n"));
+    // A replacement starts where the camera is and cancels only its own channel's operation.
+    callCamera(g, "set_zoom", {script::Value::fromFloat(1.0)});
+    const auto slowMove = move({150, 100}, 10.0);
+    const auto first = zoom(3.0, 1.0);
+    g.frames(1, 0.0);
+    g.frames(1, 0.25);
+    CHECK_NEAR(camera.zoom(), 1.5, 1e-6);
+    const auto second = zoom(1.0, 1.0);
+    g.frames(1, 0.0);
+    REQUIRE(direction(g).zoom.has_value());
+    CHECK_EQ(direction(g).zoom->start, camera.zoom());
+    g.frames(1, 0.25); // The replaced waiter hears it at the next publish.
+    CHECK(cancelled(g, first));
+    CHECK(g.host.state(second) == script::CoroutineState::Waiting);
+    CHECK_NEAR(camera.zoom(), 1.5 - 0.5 * 0.25, 1e-6);
+    CHECK(direction(g).move.has_value()); // The movement goes on.
+    CHECK(g.host.state(slowMove) == script::CoroutineState::Waiting);
+    // The table (Adventure.md): what each function does to the two operations and following.
+    const auto table = [&](std::string_view what, std::string_view function, std::vector<script::Value> arguments, bool moving,
+                           bool zooming, bool following) {
+        callCamera(g, function, std::move(arguments));
+        if (direction(g).move.has_value() != moving || direction(g).zoom.has_value() != zooming ||
+            !direction(g).target.isNull() != following) {
+            std::fprintf(stderr, "%.*s: moving %d zooming %d following %d\n", static_cast<int>(what.size()), what.data(),
+                         direction(g).move.has_value(), direction(g).zoom.has_value(), !direction(g).target.isNull());
+            CHECK(false);
+        }
+    };
+    table("set_camera_zoom", "set_zoom", {script::Value::fromFloat(1.0)}, true, false, false);
+    (void)zoom(2.0, 10.0);
+    g.frames(1, 0.0);
+    table("settings", "settings", {}, true, true, false);
+    table("clear_camera_target", "unfollow", {}, true, true, false);
+    table("set_camera_target", "follow", {script::Value::fromFloat(4.0), vec2Arg({0, 0})}, false, true, true);
+    table("set_camera_smoothing (following)", "settings", {}, false, true, true);
+    (void)move({200, 150}, 10.0);
+    g.frames(1, 0.0);
+    CHECK(direction(g).move.has_value());
+    CHECK(direction(g).target.isNull()); // Moving stops following.
+    callCamera(g, "follow", {script::Value::fromFloat(4.0), vec2Arg({0, 0})});
+    table("set_camera_position", "place", {vec2Arg({200, 150})}, false, true, false);
+    table("clear_camera_target (none)", "unfollow", {}, false, true, false);
+    // Rejected requests change nothing.
+    const Vec2 position = camera.position();
+    const float zoomBefore = camera.zoom();
+    const auto zoomOperation = direction(g).zoom->token.get();
+    const float smoothing = direction(g).smoothing;
+    const Vec2 deadZone = direction(g).deadZone;
+    for (const std::string_view function : {"bad_move", "bad_zoom", "long_zoom", "bad_smoothing", "bad_dead_zone"}) {
+        callCamera(g, function);
+        CHECK(!g.joined().empty()); // The script error.
+        CHECK(camera.position() == position);
+        CHECK_EQ(camera.zoom(), zoomBefore);
+        REQUIRE(direction(g).zoom.has_value());
+        CHECK(direction(g).zoom->token.get() == zoomOperation);
+        CHECK(!direction(g).move.has_value());
+        CHECK_EQ(direction(g).smoothing, smoothing);
+        CHECK(direction(g).deadZone == deadZone);
+    }
+    (void)g.joined();
+    // A cancelled waiter stops its operation where it is.
+    callCamera(g, "set_zoom", {script::Value::fromFloat(1.0)});
+    const auto waiter = move({300, 250}, 1.0);
+    g.frames(1, 0.0);
+    g.frames(2, 0.25);
+    REQUIRE(g.host.cancel(waiter));
+    CHECK(!direction(g).move.has_value());
+    const Vec2 stopped = camera.position();
+    g.frames(3, 0.25);
+    CHECK(camera.position() == stopped);
+    CHECK(!(stopped == (Vec2{300, 250})));
+    // The bounds keep the camera from its destination; it ends on time, and the requested
+    // position stays, so zooming in reveals it.
+    (void)move({390, 290}, 0.5);
+    g.frames(1, 0.0);
+    g.frames(2, 0.25);
+    CHECK(camera.position() == (Vec2{300, 250}));
+    CHECK(camera.requestedPosition() == (Vec2{390, 290}));
+    CHECK_EQ(g.joined(), std::string("moved\n"));
+    callCamera(g, "set_zoom", {script::Value::fromFloat(2.0)});
+    CHECK(camera.position() == (Vec2{350, 275}));
+}
+
+SCHUIMM_TEST(CameraDirection_TheRoomOwnsItsCameraSettingsAndOperations)
+{
+    Camera2D camera({200, 100});
+    Game g(cameraScript, &camera);
+    std::string kitchen(kitchenRoom);
+    kitchen.replace(kitchen.find(R"("size")"), 0, R"("camera": { "position": [200, 150], "smoothing": 2, "dead_zone": [10, 5] }, )");
+    g.write("Rooms/Kitchen.room.json", kitchen);
+    g.build();
+    g.newSession(&camera);
+    g.enter("Rooms/Kitchen.room.json");
+    (void)g.joined();
+    callCamera(g, "camera_report");
+    CHECK_EQ(g.joined(), std::string("2.0\nvec2(10.0, 5.0)\n"));
+    // Changed at run time, following, moving and zooming: entering the room again (or another)
+    // ends it all and starts from the authored camera again.
+    callCamera(g, "settings");
+    callCamera(g, "follow", {script::Value::fromFloat(6.0), vec2Arg({1, 1})});
+    const auto zooming = startCamera(g, "zoom", {script::Value::fromFloat(2.0), script::Value::fromFloat(5.0)});
+    g.frames(1, 0.0);
+    const auto moving = startCamera(g, "move", {vec2Arg({250, 200}), script::Value::fromFloat(5.0)});
+    g.frames(2, 0.1);
+    REQUIRE(direction(g).zoom.has_value());
+    REQUIRE(direction(g).move.has_value());
+    g.enter("Rooms/Kitchen.room.json");
+    CHECK(cancelled(g, zooming));
+    CHECK(cancelled(g, moving));
+    CHECK(!direction(g).zoom.has_value());
+    CHECK(!direction(g).move.has_value());
+    CHECK(direction(g).target.isNull());
+    CHECK_EQ(direction(g).smoothing, 2.0f);
+    CHECK(direction(g).deadZone == (Vec2{10, 5}));
+    CHECK(camera.position() == (Vec2{200, 150}));
+    CHECK_EQ(camera.zoom(), 1.0f);
+    g.frames(3, 0.1);
+    CHECK(camera.position() == (Vec2{200, 150}));
+    (void)g.joined();
+    // Invalid settings are resource errors.
+    for (const std::string_view authored : {R"("camera": { "smoothing": -1 }, )", R"("camera": { "dead_zone": [-1, 0] }, )",
+                                            R"("camera": { "smoothing": "fast" }, )", R"("camera": { "dead_zone": [1] }, )"}) {
+        std::string bad(kitchenRoom);
+        bad.replace(bad.find(R"("size")"), 0, authored);
+        g.write("Rooms/Kitchen.room.json", bad);
+        auto built = compileGame(*g.locator, asset("Game.game.json"));
+        CHECK(!built || !(*built)->result.success);
+    }
+}
+
+SCHUIMM_TEST(CameraDirection_APausedRoomFreezesTheCamera)
+{
+    Camera2D camera({200, 100});
+    Game g;
+    addPauseGame(g, {}, cameraScript, {}, nullptr, &camera);
+    (void)g.joined();
+    room::ActorInstance* cook = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(cook != nullptr);
+    callCamera(g, "place", {vec2Arg({150, 100})});
+    (void)startCamera(g, "move", {vec2Arg({250, 200}), script::Value::fromFloat(1.0)});
+    (void)startCamera(g, "zoom", {script::Value::fromFloat(2.0), script::Value::fromFloat(1.0)});
+    g.frames(1, 0.0);
+    g.frames(2, 0.25);
+    const Vec2 position = camera.position();
+    const float zoom = camera.zoom();
+    setPaused(g, true);
+    g.frames(4, 0.25);
+    CHECK(camera.position() == position);
+    CHECK_EQ(camera.zoom(), zoom);
+    CHECK_EQ(direction(g).move->elapsed, 0.5);
+    CHECK_EQ(direction(g).zoom->elapsed, 0.5);
+    // Resumed: no time built up while paused.
+    setPaused(g, false);
+    g.frames(1, 0.25);
+    CHECK_EQ(direction(g).move->elapsed, 0.75);
+    g.frames(1, 0.25);
+    CHECK(camera.position() == (Vec2{250, 200}));
+    CHECK_EQ(camera.zoom(), 2.0f);
+    CHECK_EQ(g.joined(), std::string("moved\nzoomed\n"));
+    // Following freezes too; the immediate setters (and zero durations) work while paused.
+    callCamera(g, "follow", {script::Value::fromFloat(0.0), vec2Arg({0, 0})});
+    setPaused(g, true);
+    REQUIRE(cook->setPosition({150, 150}).has_value());
+    g.frames(2, 0.1);
+    CHECK(camera.position() == (Vec2{100, 100}));
+    startUnpauseable(g, "unfollow");
+    g.frames(1, 0.0);
+    CHECK(direction(g).target.isNull());
+    REQUIRE(g.host.start(g.runtime->globals(), "move", {vec2Arg({180, 120}), script::Value::fromFloat(0.0)},
+                         g.runtime->sessionOwner(), script::Suspension::Allowed, {}, script::pauseKeyGlobalUnpauseable)
+                .has_value());
+    g.frames(1, 0.0);
+    CHECK(camera.position() == (Vec2{180, 120}));
+    CHECK_EQ(g.joined(), std::string("moved\n"));
+    // An operation started while paused waits for the resume; cancelling it while paused stops it.
+    auto waiting = g.host.start(g.runtime->globals(), "zoom", {script::Value::fromFloat(1.0), script::Value::fromFloat(1.0)},
+                                g.runtime->sessionOwner(), script::Suspension::Allowed, {}, script::pauseKeyGlobalUnpauseable);
+    REQUIRE(waiting.has_value());
+    g.frames(3, 0.25);
+    REQUIRE(direction(g).zoom.has_value());
+    CHECK_EQ(direction(g).zoom->elapsed, 0.0);
+    REQUIRE(g.host.cancel(*waiting));
+    CHECK(!direction(g).zoom.has_value());
+    CHECK_EQ(camera.zoom(), 2.0f);
+    setPaused(g, false);
+}
+
+SCHUIMM_TEST(CameraDirection_AnUnpauseableRoomKeepsItsCameraGoing)
+{
+    Camera2D camera({200, 100});
+    Game g;
+    addPauseGame(g, {}, cameraScript, {}, nullptr, &camera);
+    std::string hall = R"({ "version": 1, "id": "hall", "size": { "width": 400, "height": 300 }, "pauseable": false,
+  "script": "Rooms/Hall.sch",
+  "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [400, 0], [400, 300], [0, 300]] } ] },
+  "objects": [ { "id": "clock", "position": [10, 10], "pauseable": false, "interaction": {"offset": [0, 20]} }, { "id": "vase", "position": [20, 20] },
+               { "id": "bell", "position": [30, 30], "pauseable": true } ],
+  "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [100, 100] } ] })";
+    g.write("Rooms/Hall.room.json", hall);
+    g.newSession(&camera);
+    g.enter("Rooms/Hall.room.json");
+    (void)g.joined();
+    REQUIRE(g.host.start(g.runtime->globals(), "zoom", {script::Value::fromFloat(2.0), script::Value::fromFloat(1.0)},
+                         g.runtime->sessionOwner(), script::Suspension::Allowed, {}, script::pauseKeyGlobalUnpauseable)
+                .has_value());
+    g.frames(1, 0.0);
+    setPaused(g, true);
+    g.frames(4, 0.25);
+    CHECK_EQ(camera.zoom(), 2.0f);
+    CHECK_EQ(g.joined(), std::string("zoomed\n"));
+    setPaused(g, false);
+}

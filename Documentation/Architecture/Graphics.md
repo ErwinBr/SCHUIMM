@@ -104,8 +104,17 @@ minimap camera).
 * Optional `bounds`: the visible area is kept inside them; if they are smaller than the view
   along an axis, the camera centres on them.
 * `follow(target, dt, smoothing)`: exponential smoothing where the remaining distance shrinks by
-  `exp(−smoothing · dt)`, so the motion is the same at any frame rate. `smoothing ≤ 0` snaps.
-  An optional dead zone ignores small offsets.
+  `exp(−smoothing · dt)` (the camera covers `−expm1(−smoothing · dt)` of it), so a stationary
+  target is approached the same way at any frame rate. `smoothing ≤ 0` snaps. An optional dead
+  zone (`setDeadZone`, half extents in world units, per axis) ignores small offsets: the camera
+  moves only as far as needed to bring the target to its edge. `follow(target, dt, smoothing,
+  deadZone)` uses the given dead zone instead; the adventure layer passes its screen-space dead
+  zone divided by the zoom ([Adventure.md](Adventure.md#the-camera)). Following works from the
+  effective position, so a camera held by its bounds builds up no lag.
+* `requestedPosition()`: the position last asked for, before the bounds; `position()` is the
+  effective one. A zoom change or new bounds bring the effective position as close to it as they
+  allow. `restore(requested, zoom)` puts back a saved camera: the zoom (clamped), then the
+  requested position.
 * `setPixelSnap(true)` rounds the screen translation to whole pixels, which stops nearest-
   filtered pixel art from shimmering while the camera moves. In an adventure session,
   [`pixel_perfect`](ResourceFormats.md#the-game-resource) configures this setting and

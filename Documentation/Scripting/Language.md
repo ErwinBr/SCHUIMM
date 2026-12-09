@@ -318,8 +318,8 @@ func next(light: Light) -> Light:
   only. They have no order, no arithmetic and no conversion to or from `int`.
 * Enums may be used before their declaration. Their names share the top-level namespace with
   functions, natives and objects.
-* Native interfaces can declare enums too (engine enums, §6.1), for example `Direction` of the
-  adventure API. Scripts use them like their own enums but cannot redeclare them. The engine
+* Native interfaces can declare enums too (engine enums, §6.1), for example `Direction` or
+  `Easing` of the adventure API. Scripts use them like their own enums but cannot redeclare them. The engine
   checks an engine enum's identity (its interface, name and members) when the script is loaded,
   so its members always mean the same thing.
 

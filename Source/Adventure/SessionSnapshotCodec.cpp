@@ -404,9 +404,28 @@ void encodeWorld(ByteWriter& out, const WorldSnapshot& world)
     out.boolean(world.inventoryChanged);
     encodeOptional(out, world.camera, [](ByteWriter& o, const CameraRecord& camera) {
         encodeVec2(o, camera.position);
+        encodeVec2(o, camera.requested);
         o.f32(camera.zoom);
     });
     encodeReference(out, world.cameraTarget);
+    out.f32(world.cameraDirection.smoothing);
+    encodeVec2(out, world.cameraDirection.deadZone);
+    encodeOptional(out, world.cameraDirection.move, [](ByteWriter& o, const CameraMoveRecord& move) {
+        encodeVec2(o, move.start);
+        encodeVec2(o, move.destination);
+        o.f64(move.duration);
+        o.f64(move.elapsed);
+        o.u8(move.easing);
+        encodeReference(o, move.token);
+    });
+    encodeOptional(out, world.cameraDirection.zoom, [](ByteWriter& o, const CameraZoomRecord& zoom) {
+        o.f32(zoom.start);
+        o.f32(zoom.destination);
+        o.f64(zoom.duration);
+        o.f64(zoom.elapsed);
+        o.u8(zoom.easing);
+        encodeReference(o, zoom.token);
+    });
     encodeOptional(out, world.cursor, [](ByteWriter& o, std::uint32_t v) { o.u32(v); });
     encodeReference(out, world.cursorItem);
     out.boolean(world.cursorVisible);
@@ -441,9 +460,27 @@ bool decodeWorld(SnapshotDecoder& in, WorldSnapshot& world)
         in.boolean(world.inventoryChanged, "the inventory change flag") &&
         decodeOptional(in, world.camera, "the camera flag",
                        [](SnapshotDecoder& d, CameraRecord& camera) {
-                           return decodeVec2(d, camera.position, "the camera position") && d.f32(camera.zoom, "the camera zoom");
+                           return decodeVec2(d, camera.position, "the camera position") &&
+                                  decodeVec2(d, camera.requested, "the requested camera position") &&
+                                  d.f32(camera.zoom, "the camera zoom");
                        }) &&
         decodeReference(in, world.cameraTarget) &&
+        in.f32(world.cameraDirection.smoothing, "the camera smoothing") &&
+        decodeVec2(in, world.cameraDirection.deadZone, "the camera dead zone") &&
+        decodeOptional(in, world.cameraDirection.move, "the camera movement flag",
+                       [](SnapshotDecoder& d, CameraMoveRecord& move) {
+                           return decodeVec2(d, move.start, "the camera movement start") &&
+                                  decodeVec2(d, move.destination, "the camera movement destination") &&
+                                  d.f64(move.duration, "the camera movement duration") &&
+                                  d.f64(move.elapsed, "the camera movement time") && d.u8(move.easing, "the camera movement easing") &&
+                                  decodeReference(d, move.token);
+                       }) &&
+        decodeOptional(in, world.cameraDirection.zoom, "the camera zoom flag",
+                       [](SnapshotDecoder& d, CameraZoomRecord& zoom) {
+                           return d.f32(zoom.start, "the camera zoom start") && d.f32(zoom.destination, "the camera zoom destination") &&
+                                  d.f64(zoom.duration, "the camera zoom duration") && d.f64(zoom.elapsed, "the camera zoom time") &&
+                                  d.u8(zoom.easing, "the camera zoom easing") && decodeReference(d, zoom.token);
+                       }) &&
         decodeOptional(in, world.cursor, "the cursor flag", [](SnapshotDecoder& d, std::uint32_t& v) { return d.u32(v, "the cursor"); }) &&
         decodeReference(in, world.cursorItem) && in.boolean(world.cursorVisible, "the cursor visibility") &&
         in.f32(world.roomFade.amount, "the room fade") && in.f32(world.roomFade.target, "the room fade target") &&

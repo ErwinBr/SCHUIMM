@@ -31,7 +31,7 @@ namespace schuimm::adventure {
 // of another schema version is incompatible (no migration).
 // 2: Milestone 4.9 Part I (scenery layers, depth, appearance); 3: Part II (light maps, perspective
 // participation of objects and layers, forced walks).
-inline constexpr std::uint32_t snapshotSchemaVersion = 3;
+inline constexpr std::uint32_t snapshotSchemaVersion = 4;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
 inline constexpr std::uint32_t engineCompatibilityVersion = 1;
@@ -174,9 +174,40 @@ struct RoomFadeRecord {
     SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);
 };
 
+// The camera: its effective position, the position asked for (the bounds may keep it from it:
+// a later zoom-out brings it closer), and the zoom.
 struct CameraRecord {
     Vec2 position;
+    Vec2 requested;
     float zoom = 1.0f;
+};
+
+// move_camera_to() in progress: it continues from the same start, along the same easing.
+struct CameraMoveRecord {
+    Vec2 start;
+    Vec2 destination;
+    double duration = 0.0;
+    double elapsed = 0.0;
+    std::uint8_t easing = 0; // schuimm::Easing.
+    SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);
+};
+
+// zoom_camera_to() in progress.
+struct CameraZoomRecord {
+    float start = 1.0f;
+    float destination = 1.0f;
+    double duration = 0.0;
+    double elapsed = 0.0;
+    std::uint8_t easing = 0;
+    SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);
+};
+
+// How the active room's camera follows (AdventureContext::CameraDirection), and its operations.
+struct CameraDirectionRecord {
+    float smoothing = 4.0f;
+    Vec2 deadZone;
+    std::optional<CameraMoveRecord> move;
+    std::optional<CameraZoomRecord> zoom;
 };
 
 struct WorldSnapshot {
@@ -191,6 +222,7 @@ struct WorldSnapshot {
     bool inventoryChanged = false;            // inventory_changed() is still due.
     std::optional<CameraRecord> camera;       // Bounds and viewport are not state.
     SnapshotReference cameraTarget = SnapshotReference::null(script::snapshot::Domain::Actor);
+    CameraDirectionRecord cameraDirection;
     std::optional<std::uint32_t> cursor;      // Index into the game's cursors.
     SnapshotReference cursorItem = SnapshotReference::null(script::snapshot::Domain::Item);
     bool cursorVisible = true;

@@ -216,6 +216,30 @@ so walk from one end to the other and watch the layers:
 * **Saving.** Change several of them, save (F5), change them again, load (F9): every layer,
   object and actor is back as saved, the flag paused or waving as it was.
 
+### The street: the camera (Milestone 4.9 Part III)
+
+The street's camera (`"camera"` in `Street.room.json`) follows the visitor with smoothing 4 and
+a dead zone of 80 x 40 virtual-screen pixels either side of the centre. Each key below prints
+the street's state and the camera (`street: camera ...`).
+
+* **Following.** Walk the visitor a little: within the dead zone the camera stays put; when the
+  visitor leaves it, the camera catches up smoothly until the visitor is on the zone's edge.
+  **G** cycles: at once, smoothly, at once with the dead zone, smoothly with it. At once, the
+  camera sticks to the visitor; with only a dead zone it moves in steps. **-** halves and **=**
+  doubles the smoothing (from 0, **=** gives 1): watch the lag shrink and grow. Zoom in with **U**:
+  the dead zone keeps its size on the screen.
+* **Easing.** **V** glides the camera to the far end of the street and back with the next easing
+  (`LINEAR`, `EASE_IN`, `EASE_OUT`, `EASE_IN_OUT`, printed), then follows the visitor again. At
+  the right end the camera stops at the room's edge and still ends on time. Press **V** again
+  while it glides: the new glide starts from where the camera is.
+* **Cinematic.** **9** sends the courier round and follows it while zooming in (`EASE_OUT`),
+  then moves to the middle of the street while zooming out at the same time (both
+  `EASE_IN_OUT`), prints `street: cinematic over, camera (640.0, 220.0) zoom 1.0 ...` and follows
+  the visitor again. **9**, **V** or Esc (pause) in the middle: a new one replaces it from where
+  the camera is; the pause freezes it.
+* **Saving.** Press F5 in the middle of a glide or the cinematic and F9 later: the camera continues
+  from the same point along the same easing, and the cinematic ends as before.
+
 ### The street: light, perspective and walking (Milestone 4.9 Part II)
 
 The street has three light maps (`day`, the default, `dusk` and `night`) and a texture scale
@@ -290,16 +314,18 @@ engine has no save menu, slots or quicksave of its own; another game lays them o
 courtyard's and kitchen's smoke callbacks, both doors, the inventory, the hall, the street (its
 smoke callback presses each street key once) and the pause menu,
 with two thumbnail captures shown in the preview while paused (the tour runs in a coroutine that
-is not pauseable); it ends with `quit_game()`, so the run lasts as long as the tour (about 20
+is not pauseable); it ends with `quit_game()`, so the run lasts as long as the tour (about 25
 seconds). Every two seconds of the tour the host captures a session snapshot and restores it at
 once (walking, with sounds and crossfading music, in the pause menu), and every five seconds it
 relaunches from disk: it saves as `auto_relaunch`, destroys the session, creates a fresh one and
 loads the save (log: `Relaunch: the game was saved, closed, started again and loaded`). In the
-street the tour switches to night, sends the courier round and, while the courier is still
-coming in on its forced walk, prints the street's state (`tour: before saving, ...`), saves itself (`save_and_load_tour()` in `Game.sch`: `tour: saved, loading the
+street the tour switches to night, starts the camera cinematic (**9**: the courier comes in on
+its forced walk while the camera follows it and zooms in) and, in the middle of it, prints the
+street's state and the camera (`tour: before saving, ...`), saves itself (`save_and_load_tour()` in `Game.sch`: `tour: saved, loading the
 save`), loads that save and continues from inside its own `save_game()` call (`tour: continued
-after loading the save`) and prints the state again (`tour: after loading, ...`), which must
-match. A rejected restore or load, or a tour without a restore or a
+after loading the save`) and prints them again (`tour: after loading, ...`). The street's state
+must match; the camera has moved on by the frame in which the save was written, and the
+cinematic then finishes (`street: cinematic over, ...`) before the pause menu. A rejected restore or load, or a tour without a restore or a
 relaunch, fails the run. The test passes `--save-dir` with a folder in the build tree.
 `ActorDemoRelaunch` then runs `ActorDemo --load tour` with the same folder: a new process loads
 the tour's save, prints `tour: continued after loading the save` again and finishes the tour.

@@ -40,6 +40,7 @@
 //              waiter never stops the animation (others may watch it).
 
 #include "Adventure/AdventureInput.h"
+#include "Core/Common/Easing.h"
 #include "Core/Common/Error.h"
 #include "Core/Image/Image.h"
 #include "Core/Text/TextBlock.h"
@@ -278,6 +279,39 @@ public:
     // Advances the fade (AdventureRuntime::update, before publish()).
     void updateRoomFade(double deltaSeconds);
 
+    // Camera direction (Adventure.md, "The camera"): who the camera follows and how, and the
+    // scripted movement and zoom in progress. Belongs to the active room: entering a room resets
+    // it from the room's "camera", leaving it cancels both operations. The camera itself
+    // (Camera2D, owned by the host) holds the position, zoom and bounds.
+    static constexpr double maxCameraSeconds = 3600.0; // move_camera_to() / zoom_camera_to() durations.
+    struct CameraMove {
+        Vec2 start;       // The effective position when it began.
+        Vec2 destination; // As asked for: the bounds may keep the camera from it.
+        double duration = 0.0;
+        double elapsed = 0.0;
+        Easing easing = Easing::Linear;
+        script::CompletionRef token; // The waiting move_camera_to().
+    };
+    struct CameraZoom {
+        float start = 1.0f;
+        float destination = 1.0f; // Already within the camera's zoom limits.
+        double duration = 0.0;
+        double elapsed = 0.0;
+        Easing easing = Easing::Linear;
+        script::CompletionRef token; // The waiting zoom_camera_to().
+    };
+    struct CameraDirection {
+        script::ObjectRef target;      // The actor followed (set_camera_target), or none.
+        float smoothing = room::defaultCameraSmoothing; // 0: immediate.
+        Vec2 deadZone;                 // Half extents in virtual-screen pixels.
+        std::optional<CameraMove> move;
+        std::optional<CameraZoom> zoom;
+    };
+    [[nodiscard]] const CameraDirection& cameraDirection() const noexcept { return cameraDirection_; }
+    // Advances the zoom, then the movement or else the following (AdventureRuntime::update, after
+    // the room moved its actors and before publish(); not while the room is frozen).
+    void updateCamera(double deltaSeconds);
+
     // What change_room() asks for besides the room (unset: the game's "transition" settings).
     struct TransitionOptions {
         std::optional<TransitionEffect> effect;
@@ -298,6 +332,16 @@ private:
     void addAudioNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addRoomNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addFadeNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    void addCameraNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    // The room's camera settings, no target and no operations (entering a room).
+    void resetCamera(const room::RoomCamera& camera);
+    // Ends an operation (its waiter hears `reason`); nothing when there is none.
+    void cancelCameraMove(std::string_view reason);
+    void cancelCameraZoom(std::string_view reason);
+    // move_camera_to() / zoom_camera_to(): a token, or null when done at once (zero duration).
+    [[nodiscard]] Result<script::CompletionRef> moveCamera(Vec2 destination, double seconds, Easing easing);
+    [[nodiscard]] Result<script::CompletionRef> zoomCamera(float zoom, double seconds, Easing easing);
+    void abandonCameraOperation(const script::CompletionToken* identity);
     void addPauseNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addCaptureNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addImageNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
@@ -539,7 +583,7 @@ private:
     std::function<Result<script::ObjectRef>(std::string_view id)> loadInterface_;
     std::function<Result<script::CompletionRef>(script::ObjectRef scene)> unloadInterface_;
     Logger* logger_ = nullptr;        // The session's (set by AdventureRuntime).
-    script::ObjectRef cameraTarget_;  // The actor the camera follows (set_camera_target), or none.
+    CameraDirection cameraDirection_; // Of the active room.
     // Running a room lifecycle handler of the current transition: requests are refused there.
     bool inRoomInit_ = false;
     script::CoroutineHandle exitCoroutine_;

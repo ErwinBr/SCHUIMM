@@ -13,6 +13,12 @@
 # downwards and slopes up towards the east, and the plank on the cobbles follows it as the actors
 # do. The courier (8) comes in from off-screen, walks across and leaves through the right edge
 # in one movement, then comes back and stops.
+#
+# The camera: it follows the visitor with the room's smoothing and dead zone (Street.room.json).
+# G cycles how it follows (at once, smoothly, with a dead zone, both); - and = halve and double
+# the smoothing; V glides along the street and back with the next easing; 9 is a short cinematic:
+# the camera follows the courier while it zooms in, then moves and zooms out at the same time,
+# then follows the visitor again. The tour saves in the middle of it.
 
 var street_coins_taken: bool = False
 var street_zoomed: bool = False
@@ -23,6 +29,9 @@ var flag_paused: bool = False
 var stall_moved: bool = False
 var visitor_tint: int = 0
 var courier_task: coroutine
+var camera_preset: int = 3   # The room's own: smoothing and a dead zone.
+var camera_easing: int = 0
+var camera_task: coroutine
 
 
 # The ghost's rounds: behind the stall, then in front of it, crossing its depth line both ways.
@@ -52,6 +61,83 @@ func courier_round():
 func start_courier():
 	cancel(courier_task)
 	courier_task = spawn courier_round()
+
+
+# --- The camera ---
+
+func easing_name(index: int) -> string:
+	if index == 1:
+		return "EASE_IN"
+	if index == 2:
+		return "EASE_OUT"
+	if index == 3:
+		return "EASE_IN_OUT"
+	return "LINEAR"
+
+
+func easing_of(index: int) -> Easing:
+	if index == 1:
+		return Easing.EASE_IN
+	if index == 2:
+		return Easing.EASE_OUT
+	if index == 3:
+		return Easing.EASE_IN_OUT
+	return Easing.LINEAR
+
+
+# G: how the camera follows. The dead zone is in screen pixels: it keeps its size when zoomed.
+func apply_camera_preset():
+	if camera_preset == 0:
+		set_camera_smoothing(0)
+		set_camera_dead_zone(vec2(0, 0))
+		print("street: the camera follows at once")
+	elif camera_preset == 1:
+		set_camera_smoothing(4)
+		set_camera_dead_zone(vec2(0, 0))
+		print("street: the camera follows smoothly")
+	elif camera_preset == 2:
+		set_camera_smoothing(0)
+		set_camera_dead_zone(vec2(80, 40))
+		print("street: the camera follows at once, with a dead zone")
+	else:
+		set_camera_smoothing(4)
+		set_camera_dead_zone(vec2(80, 40))
+		print("street: the camera follows smoothly, with a dead zone")
+
+
+# V: along the street and back with one easing, then following the visitor again.
+func glide_street(index: int):
+	var easing: Easing = easing_of(index)
+	print("street: the camera glides " + easing_name(index))
+	move_camera_to(vec2(1100, 220), 2.0, easing)
+	wait(0.3)
+	move_camera_to(vec2(180, 220), 2.0, easing)
+	set_camera_target(visitor)
+	print("street: the camera follows the visitor again")
+
+
+# 9: following a walking actor while zooming in, then a movement and a zoom at the same time.
+func cinematic():
+	print("street: cinematic")
+	start_courier()
+	set_camera_target(courier)
+	zoom_camera_to(1.5, 1.5, Easing.EASE_OUT)
+	wait(1.0)
+	spawn zoom_camera_to(1.0, 2.0, Easing.EASE_IN_OUT)
+	move_camera_to(vec2(640, 220), 2.0, Easing.EASE_IN_OUT)
+	print("street: cinematic over, " + camera_text())
+	set_camera_target(visitor)
+
+
+func start_camera_task(task: coroutine):
+	cancel(camera_task) # Its operation stops where it is.
+	camera_task = task
+
+
+func camera_text() -> string:
+	var text = "camera " + vec2_text(get_camera_position()) + " zoom " + decimals(get_camera_zoom())
+	text += " smoothing " + decimals(get_camera_smoothing()) + " dead zone " + vec2_text(get_camera_dead_zone())
+	return text
 
 
 # A number with at most two decimals, for the log.
@@ -164,9 +250,25 @@ func street_key(key: Key) -> bool:
 			set_tint(visitor, "#B0FFB8")
 	elif key == Key.DIGIT_8:
 		start_courier()
+	elif key == Key.G:
+		camera_preset = (camera_preset + 1) % 4
+		apply_camera_preset()
+	elif key == Key.MINUS:
+		set_camera_smoothing(get_camera_smoothing() / 2.0)
+	elif key == Key.EQUALS:
+		if get_camera_smoothing() == 0.0:
+			set_camera_smoothing(1.0)
+		else:
+			set_camera_smoothing(get_camera_smoothing() * 2.0)
+	elif key == Key.V:
+		start_camera_task(spawn glide_street(camera_easing))
+		camera_easing = (camera_easing + 1) % 4
+	elif key == Key.DIGIT_9:
+		start_camera_task(spawn cinematic())
 	else:
 		return False
 	print("street: " + describe_street())
+	print("street: " + camera_text())
 	return True
 
 
@@ -176,19 +278,21 @@ room:
 		place_at_entry(visitor)
 		set_camera_target(visitor)
 		street_zoomed = False
+		camera_preset = 3
 
 	func ready():
 		rooms_entered += 1
 		play_music("courtyard_theme", 1.5)
 		print("street: U zoom, H stall, J tree, L fog, O mountains, Y sign, W flips, D flag")
 		print("street: 1 day, 2 dusk, 3 night, 0 no light, 4 sign light, 5 visitor light, 6 plank perspective, 7 tint, 8 courier")
+		print("street: G camera following, - and = smoothing, V camera glide, 9 cinematic")
 		spawn haunt(ghost)
 		if touring:
 			smoke()
 
 	# The graphical smoke run (auto_tour): every key once, then the tour saves and loads.
 	func smoke():
-		for key in [Key.H, Key.J, Key.L, Key.O, Key.Y, Key.W, Key.D, Key.DIGIT_2, Key.DIGIT_4, Key.DIGIT_5, Key.DIGIT_6, Key.DIGIT_7, Key.DIGIT_0, Key.DIGIT_4, Key.DIGIT_5, Key.DIGIT_6]:
+		for key in [Key.H, Key.J, Key.L, Key.O, Key.Y, Key.W, Key.D, Key.DIGIT_2, Key.DIGIT_4, Key.DIGIT_5, Key.DIGIT_6, Key.DIGIT_7, Key.DIGIT_0, Key.DIGIT_4, Key.DIGIT_5, Key.DIGIT_6, Key.G, Key.G, Key.G, Key.G, Key.MINUS, Key.EQUALS, Key.V]:
 			street_key(key)
 
 

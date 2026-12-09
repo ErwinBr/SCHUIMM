@@ -809,7 +809,7 @@ non-pauseable context.
 | Speech timers | the speaker; for a line without a speaker, the coroutine that said it | keeps its remaining time; its recorded voice freezes with it |
 | Sounds (`play_sound`) | the coroutine that started it, as it was then | the voice is held from the `pause_game()` (or `set_pauseable`) call on, not from the next frame; a silent playback keeps its remaining time |
 | Music | never | music plays on |
-| Camera follow (`set_camera_target`) | the active room | the camera stays; explicit camera calls still move it |
+| Camera follow (`set_camera_target`), `move_camera_to`, `zoom_camera_to` | the active room | the camera stays and no operation time passes (nothing catches up after the resume); explicit camera calls and zero-duration operations still change it |
 | Room fade (`fade_in`/`fade_out`, transition fades) | the active room (global without a room) | keeps its amount |
 | Interface fades | the interface | keeps its opacity |
 | Room transitions | the active room (global between rooms) | no phase advances and no swap starts; it continues from the same phase after the resume |
@@ -962,16 +962,85 @@ image goes at the first frame after nothing holds the image any more.
 | `get_effective_scale(target: actor) -> float` | immediate | base × perspective |
 | `get_effective_scale(target: object)`, `get_effective_scale(target: layer) -> float` | immediate | the room's perspective scale at the object's or layer's position when it takes part, else 1 (always 1 in an interface scene) |
 | `get_walk_speed` / `set_walk_speed(target: actor, s: float)` | immediate | the reference speed at perspective scale 1; changing it keeps the walk in progress |
-| `get_camera_position() -> vec2` / `set_camera_position(p)` | immediate | the view centre, clamped to the camera's bounds |
-| `get_camera_zoom() -> float` / `set_camera_zoom(z)` | immediate | positive; clamped to the camera's limits |
-| `set_camera_target(target: actor)` / `clear_camera_target()` | immediate | the camera centres on the actor now and follows it smoothly from then on; clearing leaves the camera where it is |
+| `get_camera_position() -> vec2` / `set_camera_position(p)` | immediate | the view centre, clamped to the camera's bounds; setting it stops following and a camera movement |
+| `get_camera_zoom() -> float` / `set_camera_zoom(z)` | immediate | positive; clamped to the camera's limits; setting it stops a zoom operation |
+| `set_camera_target(target: actor)` / `clear_camera_target()` | immediate | the camera centres on the actor now and follows it from then on with its smoothing and dead zone; it stops a camera movement. Clearing leaves the camera where it is |
+| `get_camera_smoothing() -> float` / `set_camera_smoothing(s: float)` | immediate | how quickly the camera follows: 0 at once, larger is quicker; 0 to 1000000, default 4 |
+| `get_camera_dead_zone() -> vec2` / `set_camera_dead_zone(half: vec2)` | immediate | the half width and height, in virtual-screen pixels, in which the followed actor moves without moving the camera; 0 turns an axis off; 0 to 1000000, default (0, 0) |
+| `move_camera_to(position: vec2, seconds: float[, easing: Easing])` | suspending | moves the camera to `position` over `seconds` (0 to 3600; 0 is at once) with the easing (default `Easing.LINEAR`); stops following. Waits until it ends |
+| `zoom_camera_to(zoom: float, seconds: float[, easing: Easing])` | suspending | changes the zoom to `zoom` (clamped to the limits) over `seconds`; following goes on. Waits until it ends |
 
 **The camera** starts again for every room: when a room is created (by a transition or
-`enterRoom`) its camera is the room's authored `"camera"` (a centre and a zoom), or (0, 0) at
-zoom 1, kept inside the room's bounds, and it follows nobody. This happens before the room's
-`init()`, which may change it (`set_camera_position`, `set_camera_zoom`, `set_camera_target`).
-Nothing carries over from the previous room. Screen and room coordinates always use the current
-camera, and `pixel_perfect` snapping applies as before.
+`enterRoom`) its camera is the room's authored `"camera"` (a centre, a zoom, the smoothing and
+the dead zone), or (0, 0) at zoom 1 with smoothing 4 and no dead zone, kept inside the room's
+bounds, and it follows nobody. This happens before the room's `init()`, which may change it.
+Changes at run time belong to that room instance: nothing carries over to the next room, or to
+the same room entered again. Screen and room coordinates always use the current camera, and
+`pixel_perfect` snapping applies as before (to the drawing only: positions stay exact).
+
+#### The camera
+
+**Following.** `set_camera_target(actor)` centres the camera on the actor (within the bounds)
+and from then on follows the actor's logical position: not its perspective scale, parallax,
+zoom factor, hotspot or tint. Each update the camera covers the part
+`1 − exp(−smoothing · dt)` of the distance that is left, so a stationary target is approached
+the same way at any frame rate (a moving target is sampled once per update). Smoothing 0
+follows at once. The dead zone is a rectangle of half extents `(w, h)` in virtual-screen pixels
+around the view centre; in room units it is `(w, h) / zoom`, so it keeps its size on the screen
+when the camera zooms. Inside it the actor moves freely; when it leaves it, the camera moves
+only as far as needed to bring the actor back to the nearest edge (with the smoothing). Each
+axis is independent, and 0 turns an axis off. Following works from the camera's effective
+position, so a camera held at the room's edge builds up no lag. When the actor is gone (its
+room left), the camera stops following and stays where it is.
+
+**Moving and zooming.** `move_camera_to` and `zoom_camera_to` are timed operations with an
+easing (`Easing.LINEAR`: `t`; `EASE_IN`: `t²`; `EASE_OUT`: `1 − (1 − t)²`; `EASE_IN_OUT`: `2t²`
+below one half and `1 − 2(1 − t)²` from it). With `t = elapsed / duration`, the value is
+`start + (destination − start) · ease(t)`, from the effective value when the operation began. It
+ends when its time is up, exactly at the destination: a position the bounds keep the camera
+from stays the requested position (`Camera2D::requestedPosition`), and the camera stops at the
+bound; a later zoom-in or a larger view can reveal it. A zoom destination is clamped to the
+camera's limits when the operation starts. A duration of 0 is the same as the immediate setter.
+Invalid requests (a non-finite position, a zoom that is not positive, a negative, non-finite or
+too long duration) are script errors and change nothing.
+
+**Channels.** The position and the zoom each have at most one operation, and they run
+independently, so a cinematic can do both at once with `spawn`. A new operation on a channel
+starts from where the camera is and replaces the one in progress, whose waiter is cancelled
+("replaced"); the other channel goes on.
+
+| Function | Movement | Zoom operation | Following |
+|---|---|---|---|
+| `set_camera_position` | cancelled | unchanged | stops |
+| `move_camera_to` | replaced | unchanged | stops |
+| `set_camera_zoom` | unchanged | cancelled | unchanged |
+| `zoom_camera_to` | unchanged | replaced | unchanged |
+| `set_camera_target` | cancelled | unchanged | starts (or another actor) |
+| `clear_camera_target` | unchanged | unchanged | stops |
+| `set_camera_smoothing`, `set_camera_dead_zone` | unchanged | unchanged | unchanged (with the new setting) |
+
+Following does not come back on its own after a movement: call `set_camera_target` again.
+
+**Each update**, after the actors moved: the zoom operation advances, then the movement, or
+else (no movement) the following; the bounds and the dead zone use the zoom of this update.
+Following and a movement never both move the camera in one update. A completed operation's
+waiter goes on in the same frame (its outcome is delivered with the others before the scripts
+run). A paused room freezes all three, and no time is counted while it is paused, so nothing
+catches up after the resume; an unpauseable room's camera goes on.
+
+**Ending.** Cancelling the waiting coroutine stops its operation where it is. Leaving the room
+(a transition, entering a room directly, restarting, ending the session, or a fatal error)
+cancels both operations and stops following; the next room starts from its own camera.
+
+```
+# A short cinematic: follow the courier while zooming in, then move and zoom out together.
+func cinematic():
+	set_camera_target(get_actor("courier"))
+	zoom_camera_to(1.5, 1.5, Easing.EASE_OUT)
+	spawn zoom_camera_to(1.0, 2.0, Easing.EASE_IN_OUT)
+	move_camera_to(vec2(640, 220), 2.0, Easing.EASE_IN_OUT)
+	set_camera_target(get_actor("visitor"))
+```
 
 Invalid requests are script errors naming the function, with the script location and call
 stack. Examples are a scale of 0, a non-finite position, an unknown animation, or a walk for an

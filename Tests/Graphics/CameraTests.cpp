@@ -128,3 +128,56 @@ SCHUIMM_TEST(Camera_PixelSnapRoundsTranslation)
     CHECK_EQ(view.tx, std::round(view.tx));
     CHECK_EQ(view.ty, std::round(view.ty));
 }
+
+SCHUIMM_TEST(Camera_SmoothingOfAStationaryTargetDoesNotDependOnTheSteps)
+{
+    // 1 - exp(-s dt) composes exactly: one step of 0.5 s equals fifty of 0.01 s.
+    for (const float smoothing : {0.5f, 4.0f, 12.0f}) {
+        Camera2D one({640, 360});
+        Camera2D many({640, 360});
+        one.follow({300, -120}, 0.5, smoothing);
+        for (int i = 0; i < 50; ++i) many.follow({300, -120}, 0.01, smoothing);
+        checkPoint(one.position(), many.position(), 1e-3);
+        CHECK_NEAR(one.position().x, 300.0 * -std::expm1(-0.5 * static_cast<double>(smoothing)), 1e-3);
+    }
+}
+
+SCHUIMM_TEST(Camera_AGivenDeadZoneReplacesTheCamerasOwn)
+{
+    Camera2D camera({640, 360});
+    camera.setDeadZone({100, 100});
+    // Per axis: 0 turns the axis off; the camera brings the target to the nearest edge.
+    camera.follow({15, 5}, 0.1, 0.0f, {20, 0});
+    checkPoint(camera.position(), {0, 5});
+    camera.follow({50, 5}, 0.1, 0.0f, {20, 0});
+    checkPoint(camera.position(), {30, 5});
+    camera.follow({50, 40}, 0.1, 0.0f, {0, 30});
+    checkPoint(camera.position(), {50, 10});
+    // Exactly on the edge: no movement.
+    camera.follow({70, 40}, 0.1, 0.0f, {20, 30});
+    checkPoint(camera.position(), {50, 10});
+    // The camera's own dead zone is untouched.
+    CHECK(camera.deadZone() == (Vec2{100, 100}));
+}
+
+SCHUIMM_TEST(Camera_TheRequestedPositionSurvivesTheBounds)
+{
+    Camera2D camera({200, 100});
+    camera.setBounds(RectF{0, 0, 400, 300});
+    camera.setPosition({390, 290});
+    checkPoint(camera.position(), {300, 250});
+    CHECK(camera.requestedPosition() == (Vec2{390, 290}));
+    // Zooming in shows more of the room's edge: the camera gets closer to what was asked.
+    camera.setZoom(2.0f);
+    checkPoint(camera.position(), {350, 275});
+    // restore(): the zoom, then the requested position, from which the effective one follows.
+    Camera2D restored({200, 100});
+    restored.setBounds(RectF{0, 0, 400, 300});
+    restored.restore({390, 290}, 1.0f);
+    CHECK(restored.position() == (Vec2{300, 250}));
+    CHECK(restored.requestedPosition() == (Vec2{390, 290}));
+    restored.restore({390, 290}, 2.0f);
+    CHECK(restored.position() == camera.position());
+    restored.restore({0, 0}, 1000.0f); // Clamped to the zoom limits.
+    CHECK_EQ(restored.zoom(), restored.maxZoom());
+}

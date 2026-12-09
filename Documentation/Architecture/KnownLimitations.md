@@ -41,8 +41,13 @@ engine class rather than to what a game sees, the class is named.
   single-texture shader. The batch size is fixed at 4096 quads per draw call.
 * A texture or render target must stay alive until the draws that use it are flushed (at the
   latest the end of the frame). This is documented, not checked.
-* The camera has no rotation and no built-in shake or path behaviours; following is exponential
-  smoothing with an optional dead zone.
+* The camera has no rotation, no shake, no paths and no camera modes, and there is one camera;
+  following is exponential smoothing with an optional dead zone, and `move_camera_to` and
+  `zoom_camera_to` interpolate one value each with four easing curves (no general tweening).
+  Following samples a moving target once per update, so its motion depends slightly on the
+  frame rate (a stationary target's does not). A movement ends on time even where the bounds
+  keep the camera from its destination; it stops at the bound. There is no script function that
+  reports the camera's target or whether an operation is running.
 
 ## Text
 

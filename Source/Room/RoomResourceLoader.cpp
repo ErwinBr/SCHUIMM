@@ -57,13 +57,25 @@ public:
 
         if (const Json* camera = optional(root, "camera")) {
             SCHUIMM_JSON_TRY(readJsonObject(*camera, "camera"));
-            SCHUIMM_JSON_TRY(onlyKnown(*camera, "camera", {"position", "zoom"}));
+            SCHUIMM_JSON_TRY(onlyKnown(*camera, "camera", {"position", "zoom", "smoothing", "dead_zone"}));
             if (const Json* position = optional(*camera, "position")) {
                 SCHUIMM_JSON_TRY(readPoint(*position, "camera.position", room.camera.position));
             }
             if (const Json* zoom = optional(*camera, "zoom")) {
                 SCHUIMM_JSON_TRY(readFloatInRange(*zoom, "camera.zoom", static_cast<double>(minRoomCameraZoom),
                                                   static_cast<double>(maxRoomCameraZoom), room.camera.zoom));
+            }
+            if (const Json* smoothing = optional(*camera, "smoothing")) {
+                SCHUIMM_JSON_TRY(readFloatInRange(*smoothing, "camera.smoothing", 0.0, static_cast<double>(maxCameraSmoothing),
+                                                  room.camera.smoothing));
+            }
+            if (const Json* deadZone = optional(*camera, "dead_zone")) {
+                SCHUIMM_JSON_TRY(readPoint(*deadZone, "camera.dead_zone", room.camera.deadZone));
+                for (const float half : {room.camera.deadZone.x, room.camera.deadZone.y}) {
+                    if (!(half >= 0.0f) || half > maxCameraDeadZone) {
+                        return fail("camera.dead_zone", "half extents must be from 0 to 1000000 virtual-screen pixels");
+                    }
+                }
             }
         }
         if (const Json* script = optional(root, "script")) {
