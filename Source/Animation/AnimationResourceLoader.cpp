@@ -1,7 +1,8 @@
 #include "Animation/AnimationResourceLoader.h"
 
+#include "Animation/SpriteReferenceDecoder.h"
+
 #include "Core/Common/StringBuilder.h"
-#include "Core/Image/Image.h"
 #include "Resource/Json/JsonDecoder.h"
 
 #include <algorithm>
@@ -26,8 +27,7 @@ class Decoder : public json::Decoder {
 public:
     Decoder(std::string_view source, const ImageSizeFunction& imageSize, const SpriteSheetFunction& spriteSheet)
         : json::Decoder(source)
-        , imageSize_(imageSize)
-        , spriteSheet_(spriteSheet)
+        , sprites_(*this, imageSize, spriteSheet)
     {
     }
 
@@ -37,7 +37,10 @@ public:
         SCHUIMM_JSON_TRY(readVersion(root, "animation resource", 1, animationResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "spritesheets", "clips"}));
         AnimationResource resource;
-        if (const Json* sheets = optional(root, "spritesheets")) SCHUIMM_JSON_TRY(readSpriteSheets(*sheets, resource));
+        if (const Json* sheets = optional(root, "spritesheets")) {
+            SCHUIMM_JSON_TRY(sprites_.readSpriteSheets(*sheets, "spritesheets"));
+            resource.spriteSheets = sprites_.spriteSheets();
+        }
         const Json* clips = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "clips", clips));
         SCHUIMM_JSON_TRY(readJsonObject(*clips, "clips"));
@@ -97,14 +100,7 @@ private:
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"sheet", "sprite", "image", "source", "pivot", "hold"}));
-        const bool named = value.contains("sheet") || value.contains("sprite");
-        const bool direct = value.contains("image") || value.contains("source") || value.contains("pivot");
-        if (named && direct) {
-            return fail(path, "a frame uses either a spritesheet sprite (sheet, sprite) or an image (image, source, "
-                              "pivot), not both");
-        }
-        if (!named && !direct) return fail(path, "a frame needs either sheet and sprite, or image");
-        auto sprite = named ? readSheetSprite(value, path) : readImageSprite(value, path);
+        auto sprite = sprites_.readSprite(value, path, "a frame", {"hold"});
         if (!sprite) return std::unexpected(sprite.error());
         AnimationFrame frame{std::move(*sprite), 1};
         if (const Json* hold = optional(value, "hold")) {
@@ -115,108 +111,7 @@ private:
         return frame;
     }
 
-    Result<SpriteDefinition> readSheetSprite(const Json& value, const std::string& path)
-    {
-        const Json* field = nullptr;
-        SCHUIMM_JSON_TRY(required(value, path, "sheet", field));
-        const std::string sheetPath = member(path, "sheet");
-        std::string alias;
-        SCHUIMM_JSON_TRY(readString(*field, sheetPath, alias));
-        const auto sheet = sheets_.find(alias);
-        if (sheet == sheets_.end()) return fail(sheetPath, concat("unknown spritesheet '", alias, "'"));
-        SCHUIMM_JSON_TRY(required(value, path, "sprite", field));
-        const std::string spritePath = member(path, "sprite");
-        std::string name;
-        SCHUIMM_JSON_TRY(readString(*field, spritePath, name));
-        const NamedSprite* sprite = sheet->second.sheet->find(name);
-        if (!sprite) {
-            return fail(spritePath, concat("spritesheet '", alias, "' (", sheet->second.path.view(), ") has no sprite '",
-                                           name, "'"));
-        }
-        return sprite->sprite;
-    }
-
-    Result<SpriteDefinition> readImageSprite(const Json& value, const std::string& path)
-    {
-        const Json* field = nullptr;
-        SCHUIMM_JSON_TRY(required(value, path, "image", field));
-        const std::string imagePath = member(path, "image");
-        std::optional<AssetPath> image;
-        SCHUIMM_JSON_TRY(readAssetPath(*field, imagePath, image));
-        auto size = sizeOf(*image, imagePath);
-        if (!size) return std::unexpected(size.error());
-        SpriteDefinition sprite{std::move(*image), RectI{0, 0, size->width, size->height}, {}};
-        if (const Json* source = optional(value, "source")) {
-            SCHUIMM_JSON_TRY(readSource(*source, member(path, "source"), *size, sprite.source));
-        }
-        if (const Json* pivot = optional(value, "pivot")) {
-            SCHUIMM_JSON_TRY(readPoint(*pivot, member(path, "pivot"), sprite.pivot));
-        }
-        return sprite;
-    }
-
-    Status readSpriteSheets(const Json& value, AnimationResource& resource)
-    {
-        SCHUIMM_JSON_TRY(readJsonObject(value, "spritesheets"));
-        for (const auto& item : value.items()) {
-            const std::string path = member("spritesheets", item.key());
-            if (!json::isValidIdentifier(item.key())) {
-                return fail(path, concat("invalid spritesheet alias '", item.key(),
-                                         "' (letters, digits and '_' only, not starting with a digit)"));
-            }
-            std::optional<AssetPath> sheetPath;
-            SCHUIMM_JSON_TRY(readAssetPath(item.value(), path, sheetPath));
-            auto sheet = spriteSheet_(*sheetPath);
-            if (!sheet) return makeError(sheet.error().code, concat(source(), ": ", path, ": ", sheet.error().message));
-            if (std::find(resource.spriteSheets.begin(), resource.spriteSheets.end(), *sheetPath) ==
-                resource.spriteSheets.end()) {
-                resource.spriteSheets.push_back(*sheetPath);
-            }
-            sheets_.emplace(item.key(), LoadedSheet{std::move(*sheetPath), std::move(*sheet)});
-        }
-        std::sort(resource.spriteSheets.begin(), resource.spriteSheets.end());
-        return {};
-    }
-
-    // [x, y, width, height], integers, inside an image of `image` size.
-    Status readSource(const Json& value, const std::string& path, Extent2D image, RectI& out) const
-    {
-        if (!value.is_array() || value.size() != 4) {
-            return fail(path, concat("expected a rectangle [x, y, width, height], found ", json::describeValue(value)));
-        }
-        SCHUIMM_JSON_TRY(readInteger(value[0], element(path, 0), 0, Image::maxDimension, out.x));
-        SCHUIMM_JSON_TRY(readInteger(value[1], element(path, 1), 0, Image::maxDimension, out.y));
-        SCHUIMM_JSON_TRY(readInteger(value[2], element(path, 2), 1, Image::maxDimension, out.width));
-        SCHUIMM_JSON_TRY(readInteger(value[3], element(path, 3), 1, Image::maxDimension, out.height));
-        // All four are at most 16384: the sums cannot overflow.
-        if (out.x + out.width > image.width || out.y + out.height > image.height) {
-            return fail(path, concat("rectangle [", out.x, ", ", out.y, ", ", out.width, ", ", out.height,
-                                     "] is not inside the ", image.width, "x", image.height, " image"));
-        }
-        return {};
-    }
-
-    Result<Extent2D> sizeOf(const AssetPath& image, const std::string& path)
-    {
-        if (const auto known = sizes_.find(image); known != sizes_.end()) return known->second;
-        auto size = imageSize_(image);
-        if (!size) {
-            return makeError(size.error().code, concat(source(), ": ", path, ": ", size.error().message));
-        }
-        if (size->isEmpty()) return fail(path, concat("image '", image.view(), "' is empty"));
-        sizes_.emplace(image, *size);
-        return *size;
-    }
-
-    struct LoadedSheet {
-        AssetPath path;
-        std::shared_ptr<const SpriteSheet> sheet;
-    };
-
-    const ImageSizeFunction& imageSize_;
-    const SpriteSheetFunction& spriteSheet_;
-    std::map<AssetPath, Extent2D> sizes_;
-    std::map<std::string, LoadedSheet, std::less<>> sheets_; // By alias.
+    SpriteReferenceDecoder sprites_;
 };
 
 } // namespace

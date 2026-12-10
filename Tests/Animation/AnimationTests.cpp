@@ -558,6 +558,53 @@ SCHUIMM_TEST(AnimationPlayer_DifferentFpsPlayAtTheirOwnRate)
     }
 }
 
+SCHUIMM_TEST(AnimationPlayer_ThirteenFpsDoesNotDivideTheFlickRateButStaysExact)
+{
+    // 13 does not divide 705 600 000: a timeline frame lasts 54 276 923 1/13 flicks.
+    static_assert(flicksPerSecond % 13 != 0);
+    const auto resource = uniformClip(13, 4, 13'000);
+    // One second is exactly 13 timeline frames, in one update or in 60 Hz updates.
+    AnimationPlayer once;
+    once.play(clipOf(resource, "c"));
+    once.advance(flicksPerSecond);
+    CHECK_EQ(once.position(), 13 * U);
+    AnimationPlayer sixty;
+    sixty.play(clipOf(resource, "c"));
+    for (int i = 0; i < 60; ++i) sixty.advance(animationFlicks(1.0 / 60.0));
+    CHECK_EQ(sixty.position(), 13 * U);
+    // The boundary of timeline frame 1 lies between two flicks: 54 276 923 flicks fall short of
+    // it by 1/13 flick, one more crosses it. The position arithmetic decides, not rounded time.
+    AnimationPlayer player;
+    player.play(clipOf(resource, "c"));
+    player.advance(flicksPerSecond / 13);
+    CHECK_EQ(player.position(), U - 1);
+    CHECK_EQ(player.timelineFrame(), std::uint64_t{0});
+    player.advance(1);
+    CHECK_EQ(player.position(), U + 12);
+    CHECK_EQ(player.timelineFrame(), std::uint64_t{1});
+    // Exposures still change exactly at their boundaries (hold 13 000: frame 13 000).
+    AnimationPlayer exposures;
+    exposures.play(clipOf(resource, "c"));
+    exposures.advance(1000 * flicksPerSecond - 1); // 13 000 frames minus 13 units.
+    CHECK_EQ(exposures.frameIndex(), std::size_t{0});
+    exposures.advance(1);
+    CHECK_EQ(exposures.position(), 13'000 * U);
+    CHECK_EQ(exposures.frameIndex(), std::size_t{1});
+    // Ten seconds of irregular 1000 Hz-ish updates stay within half a flick per update.
+    AnimationPlayer irregular;
+    irregular.play(clipOf(resource, "c"));
+    double seconds = 0.0;
+    std::uint64_t updates = 0;
+    for (int i = 0; seconds < 10.0; ++i, ++updates) {
+        const double delta = 0.0007 + 0.0006 * ((i * 7919) % 101) / 100.0;
+        irregular.advance(animationFlicks(delta));
+        seconds += delta;
+    }
+    const double expected = seconds * 13.0 * static_cast<double>(U);
+    const double error = std::fabs(static_cast<double>(irregular.position()) - expected);
+    CHECK(error <= static_cast<double>(updates) * 0.5 * 13.0 + 1e3);
+}
+
 SCHUIMM_TEST(AnimationPlayer_UpdateRateDoesNotChangeSpeed)
 {
     // Ten seconds of updates at common rates: exactly 240 timeline frames at 24 FPS.

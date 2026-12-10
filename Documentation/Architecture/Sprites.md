@@ -19,11 +19,11 @@ resources use it ([Animation.md](Animation.md)).
 | Sprite | One piece of artwork: an image, a source rectangle in it and a pivot |
 | Texture page | One image of a spritesheet |
 | Spritesheet | A named collection of reusable sprites across one or more texture pages |
-| Rig | A hierarchical collection of nodes (Milestone 4.10 Part II) |
-| Node | A transformation element that may show a sprite (Part II) |
-| Pose | The evaluated appearance and transformations of a rig (Part II) |
+| Rig | A hierarchical collection of nodes ([Rigs.md](Rigs.md)) |
+| Node | A transformation element that may show a sprite ([Rigs.md](Rigs.md)) |
+| Pose | The evaluated appearance and transformations of a rig ([Rigs.md](Rigs.md)) |
 | Animation clip | An authored animation timeline ([Animation.md](Animation.md)) |
-| Track | A sequence of keyframes controlling a node property (Part II) |
+| Track | A sequence of keyframes controlling a node property ([Rigs.md](Rigs.md)) |
 | Playback channel | An independently playing animation (later parts) |
 | Timeline frame | An authored unit of time at a clip's FPS |
 | Exposure | The number of timeline frames for which a sprite is shown |

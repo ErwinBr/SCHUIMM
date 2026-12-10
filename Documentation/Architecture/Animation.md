@@ -4,7 +4,9 @@ Frame-based 2D animation lives in `Source/Animation` (library `schuimm_animation
 - reusable sprites and spritesheets (`*.sprites.json`, [Sprites.md](Sprites.md));
 - immutable animation resources (`*.anim.json`): clips with their own frame rate;
 - playback state (`AnimationPlayer`): a precise position on a clip's timeline;
-- converting engine time to animation time (`Animation/AnimationTime.h`).
+- converting engine time to animation time (`Animation/AnimationTime.h`);
+- rigs of hierarchical nodes (`*.rig.json`) animated by keyframe clips (`*.clip.json`), and
+  pose evaluation ([Rigs.md](Rigs.md)).
 
 It does not depend on actors, rooms, scripts or the GPU. Actors use it ([Actors.md](Actors.md)),
 and so do room and interface objects and scenery layers ([Rooms.md](Rooms.md)).
@@ -132,6 +134,19 @@ clamped to 0.25 s. `animationFlicks(seconds)` converts a delta once into an inte
 - negative, zero and non-finite deltas give 0; a delta over 10^6 s counts as 10^6 s
   (`maxAdvanceSeconds`).
 
+The rounding can only add up across updates whose deltas are not whole flicks. The worst case is
+bounded, not zero: at 1000 irregular updates a second for an hour (3.6 million updates of at most
+half a flick, 0.709 ns, each) a clip may drift by at most about **2.55 ms**, a small fraction of
+one frame at any FPS; in practice the errors of irregular deltas largely cancel. The quantization
+itself (1.4 ns) is far below anything visible. The positions are never rounded (below), so the
+exposure boundaries stay exact whatever the update rate.
+
+Not every FPS divides the flick rate: at 13 FPS a timeline frame lasts 54 276 923 1/13 flicks.
+That does not make playback inexact, because positions count timeline frames, not flicks: one
+second (705 600 000 flicks) at 13 FPS is exactly 13 timeline frames, and frame `k` still starts
+at exactly `k × 705 600 000` position units. Only the *moment* of a boundary falls between two
+flicks; playback crosses it at the first update that reaches it.
+
 The conversion is stateless. Each player keeps its own exact position, so an entity frozen by the
 game pause simply receives no time ([Adventure.md](Adventure.md#game-pausing)): it keeps its
 sprite and the fraction of its current timeline frame, and resumes with the same phase.
@@ -188,7 +203,8 @@ says whether a state is one the clip can be in, and `restoreState` refuses any o
 
 ## Not included
 
-There are no animation events, keyframe tracks, blending, cross-fading, state machines,
+Keyframe tracks belong to rig clips ([Rigs.md](Rigs.md)), not to sprite animations. There are
+no animation events, blending, cross-fading, state machines,
 skeletal animation, fractional FPS (23.976), runtime atlas packing or automatic page splitting.
 Changing direction does not keep the phase of the previous clip: see
 [Actors.md](Actors.md#facing-and-directional-animation).
@@ -202,6 +218,10 @@ Changing direction does not keep the phase of the previous clip: see
   sheets and images keeping their codes;
 - loading from assets through the shared caches;
 - `animationFlicks`: exact common rates, rounding, invalid and huge deltas;
+- 13 FPS, which does not divide the flick rate: one second is exactly 13 timeline frames (in one
+  update or at 60 Hz), a boundary between two flicks is crossed by the position arithmetic,
+  exposures change exactly at their boundaries, and irregular updates stay within half a flick
+  each;
 - playback: the 24 FPS fractional table, exact exposure boundaries, ones, twos and threes, mixed
   holds, FPS 1 to 240, update rates 25 to 240 Hz and irregular ones, split versus whole intervals,
   multiple loops in one update, 10^6 s and `uint64` maximum updates, no drift over 1000 loops,

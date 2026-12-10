@@ -11,8 +11,15 @@
 // (k * timelineUnitsPerFrame) are exact integers and the fractional frame is never lost.
 //
 // Rounding: animationFlicks() rounds each update's seconds to the nearest flick, once. The error
-// is at most half a flick (0.71 ns) per update and zero for the rates above; at 1000 irregular
-// updates a second it stays below a millisecond per hour. Documentation/Architecture/Animation.md.
+// is at most half a flick (about 0.709 ns) per update and zero for the rates above. It can only
+// add up over updates whose deltas are not whole flicks: in the worst case, 1000 irregular
+// updates a second for an hour (3.6 million updates), at most 3.6e6 x 0.709 ns = about 2.55 ms,
+// far below one frame at any FPS, and in practice the errors of irregular deltas largely cancel.
+// Positions themselves are never rounded: a timeline frame starts at exactly
+// k * timelineUnitsPerFrame for every FPS, so exposure boundaries are exact integers.
+// Not every FPS divides the flick rate (13 does not), so the *time* of a boundary may fall between
+// two flicks; the boundary is then crossed at the first update that reaches it, exactly as
+// position arithmetic says. Documentation/Architecture/Animation.md.
 
 #include <cstdint>
 

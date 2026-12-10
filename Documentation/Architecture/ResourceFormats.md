@@ -5,7 +5,8 @@ SCHUIMM's authored resource formats are JSON:
 - rooms ([Rooms.md](Rooms.md));
 - actors ([Actors.md](Actors.md));
 - spritesheets ([Sprites.md](Sprites.md));
-- animations ([Animation.md](Animation.md)).
+- animations ([Animation.md](Animation.md));
+- rigs and keyframe clips ([Rigs.md](Rigs.md)).
 
 All of them are read with the shared decoder in `Resource/Json` ([Resources.md](Resources.md#json-resource-formats-resourcejson)).
 Script sources (`.sch`) are text; the compiled game program is a generated binary format

@@ -1,5 +1,6 @@
-# Frame-based 2D animation: reusable sprites and spritesheets (*.sprites.json), immutable animation
-# resources (*.anim.json), playback state and the conversion from engine time to animation time
+# 2D animation: reusable sprites and spritesheets (*.sprites.json), immutable animation resources
+# (*.anim.json), rigs of hierarchical nodes (*.rig.json) with keyframe clips (*.clip.json) and pose
+# evaluation, playback state and the conversion from engine time to animation time
 # (flicks). Independent of actors, rooms, scripts and the GPU. JSON decoding
 # (Schuimm::ResourceJson) is private.
 add_library(schuimm_animation STATIC
@@ -7,6 +8,13 @@ add_library(schuimm_animation STATIC
     AnimationResource.cpp
     AnimationResourceLoader.cpp
     AnimationTime.cpp
+    KeyframeClip.cpp
+    KeyframeClipLoader.cpp
+    NodeValueDecoder.cpp
+    Pose.cpp
+    Rig.cpp
+    RigLoader.cpp
+    SpriteReferenceDecoder.cpp
     SpriteSheet.cpp
     SpriteSheetLoader.cpp)
 add_library(Schuimm::Animation ALIAS schuimm_animation)

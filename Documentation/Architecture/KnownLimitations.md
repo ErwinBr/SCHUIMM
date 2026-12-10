@@ -203,11 +203,15 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   drawn and picked: an entity's logical position, interaction position, navigation and depth stay
   in room space, and the camera follows logical positions. Actors and items cannot be rotated or
   flipped; text objects cannot be flipped. Items have no authored opacity or tint (scripts only).
-* Animation supports one track and has no animation events, keyframe tracks, blending, state
-  machines or skeletal animation. A script can wait for a non-looping playback to finish.
+* Animation supports one track and has no animation events, blending, state machines or
+  skeletal animation. A script can wait for a non-looping playback to finish.
+  [Rigs and keyframe clips](Rigs.md) load and evaluate, but nothing plays them yet (Milestone 4.10
+  Part II, Stage A). Rigs have no mesh deformation, inverse kinematics or constraints; at most
+  1024 nodes, 64 levels deep.
 * Clip frame rates are whole numbers from 1 to 240 FPS (no 23.976), and a clip is at most 2^20
   timeline frames. Animation time is rounded to the nearest flick (1/705 600 000 s) once per
-  update: exact for every common update rate, at most half a flick per update otherwise.
+  update: exact for every common update rate, at most half a flick per update otherwise (at
+  most about 2.55 ms per hour at 1000 irregular updates a second).
 * [Spritesheets](Sprites.md) are authored by hand or by an external tool: the engine does not
   pack atlases, split oversized pages or trim artwork. A page larger than the GPU's maximum
   texture size loads (only its header is read) but fails when its texture is created, with the

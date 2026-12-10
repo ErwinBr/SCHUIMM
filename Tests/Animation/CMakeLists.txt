@@ -1,7 +1,7 @@
-# Spritesheets, animation resources, playback and timing. Headless: image sizes come from a fake
+# Spritesheets, animation resources, rigs, keyframe clips, pose evaluation, playback and timing. Headless: image sizes come from a fake
 # (or from PNG headers in a scratch asset root), no graphics context.
 schuimm_add_test(AnimationTests
-    SOURCES AnimationTests.cpp SpriteSheetTests.cpp
+    SOURCES AnimationTests.cpp RigTests.cpp SpriteSheetTests.cpp
     LIBRARIES Schuimm::Animation
     LABELS unit)
 target_include_directories(AnimationTests PRIVATE "${PROJECT_SOURCE_DIR}/Tests/Resource")
