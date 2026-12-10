@@ -8874,6 +8874,11 @@ func bad_smoothing():
 
 func bad_dead_zone():
 	set_camera_dead_zone(vec2(-1, 0))
+
+func far(to: vec2):
+	set_camera_position(vec2(150, 100))
+	move_camera_to(to, 1.0, Easing.LINEAR)
+	print("far")
 )";
 
 void checkNear(Vec2 actual, Vec2 expected, double tolerance = 1e-3)
@@ -9439,6 +9444,115 @@ SCHUIMM_TEST(CameraDirection_SnapshotsOfALargeRoomKeepTheCameraExact)
     expectRefused(g, &camera, requested, "requested", "movement puts");
     g.frames(4, 0.3);
     CHECK(camera.position() == (Vec2{51234.5f, 30000.25f}));
+}
+
+namespace {
+
+// The camera's effective position for this requested position and zoom (its room's bounds).
+Vec2 boundedPosition(const Camera2D& live, Vec2 requested, float zoom)
+{
+    Camera2D camera = live;
+    camera.restore(requested, zoom);
+    return camera.position();
+}
+
+// `value` moved by `steps` floats.
+float floatSteps(float value, int steps)
+{
+    for (int i = 0; i < steps; ++i) value = std::nextafter(value, std::numeric_limits<float>::infinity());
+    return value;
+}
+
+// A requested position with its matching effective position: only the movement can object.
+SessionSnapshot withRequested(const SessionSnapshot& snapshot, const Camera2D& live, Vec2 requested)
+{
+    SessionSnapshot copy = snapshot;
+    copy.world.camera->requested = requested;
+    copy.world.camera->position = boundedPosition(live, requested, copy.world.camera->zoom);
+    return copy;
+}
+
+std::string cameraFrame(Game& g, const Camera2D& camera)
+{
+    return concat(camera.requestedPosition().x, ",", camera.requestedPosition().y, " ", camera.position().x, ",", camera.position().y,
+                  " ", g.joined());
+}
+
+} // namespace
+
+// The movement's tolerance is per axis and as small as the interpolation's actual error: a huge
+// destination on one axis (allowed: the requested position may lie beyond the bounds) does not
+// loosen the other, and movements between huge coordinates of opposite signs, where the
+// interpolation cancels, are still checked to a fraction of a pixel.
+SCHUIMM_TEST(CameraDirection_SnapshotsCheckEachAxisOfAMovement)
+{
+    Camera2D camera({200, 100});
+    Game g;
+    addPauseGame(g, {}, cameraScript, {}, nullptr, &camera);
+    (void)g.joined();
+    const std::vector<Vec2> destinations = {{1e9f, 100}, {150, 1e9f}, {-1e9f, 100}, {150, -1e9f}, {1e9f, -1e9f}, {250, 200}};
+    for (const Vec2 destination : destinations) {
+        (void)startCamera(g, "far", {vec2Arg(destination)});
+        g.frames(1, 0.0);
+        g.frames(5, 0.1);
+        REQUIRE(direction(g).move.has_value());
+        auto snapshot = g.runtime->captureSnapshot();
+        REQUIRE(snapshot.has_value());
+        const Status valid = g.runtime->validateSnapshot(*snapshot);
+        if (!valid) std::fprintf(stderr, "%g,%g: %s\n", static_cast<double>(destination.x), static_cast<double>(destination.y), valid.error().message.c_str());
+        REQUIRE(valid.has_value());
+        const Vec2 requested = snapshot->world.camera->requested;
+        // An ordinary axis (start and destination near the room) is held to a fraction of a
+        // pixel; a huge one to the float steps its values have.
+        const auto ordinary = [](float start, float end) { return std::fabs(start) < 1e4f && std::fabs(end) < 1e4f; };
+        const bool xOrdinary = ordinary(150.0f, destination.x);
+        const bool yOrdinary = ordinary(100.0f, destination.y);
+        for (const float off : {100.0f, 1.0f, 0.01f}) {
+            if (xOrdinary) expectRefused(g, &camera, withRequested(*snapshot, camera, {requested.x + off, requested.y}), "x", "movement puts");
+            if (yOrdinary) expectRefused(g, &camera, withRequested(*snapshot, camera, {requested.x, requested.y + off}), "y", "movement puts");
+        }
+        if (!xOrdinary) expectRefused(g, &camera, withRequested(*snapshot, camera, {floatSteps(requested.x, 3), requested.y}), "huge x", "movement puts");
+        if (!yOrdinary) expectRefused(g, &camera, withRequested(*snapshot, camera, {requested.x, floatSteps(requested.y, 3)}), "huge y", "movement puts");
+        // Uninterrupted, then restored from the snapshot: the same frames.
+        std::vector<std::string> straight;
+        for (int i = 0; i < 6; ++i) {
+            g.frames(1, 0.1);
+            straight.push_back(cameraFrame(g, camera));
+        }
+        CHECK(straight.back().contains("far"));
+        REQUIRE(restoreInto(g, *snapshot, &camera).has_value());
+        CHECK(camera.requestedPosition() == requested);
+        for (int i = 0; i < 6; ++i) {
+            g.frames(1, 0.1);
+            CHECK_EQ(cameraFrame(g, camera), straight[static_cast<std::size_t>(i)]);
+        }
+        CHECK(camera.requestedPosition() == destination);
+    }
+
+    // Between huge coordinates of opposite signs (made up: a movement starts where the camera is,
+    // inside the room): half way the values cancel to about 0, still checked to 1e-3 pixels.
+    (void)startCamera(g, "far", {vec2Arg({250, 200})});
+    g.frames(1, 0.0);
+    g.frames(5, 0.1);
+    auto snapshot = g.runtime->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(snapshot->world.cameraDirection.move.has_value());
+    CameraMoveRecord& move = *snapshot->world.cameraDirection.move;
+    move.start = {-1e9f, -1e9f};
+    move.destination = {1e9f, 1e9f};
+    const Vec2 middle = cameraPositionAt(move.start, move.destination, move.elapsed, move.duration, static_cast<Easing>(move.easing));
+    CHECK(std::fabs(middle.x) < 1000.0f);
+    const SessionSnapshot crossing = withRequested(*snapshot, camera, middle);
+    REQUIRE(g.runtime->validateSnapshot(crossing).has_value());
+    for (const float off : {1.0f, 0.001f}) {
+        expectRefused(g, &camera, withRequested(crossing, camera, {middle.x + off, middle.y}), "crossing x", "movement puts");
+        expectRefused(g, &camera, withRequested(crossing, camera, {middle.x, middle.y - off}), "crossing y", "movement puts");
+    }
+    REQUIRE(restoreInto(g, crossing, &camera).has_value());
+    g.frames(6, 0.1);
+    CHECK(camera.requestedPosition() == (Vec2{1e9f, 1e9f}));
+    CHECK(camera.position() == (Vec2{300, 250}));
+    CHECK(g.joined().contains("far\n"));
 }
 
 // set_camera_zoom and zoom_camera_to take the same zooms: finite, positive and at most 1e30,

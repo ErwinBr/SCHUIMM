@@ -327,10 +327,20 @@ What is recorded:
   * **Effective position:** the one the requested position, the room's bounds, the viewport and
     the zoom give.
 
-  These comparisons allow 8 float ulps of the largest magnitude involved (at least 1; for
-  positions also the room's larger side). The saved values are floats computed by the same
-  expressions validation repeats; the margin covers compilers that contract them differently.
-  In a 65536-pixel room that is about 0.06 pixels.
+  Every comparison is per axis: a coordinate's tolerance depends only on that coordinate's own
+  values, so a huge destination on one axis does not loosen the other.
+  * **Operation values** (the zoom and the requested position) are computed in double from
+    float endpoints and then rounded to float. They may differ by one float spacing at the
+    larger of the two values, for each machine's rounding, plus `16 · DBL_EPSILON ·
+    (|start| + |destination|)` for the double arithmetic, whichever way a compiler contracts
+    it.
+  * The second term comes from the endpoints, so it also covers cancellation: a movement from
+    −1e9 to 1e9 passes 0 with an error under 1e-5 pixels. For ordinary coordinates the
+    tolerance is a few millionths of a pixel. At 5e8 it is 32 pixels, which is one float step
+    there.
+  * **The effective position** comes from float arithmetic in `Camera2D`. It may differ by 8
+    float ulps of that axis's room extent (at least 1), about 0.06 pixels in a 65536-pixel
+    room.
 * **Camera availability:** the snapshot has a camera exactly when the session does. A session
   without a camera (a headless host may run without one; a camera needs no graphics device)
   refuses a snapshot with a camera, and one with a camera refuses a snapshot without. A

@@ -260,6 +260,25 @@ Status checkText(const room::TextAppearance& text, const GameFonts& fonts, const
     return {};
 }
 
+// How far a saved camera operation value (a coordinate or a zoom) may lie from the value
+// validation computes for it (cameraPositionAt / cameraZoomAt) and still be the same value. Both
+// compute start + (destination - start) * ease(t) in double from float endpoints and round the
+// result to float. In double, each step (the subtraction, the product, the sum, and ease()'s own
+// few ulps times |destination - start|) errs by at most a few units of DBL_EPSILON times
+// |start| + |destination|, and a compiler that contracts the expression (FMA) changes only that;
+// 16 of them is generous and still under 1e-5 pixels at coordinates of 1e9. This
+// term is taken from the endpoints, not the result, so it also covers cancellation (a movement
+// from -1e9 to 1e9 passes 0 with an error of that size). Each machine then rounds to float, by
+// at most half a float spacing: one spacing at the larger of the two values covers both. It
+// uses only this one component's values, so a large coordinate never loosens another axis.
+double interpolationTolerance(float saved, float expected, float start, float destination) noexcept
+{
+    const double magnitude = std::max(std::fabs(static_cast<double>(saved)), std::fabs(static_cast<double>(expected)));
+    const double spacing = static_cast<double>(std::nextafter(static_cast<float>(magnitude), std::numeric_limits<float>::infinity())) - magnitude;
+    const double endpoints = std::fabs(static_cast<double>(start)) + std::fabs(static_cast<double>(destination));
+    return spacing + 16.0 * std::numeric_limits<double>::epsilon() * endpoints;
+}
+
 } // namespace
 
 // --- eligibility ------------------------------------------------------------------------------------
@@ -970,25 +989,21 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
             return std::unexpected(worldInvalid("camera zoom", "token", "belongs to two operations"));
         }
     }
-    // The camera is where its operations and its bounds put it. Every saved value is a float the
-    // engine computed with the same float expressions repeated here (cameraZoomAt,
-    // cameraPositionAt, Camera2D's limits), so they agree to within a few units in the last place
-    // of the largest magnitude involved; 8 ulps also allow for compilers that contract these
-    // expressions differently (a save may move between machines). In a 65536-pixel room that is
-    // about 0.06 pixels.
+    // The camera is where its operations and its bounds put it, per axis: one coordinate's
+    // magnitude never widens the other's tolerance.
     if (world.camera && live != nullptr) {
         const CameraRecord& camera = *world.camera;
         const CameraDirectionRecord& direction = world.cameraDirection;
-        const auto nearlyEqual = [](float a, float b, float scale) {
-            const float magnitude = std::max({1.0f, std::fabs(a), std::fabs(b), scale});
-            return std::fabs(a - b) <= 8.0f * std::numeric_limits<float>::epsilon() * magnitude;
+        const auto interpolated = [](float saved, float expected, float start, float destination) {
+            return std::fabs(static_cast<double>(saved) - static_cast<double>(expected)) <=
+                   interpolationTolerance(saved, expected, start, destination);
         };
         if (direction.zoom) {
             const CameraZoomRecord& zoom = *direction.zoom;
             // Also at elapsed 0: the operation starts from the camera's zoom, and only
             // set_camera_zoom changes the zoom while it runs (and it ends the operation).
             const float expected = cameraZoomAt(zoom.start, zoom.destination, zoom.elapsed, zoom.duration, static_cast<Easing>(zoom.easing));
-            if (!nearlyEqual(camera.zoom, expected, 0.0f)) {
+            if (!interpolated(camera.zoom, expected, zoom.start, zoom.destination)) {
                 return std::unexpected(worldInvalid("camera", "zoom", "is not where the zoom operation puts it"));
             }
         }
@@ -997,22 +1012,26 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
             // the camera still has the requested position it had (perhaps beyond the bounds).
             const CameraMoveRecord& move = *direction.move;
             const Vec2 expected = cameraPositionAt(move.start, move.destination, move.elapsed, move.duration, static_cast<Easing>(move.easing));
-            const float scale = std::max({std::fabs(move.start.x), std::fabs(move.start.y), std::fabs(move.destination.x),
-                                          std::fabs(move.destination.y)});
-            if (!nearlyEqual(camera.requested.x, expected.x, scale) || !nearlyEqual(camera.requested.y, expected.y, scale)) {
+            if (!interpolated(camera.requested.x, expected.x, move.start.x, move.destination.x) ||
+                !interpolated(camera.requested.y, expected.y, move.start.y, move.destination.y)) {
                 return std::unexpected(worldInvalid("camera", "requested", "is not where the movement puts it"));
             }
         }
         // The effective position is the one the requested position gives with the room's bounds,
-        // the viewport and the zoom.
+        // the viewport and the zoom: float arithmetic in Camera2D on values up to the room's
+        // extent on that axis, so 8 float ulps of that extent (about 0.06 pixels in a
+        // 65536-pixel room) allow for compilers that contract it differently.
         if (roomSize) {
             Camera2D expected = *live;
             const RectF bounds{0, 0, static_cast<float>(roomSize->width), static_cast<float>(roomSize->height)};
             expected.setBounds(bounds);
             expected.restore(camera.requested, camera.zoom);
-            const float scale = std::max(bounds.width, bounds.height);
-            if (!nearlyEqual(camera.position.x, expected.position().x, scale) ||
-                !nearlyEqual(camera.position.y, expected.position().y, scale)) {
+            const auto bounded = [](float a, float b, float extent) {
+                const float magnitude = std::max({1.0f, std::fabs(a), std::fabs(b), extent});
+                return std::fabs(a - b) <= 8.0f * std::numeric_limits<float>::epsilon() * magnitude;
+            };
+            if (!bounded(camera.position.x, expected.position().x, bounds.width) ||
+                !bounded(camera.position.y, expected.position().y, bounds.height)) {
                 return std::unexpected(worldInvalid("camera", "position", "is not where the requested position puts the camera"));
             }
         }
