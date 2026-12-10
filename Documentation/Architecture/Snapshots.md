@@ -314,9 +314,28 @@ What is recorded:
   refuses non-finite values, a zoom (or zoom destination) outside the limits, negative or too
   large smoothing and dead zones, an unknown easing, a duration that is not positive (or longer
   than 3600 s), an elapsed time outside `[0, duration)`, an operation without a room and camera,
-  an operation whose token is not a pending token of its own, a movement while the camera follows
-  an actor, and an effective position other than the one the requested position, the room's
-  bounds, the viewport and the zoom give.
+  an operation whose token is not a pending token of its own, and a movement while the camera
+  follows an actor. The camera must also be where its operations put it:
+  * **Zoom:** with a zoom operation, the saved zoom is the one its start, destination, duration,
+    elapsed time and easing give (`cameraZoomAt`, shared with the update), at any elapsed time:
+    the operation begins at the camera's zoom.
+  * **Requested position:** with a movement that has had an update (elapsed time above 0), the
+    requested position is the one the movement gives (`cameraPositionAt`). A movement that has
+    not had its first update yet (started this frame, or while paused) is not checked against
+    its start. It starts from the effective position, while the camera keeps its earlier
+    requested position, perhaps beyond the bounds, until that update.
+  * **Effective position:** the one the requested position, the room's bounds, the viewport and
+    the zoom give.
+
+  These comparisons allow 8 float ulps of the largest magnitude involved (at least 1; for
+  positions also the room's larger side). The saved values are floats computed by the same
+  expressions validation repeats; the margin covers compilers that contract them differently.
+  In a 65536-pixel room that is about 0.06 pixels.
+* **Camera availability:** the snapshot has a camera exactly when the session does. A session
+  without a camera (a headless host may run without one; a camera needs no graphics device)
+  refuses a snapshot with a camera, and one with a camera refuses a snapshot without. A
+  camera-less snapshot must have no follow target and no camera operations: nothing could
+  finish them.
 * **Cursor:** the cursor or the item shown as cursor, and whether it is visible.
 * **Speech settings:** `set_speech_*()` overrides of entities that still exist (overrides of
   destroyed entities can never apply again and are left out) and the narration position.

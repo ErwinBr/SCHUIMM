@@ -75,6 +75,15 @@ class InterfaceScene;
 class SaveRepository;
 struct ItemInstance;
 
+// Scripted camera operations (CameraNatives.cpp): the zoom and the requested position at this
+// elapsed time of an operation; exactly the destination once the time is up. Shared by the
+// update and snapshot validation.
+[[nodiscard]] float cameraZoomAt(float start, float destination, double elapsed, double duration, Easing easing) noexcept;
+[[nodiscard]] Vec2 cameraPositionAt(Vec2 start, Vec2 destination, double elapsed, double duration, Easing easing) noexcept;
+// A script's zoom (set_camera_zoom, zoom_camera_to): finite, positive and at most 1e30, clamped
+// to the camera's limits while still a double, then a float.
+[[nodiscard]] Result<float> scriptCameraZoom(double value, const Camera2D& camera);
+
 // The script enum adventure.Direction and the engine's Facing, mapped by an explicit table (not
 // by ordinal).
 [[nodiscard]] room::Facing facingFromDirection(std::uint32_t directionOrdinal) noexcept;

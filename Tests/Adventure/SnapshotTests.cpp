@@ -801,6 +801,147 @@ SCHUIMM_TEST(Camera_InconsistentCameraStateIsRejected)
     CHECK(w.joined().contains("filmed\nvec2(500.0, 400.0)\nfollowing\n"));
 }
 
+namespace {
+
+// Where the camera of `w` is with this requested position and zoom (its room's bounds).
+Vec2 effectivePosition(WorldGame& w, Vec2 requested, float zoom)
+{
+    const Camera2D* live = w.runtime().context().camera();
+    REQUIRE(live != nullptr);
+    Camera2D camera = *live;
+    camera.restore(requested, zoom);
+    return camera.position();
+}
+
+} // namespace
+
+// The camera must be where its operations put it: a zoom, a requested position or an effective
+// position the operations' progress (or the bounds) do not give is refused, also when it is off
+// by a fraction of a pixel, and so is an operation whose time or easing changed alone.
+SCHUIMM_TEST(Camera_StateAgainstItsOperationsIsChecked)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("film");
+    w.frames(10, 0.1); // Moving (EASE_IN_OUT) and zooming (EASE_OUT).
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(snapshot->world.camera.has_value());
+    REQUIRE(snapshot->world.cameraDirection.move.has_value());
+    REQUIRE(snapshot->world.cameraDirection.zoom.has_value());
+    const CameraMoveRecord& move = *snapshot->world.cameraDirection.move;
+    const CameraZoomRecord& zoom = *snapshot->world.cameraDirection.zoom;
+    REQUIRE(move.elapsed > 0.0);
+    REQUIRE(move.elapsed + 0.05 < move.duration);
+    REQUIRE(zoom.elapsed + 0.05 < zoom.duration);
+    REQUIRE(move.easing == static_cast<std::uint8_t>(Easing::EaseInOut));
+    REQUIRE(zoom.easing == static_cast<std::uint8_t>(Easing::EaseOut));
+    REQUIRE(w.session->validateSnapshot(*snapshot).has_value());
+    // The camera's own values, kept consistent with each other (the effective position follows
+    // the requested position and the zoom), so only the operation is contradicted.
+    expectRejected(w, *snapshot, "zoom", "zoom operation puts", [&](SessionSnapshot& s) {
+        CameraRecord& camera = *s.world.camera;
+        camera.zoom += 0.05f;
+        camera.position = effectivePosition(w, camera.requested, camera.zoom);
+    });
+    expectRejected(w, *snapshot, "requested", "movement puts", [&](SessionSnapshot& s) {
+        CameraRecord& camera = *s.world.camera;
+        camera.requested.x += 1.0f;
+        camera.position = effectivePosition(w, camera.requested, camera.zoom);
+    });
+    // A hundredth of a pixel: the earlier relative tolerance (1e-3) took several pixels.
+    expectRejected(w, *snapshot, "effective", "requested position puts", [](SessionSnapshot& s) { s.world.camera->position.x += 0.01f; });
+    expectRejected(w, *snapshot, "effective y", "requested position puts", [](SessionSnapshot& s) { s.world.camera->position.y -= 0.01f; });
+    // The operation changed, the camera not.
+    expectRejected(w, *snapshot, "movement elapsed", "movement puts", [](SessionSnapshot& s) { s.world.cameraDirection.move->elapsed += 0.05; });
+    expectRejected(w, *snapshot, "zoom elapsed", "zoom operation puts", [](SessionSnapshot& s) { s.world.cameraDirection.zoom->elapsed += 0.05; });
+    expectRejected(w, *snapshot, "movement easing", "movement puts", [](SessionSnapshot& s) {
+        s.world.cameraDirection.move->easing = static_cast<std::uint8_t>(Easing::Linear);
+    });
+    expectRejected(w, *snapshot, "zoom easing", "zoom operation puts", [](SessionSnapshot& s) {
+        s.world.cameraDirection.zoom->easing = static_cast<std::uint8_t>(Easing::Linear);
+    });
+    expectRejected(w, *snapshot, "movement destination", "movement puts", [](SessionSnapshot& s) { s.world.cameraDirection.move->destination.y += 3.0f; });
+    expectRejected(w, *snapshot, "zoom start", "zoom operation puts", [](SessionSnapshot& s) { s.world.cameraDirection.zoom->start += 0.25f; });
+    // A session with a camera needs the snapshot's camera.
+    expectRejected(w, *snapshot, "no camera", "the snapshot has no camera", [](SessionSnapshot& s) {
+        s.world.camera.reset();
+        s.world.cameraDirection.move.reset();
+        s.world.cameraDirection.zoom.reset();
+    });
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    w.frames(14, 0.1);
+    CHECK(w.joined().contains("filmed\nvec2(500.0, 400.0)\nfollowing\n"));
+}
+
+namespace {
+
+// reframe, captured right after its movement starts (before the movement's first update), in a
+// running game or in a paused one (from a coroutine the pause does not hold).
+void startReframe(WorldGame& w, bool paused)
+{
+    (void)w.joined();
+    if (paused) {
+        w.runtime().context().setGamePaused(true);
+        REQUIRE(w.host.start(w.runtime().globals(), "reframe", {}, w.runtime().sessionOwner(), script::Suspension::Allowed, {},
+                             script::pauseKeyGlobalUnpauseable)
+                    .has_value());
+        w.frames(3, 0.1);
+    } else {
+        w.call("reframe");
+        w.frames(1, 0.1);
+    }
+}
+
+} // namespace
+
+// A movement that has not had its first update yet starts from the camera's effective position,
+// while the camera still has its earlier requested position beyond the bounds: a valid state,
+// restored and continued as the uninterrupted game, also when the movement began while paused.
+SCHUIMM_TEST(Camera_ANewMovementRoundTripsBeforeItsFirstUpdate)
+{
+    constexpr int frames = 14;
+    for (const bool paused : {false, true}) {
+        std::vector<std::string> straight;
+        {
+            WorldGame w;
+            startReframe(w, paused);
+            w.runtime().context().setGamePaused(false);
+            straight = trace(w, frames);
+        }
+        WorldGame w;
+        startReframe(w, paused);
+        auto snapshot = w.session->captureSnapshot();
+        REQUIRE(snapshot.has_value());
+        REQUIRE(snapshot->world.camera.has_value());
+        REQUIRE(snapshot->world.cameraDirection.move.has_value());
+        const CameraMoveRecord& move = *snapshot->world.cameraDirection.move;
+        CHECK_EQ(move.elapsed, 0.0);
+        CHECK(snapshot->world.camera->requested == (Vec2{-500, -500}));
+        CHECK(move.start == snapshot->world.camera->position);
+        CHECK(!(move.start == snapshot->world.camera->requested));
+        const std::vector<std::byte> encoded = encodeSessionSnapshot(*snapshot);
+        auto decoded = decodeSessionSnapshot(encoded);
+        REQUIRE(decoded.has_value());
+        const Status restored = w.session->restoreSnapshot(*decoded);
+        if (!restored) std::fprintf(stderr, "paused %d: %s\n", paused ? 1 : 0, restored.error().message.c_str());
+        REQUIRE(restored.has_value());
+        const std::vector<std::string> after = trace(w, frames);
+        CHECK_EQ(after.size(), straight.size());
+        for (std::size_t i = 0; i < after.size() && i < straight.size(); ++i) {
+            if (after[i] != straight[i]) {
+                std::fprintf(stderr, "paused %d, frame %zu differs:\n--- straight\n%s--- restored\n%s", paused ? 1 : 0, i,
+                             straight[i].c_str(), after[i].c_str());
+                CHECK(false);
+                break;
+            }
+        }
+        std::string all;
+        for (const std::string& frame : after) all += frame;
+        CHECK(all.contains("reframed\nvec2(400.0, 300.0)\n"));
+    }
+}
+
 SCHUIMM_TEST(Operations_RestoredOperationsEndWithTheirCallers)
 {
     WorldGame w;

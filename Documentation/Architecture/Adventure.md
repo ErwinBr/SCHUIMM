@@ -963,12 +963,12 @@ image goes at the first frame after nothing holds the image any more.
 | `get_effective_scale(target: object)`, `get_effective_scale(target: layer) -> float` | immediate | the room's perspective scale at the object's or layer's position when it takes part, else 1 (always 1 in an interface scene) |
 | `get_walk_speed` / `set_walk_speed(target: actor, s: float)` | immediate | the reference speed at perspective scale 1; changing it keeps the walk in progress |
 | `get_camera_position() -> vec2` / `set_camera_position(p)` | immediate | the view centre, clamped to the camera's bounds; setting it stops following and a camera movement |
-| `get_camera_zoom() -> float` / `set_camera_zoom(z)` | immediate | positive; clamped to the camera's limits; setting it stops a zoom operation |
+| `get_camera_zoom() -> float` / `set_camera_zoom(z)` | immediate | finite, positive and at most 1e30; clamped to the camera's limits; setting it stops a zoom operation |
 | `set_camera_target(target: actor)` / `clear_camera_target()` | immediate | the camera centres on the actor now and follows it from then on with its smoothing and dead zone; it stops a camera movement. Clearing leaves the camera where it is |
 | `get_camera_smoothing() -> float` / `set_camera_smoothing(s: float)` | immediate | how quickly the camera follows: 0 at once, larger is quicker; 0 to 1000000, default 4 |
 | `get_camera_dead_zone() -> vec2` / `set_camera_dead_zone(half: vec2)` | immediate | the half width and height, in virtual-screen pixels, in which the followed actor moves without moving the camera; 0 turns an axis off; 0 to 1000000, default (0, 0) |
 | `move_camera_to(position: vec2, seconds: float[, easing: Easing])` | suspending | moves the camera to `position` over `seconds` (0 to 3600; 0 is at once) with the easing (default `Easing.LINEAR`); stops following. Waits until it ends |
-| `zoom_camera_to(zoom: float, seconds: float[, easing: Easing])` | suspending | changes the zoom to `zoom` (clamped to the limits) over `seconds`; following goes on. Waits until it ends |
+| `zoom_camera_to(zoom: float, seconds: float[, easing: Easing])` | suspending | changes the zoom to `zoom` (the same values as `set_camera_zoom`, clamped alike) over `seconds`; following goes on. Waits until it ends |
 
 **The camera** starts again for every room: when a room is created (by a transition or
 `enterRoom`) its camera is the room's authored `"camera"` (a centre, a zoom, the smoothing and
@@ -999,10 +999,12 @@ below one half and `1 − 2(1 − t)²` from it). With `t = elapsed / duration`,
 `start + (destination − start) · ease(t)`, from the effective value when the operation began. It
 ends when its time is up, exactly at the destination: a position the bounds keep the camera
 from stays the requested position (`Camera2D::requestedPosition`), and the camera stops at the
-bound; a later zoom-in or a larger view can reveal it. A zoom destination is clamped to the
-camera's limits when the operation starts. A duration of 0 is the same as the immediate setter.
-Invalid requests (a non-finite position, a zoom that is not positive, a negative, non-finite or
-too long duration) are script errors and change nothing.
+bound; a later zoom-in or a larger view can reveal it. Both zoom functions take the same zooms:
+finite, positive and at most 1e30, clamped to the camera's limits when the request is made (in
+full precision, so a tiny positive zoom becomes the least zoom, not 0). A duration of 0 is the
+same as the immediate setter. Invalid requests (a non-finite position, a zoom that is not
+accepted, a negative, non-finite or too long duration) are script errors and change nothing:
+an operation they would have replaced goes on.
 
 **Channels.** The position and the zoom each have at most one operation, and they run
 independently, so a cinematic can do both at once with `spawn`. A new operation on a channel

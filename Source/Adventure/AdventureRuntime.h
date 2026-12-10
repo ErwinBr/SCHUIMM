@@ -126,9 +126,6 @@ public:
     // ends with the session.
     [[nodiscard]] Result<script::CoroutineHandle> start(std::string_view function, std::vector<script::Value> arguments = {});
 
-    // How quickly the camera catches up with its target (set_camera_target): exponential
-    // smoothing, Camera2D::follow.
-
     // Starts the game: first the persistent interfaces' init() handlers (in declaration order,
     // synchronously, if the first update() has not run them yet), then the global function start_game(), once per session, as a session coroutine
     // that may suspend (Adventure.md, "Game startup"). Hosts call it after create() (and after

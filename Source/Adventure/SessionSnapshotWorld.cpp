@@ -904,21 +904,20 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
     const auto zoomInRange = [](float zoom) {
         return std::isfinite(zoom) && zoom >= room::minRoomCameraZoom && zoom <= room::maxRoomCameraZoom;
     };
+    // The camera record matches this session: a session with a camera restores one, a session
+    // without one (headless hosts may have none) cannot run camera operations or follow anyone.
+    const Camera2D* live = context.camera();
+    if (live != nullptr && !world.camera) return std::unexpected(worldInvalid("camera", {}, "the snapshot has no camera"));
+    if (live == nullptr && world.camera) return std::unexpected(worldInvalid("camera", {}, "this session has no camera"));
+    if (live == nullptr) {
+        if (!world.cameraTarget.isNull()) return std::unexpected(worldInvalid("camera", "target", "a camera target without a camera"));
+        if (world.cameraDirection.move) return std::unexpected(worldInvalid("camera movement", {}, "without a camera"));
+        if (world.cameraDirection.zoom) return std::unexpected(worldInvalid("camera zoom", {}, "without a camera"));
+    }
     if (world.camera) {
         const CameraRecord& camera = *world.camera;
         if (!finite(camera.position) || !finite(camera.requested) || !zoomInRange(camera.zoom)) {
             return std::unexpected(worldInvalid("camera", {}, "out of range"));
-        }
-        // The effective position is the one the requested position gives with the room's bounds,
-        // the viewport and the zoom.
-        if (const Camera2D* live = context.camera(); live != nullptr && roomSize) {
-            Camera2D expected = *live;
-            expected.setBounds(RectF{0, 0, static_cast<float>(roomSize->width), static_cast<float>(roomSize->height)});
-            expected.restore(camera.requested, camera.zoom);
-            const auto near = [](float a, float b) { return std::fabs(a - b) <= 1e-3f * std::max(1.0f, std::fabs(b)); };
-            if (!near(camera.position.x, expected.position().x) || !near(camera.position.y, expected.position().y)) {
-                return std::unexpected(worldInvalid("camera", "position", "is not where the requested position puts the camera"));
-            }
         }
     }
     if (auto status = reference(world.cameraTarget, Domain::Actor, true, "camera", "target"); !status) return status;
@@ -969,6 +968,53 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         }
         if (direction.move && direction.zoom && direction.move->token == direction.zoom->token) {
             return std::unexpected(worldInvalid("camera zoom", "token", "belongs to two operations"));
+        }
+    }
+    // The camera is where its operations and its bounds put it. Every saved value is a float the
+    // engine computed with the same float expressions repeated here (cameraZoomAt,
+    // cameraPositionAt, Camera2D's limits), so they agree to within a few units in the last place
+    // of the largest magnitude involved; 8 ulps also allow for compilers that contract these
+    // expressions differently (a save may move between machines). In a 65536-pixel room that is
+    // about 0.06 pixels.
+    if (world.camera && live != nullptr) {
+        const CameraRecord& camera = *world.camera;
+        const CameraDirectionRecord& direction = world.cameraDirection;
+        const auto nearlyEqual = [](float a, float b, float scale) {
+            const float magnitude = std::max({1.0f, std::fabs(a), std::fabs(b), scale});
+            return std::fabs(a - b) <= 8.0f * std::numeric_limits<float>::epsilon() * magnitude;
+        };
+        if (direction.zoom) {
+            const CameraZoomRecord& zoom = *direction.zoom;
+            // Also at elapsed 0: the operation starts from the camera's zoom, and only
+            // set_camera_zoom changes the zoom while it runs (and it ends the operation).
+            const float expected = cameraZoomAt(zoom.start, zoom.destination, zoom.elapsed, zoom.duration, static_cast<Easing>(zoom.easing));
+            if (!nearlyEqual(camera.zoom, expected, 0.0f)) {
+                return std::unexpected(worldInvalid("camera", "zoom", "is not where the zoom operation puts it"));
+            }
+        }
+        if (direction.move && direction.move->elapsed > 0.0) {
+            // Each update of the movement sets the requested position. Before its first update
+            // the camera still has the requested position it had (perhaps beyond the bounds).
+            const CameraMoveRecord& move = *direction.move;
+            const Vec2 expected = cameraPositionAt(move.start, move.destination, move.elapsed, move.duration, static_cast<Easing>(move.easing));
+            const float scale = std::max({std::fabs(move.start.x), std::fabs(move.start.y), std::fabs(move.destination.x),
+                                          std::fabs(move.destination.y)});
+            if (!nearlyEqual(camera.requested.x, expected.x, scale) || !nearlyEqual(camera.requested.y, expected.y, scale)) {
+                return std::unexpected(worldInvalid("camera", "requested", "is not where the movement puts it"));
+            }
+        }
+        // The effective position is the one the requested position gives with the room's bounds,
+        // the viewport and the zoom.
+        if (roomSize) {
+            Camera2D expected = *live;
+            const RectF bounds{0, 0, static_cast<float>(roomSize->width), static_cast<float>(roomSize->height)};
+            expected.setBounds(bounds);
+            expected.restore(camera.requested, camera.zoom);
+            const float scale = std::max(bounds.width, bounds.height);
+            if (!nearlyEqual(camera.position.x, expected.position().x, scale) ||
+                !nearlyEqual(camera.position.y, expected.position().y, scale)) {
+                return std::unexpected(worldInvalid("camera", "position", "is not where the requested position puts the camera"));
+            }
         }
     }
     if (world.cursor && *world.cursor >= game_.cursors.size()) return std::unexpected(worldInvalid("cursor", "cursor", "unknown cursor"));

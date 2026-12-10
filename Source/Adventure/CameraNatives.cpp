@@ -58,6 +58,29 @@ float interpolate(float start, float destination, double progress) noexcept
 
 } // namespace
 
+float cameraZoomAt(float start, float destination, double elapsed, double duration, Easing easing) noexcept
+{
+    if (!(elapsed < duration)) return destination;
+    return interpolate(start, destination, ease(easing, elapsed / duration));
+}
+
+Vec2 cameraPositionAt(Vec2 start, Vec2 destination, double elapsed, double duration, Easing easing) noexcept
+{
+    if (!(elapsed < duration)) return destination;
+    const double progress = ease(easing, elapsed / duration);
+    return {interpolate(start.x, destination.x, progress), interpolate(start.y, destination.y, progress)};
+}
+
+Result<float> scriptCameraZoom(double value, const Camera2D& camera)
+{
+    // Checked as the script's double, and clamped before converting: a tiny positive zoom must
+    // not become 0 as a float.
+    if (!std::isfinite(value) || !(value > 0.0) || value > 1e30) {
+        return makeError(ErrorCode::InvalidArgument, concat("the zoom must be a positive number, got ", script::formatFloat(value)));
+    }
+    return static_cast<float>(std::clamp(value, static_cast<double>(camera.minZoom()), static_cast<double>(camera.maxZoom())));
+}
+
 void AdventureContext::resetCamera(const room::RoomCamera& camera)
 {
     cancelCameraMove("destroyed");
@@ -147,7 +170,7 @@ void AdventureContext::updateCamera(double deltaSeconds)
         CameraZoom& zoom = *direction.zoom;
         zoom.elapsed = std::min(zoom.elapsed + dt, zoom.duration);
         const bool done = zoom.elapsed >= zoom.duration;
-        camera_->setZoom(interpolate(zoom.start, zoom.destination, done ? 1.0 : ease(zoom.easing, zoom.elapsed / zoom.duration)));
+        camera_->setZoom(cameraZoomAt(zoom.start, zoom.destination, zoom.elapsed, zoom.duration, zoom.easing));
         if (done) {
             script::CompletionRef token = std::move(zoom.token);
             direction.zoom.reset();
@@ -160,9 +183,7 @@ void AdventureContext::updateCamera(double deltaSeconds)
         CameraMove& move = *direction.move;
         move.elapsed = std::min(move.elapsed + dt, move.duration);
         const bool done = move.elapsed >= move.duration;
-        const double progress = done ? 1.0 : ease(move.easing, move.elapsed / move.duration);
-        camera_->setPosition({interpolate(move.start.x, move.destination.x, progress),
-                              interpolate(move.start.y, move.destination.y, progress)});
+        camera_->setPosition(cameraPositionAt(move.start, move.destination, move.elapsed, move.duration, move.easing));
         if (done) {
             script::CompletionRef token = std::move(move.token);
             direction.move.reset();
@@ -203,12 +224,10 @@ void AdventureContext::addCameraNatives(std::unordered_map<std::string, script::
     };
     natives["set_camera_zoom"] = [this](NativeContext&, Arguments a) {
         if (camera_ == nullptr) return NativeResult::error("there is no camera");
-        const double zoom = a[0].asFloat();
-        if (!std::isfinite(zoom) || !(zoom > 0.0) || zoom > 1e30) {
-            return NativeResult::error(concat("the zoom must be a positive number, got ", script::formatFloat(zoom)));
-        }
+        const Result<float> zoom = scriptCameraZoom(a[0].asFloat(), *camera_);
+        if (!zoom) return NativeResult::error(zoom.error().message);
         cancelCameraZoom("replaced");
-        camera_->setZoom(static_cast<float>(zoom));
+        camera_->setZoom(*zoom);
         return NativeResult::returnValue();
     };
     // The camera follows an actor of the room, centred on it now.
@@ -268,13 +287,12 @@ void AdventureContext::addCameraNatives(std::unordered_map<std::string, script::
         return NativeResult::await(std::move(*token), true);
     };
     natives["zoom_camera_to"] = [this, easingOf](NativeContext&, Arguments a) {
-        const double zoom = a[0].asFloat();
-        if (!std::isfinite(zoom) || !(zoom > 0.0) || zoom > 1e30) {
-            return NativeResult::error(concat("the zoom must be a positive number, got ", script::formatFloat(zoom)));
-        }
+        if (camera_ == nullptr) return NativeResult::error("there is no camera");
+        const Result<float> zoom = scriptCameraZoom(a[0].asFloat(), *camera_);
+        if (!zoom) return NativeResult::error(zoom.error().message);
         const std::optional<Easing> easing = easingOf(a, 2);
         if (!easing) return NativeResult::error("not an Easing");
-        auto token = zoomCamera(static_cast<float>(zoom), a[1].asFloat(), *easing);
+        auto token = zoomCamera(*zoom, a[1].asFloat(), *easing);
         if (!token) return NativeResult::error(token.error().message);
         if (!*token) return NativeResult::returnValue();
         return NativeResult::await(std::move(*token), true);

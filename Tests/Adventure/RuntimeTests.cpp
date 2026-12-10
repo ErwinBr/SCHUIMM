@@ -9304,3 +9304,229 @@ SCHUIMM_TEST(CameraDirection_AnUnpauseableRoomKeepsItsCameraGoing)
     CHECK_EQ(g.joined(), std::string("zoomed\n"));
     setPaused(g, false);
 }
+
+namespace {
+
+// As GameSession::restoreSnapshot: the running game validates, then a new one (with `camera`)
+// applies the snapshot.
+Status restoreInto(Game& g, const SessionSnapshot& snapshot, Camera2D* camera)
+{
+    if (auto status = g.runtime->validateSnapshot(snapshot); !status) return status;
+    g.host.stopAll();
+    g.newSession(camera);
+    return g.runtime->applySnapshot(snapshot);
+}
+
+// What a rejected restore must leave as it was.
+std::string cameraState(Game& g, const Camera2D* camera)
+{
+    const AdventureContext::CameraDirection& d = direction(g);
+    room::ActorInstance* cook = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(cook != nullptr);
+    std::string text = concat("cook ", cook->position().x, ",", cook->position().y, " target ", d.target.isNull() ? 0 : 1,
+                              " move ", d.move ? 1 : 0, " zoom ", d.zoom ? 1 : 0, " smoothing ", d.smoothing);
+    if (camera != nullptr) {
+        text += concat(" camera ", camera->position().x, ",", camera->position().y, " requested ", camera->requestedPosition().x, ",",
+                       camera->requestedPosition().y, " zoom ", camera->zoom());
+    }
+    return text;
+}
+
+void expectRefused(Game& g, const Camera2D* camera, const SessionSnapshot& snapshot, std::string_view what, std::string_view reason)
+{
+    const std::string before = cameraState(g, camera);
+    const Status status = g.runtime->validateSnapshot(snapshot);
+    if (status) std::fprintf(stderr, "%.*s: not rejected\n", static_cast<int>(what.size()), what.data());
+    CHECK(!status.has_value());
+    if (!status && !status.error().message.contains(reason)) {
+        std::fprintf(stderr, "%.*s: rejected for another reason: %s\n", static_cast<int>(what.size()), what.data(),
+                     status.error().message.c_str());
+        CHECK(false);
+    }
+    CHECK_EQ(cameraState(g, camera), before);
+}
+
+} // namespace
+
+// A snapshot's camera matches the session's: with a camera both have one, a camera-less session
+// (headless hosts may have none) restores only camera-less snapshots without camera work.
+SCHUIMM_TEST(CameraDirection_SnapshotsMatchTheSessionsCamera)
+{
+    Camera2D camera({200, 100});
+    Game g;
+    addPauseGame(g, {}, cameraScript, {}, nullptr, &camera);
+    (void)g.joined();
+    callCamera(g, "place", {vec2Arg({150, 100})});
+    callCamera(g, "set_zoom", {script::Value::fromFloat(1.5)});
+    auto withCamera = g.runtime->captureSnapshot();
+    REQUIRE(withCamera.has_value());
+    REQUIRE(withCamera->world.camera.has_value());
+    // A camera session restores into a camera session.
+    camera.setZoom(1.0f);
+    camera.setPosition({0, 0});
+    REQUIRE(restoreInto(g, *withCamera, &camera).has_value());
+    CHECK_EQ(camera.zoom(), 1.5f);
+    CHECK(camera.requestedPosition() == (Vec2{150, 100}));
+
+    // The same game without a camera.
+    g.host.stopAll();
+    g.newSession(nullptr);
+    g.enter("Rooms/Hall.room.json");
+    g.frames(1, 0.0);
+    (void)g.joined();
+    auto withoutCamera = g.runtime->captureSnapshot();
+    if (!withoutCamera) std::fprintf(stderr, "%s\n", withoutCamera.error().message.c_str());
+    REQUIRE(withoutCamera.has_value());
+    CHECK(!withoutCamera->world.camera.has_value());
+    expectRefused(g, nullptr, *withCamera, "camera into a camera-less session", "this session has no camera");
+    SessionSnapshot target = *withoutCamera;
+    target.world.cameraTarget = SnapshotReference::live(script::snapshot::Domain::Actor, 0);
+    expectRefused(g, nullptr, target, "target without a camera", "camera target without a camera");
+    SessionSnapshot moving = *withoutCamera;
+    moving.world.cameraDirection.move = CameraMoveRecord{{0, 0}, {10, 10}, 1.0, 0.5, 0, SnapshotReference::null(script::snapshot::Domain::Token)};
+    expectRefused(g, nullptr, moving, "movement without a camera", "camera movement: without a camera");
+    SessionSnapshot zooming = *withoutCamera;
+    zooming.world.cameraDirection.zoom = CameraZoomRecord{1.0f, 2.0f, 1.0, 0.5, 0, SnapshotReference::null(script::snapshot::Domain::Token)};
+    expectRefused(g, nullptr, zooming, "zoom without a camera", "camera zoom: without a camera");
+    // A camera-less snapshot restores into a camera-less session, and the game goes on.
+    REQUIRE(restoreInto(g, *withoutCamera, nullptr).has_value());
+    room::ActorInstance* cook = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(cook != nullptr);
+    CHECK(cook->position() == (Vec2{100, 100}));
+    callCamera(g, "unfollow");
+
+    // Back to a session with a camera: a camera-less snapshot is refused.
+    g.host.stopAll();
+    g.newSession(&camera);
+    g.enter("Rooms/Hall.room.json");
+    (void)g.joined();
+    expectRefused(g, &camera, *withoutCamera, "camera-less into a camera session", "the snapshot has no camera");
+}
+
+// In a large room a camera that is off by less than a pixel is refused (the tolerance scales with
+// float precision, not with the room).
+SCHUIMM_TEST(CameraDirection_SnapshotsOfALargeRoomKeepTheCameraExact)
+{
+    Camera2D camera({200, 100});
+    Game g;
+    addPauseGame(g, {}, cameraScript, {}, nullptr, &camera);
+    g.write("Rooms/Hall.room.json", R"({ "version": 1, "id": "hall", "size": { "width": 60000, "height": 40000 },
+  "script": "Rooms/Hall.sch",
+  "navigation": { "walkable_areas": [ { "id": "floor", "points": [[0, 0], [60000, 0], [60000, 40000], [0, 40000]] } ] },
+  "objects": [ { "id": "clock", "position": [10, 10], "pauseable": false, "interaction": {"offset": [0, 20]} }, { "id": "vase", "position": [20, 20] },
+               { "id": "bell", "position": [30, 30], "pauseable": true } ],
+  "actors": [ { "id": "cook", "actor": "Actors/Cook.actor.json", "position": [100, 100] } ] })");
+    g.host.stopAll();
+    g.newSession(&camera);
+    g.enter("Rooms/Hall.room.json");
+    (void)g.joined();
+    callCamera(g, "place", {vec2Arg({45678.9f, 32109.8f})});
+    (void)startCamera(g, "move", {vec2Arg({51234.5f, 30000.25f}), script::Value::fromFloat(2.0)});
+    g.frames(1, 0.0);
+    g.frames(3, 0.3);
+    auto snapshot = g.runtime->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(snapshot->world.camera.has_value());
+    REQUIRE(snapshot->world.cameraDirection.move.has_value());
+    REQUIRE(g.runtime->validateSnapshot(*snapshot).has_value());
+    // The earlier relative tolerance (1e-3) took some 50 pixels here.
+    SessionSnapshot effective = *snapshot;
+    effective.world.camera->position.x += 0.5f;
+    expectRefused(g, &camera, effective, "effective", "requested position puts");
+    SessionSnapshot requested = *snapshot;
+    requested.world.camera->requested.y -= 0.5f;
+    requested.world.camera->position.y -= 0.5f;
+    expectRefused(g, &camera, requested, "requested", "movement puts");
+    g.frames(4, 0.3);
+    CHECK(camera.position() == (Vec2{51234.5f, 30000.25f}));
+}
+
+// set_camera_zoom and zoom_camera_to take the same zooms: finite, positive and at most 1e30,
+// clamped to the camera's limits before they become floats (so no tiny zoom underflows to 0).
+// A refused request changes nothing, not even an operation it would have replaced.
+SCHUIMM_TEST(CameraDirection_BothZoomFunctionsTakeTheSameZooms)
+{
+    Camera2D camera({200, 100});
+    Game g;
+    addPauseGame(g, {}, cameraScript, {}, nullptr, &camera);
+    (void)g.joined();
+    const float least = camera.minZoom();
+    const float most = camera.maxZoom();
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    struct Case {
+        double value;
+        std::optional<float> zoom; // Empty: refused.
+    };
+    const std::vector<Case> cases = {{2.0, 2.0f},
+                                     {0.75, 0.75f},
+                                     {0.01, least},
+                                     {100.0, most},
+                                     {1e20, most},
+                                     {1e-100, least},
+                                     {std::numeric_limits<double>::denorm_min(), least},
+                                     {0.0, std::nullopt},
+                                     {-0.0, std::nullopt},
+                                     {-1.0, std::nullopt},
+                                     {std::numeric_limits<double>::quiet_NaN(), std::nullopt},
+                                     {inf, std::nullopt},
+                                     {-inf, std::nullopt},
+                                     {1e31, std::nullopt}};
+    const auto attempt = [&](std::string_view function, double value, bool timed) {
+        callCamera(g, "set_zoom", {script::Value::fromFloat(1.0)});
+        (void)g.joined();
+        std::vector<script::Value> arguments = {script::Value::fromFloat(value)};
+        if (timed) arguments.push_back(script::Value::fromFloat(0.0));
+        callCamera(g, function, std::move(arguments));
+        const std::string text = g.joined();
+        return std::pair{text.contains("the zoom must be a positive number"), camera.zoom()};
+    };
+    for (const Case& c : cases) {
+        const auto [setRefused, setZoom] = attempt("set_zoom", c.value, false);
+        const auto [toRefused, toZoom] = attempt("zoom", c.value, true);
+        if (setRefused != toRefused || setZoom != toZoom) {
+            std::fprintf(stderr, "zoom %g: set_camera_zoom %d %g, zoom_camera_to %d %g\n", c.value, setRefused ? 1 : 0,
+                         static_cast<double>(setZoom), toRefused ? 1 : 0, static_cast<double>(toZoom));
+        }
+        CHECK_EQ(setRefused, !c.zoom.has_value());
+        CHECK_EQ(toRefused, !c.zoom.has_value());
+        CHECK_EQ(setZoom, c.zoom.value_or(1.0f));
+        CHECK_EQ(toZoom, c.zoom.value_or(1.0f));
+    }
+    // Timed: towards the clamped destination.
+    for (const auto& [value, destination] : {std::pair{100.0, most}, std::pair{1e-100, least}}) {
+        callCamera(g, "set_zoom", {script::Value::fromFloat(1.0)});
+        (void)startCamera(g, "zoom", {script::Value::fromFloat(value), script::Value::fromFloat(1.0)});
+        g.frames(1, 0.0);
+        REQUIRE(direction(g).zoom.has_value());
+        CHECK_EQ(direction(g).zoom->destination, destination);
+        g.frames(1, 0.5);
+        CHECK_EQ(camera.zoom(), cameraZoomAt(1.0f, destination, 0.5, 1.0, Easing::Linear));
+        CHECK_NEAR(camera.zoom(), (1.0f + destination) / 2.0f, 1e-5);
+        g.frames(1, 0.5);
+        CHECK_EQ(camera.zoom(), destination);
+        CHECK(!direction(g).zoom.has_value());
+        CHECK_EQ(g.joined(), std::string("zoomed\n"));
+    }
+    // Refused while a zoom runs: the operation, its waiter and the camera stay as they were.
+    callCamera(g, "set_zoom", {script::Value::fromFloat(1.0)});
+    (void)startCamera(g, "zoom", {script::Value::fromFloat(2.0), script::Value::fromFloat(1.0)});
+    g.frames(1, 0.0);
+    g.frames(1, 0.25);
+    REQUIRE(direction(g).zoom.has_value());
+    const float during = camera.zoom();
+    for (const double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), inf, 1e31}) {
+        callCamera(g, "set_zoom", {script::Value::fromFloat(bad)});
+        callCamera(g, "zoom", {script::Value::fromFloat(bad), script::Value::fromFloat(0.0)});
+        callCamera(g, "zoom", {script::Value::fromFloat(bad), script::Value::fromFloat(1.0)});
+        REQUIRE(direction(g).zoom.has_value());
+        CHECK_EQ(direction(g).zoom->elapsed, 0.25);
+        CHECK_EQ(direction(g).zoom->destination, 2.0f);
+        CHECK_EQ(camera.zoom(), during);
+    }
+    const std::string refused = g.joined();
+    CHECK(refused.contains("the zoom must be a positive number"));
+    CHECK(!refused.contains("zoomed"));
+    g.frames(3, 0.25);
+    CHECK_EQ(camera.zoom(), 2.0f);
+    CHECK_EQ(g.joined(), std::string("zoomed\n"));
+}

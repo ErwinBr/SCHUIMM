@@ -588,6 +588,15 @@ func overshoot():
 	zoom_camera_to(64.0, 0.3)
 	print(get_camera_position())
 
+# A movement that starts while the requested position is still beyond the bounds: until its
+# first update the camera keeps that requested position.
+func reframe():
+	set_camera_zoom(1.0)
+	set_camera_position(vec2(-500, -500))
+	move_camera_to(vec2(400, 300), 1.0, Easing.EASE_IN_OUT)
+	print("reframed")
+	print(get_camera_position())
+
 func show_hud():
 	fade_in(get_interface("hud"), 0.5)
 	print("hud shown")
