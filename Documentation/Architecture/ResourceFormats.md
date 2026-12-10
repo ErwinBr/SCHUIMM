@@ -4,6 +4,7 @@ SCHUIMM's authored resource formats are JSON:
 - games ([below](#the-game-resource));
 - rooms ([Rooms.md](Rooms.md));
 - actors ([Actors.md](Actors.md));
+- spritesheets ([Sprites.md](Sprites.md));
 - animations ([Animation.md](Animation.md)).
 
 All of them are read with the shared decoder in `Resource/Json` ([Resources.md](Resources.md#json-resource-formats-resourcejson)).

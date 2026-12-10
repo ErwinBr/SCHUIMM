@@ -21,6 +21,7 @@
 // <path>: <reason>"). Documentation/Architecture/Animation.md describes the format.
 
 #include "Animation/AnimationResource.h"
+#include "Animation/Sprite.h"
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
 #include "Resource/AssetLocator.h"
@@ -34,9 +35,6 @@
 #include <string_view>
 
 namespace schuimm::animation {
-
-// The size of an image, for checking source rectangles and completing omitted ones.
-using ImageSizeFunction = std::function<Result<Extent2D>(const AssetPath& image)>;
 
 // Parses and validates a resource. `imageSize` is asked once per distinct image; its errors are
 // returned with the frame's property path.

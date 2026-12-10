@@ -92,7 +92,7 @@ order and captures button targets when the native transition arrives.
 | `Source/Script/Compiler` | `schuimm_script_compiler` | lexer, parser, type checker, IR, optimizer, code generator ([Compiler.md](../Scripting/Compiler.md)); tools and tests only |
 | `Source/Script/Runtime` | `schuimm_script_runtime` | `Value`, `Program`, `NativeRegistry`, VM, `ScriptScheduler`, `ScriptHost` ([Runtime.md](../Scripting/Runtime.md)) |
 | `Source/Resource/Json` | `schuimm_resource_json` (internal) | shared JSON decoding helpers for the engine's resource formats ([Resources.md](Resources.md#json-resource-formats-resourcejson)) |
-| `Source/Animation` | `schuimm_animation` | `AnimationResource` (JSON), `AnimationPlayer`, `AnimationClock` ([Animation.md](Animation.md)) |
+| `Source/Animation` | `schuimm_animation` | `SpriteDefinition`, `SpriteSheet` (JSON, [Sprites.md](Sprites.md)), `AnimationResource` (JSON), `AnimationPlayer`, `AnimationClock` ([Animation.md](Animation.md)) |
 | `Source/Navigation` | `schuimm_navigation` | polygon validation, walkable queries, A* paths ([Navigation.md](Navigation.md)) |
 | `Source/Room` | `schuimm_room` | `RoomResource`, room resource loader (JSON), `RoomLibrary`, `RoomInstance`; `ActorResource`, `ActorLibrary`, `ActorInstance` ([Rooms.md](Rooms.md), [Actors.md](Actors.md)) |
 | `Source/Adventure` | `schuimm_adventure_api`, `schuimm_adventure` | the adventure native interface (declarations only), `AdventureContext`, the game fonts, text objects and speech, session snapshots and save files ([Adventure.md](Adventure.md), [Speech.md](Speech.md), [Snapshots.md](Snapshots.md), [SaveFiles.md](SaveFiles.md)) |

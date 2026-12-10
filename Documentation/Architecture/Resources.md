@@ -150,8 +150,9 @@ Result<ImageInfo> loadImageInfo(const AssetLocator&, const AssetPath&);
 
 * `readImageInfo` uses libpng's own header reader (`png_image_begin_read_from_memory`, which
   runs `png_read_info`). It applies the same checks and errors as `decodeImage` for headers,
-  including the size limit. Animation resources use it, through a `ResourceCache<ImageInfo>`, to
-  check source rectangles without a graphics context ([Animation.md](Animation.md)). The file
+  including the size limit. Spritesheets and animation resources use it, through a
+  `ResourceCache<ImageInfo>`, to check source rectangles without a graphics context
+  ([Sprites.md](Sprites.md), [Animation.md](Animation.md)). The file
   is read whole, because `AssetLocator` has no partial read, but its pixel data is not inflated.
 
 * The format is detected from its signature bytes, not from the file extension. PNG is the only
