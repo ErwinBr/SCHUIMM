@@ -16,9 +16,9 @@ namespace {
 
 constexpr std::string_view animation = R"({
     "version": 1, "clips": {
-      "idle": { "loop": true, "frames": [
-        { "image": "art.png", "source": [2, 0, 2, 1], "pivot": [1, 1], "duration": 2 },
-        { "image": "art.png", "source": [0, 0, 1, 2], "pivot": [0, 2], "duration": 2 }
+      "idle": { "fps": 60, "loop": true, "frames": [
+        { "image": "art.png", "source": [2, 0, 2, 1], "pivot": [1, 1], "hold": 2 },
+        { "image": "art.png", "source": [0, 0, 1, 2], "pivot": [0, 2], "hold": 2 }
       ] }
     }
 })";

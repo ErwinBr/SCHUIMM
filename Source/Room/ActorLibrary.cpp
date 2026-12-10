@@ -15,7 +15,8 @@ ActorLibrary::ActorLibrary(const AssetLocator& locator)
                     })
     , animations_(locator,
                   [this](const AssetLocator& l, const AssetPath& asset) {
-                      return animation::loadAnimationResource(l, asset, images_);
+                      return animation::loadAnimationResource(
+                          l, asset, images_, [this](const AssetPath& sheet) { return loadSpriteSheet(sheet); });
                   })
     , actors_(locator, [this](const AssetLocator& l, const AssetPath& asset) {
         const AnimationResolver resolver = [this](const AssetPath& resource) { return loadAnimation(resource); };

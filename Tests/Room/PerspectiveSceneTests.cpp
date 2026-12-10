@@ -26,7 +26,7 @@ using namespace schuimm::room;
 namespace {
 
 constexpr std::string_view spinAnimation = R"({ "version": 1, "clips": {
-  "spin": { "loop": true, "frames": [ { "image": "solid.png", "source": [0, 0, 2, 1], "pivot": [1, 1], "duration": 4 } ] } } })";
+  "spin": { "fps": 60, "loop": true, "frames": [ { "image": "solid.png", "source": [0, 0, 2, 1], "pivot": [1, 1], "hold": 4 } ] } } })";
 
 struct PerspectiveScene {
     std::string root = test::makeScratchDirectory("perspective-scene");

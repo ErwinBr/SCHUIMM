@@ -206,7 +206,7 @@ south clip:
   know whether their request is still the latest one compare the selection (speech's talking
   animation, [Speech.md](Speech.md#talking-animations)); waits for a playback use the playback
   generation.
-- **Advancing:** `update(ticks)` advances playback; nothing else does.
+- **Advancing:** `update(flicks)` advances playback ([Animation.md](Animation.md#animation-time)); nothing else does.
 
 **Position and scale:**
 - `position` is the actor's **ground point** in room coordinates, normally its feet. The current
@@ -299,11 +299,11 @@ reconstructed and its actors' runtime state restored instead of the placements.
 - position, facing, visibility, scale;
 - logical animation;
 - movement (the request, its destinations, the path and the progress along it);
-- playback (clip, elapsed ticks, status).
+- playback (clip, status, timeline position, generation).
 
 Session snapshots ([Snapshots.md](Snapshots.md), "World state") capture all of this, the movement
 included (its request is remapped to a fresh id), together with the name, interactivity,
-pauseability, walk speed, the animation clock and the actor's behaviour variables. Restoring
+pauseability, walk speed and the actor's behaviour variables. Restoring
 applies it to the actors of a freshly created room, without `init()`/`ready()` and without
 events; the flip and clip are derived again.
 
@@ -445,8 +445,8 @@ Snapshots keep the mode, so a restored forced walk goes on in its straight line.
 On arrival the walk clip keeps playing, in the facing of the last segment, and the idle animation
 is only **pending** (`ActorInstance::pendingIdle()`). The next request decides:
 - **Another walk** (`walkTo` or `forceWalk`, in either order) in the same frame continues the walk
-  clip untouched when it resolves to the same clip: the same playback generation, elapsed time,
-  frame and clock remainder. A different direction clip changes as a turn at a waypoint does.
+  clip untouched when it resolves to the same clip: the same playback generation, timeline
+  position (fraction included) and frame. A different direction clip changes as a turn at a waypoint does.
 - **An explicit animation** (`setAnimation`, `playAnimation`, `restart`/`stop`/`pause`/`resume`)
   replaces the pending idle: it is never selected over it.
 - **`setFacing`** settles the idle in the new facing (an approach ends idle, facing its target).
@@ -466,7 +466,7 @@ never taken with an idle pending.
 
 ### Timing
 
-Movement is time-based (seconds, the engine's update delta) and independent of animation ticks.
+Movement is time-based (seconds, the engine's update delta) and independent of animation time.
 An actor moves smoothly however few frames its walk clip has.
 
 - **Leftover time:** time left over at a waypoint carries on to the next segment, so several
@@ -564,11 +564,11 @@ There is no new loop or service. In a game's `ApplicationListener`, each frame r
    1. An idle animation still pending from the last update is selected.
    2. Every walking actor moves along its path by `dt` seconds: position, then facing and the
       walk animation. An arrival leaves the idle pending.
-   3. Every actor's own `AnimationClock` turns `dt` into ticks, and its playback advances by
-      those ticks, visible or not (an actor frozen by the game pause skips both).
+   3. `dt` is converted once to flicks (`animationFlicks`), and every actor's playback advances
+      by them, visible or not (an actor frozen by the game pause skips both).
 
-   An actor that arrives during an update spends that update's ticks on its walk clip; the idle
-   clip starts from its beginning when it is selected. Movement time and animation ticks are
+   An actor that arrives during an update spends that update's animation time on its walk clip; the idle
+   clip starts from its beginning when it is selected. Movement time and animation time are
    separate, and each is advanced exactly once per update.
 2. **`ScriptHost::update(dt)`:** called by `Application` after `onUpdate`. A script change to an
    actor will appear in the same frame's drawing and advance from the next update. In a game

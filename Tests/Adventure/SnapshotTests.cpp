@@ -289,13 +289,14 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     other.schemaVersion += 1;
     CHECK(rejects(other, "snapshot schema"));
     // The schemas before Milestone 4.9 Part I (scenery layers, depth, appearance) and Part II
-    // (light maps, perspective participation, forced walks) and Part III (the camera's requested
-    // position, smoothing, dead zone, movement and zoom).
-    static_assert(snapshotSchemaVersion == 4u);
-    for (const std::uint32_t old : {1u, 2u, 3u}) {
+    // (light maps, perspective participation, forced walks), Part III (the camera's requested
+    // position, smoothing, dead zone, movement and zoom) and Milestone 4.10 Part I (animation
+    // positions in flicks, no animation clocks).
+    static_assert(snapshotSchemaVersion == 5u);
+    for (const std::uint32_t old : {1u, 2u, 3u, 4u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 4)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 5)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -1432,6 +1433,164 @@ SCHUIMM_TEST(Audio_InconsistentAudioIsRejected)
 }
 
 // --- the session (Snapshots.md, "The session API", "Playtime") -------------------------------------
+
+// Milestone 4.10 Part I: playback positions are exact integers checked against their clips.
+SCHUIMM_TEST(Animation_PlaybackStateIsCheckedAgainstItsClip)
+{
+    constexpr std::uint64_t U = animation::timelineUnitsPerFrame;
+    WorldGame w;
+    (void)w.joined();
+    w.call("wave"); // cook_2 waves: 18 timeline frames at 60 FPS, not looping, awaited.
+    w.frames(3, 0.0173);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(snapshot->operations.playbacks.size() == 1);
+    const PlaybackRecord record = snapshot->operations.playbacks[0];
+    const std::size_t waver = record.entity.id;
+    const animation::AnimationPlayer::State waving = snapshot->world.room->actors[waver].state.playback;
+    REQUIRE(waving.status == animation::PlaybackStatus::Playing);
+    REQUIRE(waving.generation == record.generation);
+    // Part way into a timeline frame: the fraction is saved, not rounded away.
+    CHECK(waving.position % U != 0);
+    const std::string before = describe(w);
+    const auto rejects = [&](const char* what, std::string_view message, const std::function<void(SessionSnapshot&)>& corrupt) {
+        SessionSnapshot copy = *snapshot;
+        corrupt(copy);
+        const Status status = w.session->restoreSnapshot(copy);
+        if (status) std::fprintf(stderr, "%s: not rejected\n", what);
+        CHECK(!status.has_value());
+        if (!status) {
+            CHECK(status.error().code == ErrorCode::InvalidData);
+            if (!status.error().message.contains(message)) std::fprintf(stderr, "%s: %s\n", what, status.error().message.c_str());
+            CHECK(status.error().message.contains(message));
+        }
+        CHECK_EQ(describe(w), before);
+    };
+    const auto actor = [&](SessionSnapshot& s) -> animation::AnimationPlayer::State& {
+        return s.world.room->actors[waver].state.playback;
+    };
+    rejects("at the end", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).position = 18 * U; });
+    rejects("past the end", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).position = 18 * U + 1; });
+    rejects("huge", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).position = ~std::uint64_t{0}; });
+    rejects("finished early", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).status = animation::PlaybackStatus::Finished; });
+    rejects("stopped with progress", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).status = animation::PlaybackStatus::Stopped; });
+    rejects("looping finished", "does not fit its clip", [&](SessionSnapshot& s) {
+        animation::AnimationPlayer::State& idle = s.world.room->actors[0].state.playback; // The cook idles (30 frames).
+        idle.status = animation::PlaybackStatus::Finished;
+        idle.position = 30 * U;
+    });
+    rejects("object past its loop", "does not fit its clip", [](SessionSnapshot& s) {
+        room::RoomObject::State& fan = std::ranges::find(s.world.room->objects, std::string("fan"), &ObjectRecord::id)->state;
+        fan.playback.position = 12 * U; // spin: two exposures of 6.
+    });
+    rejects("layer past its loop", "does not fit its clip", [](SessionSnapshot& s) {
+        LayerRecord& pennant = *std::ranges::find(s.world.room->layers, std::string("pennant"), &LayerRecord::id);
+        pennant.state.artwork.playback.position = 12 * U + 5;
+    });
+    // The operation's playback must be the actor's current or an earlier one, never a stopped one.
+    rejects("newer operation", "is newer than the entity's playback", [](SessionSnapshot& s) {
+        s.operations.playbacks[0].generation += 1;
+    });
+    rejects("stopped playback", "names a stopped playback", [&](SessionSnapshot& s) {
+        actor(s).status = animation::PlaybackStatus::Stopped;
+        actor(s).position = 0;
+    });
+    // Just inside the clip is fine, fraction and all; then the game goes on from the real state.
+    {
+        SessionSnapshot copy = *snapshot;
+        actor(copy).position = 18 * U - 1;
+        REQUIRE(w.session->restoreSnapshot(copy).has_value());
+        CHECK_EQ(w.runtime().activeRoom()->actor("cook_2")->player().position(), 18 * U - 1);
+    }
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    w.frames(30, 0.0173);
+    CHECK(w.joined().contains("waved"));
+}
+
+// Restored playback continues exactly like playback that was never interrupted, through the end
+// of a non-looping clip and the completion of the operation waiting for it.
+SCHUIMM_TEST(Animation_RestoredPlaybackMatchesUninterruptedPlayback)
+{
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    std::vector<std::string> straight;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call("wave");
+        w.frames(2, 0.0173);
+        std::string all;
+        for (int i = 0; i < 24; ++i) {
+            w.frames(1, steps[i % 6]);
+            straight.push_back(describe(w) + w.joined());
+            all += straight.back();
+        }
+        CHECK(all.contains("waved"));
+        CHECK(straight.back().contains("playbacks 0"));
+    }
+    WorldGame w;
+    (void)w.joined();
+    w.call("wave");
+    w.frames(2, 0.0173);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    w.frames(5, 0.05); // Diverge, then go back.
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    (void)w.joined();
+    for (int i = 0; i < 24; ++i) {
+        w.frames(1, steps[i % 6]);
+        CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+    }
+}
+
+// Spritesheets are resources and their pages media of the compatibility fingerprint, every page
+// whether a clip uses it or not.
+SCHUIMM_TEST(Manifest_SpritesheetsAndTheirPagesAreFingerprinted)
+{
+    WorldGame w;
+    const AssetPath game = AssetPath::parse("Game.game.json").value();
+    w.write("Art/page2.png", test::opaquePng(8, 8));
+    w.write("Art/spare.png", test::opaquePng(4, 4));
+    w.write("Art/cook.sprites.json", R"({ "version": 1,
+  "pages": { "main": "Art/sheet.png", "second": "Art/page2.png", "spare": "Art/spare.png" },
+  "grids": [ { "page": "main", "origin": [0, 0], "cell_size": [16, 32], "columns": 2, "rows": 1, "pivot": [8, 32],
+               "names": ["stand", "step"] } ],
+  "sprites": { "lean": { "page": "second", "source": [0, 0, 8, 8], "pivot": [4, 8] } } })");
+    w.write("Art/cook.anim.json", R"({ "version": 1, "spritesheets": { "cook": "Art/cook.sprites.json" }, "clips": {
+  "idle": { "fps": 2, "loop": true, "frames": [ { "sheet": "cook", "sprite": "stand" } ] },
+  "walk": { "fps": 10, "loop": true, "frames": [ { "sheet": "cook", "sprite": "step" }, { "sheet": "cook", "sprite": "lean" } ] },
+  "wave": { "fps": 20, "loop": false, "frames": [ { "sheet": "cook", "sprite": "stand", "hold": 3 },
+                                                  { "sheet": "cook", "sprite": "lean", "hold": 3 } ] } } })");
+    const auto manifest = [&] {
+        auto built = buildGameManifest(*w.locator, game);
+        if (!built) std::fprintf(stderr, "%s\n", built.error().message.c_str());
+        REQUIRE(built.has_value());
+        return std::move(*built);
+    };
+    const GameManifest first = manifest();
+    const ManifestEntry* sheet = find(first, "Art/cook.sprites.json");
+    REQUIRE(sheet != nullptr);
+    CHECK(sheet->role == ManifestRole::Resource);
+    for (const char* page : {"Art/sheet.png", "Art/page2.png", "Art/spare.png"}) {
+        const ManifestEntry* entry = find(first, page);
+        REQUIRE(entry != nullptr);
+        CHECK(entry->role == ManifestRole::Media);
+    }
+    // A page no clip shows still counts.
+    w.write("Art/spare.png", test::opaquePng(4, 5));
+    const GameManifest spare = manifest();
+    CHECK(spare.fingerprints.media != first.fingerprints.media);
+    CHECK(spare.fingerprints.resources == first.fingerprints.resources);
+    // Moving a sprite to another page changes the sheet, not the animation.
+    w.write("Art/cook.sprites.json", R"({ "version": 1,
+  "pages": { "main": "Art/sheet.png", "second": "Art/page2.png", "spare": "Art/spare.png" },
+  "grids": [ { "page": "main", "origin": [0, 0], "cell_size": [16, 32], "columns": 2, "rows": 1, "pivot": [8, 32],
+               "names": ["stand", "step"] } ],
+  "sprites": { "lean": { "page": "spare", "source": [0, 0, 4, 4], "pivot": [2, 4] } } })");
+    const GameManifest moved = manifest();
+    CHECK(moved.fingerprints.resources != spare.fingerprints.resources);
+    CHECK(moved.fingerprints.media == spare.fingerprints.media);
+    CHECK(find(moved, "Art/cook.anim.json")->digest == find(spare, "Art/cook.anim.json")->digest);
+}
 
 SCHUIMM_TEST(Session_UnevenFrameTimesRoundTrip)
 {

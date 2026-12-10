@@ -30,9 +30,9 @@ void ArtworkAnimation::reportChange(std::uint64_t before, const PlaybackReporter
     if (reporter.events != nullptr) reporter.events->playbackEnded(reporter.handle, false, before, PlaybackOutcome::Replaced);
 }
 
-animation::AdvanceResult ArtworkAnimation::update(std::uint64_t ticks, const PlaybackReporter& reporter) noexcept
+animation::AdvanceResult ArtworkAnimation::update(std::uint64_t flicks, const PlaybackReporter& reporter) noexcept
 {
-    const animation::AdvanceResult result = player_.advance(ticks);
+    const animation::AdvanceResult result = player_.advance(flicks);
     if (result.finished) {
         reportedGeneration_ = player_.playbackGeneration();
         if (reporter.events != nullptr) {
@@ -95,12 +95,12 @@ Status ArtworkAnimation::stop(const PlaybackReporter& reporter, std::string_view
 std::optional<RoomSprite> ArtworkAnimation::frameSprite(Vec2 position) const
 {
     if (!player_.hasClip()) return std::nullopt;
-    return room::frameSprite(makeActorRenderState(player_.currentFrame(), position, 1.0f, false));
+    return room::frameSprite(makeActorRenderState(player_.currentSprite(), position, 1.0f, false));
 }
 
 ArtworkAnimation::State ArtworkAnimation::captureState() const
 {
-    return {animation_, player_.state(), clock_.remainder(), reportedGeneration_};
+    return {animation_, player_.state(), reportedGeneration_};
 }
 
 Result<ArtworkAnimation> ArtworkAnimation::restored(const State& state, std::string_view what) const
@@ -114,12 +114,10 @@ Result<ArtworkAnimation> ArtworkAnimation::restored(const State& state, std::str
             if (state.playback.hasClip) clip = *found;
         }
     } else if (!state.animation.empty() || state.playback != animation::AnimationPlayer::State{} || state.reportedGeneration != 0) {
-        // (Its clock runs with the scene all the same: the remainder is kept.)
         return fail("static artwork has no animation state");
     }
     ArtworkAnimation result;
     result.animations_ = animations_;
-    if (!result.clock_.restoreRemainder(state.clockRemainder)) return fail("invalid animation clock");
     if (!result.player_.restoreState(clip, state.playback)) return fail("the animation state does not fit its clip");
     result.animation_ = state.animation;
     result.reportedGeneration_ = state.reportedGeneration;

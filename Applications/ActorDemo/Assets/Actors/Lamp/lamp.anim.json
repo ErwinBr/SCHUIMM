@@ -2,12 +2,13 @@
   "version": 1,
   "clips": {
     "flicker": {
+      "fps": 60,
       "loop": true,
       "frames": [
-        { "image": "Actors/Lamp/lamp_on.png", "pivot": [8, 48], "duration": 50 },
-        { "image": "Actors/Lamp/lamp_dim.png", "pivot": [8, 48], "duration": 4 },
-        { "image": "Actors/Lamp/lamp_on.png", "pivot": [8, 48], "duration": 6 },
-        { "image": "Actors/Lamp/lamp_dim.png", "pivot": [8, 48], "duration": 3 }
+        { "image": "Actors/Lamp/lamp_on.png", "pivot": [8, 48], "hold": 50 },
+        { "image": "Actors/Lamp/lamp_dim.png", "pivot": [8, 48], "hold": 4 },
+        { "image": "Actors/Lamp/lamp_on.png", "pivot": [8, 48], "hold": 6 },
+        { "image": "Actors/Lamp/lamp_dim.png", "pivot": [8, 48], "hold": 3 }
       ]
     }
   }

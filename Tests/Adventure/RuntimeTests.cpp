@@ -40,8 +40,8 @@ std::span<const std::byte> bytesOf(std::string_view text) { return std::as_bytes
 AssetPath asset(std::string_view text) { return AssetPath::parse(text).value(); }
 
 constexpr std::string_view cookAnimation = R"({ "version": 1, "clips": {
-  "idle": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
-  "walk": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] }
+  "idle": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+  "walk": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] }
 } })";
 
 constexpr std::string_view cookActor = R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch",
@@ -1153,9 +1153,9 @@ SCHUIMM_TEST(Runtime_HoverUsesCurrentMirroringScaleAndAnimationAlpha)
     REQUIRE(png.has_value());
     g.write("Art/sheet.png", *png);
     g.write("Art/cook.anim.json", R"({ "version": 1, "clips": {
-        "idle": {"loop": true, "frames": [
-            {"image": "Art/sheet.png", "source": [2, 0, 2, 1], "pivot": [1, 1], "duration": 2},
-            {"image": "Art/sheet.png", "source": [2, 0, 1, 1], "pivot": [0, 1], "duration": 2}]}
+        "idle": {"fps": 60, "loop": true, "frames": [
+            {"image": "Art/sheet.png", "source": [2, 0, 2, 1], "pivot": [1, 1], "hold": 2},
+            {"image": "Art/sheet.png", "source": [2, 0, 1, 1], "pivot": [0, 1], "hold": 2}]}
     }})");
     g.write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch",
         "animation_resources": {"main": "Art/cook.anim.json"},
@@ -2641,8 +2641,8 @@ SCHUIMM_TEST(Runtime_InterfaceSceneStateAndPlaybackPersistAcrossRooms)
        "default_animation":"idle"}]})");
     g.write("UI/Other.interface.json", R"({"version":1,"persistent":true,"id":"other","script":"UI/Other.sch","objects":[{"id":"other_button","position":[1,2]}]})");
     g.write("Art/button.anim.json", R"({"version":1,"clips":{
-       "idle":{"loop":true,"frames":[{"image":"Art/sheet.png","source":[0,0,8,8],"pivot":[0,0],"duration":30}]},
-       "flash":{"loop":false,"frames":[{"image":"Art/sheet.png","source":[8,0,8,8],"pivot":[0,0],"duration":30}]}}})");
+       "idle":{"fps": 60, "loop":true,"frames":[{"image":"Art/sheet.png","source":[0,0,8,8],"pivot":[0,0],"hold":30}]},
+       "flash":{"fps": 60, "loop":false,"frames":[{"image":"Art/sheet.png","source":[8,0,8,8],"pivot":[0,0],"hold":30}]}}})");
     g.write("UI/Panel.sch", R"(interface:
 	var visits = 0
 
@@ -6470,11 +6470,11 @@ void addVoices(SpeechGame& speech)
 {
     Game& g = *speech;
     g.write("Art/cook.anim.json", R"({ "version": 1, "clips": {
-      "idle": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
-      "walk": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
-      "talk_south": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
-      "talk_north": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [48, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
-      "wave": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "duration": 6 } ] }
+      "idle": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+      "walk": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+      "talk_south": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+      "talk_north": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [48, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+      "wave": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "hold": 6 } ] }
     } })");
     g.write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch",
       "animation_resources": { "main": "Art/cook.anim.json" },
@@ -6500,7 +6500,7 @@ void addVoices(SpeechGame& speech)
 
 int frameX(Game& g, std::string_view actor)
 {
-    return g.runtime->activeRoom()->actor(actor)->player().currentFrame().source.x;
+    return g.runtime->activeRoom()->actor(actor)->player().currentSprite().source.x;
 }
 
 } // namespace
@@ -7111,19 +7111,19 @@ func hold_animation():
     REQUIRE(cook.isWalking());
     const Vec2 before = cook.position();
     const auto request = cook.movement().request;
-    const auto elapsed = cook.player().elapsedTicks();
+    const auto elapsed = cook.player().position();
     setPaused(g, true);
-    g.frames(5, 0.05); // Half the walk clip's 6-tick frame each: an advance would show.
-    // Frozen: no movement, the same path and request, no animation ticks.
+    g.frames(5, 0.05); // Half the walk clip's 6-frame exposure each: an advance would show.
+    // Frozen: no movement, the same path and request, no animation progress at all.
     CHECK(cook.position() == before);
     CHECK(cook.isWalking());
     CHECK_EQ(cook.movement().request, request);
-    CHECK_EQ(cook.player().elapsedTicks(), elapsed);
+    CHECK_EQ(cook.player().position(), elapsed);
     setPaused(g, false);
     g.frames(1, 0.05);
     // Resumed from exactly where it was: one update's worth of progress, no catch-up.
     CHECK(std::abs(cook.position().x - (before.x + 5.0f)) < 0.01f);
-    CHECK(cook.player().elapsedTicks() != elapsed);
+    CHECK(cook.player().position() != elapsed);
 
     // An unpauseable actor walks on while the game is paused; its arrival is delivered, but the
     // pauseable waiter only continues after the resume.
@@ -7322,54 +7322,52 @@ SCHUIMM_TEST(Pause_AnimationsKeepTheirFractionalPhase)
     struct Tracked {
         const char* name;
         const animation::AnimationPlayer& player;
-        const animation::AnimationClock& clock;
         bool freezes;
-        animation::AnimationClock expected{}; // The deltas this entity should have seen.
-        std::uint64_t ticks = 0;
+        std::uint64_t flicks = 0; // The time this entity should have seen.
     };
     std::vector<Tracked> tracked;
-    tracked.push_back({"cook", cook->player(), cook->animationClock(), true});
-    tracked.push_back({"vase", vase->player(), vase->animationClock(), true});
-    tracked.push_back({"lamp", lamp->player(), lamp->animationClock(), true});
-    tracked.push_back({"clock", clock->player(), clock->animationClock(), false});
-    tracked.push_back({"button", button->player(), button->animationClock(), false});
+    tracked.push_back({"cook", cook->player(), true});
+    tracked.push_back({"vase", vase->player(), true});
+    tracked.push_back({"lamp", lamp->player(), true});
+    tracked.push_back({"clock", clock->player(), false});
+    tracked.push_back({"button", button->player(), false});
     std::vector<std::uint64_t> start;
-    for (const Tracked& entry : tracked) start.push_back(entry.player.elapsedTicks());
+    for (const Tracked& entry : tracked) start.push_back(entry.player.position());
 
     bool paused = false;
     const auto step = [&](double dt) {
         g.frames(1, dt);
         for (Tracked& entry : tracked) {
-            if (!(paused && entry.freezes)) entry.ticks += entry.expected.advance(dt);
+            if (!(paused && entry.freezes)) entry.flicks += animation::animationFlicks(dt);
         }
     };
+    // Every clip here runs at 60 FPS and is long enough not to wrap.
     const auto compare = [&](const char* when) {
         for (std::size_t i = 0; i < tracked.size(); ++i) {
             const Tracked& entry = tracked[i];
-            if (entry.clock.remainder() != entry.expected.remainder() ||
-                entry.player.elapsedTicks() != start[i] + entry.ticks) {
-                std::fprintf(stderr, "%s %s: remainder %llu (expected %llu), ticks %llu (expected %llu)\n", when, entry.name,
-                             static_cast<unsigned long long>(entry.clock.remainder()),
-                             static_cast<unsigned long long>(entry.expected.remainder()),
-                             static_cast<unsigned long long>(entry.player.elapsedTicks() - start[i]),
-                             static_cast<unsigned long long>(entry.ticks));
+            const std::uint64_t expected = start[i] + entry.flicks * 60;
+            if (entry.player.position() != expected) {
+                std::fprintf(stderr, "%s %s: position %llu (expected %llu)\n", when, entry.name,
+                             static_cast<unsigned long long>(entry.player.position()),
+                             static_cast<unsigned long long>(expected));
                 CHECK(false);
             }
         }
     };
-    step(0.01); // 0.6 of a tick: a fraction below the next tick.
+    constexpr std::uint64_t U = animation::timelineUnitsPerFrame;
+    step(0.01); // 0.6 of a timeline frame: a fraction below the next frame.
     compare("before");
-    CHECK(tracked[0].clock.remainder() == 600'000'000);
+    CHECK_EQ(tracked[0].player.position() - start[0], 6 * U / 10);
     paused = true;
     setPaused(g, true);
-    step(0.01); // A shared clock would cross a tick here (1.2) that frozen entities skip.
+    step(0.01); // A shared clock would cross a frame here (1.2) that frozen entities skip.
     compare("paused");
     paused = false;
     setPaused(g, false);
-    step(0.01); // Frozen ones: 0.6 + 0.6, one tick and 0.2 of the next.
+    step(0.01); // Frozen ones: 0.6 + 0.6, one frame and 0.2 of the next.
     compare("resumed");
-    CHECK(tracked[0].clock.remainder() == 200'000'000);
-    CHECK_EQ(tracked[0].ticks, std::uint64_t{1});
+    CHECK_EQ(tracked[0].player.position() - start[0], 12 * U / 10);
+    CHECK_EQ(tracked[0].player.timelineFrame() - start[0] / U, std::uint64_t{1});
     for (int i = 0; i < 7; ++i) step(0.01);
     compare("later");
 }
@@ -7803,8 +7801,8 @@ struct ImageGame {
         REQUIRE(font.has_value());
         g.write("Fonts/Noto.ttf", *font);
         g.write("Art/fan.anim.json", R"({ "version": 1, "clips": {
-  "spin": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "duration": 6 },
-                                     { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [4, 16], "duration": 6 } ] } } })");
+  "spin": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "hold": 6 },
+                                     { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [4, 16], "hold": 6 } ] } } })");
         g.write("Rooms/Kitchen.room.json", R"({ "version": 1, "id": "kitchen", "size": { "width": 400, "height": 300 },
   "script": "Rooms/Kitchen.sch",
   "objects": [
@@ -8274,9 +8272,9 @@ constexpr std::string_view layeredKitchen = R"({ "version": 1, "id": "kitchen", 
               { "id": "cook_2", "actor": "Actors/Cook.actor.json", "position": [300, 200] } ] })";
 
 constexpr std::string_view flagAnimation = R"({ "version": 1, "clips": {
-  "wave": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 8, 8], "pivot": [4, 8], "duration": 6 } ] },
-  "once": { "loop": false, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 8, 8], "pivot": [4, 8], "duration": 3 },
-                                      { "image": "Art/sheet.png", "source": [8, 0, 8, 8], "pivot": [4, 8], "duration": 3 } ] }
+  "wave": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 8, 8], "pivot": [4, 8], "hold": 6 } ] },
+  "once": { "fps": 60, "loop": false, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 8, 8], "pivot": [4, 8], "hold": 3 },
+                                      { "image": "Art/sheet.png", "source": [8, 0, 8, 8], "pivot": [4, 8], "hold": 3 } ] }
 } })";
 
 void writeLayeredGame(Game& g)
@@ -8402,12 +8400,12 @@ SCHUIMM_TEST(Layers_PauseFreezesPauseableLayers)
     room::RoomInstance& room = *g.runtime->activeRoom();
     room::SceneryLayer& flag = *room.layer("flag");
     g.runtime->context().setGamePaused(true);
-    const auto ticks = flag.player().elapsedTicks();
-    g.frames(1, 0.05); // Three ticks: half of the looping clip.
-    CHECK_EQ(flag.player().elapsedTicks(), ticks); // Inherits the room's pauseability.
+    const auto position = flag.player().position();
+    g.frames(1, 0.05); // Three timeline frames: half of the looping clip.
+    CHECK_EQ(flag.player().position(), position); // Inherits the room's pauseability.
     flag.setPauseable(false);
-    g.frames(1, 0.05); // Three ticks: half of the looping clip.
-    CHECK(flag.player().elapsedTicks() > ticks);
+    g.frames(1, 0.05); // Three timeline frames: half of the looping clip.
+    CHECK(flag.player().position() > position);
     g.runtime->context().setGamePaused(false);
 }
 
@@ -8552,8 +8550,7 @@ SCHUIMM_TEST(Runtime_ChainedWalksContinueTheWalkClip)
                 CHECK(clipOf(cook) == "walk");
                 CHECK(cook.player().playbackGeneration() == generation);
                 CHECK(cook.animationSelection() == selection);
-                CHECK(cook.player().elapsedTicks() == reference.player().elapsedTicks());
-                CHECK(cook.animationClock().remainder() == reference.animationClock().remainder());
+                CHECK(cook.player().position() == reference.player().position());
             }
             // The terminal arrival is idle by the end of its frame.
             CHECK(cook.position() == (Vec2{250, 100}));

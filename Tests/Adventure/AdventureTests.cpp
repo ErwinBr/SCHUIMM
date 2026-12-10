@@ -45,12 +45,12 @@ bool contains(const std::string& text, std::string_view part)
 }
 
 constexpr std::string_view walkerAnimation = R"({ "version": 1, "clips": {
-  "idle": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
-  "walk": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
-  "wave": { "loop": false, "frames": [
-    { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "duration": 6 },
-    { "image": "Art/sheet.png", "source": [48, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
-  "north": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "duration": 30 } ] }
+  "idle": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+  "walk": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+  "wave": { "fps": 60, "loop": false, "frames": [
+    { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "hold": 6 },
+    { "image": "Art/sheet.png", "source": [48, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+  "north": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "hold": 30 } ] }
 } })";
 
 // Walks in every direction ("any"); "look_up" exists only facing north.
@@ -70,9 +70,9 @@ constexpr std::string_view plantActor = R"({ "version": 1, "id": "plant",
   "default_animation": "idle", "default_facing": "south" })";
 
 constexpr std::string_view fanAnimation = R"({ "version": 1, "clips": {
-  "still": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "duration": 10 } ] },
-  "spin": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 16], "pivot": [8, 16], "duration": 2 } ] },
-  "burst": { "loop": false, "frames": [ { "image": "Art/sheet.png", "source": [32, 0, 16, 16], "pivot": [8, 16], "duration": 12 } ] }
+  "still": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "hold": 10 } ] },
+  "spin": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 16], "pivot": [8, 16], "hold": 2 } ] },
+  "burst": { "fps": 60, "loop": false, "frames": [ { "image": "Art/sheet.png", "source": [32, 0, 16, 16], "pivot": [8, 16], "hold": 12 } ] }
 } })";
 
 // A floor (0..400 x 0..300) and a disconnected balcony; hero and guard can walk, the plant cannot.
@@ -956,11 +956,11 @@ SCHUIMM_TEST(Adventure_TheDemoLifecycleIsScripted)
     REQUIRE(lamp != nullptr);
     REQUIRE(beacon != nullptr);
     if (lamp != nullptr && beacon != nullptr) {
-        const std::uint64_t lampTicks = lamp->player().elapsedTicks();
-        const std::uint64_t beaconTicks = beacon->player().elapsedTicks();
+        const std::uint64_t lampTicks = lamp->player().timelineFrame();
+        const std::uint64_t beaconTicks = beacon->player().timelineFrame();
         for (int i = 0; i < 30; ++i) frame();
-        CHECK_EQ(lamp->player().elapsedTicks(), lampTicks);
-        CHECK(beacon->player().elapsedTicks() != beaconTicks);
+        CHECK_EQ(lamp->player().timelineFrame(), lampTicks);
+        CHECK(beacon->player().timelineFrame() != beaconTicks);
     }
     CHECK(until([&] { return opacityOf("pause_menu") >= 1.0f; }, 1.0));
     key(Key::Escape);

@@ -12,7 +12,7 @@
 #   schuimm_script_compiler      <- script_bytecode       (source -> bytecode; tools and tests only)
 #   schuimm_script_runtime       <- script_bytecode       (VM, natives, coroutine scheduler)
 #   schuimm_resource_json        <- schuimm_resource      (internal JSON decoding helpers; nlohmann/json)
-#   schuimm_animation            <- schuimm_resource      (animation resources, playback, ticks; JSON private)
+#   schuimm_animation            <- schuimm_resource      (sprites, animation resources, playback; JSON private)
 #   schuimm_navigation           <- schuimm_core          (polygon validation, walkable queries, A* paths)
 #   schuimm_room                 <- resource, animation, navigation, script runtime (rooms, actors, movement; JSON private)
 #   schuimm_room_graphics        <- room, graphics resources (textures and sprites for rooms)

@@ -1108,6 +1108,41 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
     return {};
 }
 
+namespace {
+
+// The captured playback of a live actor, object or layer (null if the id names none).
+const animation::AnimationPlayer::State* playbackOf(const WorldSnapshot& world, Domain domain, SnapshotId id)
+{
+    std::size_t index = static_cast<std::size_t>(id);
+    if (domain == Domain::Actor) {
+        if (!world.room || index >= world.room->actors.size()) return nullptr;
+        return &world.room->actors[index].state.playback;
+    }
+    if (domain == Domain::Object) {
+        if (world.room) {
+            if (index < world.room->objects.size()) return &world.room->objects[index].state.playback;
+            index -= world.room->objects.size();
+        }
+        for (const InterfaceRecord& scene : world.interfaces) {
+            if (index < scene.objects.size()) return &scene.objects[index].state.playback;
+            index -= scene.objects.size();
+        }
+        return nullptr;
+    }
+    if (domain != Domain::Layer) return nullptr;
+    if (world.room) {
+        if (index < world.room->layers.size()) return &world.room->layers[index].state.artwork.playback;
+        index -= world.room->layers.size();
+    }
+    for (const InterfaceRecord& scene : world.interfaces) {
+        if (index < scene.layers.size()) return &scene.layers[index].state.artwork.playback;
+        index -= scene.layers.size();
+    }
+    return nullptr;
+}
+
+} // namespace
+
 Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, const snap::ReferenceShape& shape)
 {
     const WorldSnapshot& world = snapshot.world;
@@ -1273,6 +1308,16 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
                                                                   : world.room->actors.size();
             const bool inInterface = domain != Domain::Actor && playback.entity.id >= inRoom;
             if (playback.persistent != inInterface) return fail(name, "persistent", "does not match the entity");
+            // Generations only grow, and a playback a script started is never a stopped one: the
+            // operation's playback is the entity's current one or an earlier one.
+            if (const animation::AnimationPlayer::State* state = playbackOf(world, domain, playback.entity.id)) {
+                if (playback.generation > state->generation) {
+                    return fail(name, "generation", "is newer than the entity's playback");
+                }
+                if (playback.generation == state->generation && state->status == animation::PlaybackStatus::Stopped) {
+                    return fail(name, "generation", "names a stopped playback");
+                }
+            }
         }
         if (auto status = reference(playback.token, Domain::Token, false, name, "token"); !status) return status;
         if (playback.token.state != Reference::State::Live) return fail(name, "token", "must be an operation");

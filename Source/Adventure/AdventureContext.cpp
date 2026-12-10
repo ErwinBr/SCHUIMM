@@ -953,7 +953,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
                     hotspot = entity->object->position() - Vec2{bounds->x, bounds->y};
                 }
             } else if (const auto& player = playerOf(*entity); player.hasClip()) {
-                const auto& frame = player.currentFrame();
+                const auto& frame = player.currentSprite();
                 size = {frame.source.width, frame.source.height};
                 hotspot = frame.pivot;
             } else if (entity->object != nullptr && entity->object->definition().sprite) {

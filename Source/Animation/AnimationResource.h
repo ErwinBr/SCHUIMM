@@ -1,17 +1,17 @@
 #pragma once
 
 // Immutable, reusable frame animations: an animation resource (*.anim.json) holds named clips,
-// each an ordered sequence of frames. Independent of actors, rooms, scripts and the GPU: a frame
-// names its image by asset path, and loading a resource needs no graphics context.
+// each a timeline of sprites at an authored frame rate. Independent of actors, rooms, scripts and
+// the GPU: a sprite names its image by asset path, and loading a resource needs no graphics
+// context.
 //
-// Every frame has a concrete source rectangle (in image pixels, origin top-left): a frame that
-// gives none in its file covers its whole image. The pivot is in pixels relative to the source
-// rectangle's top-left corner, on pixel edges: [0, 0] is the top-left corner of the frame,
-// [width, height] its bottom-right corner. It may lie outside the frame.
-//
-// Durations are whole animation ticks (AnimationClock.h: animationTicksPerSecond).
+// A clip's timeline is measured in whole *timeline frames* at the clip's `fps`. Each frame of the
+// clip shows one sprite (SpriteDefinition: image, source rectangle, pivot) for `hold` timeline
+// frames, its exposure; a clip's length is the sum of its holds. Sprites from spritesheets and
+// sprites written directly in a frame are the same type, so playback and rendering never tell
+// them apart.
 
-#include "Core/Common/Geometry.h"
+#include "Animation/Sprite.h"
 #include "Resource/AssetPath.h"
 
 #include <cstddef>
@@ -26,34 +26,36 @@ namespace schuimm::animation {
 
 inline constexpr int animationResourceVersion = 1;
 inline constexpr std::size_t maxFramesPerClip = 1024;
-inline constexpr std::uint32_t maxFrameDuration = 0x7FFFFFFFu;
-// The sum of a clip's frame durations; keeps playback arithmetic far from overflow.
-inline constexpr std::uint64_t maxClipDuration = 0xFFFFFFFFu;
+inline constexpr int minClipFps = 1;
+inline constexpr int maxClipFps = 240;
+// The longest clip, in timeline frames (about 12 hours at 24 FPS). With maxClipFps this keeps all
+// playback arithmetic far below 2^63 (AnimationPlayer).
+inline constexpr std::uint32_t maxClipLength = 1u << 20;
 
 struct AnimationFrame {
-    AssetPath image;
-    RectI source;
-    Vec2 pivot;
-    std::uint32_t duration = 1; // Ticks, at least 1.
+    SpriteDefinition sprite;
+    std::uint32_t hold = 1; // Timeline frames, at least 1.
 
     friend bool operator==(const AnimationFrame&, const AnimationFrame&) = default;
 };
 
 struct AnimationClip {
     std::string name;
+    std::uint32_t fps = 0; // In [minClipFps, maxClipFps].
     bool loop = false;
     std::vector<AnimationFrame> frames; // At least one.
-    std::uint64_t totalDuration = 0;    // Sum of the frame durations.
-    std::vector<std::uint64_t> frameStarts; // frameStarts[i]: tick at which frame i begins.
+    std::uint32_t length = 0;           // Timeline frames: the sum of the holds.
+    std::vector<std::uint32_t> frameStarts; // frameStarts[i]: timeline frame at which frame i begins.
 
-    // The frame shown `elapsed` ticks into the clip (the last frame from totalDuration on).
-    [[nodiscard]] std::size_t frameAt(std::uint64_t elapsed) const noexcept;
+    // The frame shown at timeline frame `frame` (the last frame from `length` on).
+    [[nodiscard]] std::size_t frameAt(std::uint64_t frame) const noexcept;
 
     friend bool operator==(const AnimationClip&, const AnimationClip&) = default;
 };
 
 struct AnimationResource {
-    std::vector<AnimationClip> clips; // Sorted by name; names are unique.
+    std::vector<AnimationClip> clips;      // Sorted by name; names are unique.
+    std::vector<AssetPath> spriteSheets;   // The sheets it references, sorted, without repeats.
 
     [[nodiscard]] std::optional<std::size_t> findClip(std::string_view name) const noexcept;
 

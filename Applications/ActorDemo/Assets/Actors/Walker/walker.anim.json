@@ -2,34 +2,38 @@
   "version": 1,
   "clips": {
     "idle_south": {
+      "fps": 6,
       "loop": true,
       "frames": [
-        { "image": "Actors/Walker/walker.png", "source": [0, 8, 24, 40], "pivot": [12, 40], "duration": 30 },
-        { "image": "Actors/Walker/walker.png", "source": [32, 6, 24, 42], "pivot": [12, 42], "duration": 20 }
+        { "image": "Actors/Walker/walker.png", "source": [0, 8, 24, 40], "pivot": [12, 40], "hold": 3 },
+        { "image": "Actors/Walker/walker.png", "source": [32, 6, 24, 42], "pivot": [12, 42], "hold": 2 }
       ]
     },
     "idle_north": {
+      "fps": 6,
       "loop": true,
       "frames": [
-        { "image": "Actors/Walker/walker.png", "source": [64, 8, 24, 40], "pivot": [12, 40], "duration": 30 },
-        { "image": "Actors/Walker/walker.png", "source": [96, 6, 24, 42], "pivot": [12, 42], "duration": 20 }
+        { "image": "Actors/Walker/walker.png", "source": [64, 8, 24, 40], "pivot": [12, 40], "hold": 3 },
+        { "image": "Actors/Walker/walker.png", "source": [96, 6, 24, 42], "pivot": [12, 42], "hold": 2 }
       ]
     },
     "idle_west": {
+      "fps": 6,
       "loop": true,
       "frames": [
-        { "image": "Actors/Walker/walker.png", "source": [128, 8, 24, 40], "pivot": [12, 40], "duration": 30 },
-        { "image": "Actors/Walker/walker.png", "source": [160, 6, 24, 42], "pivot": [12, 42], "duration": 20 }
+        { "image": "Actors/Walker/walker.png", "source": [128, 8, 24, 40], "pivot": [12, 40], "hold": 3 },
+        { "image": "Actors/Walker/walker.png", "source": [160, 6, 24, 42], "pivot": [12, 42], "hold": 2 }
       ]
     },
     "wave_south": {
+      "fps": 15,
       "loop": false,
       "frames": [
-        { "image": "Actors/Walker/walker.png", "source": [0, 56, 32, 40], "pivot": [12, 40], "duration": 8 },
-        { "image": "Actors/Walker/walker.png", "source": [32, 52, 32, 44], "pivot": [12, 44], "duration": 8 },
-        { "image": "Actors/Walker/walker.png", "source": [64, 52, 32, 44], "pivot": [12, 44], "duration": 8 },
-        { "image": "Actors/Walker/walker.png", "source": [32, 52, 32, 44], "pivot": [12, 44], "duration": 8 },
-        { "image": "Actors/Walker/walker.png", "source": [64, 52, 32, 44], "pivot": [12, 44], "duration": 24 }
+        { "image": "Actors/Walker/walker.png", "source": [0, 56, 32, 40], "pivot": [12, 40], "hold": 2 },
+        { "image": "Actors/Walker/walker.png", "source": [32, 52, 32, 44], "pivot": [12, 44], "hold": 2 },
+        { "image": "Actors/Walker/walker.png", "source": [64, 52, 32, 44], "pivot": [12, 44], "hold": 2 },
+        { "image": "Actors/Walker/walker.png", "source": [32, 52, 32, 44], "pivot": [12, 44], "hold": 2 },
+        { "image": "Actors/Walker/walker.png", "source": [64, 52, 32, 44], "pivot": [12, 44], "hold": 6 }
       ]
     }
   }

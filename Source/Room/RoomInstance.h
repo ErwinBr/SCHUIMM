@@ -28,9 +28,9 @@
 //
 // Updating: update(deltaSeconds) advances every actor, animated object and animated layer once,
 // visible or not.
-// Each has its own AnimationClock (engine time to animation ticks): all receive the same deltas,
-// so entities that are never paused advance by the same ticks, and a frozen one keeps its
-// fraction of a tick until it advances again. drawList() only reads: drawing never advances anything.
+// All receive the same deltas, converted once to animation time (AnimationTime.h), so entities
+// that are never paused advance alike, and a frozen one keeps its exact playback position until
+// it advances again. drawList() only reads: drawing never advances anything.
 //
 // Coroutines: the instance is the execution owner of the coroutines it starts (dispatch(),
 // dispatchRoom(), start()) and of those they spawn; each actor is the owner of its own
@@ -44,7 +44,6 @@
 
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
-#include "Animation/AnimationClock.h"
 #include "Animation/AnimationPlayer.h"
 #include "Room/ActorInstance.h"
 #include "Room/ActorRenderState.h"
@@ -206,12 +205,10 @@ public:
     [[nodiscard]] Status stopAnimation();
     // The object's playback (a player without clip for a static object).
     [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return artwork_.player(); }
-    // Advances playback by whole animation ticks (RoomInstance::update; nothing else does).
-    animation::AdvanceResult update(std::uint64_t ticks) noexcept { return artwork_.update(ticks, reporter()); }
-    // Advances playback by engine time through the object's own animation clock (see
-    // ActorInstance::advanceAnimation).
+    // Advances playback by flicks of animation time (RoomInstance::update; nothing else does).
+    animation::AdvanceResult update(std::uint64_t flicks) noexcept { return artwork_.update(flicks, reporter()); }
+    // Advances playback by engine time (see ActorInstance::advanceAnimation).
     animation::AdvanceResult advanceAnimation(double seconds) noexcept { return artwork_.advance(seconds, reporter()); }
-    [[nodiscard]] const animation::AnimationClock& animationClock() const noexcept { return artwork_.clock(); }
 
     // Session snapshots (Snapshots.md): the object's own state. The image override is set
     // separately (setImage); the text appearance is checked by the caller (fonts).
@@ -229,7 +226,6 @@ public:
         std::optional<TextAppearance> text;
         std::string animation;
         animation::AnimationPlayer::State playback;
-        std::uint64_t clockRemainder = 0;
         std::uint64_t reportedGeneration = 0;
     };
     [[nodiscard]] State captureState() const;

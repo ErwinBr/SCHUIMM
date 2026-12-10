@@ -41,14 +41,14 @@ bool contains(std::string_view text, std::string_view part)
 
 // fan.png is 64 x 32. Frames of different sizes and pivots.
 constexpr std::string_view fanAnimation = R"({ "version": 1, "clips": {
-  "idle": { "loop": true, "frames": [
-    { "image": "Objects/Fan/fan.png", "source": [0, 0, 32, 32], "pivot": [16, 30], "duration": 10 } ] },
-  "spinning": { "loop": true, "frames": [
-    { "image": "Objects/Fan/fan.png", "source": [0, 0, 32, 32], "pivot": [16, 30], "duration": 5 },
-    { "image": "Objects/Fan/fan.png", "source": [32, 0, 32, 24], "pivot": [16, 22], "duration": 5 } ] },
-  "burst": { "loop": false, "frames": [
-    { "image": "Objects/Fan/fan.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "duration": 4 },
-    { "image": "Objects/Fan/fan.png", "source": [16, 0, 32, 24], "pivot": [16, 20], "duration": 4 } ] }
+  "idle": { "fps": 60, "loop": true, "frames": [
+    { "image": "Objects/Fan/fan.png", "source": [0, 0, 32, 32], "pivot": [16, 30], "hold": 10 } ] },
+  "spinning": { "fps": 60, "loop": true, "frames": [
+    { "image": "Objects/Fan/fan.png", "source": [0, 0, 32, 32], "pivot": [16, 30], "hold": 5 },
+    { "image": "Objects/Fan/fan.png", "source": [32, 0, 32, 24], "pivot": [16, 22], "hold": 5 } ] },
+  "burst": { "fps": 60, "loop": false, "frames": [
+    { "image": "Objects/Fan/fan.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "hold": 4 },
+    { "image": "Objects/Fan/fan.png", "source": [16, 0, 32, 24], "pivot": [16, 20], "hold": 4 } ] }
 } })";
 
 // Two fans share one animation resource; a lamp has a static sprite; a hotspot has nothing.
@@ -228,12 +228,12 @@ SCHUIMM_TEST(ObjectAnimation_SharedResourcesHaveIndependentPlayback)
     room->update(3.0 / 60.0); // 3 ticks.
     REQUIRE(fan.pauseAnimation().has_value());
     room->update(4.0 / 60.0);
-    CHECK_EQ(fan.player().elapsedTicks(), std::uint64_t{3});
+    CHECK_EQ(fan.player().timelineFrame(), std::uint64_t{3});
     CHECK(fan.player().status() == PlaybackStatus::Paused);
-    CHECK_EQ(second.player().elapsedTicks(), std::uint64_t{7}); // Same clip, its own position.
+    CHECK_EQ(second.player().timelineFrame(), std::uint64_t{7}); // Same clip, its own position.
     CHECK(second.player().status() == PlaybackStatus::Playing);
     CHECK_EQ(other->object("fan")->animation(), std::string("idle"));
-    CHECK_EQ(other->object("fan")->player().elapsedTicks(), std::uint64_t{0});
+    CHECK_EQ(other->object("fan")->player().timelineFrame(), std::uint64_t{0});
 }
 
 SCHUIMM_TEST(ObjectAnimation_PlaybackControls)
@@ -247,7 +247,7 @@ SCHUIMM_TEST(ObjectAnimation_PlaybackControls)
     room->update(3.0 / 60.0);
     // Playing the current animation continues it untouched.
     REQUIRE(fan.playAnimation("spinning").has_value());
-    CHECK_EQ(fan.player().elapsedTicks(), std::uint64_t{3});
+    CHECK_EQ(fan.player().timelineFrame(), std::uint64_t{3});
     // A non-looping clip finishes on its last frame...
     REQUIRE(fan.playAnimation("burst").has_value());
     room->update(10.0 / 60.0);
@@ -256,7 +256,7 @@ SCHUIMM_TEST(ObjectAnimation_PlaybackControls)
     // ...and plays again when requested once more.
     REQUIRE(fan.playAnimation("burst").has_value());
     CHECK(fan.player().status() == PlaybackStatus::Playing);
-    CHECK_EQ(fan.player().elapsedTicks(), std::uint64_t{0});
+    CHECK_EQ(fan.player().timelineFrame(), std::uint64_t{0});
     REQUIRE(fan.pauseAnimation().has_value());
     REQUIRE(fan.resumeAnimation().has_value());
     CHECK(fan.player().status() == PlaybackStatus::Playing);
@@ -323,7 +323,7 @@ SCHUIMM_TEST(ObjectAnimation_UpdateAdvancesOnceWithTheRoomClock)
     RoomObject& fan = *room->object("fan");
     REQUIRE(fan.playAnimation("spinning").has_value());
     for (int i = 0; i < 4; ++i) room->update(1.0 / 60.0);
-    CHECK_EQ(fan.player().elapsedTicks(), std::uint64_t{4});
+    CHECK_EQ(fan.player().timelineFrame(), std::uint64_t{4});
     CHECK_EQ(fan.player().frameIndex(), std::size_t{0});
     room->update(1.0 / 120.0); // Half a tick: carried, not lost.
     room->update(1.0 / 120.0);
@@ -331,9 +331,9 @@ SCHUIMM_TEST(ObjectAnimation_UpdateAdvancesOnceWithTheRoomClock)
     // Invisible objects keep playing (like actors); drawing never advances anything.
     fan.setVisible(false);
     room->update(2.0 / 60.0);
-    CHECK_EQ(fan.player().elapsedTicks(), std::uint64_t{7});
+    CHECK_EQ(fan.player().timelineFrame(), std::uint64_t{7});
     for (int i = 0; i < 5; ++i) (void)room->drawList();
-    CHECK_EQ(fan.player().elapsedTicks(), std::uint64_t{7});
+    CHECK_EQ(fan.player().timelineFrame(), std::uint64_t{7});
 }
 
 SCHUIMM_TEST(ObjectAnimation_DrawListUsesTheCurrentFrame)
@@ -412,7 +412,7 @@ SCHUIMM_TEST(ObjectAnimation_RoomsRecreateAuthoredStateAndReleasePlayback)
         auto again = workshop(fixture, library);
         const RoomObject& fan = *again->object("fan");
         CHECK_EQ(fan.animation(), std::string("idle"));
-        CHECK_EQ(fan.player().elapsedTicks(), std::uint64_t{0});
+        CHECK_EQ(fan.player().timelineFrame(), std::uint64_t{0});
         CHECK(fan.position() == (Vec2{400, 300}));
         library.unloadAll();
         CHECK(!resource.expired()); // The live instance keeps what it plays.

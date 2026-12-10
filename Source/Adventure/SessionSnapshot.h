@@ -30,8 +30,9 @@ namespace schuimm::adventure {
 // The logical layout of SessionSnapshot. Raised whenever a record's meaning changes; a snapshot
 // of another schema version is incompatible (no migration).
 // 2: Milestone 4.9 Part I (scenery layers, depth, appearance); 3: Part II (light maps, perspective
-// participation of objects and layers, forced walks).
-inline constexpr std::uint32_t snapshotSchemaVersion = 4;
+// participation of objects and layers, forced walks); 4: Part III (camera operations); 5:
+// Milestone 4.10 Part I (animation positions in flicks of timeline frames, no animation clocks).
+inline constexpr std::uint32_t snapshotSchemaVersion = 5;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
 inline constexpr std::uint32_t engineCompatibilityVersion = 1;

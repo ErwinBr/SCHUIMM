@@ -54,19 +54,19 @@ Result<RoomTextures> RoomTextures::prepareArtwork(
         for (const animation::AnimationClip& clip : resource->clips) {
             for (std::size_t i = 0; i < clip.frames.size(); ++i) {
                 const animation::AnimationFrame& frame = clip.frames[i];
-                auto& slot = prepared.textures_[frame.image];
+                auto& slot = prepared.textures_[frame.sprite.image];
                 if (!slot) {
-                    auto texture = textures.load(ResourceId<Image>(frame.image), settings);
+                    auto texture = textures.load(ResourceId<Image>(frame.sprite.image), settings);
                     if (!texture) return std::unexpected(texture.error());
                     slot = std::move(*texture);
                 }
                 const Extent2D size = slot->size();
-                const RectI& source = frame.source;
+                const RectI& source = frame.sprite.source;
                 if (source.x + source.width > size.width || source.y + source.height > size.height) {
                     return makeError(ErrorCode::InvalidData,
                                      concat(path->view(), ": clips.", clip.name, ".frames[", i,
                                             "]: source rectangle does not fit the ", size.width, "x", size.height,
-                                            " texture of '", frame.image.view(), "'"));
+                                            " texture of '", frame.sprite.image.view(), "'"));
                 }
             }
         }

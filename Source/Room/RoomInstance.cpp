@@ -324,7 +324,6 @@ RoomObject::State RoomObject::captureState() const
     const ArtworkAnimation::State artwork = artwork_.captureState();
     state.animation = artwork.animation;
     state.playback = artwork.playback;
-    state.clockRemainder = artwork.clockRemainder;
     state.reportedGeneration = artwork.reportedGeneration;
     return state;
 }
@@ -341,7 +340,7 @@ Status RoomObject::restoreState(const State& state)
     AppearanceCapabilities allowed = appearanceCapabilities();
     allowed.flip = !state.text.has_value();
     if (auto status = checkAppearance(state.appearance, allowed, what()); !status) return status;
-    auto artwork = artwork_.restored({state.animation, state.playback, state.clockRemainder, state.reportedGeneration},
+    auto artwork = artwork_.restored({state.animation, state.playback, state.reportedGeneration},
                                      what());
     if (!artwork) return std::unexpected(artwork.error());
     std::map<std::string, bool, std::less<>> restoredFlags;
@@ -461,9 +460,9 @@ const ActorInstance* RoomInstance::actor(script::ObjectRef handle) const noexcep
 void RoomInstance::update(double deltaSeconds, bool gamePaused)
 {
     // Movement first (positions, facing, walk/idle), then animation: an actor that arrives during
-    // this update plays its idle clip for this update's ticks. Each is advanced exactly once.
-    // A frozen actor or object is not advanced at all: its movement, frame and the fraction of a
-    // tick on its animation clock stay as they are.
+    // this update plays its idle clip for this update's time. Each is advanced exactly once.
+    // A frozen actor or object is not advanced at all: its movement, sprite and exact playback
+    // position stay as they are.
     // An idle still pending from the last update (a host without the adventure layer's settling
     // after the scripts) is selected first, before anything advances.
     settlePendingIdles();

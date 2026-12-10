@@ -1,6 +1,6 @@
 # Known limitations
 
-Scope limits and platform caveats as of Milestone 4.9. Where a limit belongs to a low-level
+Scope limits and platform caveats as of Milestone 4.10 Part I. Where a limit belongs to a low-level
 engine class rather than to what a game sees, the class is named.
 
 ## Scope
@@ -203,8 +203,16 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   drawn and picked: an entity's logical position, interaction position, navigation and depth stay
   in room space, and the camera follows logical positions. Actors and items cannot be rotated or
   flipped; text objects cannot be flipped. Items have no authored opacity or tint (scripts only).
-* Animation supports one track and has no animation events, blending, state machines or
-  skeletal animation. A script can wait for a non-looping playback to finish.
+* Animation supports one track and has no animation events, keyframe tracks, blending, state
+  machines or skeletal animation. A script can wait for a non-looping playback to finish.
+* Clip frame rates are whole numbers from 1 to 240 FPS (no 23.976), and a clip is at most 2^20
+  timeline frames. Animation time is rounded to the nearest flick (1/705 600 000 s) once per
+  update: exact for every common update rate, at most half a flick per update otherwise.
+* [Spritesheets](Sprites.md) are authored by hand or by an external tool: the engine does not
+  pack atlases, split oversized pages or trim artwork. A page larger than the GPU's maximum
+  texture size loads (only its header is read) but fails when its texture is created, with the
+  page's path in the error. Every page is a separate texture; sprites on different pages still
+  draw in submission order, possibly in more batches.
 
 ## Navigation and movement
 

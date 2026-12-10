@@ -131,13 +131,13 @@ struct WorldGame {
         write("Art/dusk.png", test::solidPng(1, 1, 0x6070C0FFu));
         write("Art/depth.png", test::solidPng(1, 2, 0x808080FFu));
         write("Art/cook.anim.json", R"({ "version": 1, "clips": {
-  "idle": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
-  "walk": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
-  "wave": { "loop": false, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 9 },
-                                      { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 9 } ] } } })");
+  "idle": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+  "walk": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+  "wave": { "fps": 60, "loop": false, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 9 },
+                                      { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 9 } ] } } })");
         write("Art/fan.anim.json", R"({ "version": 1, "clips": {
-  "spin": { "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "duration": 6 },
-                                     { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [4, 16], "duration": 6 } ] } } })");
+  "spin": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "hold": 6 },
+                                     { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [4, 16], "hold": 6 } ] } } })");
         write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch",
   "animation_resources": { "main": "Art/cook.anim.json" },
   "animations": { "idle": { "any": { "resource": "main", "clip": "idle" } },
@@ -784,7 +784,7 @@ inline std::string describeObject(const room::RoomObject& object)
                               object.pauseable() ? (*object.pauseable() ? 1 : 0) : -1, describeAppearance(object.appearance()),
                               describeLight(object.lightMapEnabled()), describePerspective(object.perspectiveScaling()),
                               " animation ", object.animation(),
-                              " status ", static_cast<int>(object.player().status()), " elapsed ", object.player().state().elapsed);
+                              " status ", static_cast<int>(object.player().status()), " position ", object.player().state().position);
     if (object.text()) text += concat(" text '", object.text()->value, "' width ", object.text()->maxWidth);
     if (const auto* image = object.imageOverride()) {
         text += concat(" image ", image->image->size().width, "x", image->image->size().height, " at ", image->size.x, ",", image->size.y);
@@ -797,8 +797,8 @@ inline std::string describeLayer(const room::SceneryLayer& layer)
     return concat("  layer ", layer.id(), " ", layer.position().x, ",", layer.position().y, " visible ", layer.visible(),
                   " pauseable ", layer.pauseable() ? (*layer.pauseable() ? 1 : 0) : -1, " blocks ", layer.blocksPicking(),
                   " depth ", layer.depth(), describeAppearance(layer.appearance()), describeLight(layer.lightMapEnabled()),
-                  describePerspective(layer.perspectiveScaling()), " animation ", layer.animation(), " status ", static_cast<int>(layer.player().status()), " elapsed ",
-                  layer.player().state().elapsed, "\n");
+                  describePerspective(layer.perspectiveScaling()), " animation ", layer.animation(), " status ", static_cast<int>(layer.player().status()), " position ",
+                  layer.player().state().position, "\n");
 }
 
 inline std::string describeBehaviour(const std::shared_ptr<script::BehaviourInstance>& instance, std::string_view variable)
@@ -831,8 +831,8 @@ inline std::string describe(WorldGame& w)
         for (const room::ActorInstance& actor : room->actors()) {
             text += concat("  actor ", actor.id(), " '", actor.name(), "' ", actor.position().x, ",", actor.position().y, " facing ",
                            static_cast<int>(actor.facing()), " visible ", actor.visible(), " pauseable ", actor.pauseable(), " scale ",
-                           actor.baseScale(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), describeAppearance(actor.appearance()), describeLight(actor.lightMapEnabled()), " animation ", actor.animation(), " elapsed ",
-                           actor.player().state().elapsed, describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
+                           actor.baseScale(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), describeAppearance(actor.appearance()), describeLight(actor.lightMapEnabled()), " animation ", actor.animation(), " position ",
+                           actor.player().state().position, describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
         }
         for (const room::SceneryLayer& layer : room->layers()) text += describeLayer(layer);
         for (const room::RoomObject& object : room->objects()) {

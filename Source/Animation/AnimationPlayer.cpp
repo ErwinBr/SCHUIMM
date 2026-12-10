@@ -1,5 +1,7 @@
 #include "Animation/AnimationPlayer.h"
 
+#include <algorithm>
+
 namespace schuimm::animation {
 
 const char* playbackStatusName(PlaybackStatus status) noexcept
@@ -18,13 +20,13 @@ bool AnimationPlayer::play(AnimationClipRef clip)
     if (!clip.isValid()) {
         if (clip_.isValid() || status_ != PlaybackStatus::Stopped) ++generation_;
         clip_ = AnimationClipRef();
-        elapsed_ = 0;
+        position_ = 0;
         status_ = PlaybackStatus::Stopped;
         return false;
     }
     if (clip == clip_ && (status_ == PlaybackStatus::Playing || status_ == PlaybackStatus::Paused)) return false;
     clip_ = std::move(clip);
-    elapsed_ = 0;
+    position_ = 0;
     status_ = PlaybackStatus::Playing;
     ++generation_;
     return true;
@@ -33,7 +35,7 @@ bool AnimationPlayer::play(AnimationClipRef clip)
 void AnimationPlayer::restart() noexcept
 {
     if (!clip_.isValid()) return;
-    elapsed_ = 0;
+    position_ = 0;
     status_ = PlaybackStatus::Playing;
     ++generation_;
 }
@@ -41,7 +43,7 @@ void AnimationPlayer::restart() noexcept
 void AnimationPlayer::stop() noexcept
 {
     if (status_ != PlaybackStatus::Stopped) ++generation_;
-    elapsed_ = 0;
+    position_ = 0;
     status_ = PlaybackStatus::Stopped;
 }
 
@@ -59,14 +61,14 @@ bool AnimationPlayer::fits(const AnimationClipRef& clip, const State& state) noe
 {
     if (state.hasClip != clip.isValid()) return false;
     if (state.status > PlaybackStatus::Finished) return false;
-    if (!clip.isValid()) return state.status == PlaybackStatus::Stopped && state.elapsed == 0;
+    if (!clip.isValid()) return state.status == PlaybackStatus::Stopped && state.position == 0;
     const AnimationClip& resolved = clip.clip();
-    const std::uint64_t total = resolved.totalDuration;
+    const std::uint64_t end = static_cast<std::uint64_t>(resolved.length) * timelineUnitsPerFrame;
     switch (state.status) {
-    case PlaybackStatus::Stopped: return state.elapsed == 0;
-    case PlaybackStatus::Finished: return !resolved.loop && state.elapsed == total;
+    case PlaybackStatus::Stopped: return state.position == 0;
+    case PlaybackStatus::Finished: return !resolved.loop && state.position == end;
     case PlaybackStatus::Playing:
-    case PlaybackStatus::Paused: return state.elapsed < total;
+    case PlaybackStatus::Paused: return state.position < end;
     }
     return false;
 }
@@ -76,27 +78,29 @@ bool AnimationPlayer::restoreState(AnimationClipRef clip, const State& state) no
     if (!fits(clip, state)) return false;
     clip_ = std::move(clip);
     status_ = state.status;
-    elapsed_ = state.elapsed;
+    position_ = state.position;
     generation_ = state.generation;
     return true;
 }
 
-AdvanceResult AnimationPlayer::advance(std::uint64_t ticks) noexcept
+AdvanceResult AnimationPlayer::advance(std::uint64_t flicks) noexcept
 {
-    if (status_ != PlaybackStatus::Playing || ticks == 0) return {};
+    if (status_ != PlaybackStatus::Playing || flicks == 0) return {};
     const AnimationClip& clip = clip_.clip();
-    const std::uint64_t total = clip.totalDuration; // In [1, maxClipDuration].
+    // length <= 2^20 and timelineUnitsPerFrame < 2^30: end < 2^50. flicks <= 7.056e14 < 2^50 and
+    // fps <= 240 < 2^8: delta < 2^58. position_ <= end. No sum or product below can overflow.
+    const std::uint64_t end = static_cast<std::uint64_t>(clip.length) * timelineUnitsPerFrame;
+    const std::uint64_t delta = std::min(flicks, maxAdvanceFlicks) * clip.fps;
     if (clip.loop) {
-        // elapsed_ < total <= 2^32 - 1 and ticks % total < total: the sum cannot overflow.
-        elapsed_ = (elapsed_ + ticks % total) % total;
+        position_ = (position_ + delta % end) % end;
         return {};
     }
-    if (ticks >= total - elapsed_) {
-        elapsed_ = total;
+    if (delta >= end - position_) {
+        position_ = end;
         status_ = PlaybackStatus::Finished;
         return {true};
     }
-    elapsed_ += ticks;
+    position_ += delta;
     return {};
 }
 

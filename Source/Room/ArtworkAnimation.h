@@ -1,10 +1,9 @@
 #pragma once
 
 // The animation playback of a room object or scenery layer: its resolved animations (shared,
-// immutable), the current logical animation, its own AnimationPlayer and AnimationClock, and the
-// generation of the last playback it reported as ended. RoomObject and SceneryLayer each own one,
-// so the controls, the same-clip rule (AnimationPlayer.h) and the end-of-playback reports are the
-// same for both.
+// immutable), the current logical animation, its own AnimationPlayer, and the generation of the
+// last playback it reported as ended. RoomObject and SceneryLayer each own one, so the controls,
+// the same-clip rule (AnimationPlayer.h) and the end-of-playback reports are the same for both.
 //
 // Without animations (a static sprite, text or no artwork) every control fails with InvalidState:
 // an entity never becomes animated at run time. With animations the default animation starts
@@ -13,8 +12,8 @@
 // Reports: a playback that finishes, or that is replaced or stopped, is reported once to the
 // owner's RoomEventSink (if it has one) under the owner's handle.
 
-#include "Animation/AnimationClock.h"
 #include "Animation/AnimationPlayer.h"
+#include "Animation/AnimationTime.h"
 #include "Core/Common/Error.h"
 #include "Room/ActorRenderState.h"
 #include "Room/ObjectAnimation.h"
@@ -48,7 +47,6 @@ public:
     [[nodiscard]] const ObjectAnimationSet* animations() const noexcept { return animations_.get(); }
     [[nodiscard]] const std::string& animation() const noexcept { return animation_; }
     [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return player_; }
-    [[nodiscard]] const animation::AnimationClock& clock() const noexcept { return clock_; }
 
     // `what` names the owner in messages ("object 'fan'"). NotFound for an unknown animation,
     // InvalidState without animations (nothing changes).
@@ -58,14 +56,14 @@ public:
     [[nodiscard]] Status resume(std::string_view what);
     [[nodiscard]] Status stop(const PlaybackReporter& reporter, std::string_view what);
 
-    // Advances by whole ticks, or by engine time through the own clock.
-    animation::AdvanceResult update(std::uint64_t ticks, const PlaybackReporter& reporter) noexcept;
+    // Advances by flicks of animation time, or by engine time in seconds (AnimationTime.h).
+    animation::AdvanceResult update(std::uint64_t flicks, const PlaybackReporter& reporter) noexcept;
     animation::AdvanceResult advance(double seconds, const PlaybackReporter& reporter) noexcept
     {
-        return update(clock_.advance(seconds), reporter);
+        return update(animation::animationFlicks(seconds), reporter);
     }
 
-    // The current frame placed with its pivot on `position` (unscaled, unmirrored); nullopt
+    // The current sprite placed with its pivot on `position` (unscaled, unmirrored); nullopt
     // without a clip.
     [[nodiscard]] std::optional<RoomSprite> frameSprite(Vec2 position) const;
 
@@ -73,7 +71,6 @@ public:
     struct State {
         std::string animation;
         animation::AnimationPlayer::State playback;
-        std::uint64_t clockRemainder = 0;
         std::uint64_t reportedGeneration = 0;
     };
     [[nodiscard]] State captureState() const;
@@ -88,7 +85,6 @@ private:
     std::shared_ptr<const ObjectAnimationSet> animations_;
     std::string animation_;
     animation::AnimationPlayer player_;
-    animation::AnimationClock clock_;
     std::uint64_t reportedGeneration_ = 0;
 };
 

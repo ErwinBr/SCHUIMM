@@ -4,10 +4,11 @@
 
 namespace schuimm::animation {
 
-std::size_t AnimationClip::frameAt(std::uint64_t elapsed) const noexcept
+std::size_t AnimationClip::frameAt(std::uint64_t frame) const noexcept
 {
     // frameStarts[0] == 0, so upper_bound never returns begin().
-    const auto next = std::upper_bound(frameStarts.begin(), frameStarts.end(), elapsed);
+    const auto next = std::upper_bound(frameStarts.begin(), frameStarts.end(), frame,
+                                       [](std::uint64_t value, std::uint32_t start) { return value < start; });
     return static_cast<std::size_t>(next - frameStarts.begin()) - 1;
 }
 

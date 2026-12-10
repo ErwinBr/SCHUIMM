@@ -211,11 +211,11 @@ Result<SceneArtwork> RoomLibrary::loadArtwork(const AssetPath& room, std::span<c
     const auto addAnimation = [&](const animation::AnimationResource& resource) -> Status {
         for (const auto& clip : resource.clips) {
             for (const auto& frame : clip.frames) {
-                if (auto status = addMask(frame.image); !status) return std::unexpected(status.error());
-                const auto size = artwork.alphaMasks.at(frame.image)->size();
-                if (frame.source.x + frame.source.width > size.width || frame.source.y + frame.source.height > size.height) {
+                if (auto status = addMask(frame.sprite.image); !status) return std::unexpected(status.error());
+                const auto size = artwork.alphaMasks.at(frame.sprite.image)->size();
+                if (frame.sprite.source.x + frame.sprite.source.width > size.width || frame.sprite.source.y + frame.sprite.source.height > size.height) {
                     return makeError(ErrorCode::InvalidData,
-                                     concat(room.view(), ": animation source rectangle exceeds '", frame.image.view(), "'"));
+                                     concat(room.view(), ": animation source rectangle exceeds '", frame.sprite.image.view(), "'"));
                 }
             }
         }

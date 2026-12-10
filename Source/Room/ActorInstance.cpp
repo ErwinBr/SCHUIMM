@@ -131,7 +131,6 @@ ActorInstance::State ActorInstance::captureState() const
     state.lightMapEnabled = lightMapEnabled_;
     state.animation = animation_;
     state.playback = player_.state();
-    state.clockRemainder = clock_.remainder();
     state.reportedGeneration = reportedGeneration_;
     state.animationSelection = animationSelection_;
     state.movement = movement_.state();
@@ -160,8 +159,6 @@ Status ActorInstance::restoreState(const State& state)
     auto clip = resource_->resolve(state.animation, state.facing);
     if (!clip) return fail(clip.error().message);
     if (!state.playback.hasClip) clip->clip = {};
-    animation::AnimationClock clock;
-    if (!clock.restoreRemainder(state.clockRemainder)) return fail("invalid animation clock");
     animation::AnimationPlayer player;
     if (!player.restoreState(clip->clip, state.playback)) return fail("the animation state does not fit its clip");
     if (!MovementController::valid(state.movement, maxActorCoordinate)) return fail("invalid movement");
@@ -192,7 +189,6 @@ Status ActorInstance::restoreState(const State& state)
     animation_ = state.animation;
     flipX_ = clip->flipX;
     player_ = std::move(player);
-    clock_ = clock;
     reportedGeneration_ = state.reportedGeneration;
     animationSelection_ = state.animationSelection;
     movement_.restore(state.movement);
@@ -261,9 +257,9 @@ void ActorInstance::stopAnimation() noexcept
     reportPlaybackChange(before);
 }
 
-animation::AdvanceResult ActorInstance::update(std::uint64_t ticks) noexcept
+animation::AdvanceResult ActorInstance::update(std::uint64_t flicks) noexcept
 {
-    const animation::AdvanceResult result = player_.advance(ticks);
+    const animation::AdvanceResult result = player_.advance(flicks);
     if (result.finished) {
         reportedGeneration_ = player_.playbackGeneration();
         if (events_ != nullptr) {
@@ -397,7 +393,7 @@ Status ActorInstance::playAnimation(std::string_view name)
 
 ActorRenderState ActorInstance::renderState() const
 {
-    return makeActorRenderState(player_.currentFrame(), position_, effectiveScale(), flipX_);
+    return makeActorRenderState(player_.currentSprite(), position_, effectiveScale(), flipX_);
 }
 
 } // namespace schuimm::room

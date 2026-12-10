@@ -805,7 +805,7 @@ non-pauseable context.
 |---|---|---|
 | Walking | the actor | stays where it is, with its path, segment progress and movement request |
 | Approaches (`walk_to_entity`, `interact`) | the approaching actor | no replanning and no arrival; after the resume a target that moved meanwhile is followed |
-| Animation | the actor or object (room or interface) | keeps its frame and the time within it, down to the fraction of a tick (each entity has its own `AnimationClock`) |
+| Animation | the actor or object (room or interface) | keeps its frame and the time within it, down to the fraction of a timeline frame (each entity's player keeps an exact position and simply receives no time) |
 | Speech timers | the speaker; for a line without a speaker, the coroutine that said it | keeps its remaining time; its recorded voice freezes with it |
 | Sounds (`play_sound`) | the coroutine that started it, as it was then | the voice is held from the `pause_game()` (or `set_pauseable`) call on, not from the next frame; a silent playback keeps its remaining time |
 | Music | never | music plays on |
@@ -1673,7 +1673,7 @@ by the game build) covers the game session:
   of `walk_to` and `force_walk_to` keeping one walk playback frame for frame, the terminal idle
   before drawing, waits, explicit animations, zero-distance and rejected requests, `spawn`, the
   pause with pauseable and unpauseable actors, and approach arrivals;
-- game pausing (`Pause_*`): pause contexts and inheritance, what freezes, animation phases kept to the fraction of a tick, and voices held from the `pause_game()` call;
+- game pausing (`Pause_*`): pause contexts and inheritance, what freezes, animation phases kept to the fraction of a timeline frame, and voices held from the `pause_game()` call;
 - thumbnails (`Capture_*`, with `FakeRenderer`): the size rule and the `"thumbnail"` setting,
   delivery after the next frame in request order, one render for several requests, no cursor in
   the capture, a frozen waiter continuing after the resume, cancelled, failed, invalid and

@@ -90,7 +90,6 @@ public:
     [[nodiscard]] Status resumeAnimation() { return artwork_.resume(what()); }
     [[nodiscard]] Status stopAnimation() { return artwork_.stop(reporter(), what()); }
     [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return artwork_.player(); }
-    [[nodiscard]] const animation::AnimationClock& animationClock() const noexcept { return artwork_.clock(); }
     animation::AdvanceResult advanceAnimation(double seconds) noexcept { return artwork_.advance(seconds, reporter()); }
 
     // Session snapshots (Snapshots.md).

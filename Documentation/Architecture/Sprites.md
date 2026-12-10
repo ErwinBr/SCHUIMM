@@ -186,6 +186,29 @@ How the checks work:
 - **Counts** (pages, grids, cells, sprites) are checked before anything is allocated for them.
 - **Grid extents** are computed in 64-bit integers, so they cannot overflow.
 
+## Using sprites in animations
+
+An animation resource gives each sheet it uses an alias and names sprites by alias and name
+([Animation.md](Animation.md#the-animation-resource-format-version-1)):
+
+```json
+{
+    "version": 1,
+    "spritesheets": { "cook": "Actors/Cook/cook.sprites.json" },
+    "clips": {
+        "walk_east": { "fps": 12, "loop": true, "frames": [
+            { "sheet": "cook", "sprite": "walk_east_1", "hold": 2 },
+            { "sheet": "cook", "sprite": "walk_east_2", "hold": 2 } ] }
+    }
+}
+```
+
+An unknown alias or sprite fails when the animation loads. A clip may freely mix sprites from
+different pages and sheets with standalone images: each frame resolves to a `SpriteDefinition`,
+and a change of page is only a change of texture for the renderer, never of playback, timing or
+saved state. Every page of every referenced sheet counts as media in the save compatibility
+fingerprint, whether a clip shows it or not ([Snapshots.md](Snapshots.md#the-content-manifest)).
+
 ## Loading and sharing
 
 `ActorLibrary` caches sheets by asset path, next to animation resources and image headers

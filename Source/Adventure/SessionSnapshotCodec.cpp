@@ -71,7 +71,7 @@ void encodePlayback(ByteWriter& out, const animation::AnimationPlayer::State& st
 {
     out.boolean(state.hasClip);
     out.u8(static_cast<std::uint8_t>(state.status));
-    out.u64(state.elapsed);
+    out.u64(state.position);
     out.u64(state.generation);
 }
 
@@ -79,7 +79,7 @@ bool decodePlayback(SnapshotDecoder& in, animation::AnimationPlayer::State& stat
 {
     return in.boolean(state.hasClip, "an animation clip flag") &&
            in.enumeration(state.status, animation::PlaybackStatus::Finished, "an animation status") &&
-           in.u64(state.elapsed, "an animation time") && in.u64(state.generation, "an animation generation");
+           in.u64(state.position, "an animation position") && in.u64(state.generation, "an animation generation");
 }
 
 void encodeMovement(ByteWriter& out, const room::MovementState& movement)
@@ -173,7 +173,6 @@ void encodeActor(ByteWriter& out, const ActorRecord& actor)
     out.boolean(s.lightMapEnabled);
     out.string(s.animation);
     encodePlayback(out, s.playback);
-    out.u64(s.clockRemainder);
     out.u64(s.reportedGeneration);
     out.u64(s.animationSelection);
     encodeMovement(out, s.movement);
@@ -192,8 +191,7 @@ bool decodeActor(SnapshotDecoder& in, ActorRecord& actor)
            in.f32(s.baseScale, "an actor scale") && in.boolean(s.perspectiveScaling, "a perspective flag") &&
            in.f32(s.walkSpeed, "a walk speed") && in.boolean(s.lightMapEnabled, "an actor light map flag") &&
            in.string(s.animation, "an actor animation") && decodePlayback(in, s.playback) &&
-           in.u64(s.clockRemainder, "an animation clock") && in.u64(s.reportedGeneration, "a reported generation") &&
-           in.u64(s.animationSelection, "an animation selection") && decodeMovement(in, s.movement) &&
+           in.u64(s.reportedGeneration, "a reported generation") && in.u64(s.animationSelection, "an animation selection") && decodeMovement(in, s.movement) &&
            decodeOptional(in, s.depth, "an actor depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "an actor depth"); }) &&
            decodeAppearance(in, s.appearance) && decodeReference(in, actor.movementRequest) && decodeReference(in, actor.behaviour);
 }
@@ -218,7 +216,6 @@ void encodeObject(ByteWriter& out, const ObjectRecord& object)
     encodeOptional(out, s.text, encodeText);
     out.string(s.animation);
     encodePlayback(out, s.playback);
-    out.u64(s.clockRemainder);
     out.u64(s.reportedGeneration);
     encodeReference(out, object.image);
     encodeVec2(out, object.imageSize);
@@ -241,8 +238,8 @@ bool decodeObject(SnapshotDecoder& in, ObjectRecord& object)
                             return d.string(flag.first, "a flag name") && d.boolean(flag.second, "a flag value");
                         }) &&
            decodeOptional(in, s.text, "an object text flag", decodeText) && in.string(s.animation, "an object animation") &&
-           decodePlayback(in, s.playback) && in.u64(s.clockRemainder, "an animation clock") &&
-           in.u64(s.reportedGeneration, "a reported generation") && decodeReference(in, object.image) &&
+           decodePlayback(in, s.playback) && in.u64(s.reportedGeneration, "a reported generation") &&
+           decodeReference(in, object.image) &&
            decodeVec2(in, object.imageSize, "an image size") && decodeReference(in, object.behaviour);
 }
 
@@ -260,7 +257,6 @@ void encodeLayer(ByteWriter& out, const LayerRecord& layer)
     out.boolean(s.perspectiveScaling);
     out.string(s.artwork.animation);
     encodePlayback(out, s.artwork.playback);
-    out.u64(s.artwork.clockRemainder);
     out.u64(s.artwork.reportedGeneration);
 }
 
@@ -276,8 +272,7 @@ bool decodeLayer(SnapshotDecoder& in, LayerRecord& layer)
            decodeAppearance(in, s.appearance) && in.boolean(s.lightMapEnabled, "a layer light map flag") &&
            in.boolean(s.perspectiveScaling, "a layer perspective flag") &&
            in.string(s.artwork.animation, "a layer animation") &&
-           decodePlayback(in, s.artwork.playback) && in.u64(s.artwork.clockRemainder, "an animation clock") &&
-           in.u64(s.artwork.reportedGeneration, "a reported generation");
+           decodePlayback(in, s.artwork.playback) && in.u64(s.artwork.reportedGeneration, "a reported generation");
 }
 
 void encodeRoom(ByteWriter& out, const RoomRecord& room)

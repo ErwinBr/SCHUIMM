@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion` (4 since Milestone 4.9 Part III): the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (5 since Milestone 4.10 Part I): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -52,7 +52,9 @@ bytes:
 * **program:** the compiled program;
 * **resources:** the game resource, its rooms, the actors placed in them, the animation
   resources of actors, objects and scenery layers, the interfaces and the items;
-* **media:** scenery layer and object sprites, animation frame images, item sprites,
+* **resources** also include every spritesheet (`*.sprites.json`) an animation resource names;
+* **media:** scenery layer and object sprites, animation frame images, every page image of every
+  referenced spritesheet (used by a clip or not), item sprites,
   cursor artwork, fonts and audio recordings, and every room's light maps (selected or not) and
   texture scale map image.
 
@@ -283,7 +285,7 @@ What is recorded:
   resource, whose media the compatibility check covers.
 * **Actors:** name, position, facing, visibility, interactivity, pauseability, base scale,
   perspective scaling, walk speed, light map participation, the depth if fixed, the appearance (never a rotation or flip), the logical animation and its selection, the playback
-  (clip, status, elapsed ticks, generation), the animation clock's remainder, the movement
+  (clip, status, position, generation; [below](#animation-playback)), the movement
   (status, request, requested and resolved destinations, the path, the next waypoint, the
   distance travelled along its segment and the mode: navigated or forced), and the behaviour. The flip and the clip are derived again from the animation and facing.
 * **Objects** (room and interface): name, position, visibility, interactivity, pauseability,
@@ -298,7 +300,7 @@ What is recorded:
 * **Scenery layers** (room and interface), by id: position, visibility, pauseability
   (`null` inherits), `blocks_picking`, the depth if fixed (room layers only), the appearance, light map and perspective
   participation (always off in interfaces), and for an animated layer the logical animation, its
-  playback and the animation clock's remainder. A static layer's record carries no animation;
+  playback. A static layer's record carries no animation;
   one that does, or that names an animation the layer does not have, is rejected.
 * **Interfaces:** id, position, visibility, modality, order, pauseability, opacity, the fade in
   progress (target, rate, token), the behaviour, the layers and the objects.
@@ -355,6 +357,23 @@ What is recorded:
 
 Text layouts, textures, hit testing and the authored-identifier tables are derived again.
 
+### Animation playback
+
+A playback (actor, object or animated layer) stores the logical animation, and the player's
+state ([Animation.md](Animation.md#playback)): whether a clip is selected, the status, the
+**position** and the generation. The position is the exact integer timeline position, in
+1/705 600 000 of a timeline frame, so the fraction of the current frame survives a save and a
+restored game continues bit for bit like one that was never interrupted. There is no clock
+remainder: animation time is converted statelessly from each update's delta. The clip is derived
+again from the animation (and an actor's facing) and the state is checked against it:
+- `Stopped` at position 0;
+- `Playing` or `Paused` before the clip's end (`length × 705 600 000`);
+- `Finished` only for a non-looping clip, exactly at its end.
+
+Anything else is rejected and changes nothing. Sprites, sheets and texture pages are never
+stored: they belong to the resources and media the compatibility check covers, and the current
+sprite follows from the clip and the position.
+
 ## Operations
 
 `OperationsSnapshot` records the engine operations in progress, so a restored game continues
@@ -387,7 +406,8 @@ caller cancels the interaction, as for the original operations.
 walk's request (an idle actor has no request, a moving one a unique live one); the path points
 are finite and inside the coordinate range, the waypoint and progress are in range, and a
 moving actor can walk; every token is pending and used by one operation only; the arguments
-match the handler's parameters; a playback's persistence matches its entity; speech line ids
+match the handler's parameters; a playback's persistence matches its entity, and its
+generation is not newer than its entity's restored playback and does not name a stopped one; speech line ids
 are unique and below the next id, with one narration line and one line per speaker, a known
 font and colours in range; recorded tokens are completed and not yet delivered; a save error
 belongs to a live coroutine with no other one and is 1 to 1024 bytes of UTF-8.

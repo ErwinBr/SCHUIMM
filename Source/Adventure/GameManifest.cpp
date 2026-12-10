@@ -34,8 +34,17 @@ public:
         add(path, ManifestRole::Resource);
         auto resource = actors_.loadAnimation(path);
         if (!resource) return std::unexpected(resource.error());
+        // Spritesheets are resources of their own; every page counts as media, used by a clip or
+        // not (a page change alters what the sheet's sprites show).
+        for (const AssetPath& sheetPath : (*resource)->spriteSheets) {
+            if (roles_.contains(sheetPath)) continue;
+            add(sheetPath, ManifestRole::Resource);
+            auto sheet = actors_.loadSpriteSheet(sheetPath);
+            if (!sheet) return std::unexpected(sheet.error());
+            for (const auto& page : (*sheet)->pages) add(page.image, ManifestRole::Media);
+        }
         for (const auto& clip : (*resource)->clips) {
-            for (const auto& frame : clip.frames) add(frame.image, ManifestRole::Media);
+            for (const auto& frame : clip.frames) add(frame.sprite.image, ManifestRole::Media);
         }
         return {};
     }

@@ -46,17 +46,17 @@ bool near(Vec2 a, Vec2 b, double tolerance = 1e-3)
 }
 
 constexpr std::string_view walkerAnimation = R"({ "version": 1, "clips": {
-  "idle_south": { "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
-  "idle_north": { "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
-  "idle_east": { "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
-  "walk_south": { "loop": true, "frames": [
-    { "image": "Actors/walker.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "duration": 6 },
-    { "image": "Actors/walker.png", "source": [16, 32, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
-  "walk_north": { "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [32, 32, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
-  "walk_east": { "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [48, 32, 16, 32], "pivot": [8, 32], "duration": 6 } ] },
-  "walk_once": { "loop": false, "frames": [
-    { "image": "Actors/walker.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "duration": 6 },
-    { "image": "Actors/walker.png", "source": [16, 32, 16, 32], "pivot": [8, 32], "duration": 6 } ] }
+  "idle_south": { "fps": 60, "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+  "idle_north": { "fps": 60, "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+  "idle_east": { "fps": 60, "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+  "walk_south": { "fps": 60, "loop": true, "frames": [
+    { "image": "Actors/walker.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "hold": 6 },
+    { "image": "Actors/walker.png", "source": [16, 32, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+  "walk_north": { "fps": 60, "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [32, 32, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+  "walk_east": { "fps": 60, "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [48, 32, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+  "walk_once": { "fps": 60, "loop": false, "frames": [
+    { "image": "Actors/walker.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "hold": 6 },
+    { "image": "Actors/walker.png", "source": [16, 32, 16, 32], "pivot": [8, 32], "hold": 6 } ] }
 } })";
 
 // Three authored directions, west mirrored, diagonals falling back to south.
@@ -461,9 +461,9 @@ SCHUIMM_TEST(Movement_FacingAndAnimationAlongThePath)
     CHECK(clipName(hero) == "walk_east");
     CHECK(!hero.flipX());
     // The walk clip keeps playing: it is not restarted every update.
-    const std::uint64_t ticks = hero.player().elapsedTicks();
+    const std::uint64_t ticks = hero.player().timelineFrame();
     room->update(1.0 / 60.0);
-    CHECK(hero.player().elapsedTicks() == (ticks + 1) % 6);
+    CHECK(hero.player().timelineFrame() == (ticks + 1) % 6);
     while (hero.movement().nextWaypoint < 3 && guard++ < 10000) room->update(1.0 / 60.0);
     CHECK(hero.facing() == Facing::NorthEast);
     CHECK(clipName(hero) == "walk_south");
@@ -1452,10 +1452,10 @@ SCHUIMM_TEST(RoomDrawing_RuntimeStateAndReadOnlyDrawing)
     ActorInstance& hero = *room->actor("hero");
     REQUIRE(room->walkTo(hero, {300, 150}).has_value());
     const Vec2 before = hero.position();
-    const std::uint64_t ticks = hero.player().elapsedTicks();
+    const std::uint64_t ticks = hero.player().timelineFrame();
     for (int i = 0; i < 5; ++i) (void)room->drawList();
     CHECK(hero.position() == before);
-    CHECK(hero.player().elapsedTicks() == ticks);
+    CHECK(hero.player().timelineFrame() == ticks);
 }
 
 // --- Review follow-ups: final facing, entering locomotion, cancel position, precision ---
@@ -1493,10 +1493,10 @@ SCHUIMM_TEST(Movement_StartingAWalkPlaysTheWalkClip)
     // Paused during the walk: a new walk resumes it (it continues, it does not restart).
     room->update(0.1);
     hero.pauseAnimation();
-    const std::uint64_t ticks = hero.player().elapsedTicks();
+    const std::uint64_t ticks = hero.player().timelineFrame();
     REQUIRE(room->walkTo(hero, {350, 100}).has_value());
     CHECK(hero.playbackStatus() == animation::PlaybackStatus::Playing);
-    CHECK(hero.player().elapsedTicks() == ticks);
+    CHECK(hero.player().timelineFrame() == ticks);
     // A turn during a walk keeps an unchanged clip as it is (here: west, the same clip mirrored).
     room->update(0.1);
     hero.pauseAnimation();
@@ -1518,7 +1518,7 @@ SCHUIMM_TEST(Movement_NonLoopingWalkClipsHoldTheirLastFrame)
     // A new walk starts the finished clip again.
     REQUIRE(room->walkTo(shuffler, {350, 200}).has_value());
     CHECK(shuffler.playbackStatus() == animation::PlaybackStatus::Playing);
-    CHECK_EQ(shuffler.player().elapsedTicks(), std::uint64_t{0});
+    CHECK_EQ(shuffler.player().timelineFrame(), std::uint64_t{0});
 }
 
 SCHUIMM_TEST(Movement_WalkAndIdleSharingAClipKeepPlaying)
@@ -1528,12 +1528,12 @@ SCHUIMM_TEST(Movement_WalkAndIdleSharingAClipKeepPlaying)
     ActorInstance& glide = *room->actor("glide");
     REQUIRE(room->walkTo(glide, {350, 60}).has_value());
     room->update(0.25);
-    const std::uint64_t ticks = glide.player().elapsedTicks();
+    const std::uint64_t ticks = glide.player().timelineFrame();
     room->update(1.1); // Arrives: idle is the same clip, which keeps playing (66 ticks: not a whole loop).
     CHECK(glide.movementStatus() == MovementStatus::Completed);
     CHECK(clipName(glide) == "walk_south");
     CHECK(glide.playbackStatus() == animation::PlaybackStatus::Playing);
-    CHECK(glide.player().elapsedTicks() != ticks);
+    CHECK(glide.player().timelineFrame() != ticks);
 }
 
 SCHUIMM_TEST(Movement_ControllerPositionAfterCancelling)
@@ -1960,9 +1960,9 @@ SCHUIMM_TEST(Movement_ArrivingLeavesTheIdlePendingAndTheWalkClipPlaying)
             CHECK(hero.movementStatus() == MovementStatus::Completed);
             CHECK(hero.pendingIdle());
             CHECK(clipName(hero) == "walk_south");
-            const std::uint64_t elapsed = hero.player().elapsedTicks();
+            const std::uint64_t elapsed = hero.player().timelineFrame();
             const std::size_t frame = hero.player().frameIndex();
-            const std::uint64_t remainder = hero.animationClock().remainder();
+            const std::uint64_t remainder = hero.player().position();
             CHECK_EQ(elapsed, std::uint64_t{33 % 12});
             // The next request in the same frame continues the clip exactly as it was.
             REQUIRE(walk(forcedNext, {100, 250}).has_value());
@@ -1970,14 +1970,14 @@ SCHUIMM_TEST(Movement_ArrivingLeavesTheIdlePendingAndTheWalkClipPlaying)
             CHECK(!room->hasPendingIdles());
             CHECK(clipName(hero) == "walk_south");
             CHECK(hero.player().playbackGeneration() == generation);
-            CHECK(hero.player().elapsedTicks() == elapsed);
+            CHECK(hero.player().timelineFrame() == elapsed);
             CHECK(hero.player().frameIndex() == frame);
-            CHECK(hero.animationClock().remainder() == remainder);
+            CHECK(hero.player().position() == remainder);
             CHECK(hero.animationSelection() == selection);
             CHECK(hero.animation() == "walk");
             // And then advances by exactly the frame time.
             room->update(1.0 / 60.0);
-            CHECK(hero.player().elapsedTicks() == (elapsed + 1) % 12);
+            CHECK(hero.player().timelineFrame() == (elapsed + 1) % 12);
             CHECK(hero.player().playbackGeneration() == generation);
         }
     }
@@ -1998,7 +1998,7 @@ SCHUIMM_TEST(Movement_PendingIdlesSettleOrGiveWay)
     room->update(1.0 / 60.0);
     CHECK(!hero.pendingIdle());
     CHECK(clipName(hero) == "idle_south");
-    CHECK_EQ(hero.player().elapsedTicks(), std::uint64_t{1});
+    CHECK_EQ(hero.player().timelineFrame(), std::uint64_t{1});
     // Another direction: the clip changes as a turn does.
     arrive({300, 150});
     CHECK(clipName(hero) == "walk_east");

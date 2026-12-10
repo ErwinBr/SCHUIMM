@@ -31,10 +31,10 @@
 //     request of the animation that is already playing (a no-op). Speech uses it to tell whether
 //     the talking animation it selected is still the latest request.
 //   * Visibility affects drawing and hit testing. Invisible actors keep animating.
-//   * update(ticks) advances playback; nothing else does (drawing is read-only).
+//   * update(flicks) advances playback; nothing else does (drawing is read-only).
 
-#include "Animation/AnimationClock.h"
 #include "Animation/AnimationPlayer.h"
+#include "Animation/AnimationTime.h"
 #include "Room/RoomEvents.h"
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
@@ -206,15 +206,16 @@ public:
     [[nodiscard]] animation::PlaybackStatus playbackStatus() const noexcept { return player_.status(); }
     [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return player_; }
 
-    // Advances playback by whole animation ticks.
-    animation::AdvanceResult update(std::uint64_t ticks) noexcept;
-    // Advances playback by engine time through the actor's own animation clock (RoomInstance::
-    // update): the fraction of a tick carries over, and a frozen actor, which is not advanced,
-    // keeps its fraction for after the resume.
-    animation::AdvanceResult advanceAnimation(double seconds) noexcept { return update(clock_.advance(seconds)); }
-    [[nodiscard]] const animation::AnimationClock& animationClock() const noexcept { return clock_; }
+    // Advances playback by flicks of animation time (AnimationTime.h).
+    animation::AdvanceResult update(std::uint64_t flicks) noexcept;
+    // Advances playback by engine time (RoomInstance::update). The player keeps the exact
+    // fractional position, so a frozen actor, which is not advanced, resumes where it stopped.
+    animation::AdvanceResult advanceAnimation(double seconds) noexcept
+    {
+        return update(animation::animationFlicks(seconds));
+    }
 
-    // The current frame as it is to be drawn (also when invisible: callers skip those).
+    // The current sprite as it is to be drawn (also when invisible: callers skip those).
     [[nodiscard]] ActorRenderState renderState() const;
 
     // Session snapshots (Snapshots.md): the actor's own state, without its movement (restored
@@ -232,7 +233,6 @@ public:
         bool lightMapEnabled = true;
         std::string animation;
         animation::AnimationPlayer::State playback;
-        std::uint64_t clockRemainder = 0;
         std::uint64_t reportedGeneration = 0;
         std::uint64_t animationSelection = 0;
         MovementState movement; // The walk in progress, or the last one.
@@ -286,7 +286,6 @@ private:
     std::string animation_;
     bool flipX_;
     animation::AnimationPlayer player_;
-    animation::AnimationClock clock_;
     float walkSpeed_;
     MovementController movement_;
     // The room's event sink (set by RoomInstance; null outside a room) and the last playback

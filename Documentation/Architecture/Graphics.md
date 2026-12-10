@@ -144,7 +144,9 @@ screen), a straight-alpha tint, horizontal/vertical flips and a `layer`.
 **Ordering guarantee.** Nothing but the layer key changes the order. Sprites on the same layer
 are drawn exactly in submission order, so overlapping transparent artwork is never reordered for
 batching efficiency. Games get strict back-to-front control through `layer` (the demo uses the
-feet y coordinate, which gives y-sorted scenes).
+feet y coordinate, which gives y-sorted scenes). An animation whose sprites lie on several
+spritesheet pages ([Sprites.md](Sprites.md)) only changes a sprite's texture from frame to frame;
+the order stays that of submission, and a page change at most starts another batch.
 
 **Texture slots.** A batch can use several textures. The device queries
 `GL_MAX_TEXTURE_IMAGE_UNITS` and uses `min(units, 16)` slots (OpenGL 3.3 guarantees 16;

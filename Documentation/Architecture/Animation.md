@@ -1,104 +1,155 @@
-# Animation: frame animations, playback and ticks
+# Animation: clips, frame rates, exposure and playback
 
-Frame-based 2D animation lives in `Source/Animation` (library `schuimm_animation`). It covers
-three things:
-- immutable animation resources (`*.anim.json`);
-- playback state (`AnimationPlayer`);
-- converting engine time to animation ticks (`AnimationClock`).
+Frame-based 2D animation lives in `Source/Animation` (library `schuimm_animation`). It covers:
+- reusable sprites and spritesheets (`*.sprites.json`, [Sprites.md](Sprites.md));
+- immutable animation resources (`*.anim.json`): clips with their own frame rate;
+- playback state (`AnimationPlayer`): a precise position on a clip's timeline;
+- converting engine time to animation time (`Animation/AnimationTime.h`).
 
 It does not depend on actors, rooms, scripts or the GPU. Actors use it ([Actors.md](Actors.md)),
-and anything else that needs a frame animation can too.
+and so do room and interface objects and scenery layers ([Rooms.md](Rooms.md)).
 
-## Three things, kept apart
+## The pieces
 
 | | What it is | Mutable | Shared |
 |---|---|---|---|
-| `AnimationResource` (`Animation/AnimationResource.h`) | named clips, each an ordered list of frames | no | by every player, through `shared_ptr` |
-| `AnimationPlayer` (`Animation/AnimationPlayer.h`) | which clip, how far into it, and whether it is playing | yes | no: each player is independent |
-| `AnimationClock` (`Animation/AnimationClock.h`) | turns seconds into whole ticks without losing fractions | yes | one per actor and per room or interface object |
+| `SpriteSheet` (`Animation/SpriteSheet.h`) | named sprites on one or more texture pages | no | by every animation that names it, through the resource cache |
+| `AnimationResource` (`Animation/AnimationResource.h`) | named clips: a frame rate, a loop flag and an ordered list of frames | no | by every player, through `shared_ptr` |
+| `AnimationPlayer` (`Animation/AnimationPlayer.h`) | which clip, where on its timeline, and whether it is playing | yes | no: each player is independent |
 
-A frame names its image by asset path, so loading a resource needs no graphics context. The
-GPU textures are made separately ([Actors.md](Actors.md#rendering)).
+A frame resolves to a `SpriteDefinition` (image asset path, source rectangle, pivot), so loading a
+resource needs no graphics context. The GPU textures are made separately, one per image (texture
+page) ([Actors.md](Actors.md#rendering)). There is no per-entity clock: an entity's player holds
+all of its animation time.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| **Sprite** | a rectangle on an image plus a pivot ([Sprites.md](Sprites.md)) |
+| **Clip** | a named sequence of frames with a frame rate and a loop flag, for example `walk_south` |
+| **FPS** | the clip's timeline rate: how many timeline frames make one second. Authored per clip, 1 to 240. |
+| **Timeline frame** | one step of the clip's timeline, lasting 1/FPS seconds |
+| **Hold** (exposure) | how many timeline frames one drawing stays on screen. On ones, twos, threes: holds of 1, 2, 3. |
+| **Length** | the sum of a clip's holds, in timeline frames |
+| **Position** | where playback is on the timeline, including the fraction of the current timeline frame |
+
+A clip at 24 FPS whose drawings are held for 2 frames each shows 12 drawings per second ("on
+twos"). Mixing holds is normal: a key drawing held for 12 frames, then a blink of 1, then 3.
 
 ## The animation resource format, version 1
 
 ```json
 {
     "version": 1,
+    "spritesheets": {
+        "cook": "Actors/Cook/cook.sprites.json"
+    },
     "clips": {
-        "idle_south": {
+        "walk_east": {
+            "fps": 12,
             "loop": true,
             "frames": [
-                { "image": "Actors/Walker/walker.png", "source": [0, 8, 24, 40], "pivot": [12, 40], "duration": 30 },
-                { "image": "Actors/Walker/walker.png", "source": [32, 6, 24, 42], "pivot": [12, 42], "duration": 20 }
+                { "sheet": "cook", "sprite": "walk_east_1", "hold": 2 },
+                { "sheet": "cook", "sprite": "walk_east_2", "hold": 2 },
+                { "sheet": "cook", "sprite": "walk_east_3", "hold": 2 }
             ]
         },
         "flicker": {
+            "fps": 60,
             "loop": true,
-            "frames": [ { "image": "Actors/Lamp/lamp_on.png", "pivot": [8, 48], "duration": 50 } ]
+            "frames": [
+                { "image": "Actors/Lamp/lamp_on.png", "pivot": [8, 48], "hold": 50 },
+                { "image": "Actors/Lamp/lamp_dim.png", "pivot": [8, 48], "hold": 4 }
+            ]
         }
     }
 }
 ```
 
-The ActorDemo's resources are complete examples:
-[`walker.anim.json`](../../Applications/ActorDemo/Assets/Actors/Walker/walker.anim.json) uses
-source rectangles on a sprite sheet, and
-[`lamp.anim.json`](../../Applications/ActorDemo/Assets/Actors/Lamp/lamp.anim.json) uses whole
-images.
+A frame either names a **sprite on a spritesheet** (`sheet` + `sprite`) or an **image** directly
+(`image`, optional `source` and `pivot`). Both may appear in one clip; both resolve to the same
+sprite representation, so rendering, picking, mirroring and saving treat them alike.
+
+The ActorDemo's resources are complete examples, for instance
+[`walker.anim.json`](../../Applications/ActorDemo/Assets/Actors/Walker/walker.anim.json) (sheet
+rectangles at 6 and 15 FPS with mixed holds) and
+[`lamp.anim.json`](../../Applications/ActorDemo/Assets/Actors/Lamp/lamp.anim.json) (whole images).
 
 | Property | Type | Rules |
 |---|---|---|
 | `version` | integer, **required** | must be `1`; checked first ([ResourceFormats.md](ResourceFormats.md)) |
+| `spritesheets` | object | aliases (identifiers) to `*.sprites.json` asset paths. Several aliases may name the same sheet. |
 | `clips` | object, **required** | at least one clip; keys are clip names (identifiers), so they are unique |
+| `clips.<name>.fps` | integer, **required** | the clip's timeline rate, 1 to 240 |
 | `clips.<name>.loop` | boolean, **required** | whether the clip loops |
 | `clips.<name>.frames` | array, **required** | 1 to 1024 frames |
-| `image` | asset path, **required** | the frame's image (PNG) |
-| `source` | `[x, y, width, height]` | integers, in image pixels from the top-left corner. They must lie inside the image. If omitted, the frame is the whole image. |
-| `pivot` | `[x, y]` | default `[0, 0]`. Finite, at most 2^20 from the origin. It may lie outside the frame. |
-| `duration` | integer, **required** | ticks, from 1 to 2^31−1. A clip's total must be at most 2^32−1. |
+| `sheet` | identifier | a spritesheet alias of this resource; requires `sprite` |
+| `sprite` | string | a sprite name on that sheet; requires `sheet` |
+| `image` | asset path | the frame's image (PNG), instead of `sheet` and `sprite` |
+| `source` | `[x, y, width, height]` | with `image` only. Integers, in image pixels from the top-left corner, inside the image. If omitted, the whole image. |
+| `pivot` | `[x, y]` | with `image` only. Default `[0, 0]`. Finite, at most 2^20 from the origin. It may lie outside the frame. |
+| `hold` | integer | timeline frames this drawing is shown, 1 to 1 048 576; default 1 |
 
 **Validation rules:**
+- A frame has exactly one artwork source: `sheet` and `sprite`, or `image`. Both, or neither, is
+  an error, and so is `source` or `pivot` next to `sheet` (the sheet defines them).
+- An unknown alias or sprite name is an error when the resource loads, never during playback.
+- A clip is at most 2^20 timeline frames long (`maxClipLength`); the sum is checked as it is
+  accumulated, so it cannot overflow.
 - Unknown properties, duplicate keys and other versions are errors, as in every engine format.
-- Frames may differ in size.
+  There is no `duration`: the tick durations of earlier builds are not read.
 - Errors are `InvalidData` with `"<file>: <property path>: <reason>"`, for example
-  `Hero.anim.json: clips.idle.frames[1].source: rectangle [20, 0, 11, 40] is not inside the 30x40 image`.
-  A missing image keeps its own code (`NotFound`).
+  `Hero.anim.json: clips.walk.frames[1].sprite: spritesheet 'cook' (Actors/Cook/cook.sprites.json) has no sprite 'walk_9'`.
+  A missing image or spritesheet keeps its own code (`NotFound`).
 
-**Image sizes** are read from the image headers (`readImageInfo` and `loadImageInfo` in
-`Resource/Image`, through libpng's header reader). No pixels are decoded, and each distinct image
-is asked for once. A frame that leaves out `source` gets a concrete rectangle covering its whole
-image, so every loaded frame has a source rectangle. `decodeAnimationResource` takes the size
-lookup as a function, so tests can supply a fake.
+**Loading:** image sizes are read from image headers (no pixels are decoded), each distinct image
+once; sheets load through the `ActorLibrary`'s spritesheet cache, which shares the image-header
+cache, so a sheet used by several animations is parsed once. `decodeAnimationResource` takes the
+size lookup and the sheet lookup as functions, so tests can supply fakes. A loaded resource lists
+the sheets it uses (`spriteSheets`, sorted, each once) for the compatibility fingerprint
+([Snapshots.md](Snapshots.md)).
 
 ### Pivot convention
 
 A pivot is in pixels relative to the frame's source rectangle and is placed on pixel *edges*:
-- `[0, 0]` is the top-left corner of the top-left pixel;
-- `[width, height]` is the bottom-right corner of the bottom-right pixel.
+`[0, 0]` is the top-left corner of the top-left pixel, `[width, height]` the bottom-right corner
+of the bottom-right pixel. Mirroring a frame mirrors its pivot to `width − pivot.x`. For a
+character standing on the floor, put the pivot at the bottom-centre between its feet. See
+[Sprites.md](Sprites.md) for pivots on trimmed and packed sprites.
 
-This is the convention room pivots and `SpriteBatcher` use. For a character standing on the
-floor, put the pivot at the bottom-centre between its feet, for example `[12, 40]` for a 24 × 40
-frame. Mirroring a frame mirrors its pivot to `width − pivot.x`, which is exact on the edge
-convention.
+## Animation time
 
-## Ticks and the clock
+The engine has no fixed-rate update: `Application` passes each frame's delta as double seconds,
+clamped to 0.25 s. `animationFlicks(seconds)` converts a delta once into an integer number of
+**flicks** (`flicksPerSecond` = 705 600 000):
+- it rounds to the nearest flick (an error of at most half a flick, 0.7 ns, per update);
+- every common update rate (24, 25, 30, 48, 50, 60, 72, 90, 100, 120, 144, 240 Hz) is a whole
+  number of flicks per update, so for those there is no rounding at all;
+- negative, zero and non-finite deltas give 0; a delta over 10^6 s counts as 10^6 s
+  (`maxAdvanceSeconds`).
 
-Durations are whole **animation ticks**, at a fixed `animationTicksPerSecond` = 60. The engine has
-no fixed-rate update: `Application` passes each frame's delta as double seconds, clamped to 0.25 s.
-`AnimationClock::advance(seconds)` converts that to ticks:
-- Each update's seconds are rounded once, to a billionth of a tick.
-- The remainder below one tick carries over exactly, so nothing is truncated per update.
-- 60 updates of 1/60 s give 60 ticks, and so do 144 updates of 1/144 s.
-- One update of 2/60 s gives 2 ticks.
-- Splitting an interval into several updates gives the same total, up to that rounding.
+The conversion is stateless. Each player keeps its own exact position, so an entity frozen by the
+game pause simply receives no time ([Adventure.md](Adventure.md#game-pausing)): it keeps its
+sprite and the fraction of its current timeline frame, and resumes with the same phase.
 
-Each animated actor and object owns its clock, so an entity frozen by the game pause keeps its
-fraction of a tick along with its frame, and resumes with the same phase it stopped at.
+**The position** is an unsigned 64-bit integer in units of 1/705 600 000 of a timeline frame
+(`timelineUnitsPerFrame`). Advancing by `d` flicks adds `d × fps`; the position is the same unit
+for every FPS. Consequences:
+- timeline frame `k` starts exactly at `k × 705 600 000`, for every FPS, so a sprite changes only
+  when playback crosses an exposure boundary, never early or late by rounding;
+- 0.025 s at 24 FPS is exactly 0.6 timeline frames; 0.05 s is 1.2;
+- splitting an interval into several updates gives exactly the same position as one update of
+  the same flicks;
+- with FPS ≤ 240 and length ≤ 2^20 every value stays below 2^58: no overflow, no wide
+  arithmetic;
+- a looping clip wraps with `(position + delta mod end) mod end`, a non-looping clip finishes
+  when the delta reaches its end: constant time however long the update. 1000 loops at 60 Hz
+  return exactly to the start.
 
-Playback therefore does not depend on the frame rate, the refresh rate, VSync, or how often
-anything is drawn. Negative and non-finite deltas count as 0. A single delta over 10^6 s counts as
-10^6 s.
+`timelinePosition()` gives the fractional timeline position as a double (for display and for
+sampling within a frame), `timelineFrame()` the whole frame, and `frameIndex()` /
+`currentSprite()` the frame shown (a binary search over the clip's exposure starts).
 
 ## Playback
 
@@ -109,7 +160,7 @@ stays alive as long as any player uses it, even if the resource cache unloads it
 - `Stopped`: on the first frame, not advancing (a new player is stopped with no clip);
 - `Playing`;
 - `Paused`;
-- `Finished`: a non-looping clip has reached its end and stays on its last frame.
+- `Finished`: a non-looping clip has reached its end and stays on its last drawing.
 
 **Controls:**
 
@@ -117,33 +168,42 @@ stays alive as long as any player uses it, even if the resource cache unloads it
 |---|---|
 | `play(clip)` | Selects and plays `clip`. If `clip` is already selected and **playing or paused**, nothing changes (it returns false). Movement code may request the same clip every frame. If the clip is selected but **stopped or finished**, it starts again from the beginning. A different clip starts from its first frame. |
 | `restart()` | The current clip from the beginning, playing. |
-| `playbackGeneration()` | Names the current playback. It changes when a playback starts (`play` returning true, `restart`) or is stopped (`stop` from another status). Pause, resume, advancing and finishing keep it, so "same generation and Finished" means the playback that was started has finished. |
-| `stop()` | Back to the first frame, not advancing. |
-| `pause()` / `resume()` | Playing ↔ paused; no effect in other states. |
-| `advance(ticks)` | Advances a playing clip. Returns `{finished}`, which is true only in the update where a non-looping clip completes, never again after that. |
+| `playbackGeneration()` | Names the current playback. It changes when a playback starts (`play` returning true, `restart`) or is stopped (`stop` from another status). Pause, resume, advancing, finishing and changing texture page keep it, so "same generation and Finished" means the playback that was started has finished. |
+| `stop()` | Back to the start, not advancing. |
+| `pause()` / `resume()` | Playing ↔ paused, keeping the fraction; no effect in other states. |
+| `advance(flicks)` | Advances a playing clip. Returns `{finished}`, which is true only in the update where a non-looping clip completes, never again after that. |
 
-**Advancing cost:**
-- `advance` takes constant time however large `ticks` is: a looping clip skips whole loops with
-  `elapsed = (elapsed + ticks % total) % total`.
-- All values stay below 2^33, so nothing overflows.
-- Finding the current frame is a binary search over the clip's frame start times.
+Script controls (`play_animation`, `pause_animation`, …) and their waits are unchanged
+([Actors.md](Actors.md)); they observe the same statuses and generations.
 
-**Saving state:** playback state is three plain values: the clip, the elapsed ticks and the
-status. A future save system can store and restore them, naming the clip by resource path and
-clip name, never by pointer.
+**Saving state:** `AnimationPlayer::State` is four plain values: whether a clip is selected, the
+status, the position and the generation. The clip is saved separately by name. `fits(clip, state)`
+says whether a state is one the clip can be in, and `restoreState` refuses any other:
+- `Stopped`: position 0;
+- `Playing` or `Paused`: position below `length × 705 600 000`;
+- `Finished`: a non-looping clip, at exactly its end.
 
 ## Not included
 
-There are no animation events, blending, cross-fading, state machines, multiple tracks,
-skeletal animation, or runtime atlas packing. Changing direction does not keep the phase of the
-previous clip: see [Actors.md](Actors.md#facing-and-directional-animation).
+There are no animation events, keyframe tracks, blending, cross-fading, state machines,
+skeletal animation, fractional FPS (23.976), runtime atlas packing or automatic page splitting.
+Changing direction does not keep the phase of the previous clip: see
+[Actors.md](Actors.md#facing-and-directional-animation).
 
 ## Tests
 
 `Tests/Animation/AnimationTests.cpp` covers:
-- the format and its validation, with a fake image-size function;
-- loading from assets through image headers;
-- every playback rule: boundaries, partial frames, multiple loops in one update, 2^40 ticks,
-  completion firing once, pause, stop, restart, the same-clip rules, independent players, and a
-  clip outliving its cache entry;
-- the clock: frame-rate independence, fraction carry-over, split intervals and invalid deltas.
+- the format and its validation with fake image-size and spritesheet functions: direct images,
+  sheet sprites on several pages and sheets, aliases, mixed clips, default hold, invalid FPS and
+  holds, both or neither artwork source, unknown aliases and sprites, the length limit, missing
+  sheets and images keeping their codes;
+- loading from assets through the shared caches;
+- `animationFlicks`: exact common rates, rounding, invalid and huge deltas;
+- playback: the 24 FPS fractional table, exact exposure boundaries, ones, twos and threes, mixed
+  holds, FPS 1 to 240, update rates 25 to 240 Hz and irregular ones, split versus whole intervals,
+  multiple loops in one update, 10^6 s and `uint64` maximum updates, no drift over 1000 loops,
+  completion firing once, pause and resume keeping the fraction, stop, restart, the same-clip
+  rules, switching clips, texture pages not affecting playback, independent players, a clip
+  outliving its cache entry, and `fits` / `restoreState`.
+
+`Tests/Animation/SpriteSheetTests.cpp` covers the spritesheet format ([Sprites.md](Sprites.md)).

@@ -32,10 +32,10 @@ std::span<const std::byte> bytesOf(std::string_view text)
 
 // rgba_4x2.png is 4 x 2 pixels; rgb_3x1.png 3 x 1.
 constexpr std::string_view animationText = R"({ "version": 1, "clips": {
-  "idle": { "loop": true, "frames": [
-    { "image": "Images/rgba_4x2.png", "source": [0, 0, 2, 2], "pivot": [1, 2], "duration": 2 },
-    { "image": "Images/rgba_4x2.png", "source": [2, 0, 2, 2], "pivot": [0, 2], "duration": 2 } ] },
-  "glow": { "loop": true, "frames": [ { "image": "Images/rgb_3x1.png", "duration": 1 } ] } } })";
+  "idle": { "fps": 60, "loop": true, "frames": [
+    { "image": "Images/rgba_4x2.png", "source": [0, 0, 2, 2], "pivot": [1, 2], "hold": 2 },
+    { "image": "Images/rgba_4x2.png", "source": [2, 0, 2, 2], "pivot": [0, 2], "hold": 2 } ] },
+  "glow": { "fps": 60, "loop": true, "frames": [ { "image": "Images/rgb_3x1.png", "hold": 1 } ] } } })";
 
 constexpr std::string_view actorText = R"({ "version": 1, "id": "blob",
   "animation_resources": { "main": "Anim/blob.anim.json" },
@@ -58,7 +58,7 @@ struct Scene {
             if (!info) return std::unexpected(info.error());
             return info->size;
         };
-        auto decoded = animation::decodeAnimationResource(bytesOf(animation), "blob.anim.json", sizes);
+        auto decoded = animation::decodeAnimationResource(bytesOf(animation), "blob.anim.json", sizes, {}); // No spritesheets.
         REQUIRE(decoded.has_value());
         const auto shared = std::make_shared<const animation::AnimationResource>(std::move(*decoded));
         const AnimationResolver resolver = [shared](const AssetPath&) -> Result<std::shared_ptr<const animation::AnimationResource>> {
@@ -114,7 +114,7 @@ SCHUIMM_TEST(RoomGraphics_RejectsFramesThatDoNotFitTheTexture)
     Scene scene;
     RoomResource resource = *scene.room.resource;
     auto clip = *scene.room.actors[0]->animationResources.at("main").resource;
-    clip.clips[1].frames[0].source = RectI{2, 0, 4, 2};
+    clip.clips[1].frames[0].sprite.source = RectI{2, 0, 4, 2};
     auto changedAnimation = std::make_shared<const animation::AnimationResource>(clip);
     ActorResource actor = *scene.room.actors[0];
     actor.animationResources.at("main").resource = changedAnimation;
@@ -172,8 +172,8 @@ SCHUIMM_TEST(RoomGraphics_SubmitsVisibleActorsBackToFront)
     CHECK(renderer.sprites[1].source == (RectF{2, 0, 2, 2}));
     CHECK(renderer.sprites[1].destination == (RectF{10, 46, 4, 4}));
     // The invisible actor animated too.
-    CHECK_EQ(instance->actor("hidden")->player().elapsedTicks(), std::uint64_t{0}); // 1-tick loop: 2 % 1.
-    CHECK_EQ(instance->actor("front")->player().elapsedTicks(), std::uint64_t{2});
+    CHECK_EQ(instance->actor("hidden")->player().timelineFrame(), std::uint64_t{0}); // 1-tick loop: 2 % 1.
+    CHECK_EQ(instance->actor("front")->player().timelineFrame(), std::uint64_t{2});
 }
 
 SCHUIMM_TEST(RoomGraphics_MissingTexturesSubmitNothing)

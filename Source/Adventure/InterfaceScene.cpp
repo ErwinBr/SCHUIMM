@@ -206,7 +206,7 @@ Result<script::DispatchResult> InterfaceScene::dispatch(const room::RoomObject* 
 
 void InterfaceScene::update(double seconds, bool gamePaused)
 {
-    // Each object has its own animation clock: a frozen one keeps its fraction of a tick.
+    // Each object keeps its exact playback position: a frozen one resumes where it stopped.
     for (auto& object : objects_) {
         if (!(gamePaused && isPauseable(object))) object.advanceAnimation(seconds);
     }

@@ -59,8 +59,8 @@ Image imageOf(int width, int height, const std::vector<std::uint8_t>& rgba)
 }
 
 constexpr std::string_view walkerAnimation = R"({ "version": 1, "clips": {
-  "idle": { "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "duration": 30 } ] },
-  "walk": { "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "duration": 6 } ] } } })";
+  "idle": { "fps": 60, "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+  "walk": { "fps": 60, "loop": true, "frames": [ { "image": "Actors/walker.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] } } })";
 
 constexpr std::string_view walkerActor = R"({ "version": 1, "id": "walker",
   "animation_resources": { "main": "Actors/walker.anim.json" },

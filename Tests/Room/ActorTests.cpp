@@ -10,6 +10,7 @@
 #include "Adventure/AdventureInterface.h"
 #include "Adventure/GameBuild.h"
 #include "Animation/AnimationResourceLoader.h"
+#include "Animation/AnimationTime.h"
 #include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
@@ -39,6 +40,12 @@ using animation::PlaybackStatus;
 
 namespace {
 
+// Animation time for `n` frames of the 60 FPS clips used here.
+constexpr std::uint64_t ticks(std::uint64_t n)
+{
+    return n * animation::flicksPerSecond / 60;
+}
+
 std::span<const std::byte> bytesOf(std::string_view text)
 {
     return std::as_bytes(std::span(text.data(), text.size()));
@@ -56,18 +63,18 @@ bool contains(std::string_view text, std::string_view part)
 
 // Image sizes: hero.png 256 x 128, glow.png 16 x 16.
 constexpr std::string_view heroAnimation = R"({ "version": 1, "clips": {
-  "idle_south": { "loop": true, "frames": [
-    { "image": "Actors/Hero/hero.png", "source": [0, 0, 32, 64], "pivot": [16, 60], "duration": 10 },
-    { "image": "Actors/Hero/hero.png", "source": [32, 0, 40, 72], "pivot": [20, 70], "duration": 10 } ] },
-  "idle_north": { "loop": true, "frames": [
-    { "image": "Actors/Hero/hero.png", "source": [72, 0, 32, 64], "pivot": [16, 60], "duration": 20 } ] },
-  "idle_west": { "loop": true, "frames": [
-    { "image": "Actors/Hero/hero.png", "source": [104, 0, 30, 64], "pivot": [10, 60], "duration": 10 },
-    { "image": "Actors/Hero/hero.png", "source": [134, 0, 30, 64], "pivot": [10, 60], "duration": 10 } ] },
-  "wave_south": { "loop": false, "frames": [
-    { "image": "Actors/Hero/hero.png", "source": [0, 64, 48, 64], "pivot": [24, 60], "duration": 6 },
-    { "image": "Actors/Hero/hero.png", "source": [48, 64, 48, 64], "pivot": [24, 60], "duration": 6 } ] },
-  "glow": { "loop": true, "frames": [ { "image": "Actors/Hero/glow.png", "duration": 5 } ] }
+  "idle_south": { "fps": 60, "loop": true, "frames": [
+    { "image": "Actors/Hero/hero.png", "source": [0, 0, 32, 64], "pivot": [16, 60], "hold": 10 },
+    { "image": "Actors/Hero/hero.png", "source": [32, 0, 40, 72], "pivot": [20, 70], "hold": 10 } ] },
+  "idle_north": { "fps": 60, "loop": true, "frames": [
+    { "image": "Actors/Hero/hero.png", "source": [72, 0, 32, 64], "pivot": [16, 60], "hold": 20 } ] },
+  "idle_west": { "fps": 60, "loop": true, "frames": [
+    { "image": "Actors/Hero/hero.png", "source": [104, 0, 30, 64], "pivot": [10, 60], "hold": 10 },
+    { "image": "Actors/Hero/hero.png", "source": [134, 0, 30, 64], "pivot": [10, 60], "hold": 10 } ] },
+  "wave_south": { "fps": 60, "loop": false, "frames": [
+    { "image": "Actors/Hero/hero.png", "source": [0, 64, 48, 64], "pivot": [24, 60], "hold": 6 },
+    { "image": "Actors/Hero/hero.png", "source": [48, 64, 48, 64], "pivot": [24, 60], "hold": 6 } ] },
+  "glow": { "fps": 60, "loop": true, "frames": [ { "image": "Actors/Hero/glow.png", "hold": 5 } ] }
 } })";
 
 constexpr std::string_view heroActor = R"({
@@ -100,7 +107,7 @@ Result<Extent2D> fakeImageSize(const AssetPath& image)
 std::shared_ptr<const animation::AnimationResource> heroAnimationResource()
 {
     static const auto resource = [] {
-        auto decoded = animation::decodeAnimationResource(bytesOf(heroAnimation), "hero.anim.json", fakeImageSize);
+        auto decoded = animation::decodeAnimationResource(bytesOf(heroAnimation), "hero.anim.json", fakeImageSize, {}); // No spritesheets.
         REQUIRE(decoded.has_value());
         return std::make_shared<const animation::AnimationResource>(std::move(*decoded));
     }();
@@ -368,37 +375,37 @@ SCHUIMM_TEST(Actor_InstancesSharingAResourceAreIndependent)
     REQUIRE(a.setPosition({50, 60}).has_value());
     a.setVisible(false);
     REQUIRE(a.setBaseScale(2.0f).has_value());
-    a.update(15);
-    b.update(3);
+    a.update(ticks(15));
+    b.update(ticks(3));
     CHECK(b.facing() == Facing::South);
     CHECK(b.position() == (Vec2{20, 20}));
     CHECK(b.visible());
     CHECK(b.baseScale() == 1.0f);
     CHECK(clipName(a) == "idle_west");
     CHECK(clipName(b) == "idle_south");
-    CHECK_EQ(a.player().elapsedTicks(), std::uint64_t{15});
-    CHECK_EQ(b.player().elapsedTicks(), std::uint64_t{3});
+    CHECK_EQ(a.player().timelineFrame(), std::uint64_t{15});
+    CHECK_EQ(b.player().timelineFrame(), std::uint64_t{3});
 }
 
 SCHUIMM_TEST(Actor_PlayingTheCurrentAnimationDoesNotRestart)
 {
     const auto actorOwner = makeActor("hero", heroResource());
     ActorInstance& actor = *actorOwner;
-    actor.update(7);
+    actor.update(ticks(7));
     REQUIRE(actor.playAnimation("idle").has_value());
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{7});
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{7});
     REQUIRE(actor.playAnimation("wave").has_value());
     CHECK(clipName(actor) == "wave_south");
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{0});
-    CHECK(actor.update(12).finished);
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{0});
+    CHECK(actor.update(ticks(12)).finished);
     CHECK(actor.playbackStatus() == PlaybackStatus::Finished);
     CHECK_EQ(actor.player().frameIndex(), std::size_t{1}); // Stays on its last frame.
-    CHECK(!actor.update(12).finished);
+    CHECK(!actor.update(ticks(12)).finished);
     // A finished clip requested again starts over.
     REQUIRE(actor.playAnimation("wave").has_value());
     CHECK(actor.playbackStatus() == PlaybackStatus::Playing);
     actor.restartAnimation();
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{0});
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{0});
 }
 
 SCHUIMM_TEST(Actor_AnimationSelectionIdentifiesTheLogicalRequest)
@@ -425,7 +432,7 @@ SCHUIMM_TEST(Actor_AnimationSelectionIdentifiesTheLogicalRequest)
     REQUIRE(actor.setAnimation("wave", Facing::South).has_value());
     CHECK(!changed());
     // A finished animation played again, an explicit restart and a stop are new requests.
-    CHECK(actor.update(100).finished);
+    CHECK(actor.update(ticks(100)).finished);
     REQUIRE(actor.setAnimation("wave", Facing::South).has_value()); // Re-asserting: still finished.
     CHECK(!changed());
     REQUIRE(actor.playAnimation("wave").has_value());
@@ -447,18 +454,18 @@ SCHUIMM_TEST(Actor_FacingChanges)
 {
     const auto actorOwner = makeActor("hero", heroResource());
     ActorInstance& actor = *actorOwner;
-    actor.update(5);
+    actor.update(ticks(5));
     // A different clip starts from its beginning.
     REQUIRE(actor.setFacing(Facing::West).has_value());
     CHECK(clipName(actor) == "idle_west");
     CHECK(!actor.flipX());
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{0});
-    actor.update(13);
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{0});
+    actor.update(ticks(13));
     // The same clip, mirrored: playback continues.
     REQUIRE(actor.setFacing(Facing::East).has_value());
     CHECK(clipName(actor) == "idle_west");
     CHECK(actor.flipX());
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{13});
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{13});
     // Pausing survives a facing change that keeps the clip.
     actor.pauseAnimation();
     REQUIRE(actor.setFacing(Facing::West).has_value());
@@ -466,9 +473,9 @@ SCHUIMM_TEST(Actor_FacingChanges)
     actor.resumeAnimation();
     // A direction-independent animation keeps playing across every facing.
     REQUIRE(actor.playAnimation("glow").has_value());
-    actor.update(3);
+    actor.update(ticks(3));
     for (const Facing facing : allFacings) REQUIRE(actor.setFacing(facing).has_value());
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{3});
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{3});
 }
 
 SCHUIMM_TEST(Actor_FailedChangesPreserveTheState)
@@ -476,10 +483,10 @@ SCHUIMM_TEST(Actor_FailedChangesPreserveTheState)
     const auto actorOwner = makeActor("hero", heroResource());
     ActorInstance& actor = *actorOwner;
     REQUIRE(actor.setFacing(Facing::East).has_value());
-    actor.update(4);
+    actor.update(ticks(4));
     const auto before = [&] {
         return std::make_tuple(actor.facing(), actor.animation(), clipName(actor), actor.flipX(),
-                               actor.player().elapsedTicks(), actor.playbackStatus());
+                               actor.player().timelineFrame(), actor.playbackStatus());
     };
     const auto state = before();
 
@@ -512,16 +519,16 @@ SCHUIMM_TEST(Actor_StopPauseResume)
 {
     const auto actorOwner = makeActor("hero", heroResource());
     ActorInstance& actor = *actorOwner;
-    actor.update(12);
+    actor.update(ticks(12));
     actor.pauseAnimation();
-    actor.update(100);
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{12});
+    actor.update(ticks(100));
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{12});
     actor.resumeAnimation();
     actor.stopAnimation();
     CHECK(actor.playbackStatus() == PlaybackStatus::Stopped);
     CHECK_EQ(actor.player().frameIndex(), std::size_t{0});
-    actor.update(5);
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{0});
+    actor.update(ticks(5));
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{0});
     // Requesting the stopped clip again starts it.
     REQUIRE(actor.playAnimation("idle").has_value());
     CHECK(actor.playbackStatus() == PlaybackStatus::Playing);
@@ -542,10 +549,10 @@ SCHUIMM_TEST(Actor_SetAnimationChangesAnimationAndFacingTogether)
     const auto shared = std::make_shared<const ActorResource>(*resource);
     const auto owner = makeActor("mover", shared);
     ActorInstance& actor = *owner;
-    actor.update(7);
+    actor.update(ticks(7));
     const auto state = [&] {
         return std::make_tuple(actor.facing(), actor.animation(), clipName(actor), actor.flipX(),
-                               actor.player().elapsedTicks(), actor.playbackStatus());
+                               actor.player().timelineFrame(), actor.playbackStatus());
     };
     const auto before = state();
 
@@ -560,15 +567,15 @@ SCHUIMM_TEST(Actor_SetAnimationChangesAnimationAndFacingTogether)
     CHECK(actor.animation() == "walk");
     CHECK(actor.facing() == Facing::North);
     CHECK(clipName(actor) == "idle_north");
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{0}); // A different clip starts over.
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{0}); // A different clip starts over.
 
     // The same clip, mirrored: continues, even while paused.
-    actor.update(5);
+    actor.update(ticks(5));
     actor.pauseAnimation();
     REQUIRE(actor.setAnimation("walk", Facing::NorthWest).has_value());
     CHECK(actor.flipX());
     CHECK(actor.playbackStatus() == PlaybackStatus::Paused);
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{5});
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{5});
     actor.resumeAnimation();
 
     // Back to idle-south in one step.
@@ -582,7 +589,7 @@ SCHUIMM_TEST(Actor_SetAnimationDoesNotRestartAFinishedClipButPlayAnimationDoes)
     const auto owner = makeActor("hero", heroResource());
     ActorInstance& actor = *owner;
     REQUIRE(actor.playAnimation("wave").has_value());
-    CHECK(actor.update(100).finished);
+    CHECK(actor.update(ticks(100)).finished);
     // Re-asserting the same animation (as movement code would) leaves it finished.
     REQUIRE(actor.setAnimation("wave", Facing::South).has_value());
     CHECK(actor.playbackStatus() == PlaybackStatus::Finished);
@@ -591,7 +598,7 @@ SCHUIMM_TEST(Actor_SetAnimationDoesNotRestartAFinishedClipButPlayAnimationDoes)
     // "Play this" starts it again.
     REQUIRE(actor.playAnimation("wave").has_value());
     CHECK(actor.playbackStatus() == PlaybackStatus::Playing);
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{0});
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{0});
 }
 
 // --- Render state ---
@@ -608,7 +615,7 @@ SCHUIMM_TEST(Actor_RenderStatePlacesThePivotOnTheGroundPoint)
     CHECK(!state.flipX);
 
     // Frame 1 is larger, with another pivot: the ground point does not move.
-    actor.update(10);
+    actor.update(ticks(10));
     state = actor.renderState();
     CHECK(state.source == (RectI{32, 0, 40, 72}));
     CHECK(state.destination == (RectF{80, 130, 40, 72}));
@@ -640,14 +647,14 @@ SCHUIMM_TEST(Actor_RenderingDoesNotAdvancePlayback)
 {
     const auto actorOwner = makeActor("hero", heroResource());
     ActorInstance& actor = *actorOwner;
-    actor.update(3);
+    actor.update(ticks(3));
     const ActorRenderState first = actor.renderState();
     for (int i = 0; i < 10; ++i) {
         const ActorRenderState again = actor.renderState();
         CHECK(again.source == first.source);
         CHECK(again.destination == first.destination);
     }
-    CHECK_EQ(actor.player().elapsedTicks(), std::uint64_t{3});
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{3});
 }
 
 // --- Rooms with actors ---
@@ -973,7 +980,7 @@ SCHUIMM_TEST(RoomActors_RecreatingARoomStartsFromItsPlacements)
     CHECK(hero->baseScale() == 0.5f);
     CHECK(hero->visible());
     CHECK(hero->animation() == "idle");
-    CHECK_EQ(hero->player().elapsedTicks(), std::uint64_t{0});
+    CHECK_EQ(hero->player().timelineFrame(), std::uint64_t{0});
     // The immutable resources were reused, not reloaded.
     CHECK(hero->sharedResource() == sharedActor);
     CHECK(hall->sharedResource() == hallResource.lock());
@@ -1046,13 +1053,13 @@ SCHUIMM_TEST(RoomActors_UpdateAdvancesEveryActorByTheSameTicks)
     for (int i = 0; i < 7; ++i) room->update(1.0 / 60.0);
     // guard_02 is invisible but animates all the same.
     for (const ActorInstance& actor : room->actors()) {
-        CHECK_EQ(actor.player().elapsedTicks(), actor.animation() == "glow" ? std::uint64_t{2} : std::uint64_t{7});
+        CHECK_EQ(actor.player().timelineFrame(), actor.animation() == "glow" ? std::uint64_t{2} : std::uint64_t{7});
     }
     // Fractions of a tick carry over between updates.
     room->update(0.5 / 60.0);
-    CHECK_EQ(room->actors()[0].player().elapsedTicks(), std::uint64_t{7});
+    CHECK_EQ(room->actors()[0].player().timelineFrame(), std::uint64_t{7});
     room->update(0.6 / 60.0);
-    CHECK_EQ(room->actors()[0].player().elapsedTicks(), std::uint64_t{8});
+    CHECK_EQ(room->actors()[0].player().timelineFrame(), std::uint64_t{8});
 }
 
 SCHUIMM_TEST(RoomActors_DrawListIsSortedAndSkipsInvisibleActors)
@@ -1089,7 +1096,7 @@ SCHUIMM_TEST(RoomActors_DrawListIsSortedAndSkipsInvisibleActors)
         CHECK(first.items[i].sprite->source == second.items[i].sprite->source);
         CHECK(first.items[i].sprite->destination == second.items[i].sprite->destination);
     }
-    CHECK_EQ(room->actors()[0].player().elapsedTicks(), std::uint64_t{0});
+    CHECK_EQ(room->actors()[0].player().timelineFrame(), std::uint64_t{0});
 }
 
 // --- The ActorDemo's authored content ---

@@ -2,243 +2,54 @@
   "version": 1,
   "clips": {
     "idle_north": {
+      "fps": 1,
       "loop": true,
       "frames": [
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            0,
-            0,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 60
-        }
+        { "image": "Actors/Mover/mover.png", "source": [0, 0, 32, 64], "pivot": [16, 64] }
       ]
     },
     "walk_north": {
+      "fps": 15,
       "loop": true,
       "frames": [
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            32,
-            0,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        },
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            64,
-            0,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        },
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            96,
-            0,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        },
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            128,
-            0,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        }
+        { "image": "Actors/Mover/mover.png", "source": [32, 0, 32, 64], "pivot": [16, 64], "hold": 2 },
+        { "image": "Actors/Mover/mover.png", "source": [64, 0, 32, 64], "pivot": [16, 64], "hold": 2 },
+        { "image": "Actors/Mover/mover.png", "source": [96, 0, 32, 64], "pivot": [16, 64], "hold": 2 },
+        { "image": "Actors/Mover/mover.png", "source": [128, 0, 32, 64], "pivot": [16, 64], "hold": 2 }
       ]
     },
     "idle_south": {
+      "fps": 1,
       "loop": true,
       "frames": [
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            0,
-            64,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 60
-        }
+        { "image": "Actors/Mover/mover.png", "source": [0, 64, 32, 64], "pivot": [16, 64] }
       ]
     },
     "walk_south": {
+      "fps": 15,
       "loop": true,
       "frames": [
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            32,
-            64,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        },
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            64,
-            64,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        },
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            96,
-            64,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        },
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            128,
-            64,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        }
+        { "image": "Actors/Mover/mover.png", "source": [32, 64, 32, 64], "pivot": [16, 64], "hold": 2 },
+        { "image": "Actors/Mover/mover.png", "source": [64, 64, 32, 64], "pivot": [16, 64], "hold": 2 },
+        { "image": "Actors/Mover/mover.png", "source": [96, 64, 32, 64], "pivot": [16, 64], "hold": 2 },
+        { "image": "Actors/Mover/mover.png", "source": [128, 64, 32, 64], "pivot": [16, 64], "hold": 2 }
       ]
     },
     "idle_east": {
+      "fps": 1,
       "loop": true,
       "frames": [
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            0,
-            128,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 60
-        }
+        { "image": "Actors/Mover/mover.png", "source": [0, 128, 32, 64], "pivot": [16, 64] }
       ]
     },
     "walk_east": {
+      "fps": 15,
       "loop": true,
       "frames": [
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            32,
-            128,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        },
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            64,
-            128,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        },
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            96,
-            128,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        },
-        {
-          "image": "Actors/Mover/mover.png",
-          "source": [
-            128,
-            128,
-            32,
-            64
-          ],
-          "pivot": [
-            16,
-            64
-          ],
-          "duration": 8
-        }
+        { "image": "Actors/Mover/mover.png", "source": [32, 128, 32, 64], "pivot": [16, 64], "hold": 2 },
+        { "image": "Actors/Mover/mover.png", "source": [64, 128, 32, 64], "pivot": [16, 64], "hold": 2 },
+        { "image": "Actors/Mover/mover.png", "source": [96, 128, 32, 64], "pivot": [16, 64], "hold": 2 },
+        { "image": "Actors/Mover/mover.png", "source": [128, 128, 32, 64], "pivot": [16, 64], "hold": 2 }
       ]
     }
   }
