@@ -23,6 +23,14 @@ func radio_report():
 	set_volume(radio_sound, 0.35)
 
 
+# The tour's errand: the cook walks to the window (about 1.8 s). Its walk cycle changes texture
+# page on every other drawing (cook.sprites.json), and the smoke run's snapshots and relaunches
+# capture and restore it on the way.
+func cook_errand():
+	walk_to(cook, vec2(330, 240))
+	print("kitchen: the cook reached the window")
+
+
 room:
 	# Two doors: the cook's guest stands at whichever one it came in by.
 	func init():
@@ -51,6 +59,7 @@ room:
 	# The graphical smoke run (auto_tour): a broadcast with concurrent speech.
 	func smoke():
 		spawn radio_report()
+		spawn cook_errand()
 
 
 object stove:

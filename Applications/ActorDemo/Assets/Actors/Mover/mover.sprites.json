@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "pages": { "main": "Actors/Mover/mover.png" },
+  "grids": [
+    {
+      "page": "main",
+      "origin": [0, 0],
+      "cell_size": [32, 64],
+      "columns": 5,
+      "rows": 3,
+      "pivot": [16, 64],
+      "names": [
+        "idle_north", "walk_north_1", "walk_north_2", "walk_north_3", "walk_north_4",
+        "idle_south", "walk_south_1", "walk_south_2", "walk_south_3", "walk_south_4",
+        "idle_east", "walk_east_1", "walk_east_2", "walk_east_3", "walk_east_4"
+      ]
+    }
+  ]
+}

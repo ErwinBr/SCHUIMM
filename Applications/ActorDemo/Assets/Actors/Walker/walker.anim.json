@@ -1,40 +1,25 @@
 {
   "version": 1,
+  "spritesheets": { "walker": "Actors/Walker/walker.sprites.json" },
   "clips": {
-    "idle_south": {
-      "fps": 6,
-      "loop": true,
-      "frames": [
-        { "image": "Actors/Walker/walker.png", "source": [0, 8, 24, 40], "pivot": [12, 40], "hold": 3 },
-        { "image": "Actors/Walker/walker.png", "source": [32, 6, 24, 42], "pivot": [12, 42], "hold": 2 }
-      ]
-    },
-    "idle_north": {
-      "fps": 6,
-      "loop": true,
-      "frames": [
-        { "image": "Actors/Walker/walker.png", "source": [64, 8, 24, 40], "pivot": [12, 40], "hold": 3 },
-        { "image": "Actors/Walker/walker.png", "source": [96, 6, 24, 42], "pivot": [12, 42], "hold": 2 }
-      ]
-    },
-    "idle_west": {
-      "fps": 6,
-      "loop": true,
-      "frames": [
-        { "image": "Actors/Walker/walker.png", "source": [128, 8, 24, 40], "pivot": [12, 40], "hold": 3 },
-        { "image": "Actors/Walker/walker.png", "source": [160, 6, 24, 42], "pivot": [12, 42], "hold": 2 }
-      ]
-    },
-    "wave_south": {
-      "fps": 15,
-      "loop": false,
-      "frames": [
-        { "image": "Actors/Walker/walker.png", "source": [0, 56, 32, 40], "pivot": [12, 40], "hold": 2 },
-        { "image": "Actors/Walker/walker.png", "source": [32, 52, 32, 44], "pivot": [12, 44], "hold": 2 },
-        { "image": "Actors/Walker/walker.png", "source": [64, 52, 32, 44], "pivot": [12, 44], "hold": 2 },
-        { "image": "Actors/Walker/walker.png", "source": [32, 52, 32, 44], "pivot": [12, 44], "hold": 2 },
-        { "image": "Actors/Walker/walker.png", "source": [64, 52, 32, 44], "pivot": [12, 44], "hold": 6 }
-      ]
-    }
+    "idle_south": { "fps": 6, "loop": true, "frames": [
+      { "sheet": "walker", "sprite": "idle_south_1", "hold": 3 },
+      { "sheet": "walker", "sprite": "idle_south_2", "hold": 2 }
+    ] },
+    "idle_north": { "fps": 6, "loop": true, "frames": [
+      { "sheet": "walker", "sprite": "idle_north_1", "hold": 3 },
+      { "sheet": "walker", "sprite": "idle_north_2", "hold": 2 }
+    ] },
+    "idle_west": { "fps": 6, "loop": true, "frames": [
+      { "sheet": "walker", "sprite": "idle_west_1", "hold": 3 },
+      { "sheet": "walker", "sprite": "idle_west_2", "hold": 2 }
+    ] },
+    "wave_south": { "fps": 15, "loop": false, "frames": [
+      { "sheet": "walker", "sprite": "wave_1", "hold": 2 },
+      { "sheet": "walker", "sprite": "wave_2", "hold": 2 },
+      { "sheet": "walker", "sprite": "wave_3", "hold": 2 },
+      { "sheet": "walker", "sprite": "wave_2", "hold": 2 },
+      { "sheet": "walker", "sprite": "wave_3", "hold": 6 }
+    ] }
   }
 }

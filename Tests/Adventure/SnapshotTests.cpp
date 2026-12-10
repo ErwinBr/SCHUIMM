@@ -138,6 +138,12 @@ SCHUIMM_TEST(Manifest_ListsEveryReferencedFileOnceInPathOrder)
     CHECK(role("Rooms/Street/sky.png") == ManifestRole::Media);
     CHECK(role("Rooms/Street/flag.anim.json") == ManifestRole::Resource);
     CHECK(role("Rooms/Street/flag.png") == ManifestRole::Media);
+    // The cook's spritesheet and both its pages (Milestone 4.10 Part I).
+    CHECK(role("Actors/Cook/cook.sprites.json") == ManifestRole::Resource);
+    CHECK(role("Actors/Cook/cook_1.png") == ManifestRole::Media);
+    CHECK(role("Actors/Cook/cook_2.png") == ManifestRole::Media);
+    CHECK(role("Actors/Walker/walker.sprites.json") == ManifestRole::Resource);
+    CHECK(!role("Actors/Cook/cook.png").has_value());
     // The street's light maps (also the inactive ones) and its texture scale map.
     for (const char* map : {"Rooms/Street/day-light.png", "Rooms/Street/dusk-light.png", "Rooms/Street/night-light.png",
                             "Rooms/Street/slope-scale.png"}) {
@@ -1538,6 +1544,69 @@ SCHUIMM_TEST(Animation_RestoredPlaybackMatchesUninterruptedPlayback)
     (void)w.joined();
     for (int i = 0; i < 24; ++i) {
         w.frames(1, steps[i % 6]);
+        CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+    }
+}
+
+// A walk whose drawings alternate between two pages of a spritesheet, saved while the second
+// page is shown: the restored game shows the same sprite and continues like the uninterrupted one.
+SCHUIMM_TEST(Animation_RestoresAWalkOnItsSecondTexturePage)
+{
+    const auto twoPages = [](const WorldGame& g) {
+        g.write("Art/page2.png", test::opaquePng(32, 32));
+        g.write("Art/cook.sprites.json", R"({ "version": 1,
+  "pages": { "first": "Art/sheet.png", "second": "Art/page2.png" },
+  "grids": [ { "page": "first", "origin": [0, 0], "cell_size": [16, 32], "columns": 2, "rows": 1, "pivot": [8, 32],
+               "names": ["stand", "step_1"] },
+             { "page": "second", "origin": [0, 0], "cell_size": [16, 32], "columns": 2, "rows": 1, "pivot": [8, 32],
+               "names": ["step_2", "step_3"] } ] })");
+        g.write("Art/cook.anim.json", R"({ "version": 1, "spritesheets": { "cook": "Art/cook.sprites.json" }, "clips": {
+  "idle": { "fps": 2, "loop": true, "frames": [ { "sheet": "cook", "sprite": "stand" } ] },
+  "walk": { "fps": 24, "loop": true, "frames": [ { "sheet": "cook", "sprite": "step_1", "hold": 2 },
+                                                 { "sheet": "cook", "sprite": "step_2", "hold": 3 },
+                                                 { "sheet": "cook", "sprite": "step_1", "hold": 2 },
+                                                 { "sheet": "cook", "sprite": "step_3" } ] },
+  "wave": { "fps": 12, "loop": false, "frames": [ { "sheet": "cook", "sprite": "stand", "hold": 3 } ] } } })");
+    };
+    const std::vector<script::Value> to = {script::Value::fromVec2(420.0, 330.0)};
+    const auto walker = [](WorldGame& g) -> const room::ActorInstance& { return *g.runtime().activeRoom()->actor("cook_2"); };
+    const auto onSecondPage = [&](WorldGame& g) { return walker(g).player().currentSprite().image.view() == "Art/page2.png"; };
+    // Walk until the second page has shown for a little while, at an uneven frame rate.
+    const auto walkToSecondPage = [&](WorldGame& g) {
+        (void)g.joined();
+        g.call("stroll", to);
+        int guard = 0;
+        while (!(walker(g).isWalking() && onSecondPage(g) && walker(g).player().position() % animation::timelineUnitsPerFrame != 0) &&
+               ++guard < 200) {
+            g.frames(1, 0.0137);
+        }
+        REQUIRE(walker(g).isWalking());
+        REQUIRE(onSecondPage(g));
+    };
+    std::vector<std::string> straight;
+    {
+        WorldGame w(nullptr, std::nullopt, twoPages);
+        walkToSecondPage(w);
+        std::string all;
+        for (int i = 0; i < 100; ++i) { // Past the arrival (about 1.8 s of walking in all).
+            w.frames(1, 0.0213);
+            straight.push_back(describe(w) + w.joined());
+            all += straight.back();
+        }
+        CHECK(all.contains("strolled"));
+    }
+    WorldGame w(nullptr, std::nullopt, twoPages);
+    walkToSecondPage(w);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    const animation::AnimationPlayer::State saved = walker(w).player().state();
+    w.frames(12, 0.05); // Diverge, then go back.
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    (void)w.joined();
+    CHECK(walker(w).player().state() == saved);
+    CHECK(onSecondPage(w));
+    for (int i = 0; i < 100; ++i) {
+        w.frames(1, 0.0213);
         CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
     }
 }

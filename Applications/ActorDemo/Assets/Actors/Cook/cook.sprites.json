@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "pages": {
+    "even": "Actors/Cook/cook_1.png",
+    "odd": "Actors/Cook/cook_2.png"
+  },
+  "grids": [
+    {
+      "page": "even",
+      "origin": [0, 0],
+      "cell_size": [32, 64],
+      "columns": 3,
+      "rows": 4,
+      "pivot": [16, 64],
+      "names": [
+        "idle_north", "walk_north_2", "walk_north_4",
+        "idle_south", "walk_south_2", "walk_south_4",
+        "idle_east", "walk_east_2", "walk_east_4",
+        "stir_east_1", "stir_east_3", null
+      ]
+    },
+    {
+      "page": "odd",
+      "origin": [0, 0],
+      "cell_size": [32, 64],
+      "columns": 2,
+      "rows": 4,
+      "pivot": [16, 64],
+      "names": [
+        "walk_north_1", "walk_north_3",
+        "walk_south_1", "walk_south_3",
+        "walk_east_1", "walk_east_3",
+        "stir_east_2", "stir_east_4"
+      ]
+    }
+  ],
+  "sprites": {
+    "talk_south": { "page": "odd", "source": [67, 64, 26, 64], "pivot": [13, 64] },
+    "talk_east": { "page": "odd", "source": [73, 128, 17, 64], "pivot": [7, 64] }
+  }
+}

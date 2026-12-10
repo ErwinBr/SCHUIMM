@@ -112,8 +112,10 @@ struct WorldGame {
     int discarded = 0;                         // discardElapsedTime calls.
     std::string saveDirectory;
 
-    // Saves go to `saves` (default: a directory of this game's own).
-    explicit WorldGame(AudioDevice* device = nullptr, std::optional<std::string> saves = std::nullopt)
+    // Saves go to `saves` (default: a directory of this game's own). `customize` may replace or
+    // add files after the default ones are written, before the game is compiled and started.
+    explicit WorldGame(AudioDevice* device = nullptr, std::optional<std::string> saves = std::nullopt,
+                       const std::function<void(const WorldGame&)>& customize = {})
     {
         saveDirectory = saves ? *saves : path::join(root, "Saves");
         write("Audio/door.wav", halfSecondWav());
@@ -658,6 +660,7 @@ func noise():
   "fonts": [{"id": "ui", "file": "Fonts/Noto.ttf", "size": 20}],
   "audio": [{"id": "door", "file": "Audio/door.wav"}, {"id": "theme", "file": "Audio/theme.ogg"},
             {"id": "tune", "file": "Audio/tune.ogg"}] })");
+        if (customize) customize(*this);
         locator = std::make_unique<AssetLocator>(AssetLocator::create(root).value());
         auto built = compileGame(*locator, asset("Game.game.json"));
         if (!built) std::fprintf(stderr, "%s\n", built.error().message.c_str());

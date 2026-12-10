@@ -71,10 +71,13 @@ A frame either names a **sprite on a spritesheet** (`sheet` + `sprite`) or an **
 (`image`, optional `source` and `pivot`). Both may appear in one clip; both resolve to the same
 sprite representation, so rendering, picking, mirroring and saving treat them alike.
 
-The ActorDemo's resources are complete examples, for instance
-[`walker.anim.json`](../../Applications/ActorDemo/Assets/Actors/Walker/walker.anim.json) (sheet
-rectangles at 6 and 15 FPS with mixed holds) and
-[`lamp.anim.json`](../../Applications/ActorDemo/Assets/Actors/Lamp/lamp.anim.json) (whole images).
+The ActorDemo's resources are complete examples:
+[`cook.anim.json`](../../Applications/ActorDemo/Assets/Actors/Cook/cook.anim.json) (a two-page
+spritesheet, 1, 2 and 6 FPS, mixed holds),
+[`walker.anim.json`](../../Applications/ActorDemo/Assets/Actors/Walker/walker.anim.json) (packed
+sprites reused within a clip, 15 FPS ending on a longer hold) and
+[`lamp.anim.json`](../../Applications/ActorDemo/Assets/Actors/Lamp/lamp.anim.json) (whole images at
+60 FPS).
 
 | Property | Type | Rules |
 |---|---|---|

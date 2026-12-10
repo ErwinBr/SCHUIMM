@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "pages": { "main": "Actors/Walker/walker.png" },
+  "sprites": {
+    "idle_south_1": { "page": "main", "source": [0, 8, 24, 40], "pivot": [12, 40] },
+    "idle_south_2": { "page": "main", "source": [32, 6, 24, 42], "pivot": [12, 42] },
+    "idle_north_1": { "page": "main", "source": [64, 8, 24, 40], "pivot": [12, 40] },
+    "idle_north_2": { "page": "main", "source": [96, 6, 24, 42], "pivot": [12, 42] },
+    "idle_west_1": { "page": "main", "source": [128, 8, 24, 40], "pivot": [12, 40] },
+    "idle_west_2": { "page": "main", "source": [160, 6, 24, 42], "pivot": [12, 42] },
+    "wave_1": { "page": "main", "source": [0, 56, 32, 40], "pivot": [12, 40] },
+    "wave_2": { "page": "main", "source": [32, 52, 32, 44], "pivot": [12, 44] },
+    "wave_3": { "page": "main", "source": [64, 52, 32, 44], "pivot": [12, 44] }
+  }
+}

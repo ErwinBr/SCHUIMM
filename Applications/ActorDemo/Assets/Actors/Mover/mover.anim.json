@@ -1,56 +1,27 @@
 {
   "version": 1,
+  "spritesheets": { "mover": "Actors/Mover/mover.sprites.json" },
   "clips": {
-    "idle_north": {
-      "fps": 1,
-      "loop": true,
-      "frames": [
-        { "image": "Actors/Mover/mover.png", "source": [0, 0, 32, 64], "pivot": [16, 64] }
-      ]
-    },
-    "walk_north": {
-      "fps": 15,
-      "loop": true,
-      "frames": [
-        { "image": "Actors/Mover/mover.png", "source": [32, 0, 32, 64], "pivot": [16, 64], "hold": 2 },
-        { "image": "Actors/Mover/mover.png", "source": [64, 0, 32, 64], "pivot": [16, 64], "hold": 2 },
-        { "image": "Actors/Mover/mover.png", "source": [96, 0, 32, 64], "pivot": [16, 64], "hold": 2 },
-        { "image": "Actors/Mover/mover.png", "source": [128, 0, 32, 64], "pivot": [16, 64], "hold": 2 }
-      ]
-    },
-    "idle_south": {
-      "fps": 1,
-      "loop": true,
-      "frames": [
-        { "image": "Actors/Mover/mover.png", "source": [0, 64, 32, 64], "pivot": [16, 64] }
-      ]
-    },
-    "walk_south": {
-      "fps": 15,
-      "loop": true,
-      "frames": [
-        { "image": "Actors/Mover/mover.png", "source": [32, 64, 32, 64], "pivot": [16, 64], "hold": 2 },
-        { "image": "Actors/Mover/mover.png", "source": [64, 64, 32, 64], "pivot": [16, 64], "hold": 2 },
-        { "image": "Actors/Mover/mover.png", "source": [96, 64, 32, 64], "pivot": [16, 64], "hold": 2 },
-        { "image": "Actors/Mover/mover.png", "source": [128, 64, 32, 64], "pivot": [16, 64], "hold": 2 }
-      ]
-    },
-    "idle_east": {
-      "fps": 1,
-      "loop": true,
-      "frames": [
-        { "image": "Actors/Mover/mover.png", "source": [0, 128, 32, 64], "pivot": [16, 64] }
-      ]
-    },
-    "walk_east": {
-      "fps": 15,
-      "loop": true,
-      "frames": [
-        { "image": "Actors/Mover/mover.png", "source": [32, 128, 32, 64], "pivot": [16, 64], "hold": 2 },
-        { "image": "Actors/Mover/mover.png", "source": [64, 128, 32, 64], "pivot": [16, 64], "hold": 2 },
-        { "image": "Actors/Mover/mover.png", "source": [96, 128, 32, 64], "pivot": [16, 64], "hold": 2 },
-        { "image": "Actors/Mover/mover.png", "source": [128, 128, 32, 64], "pivot": [16, 64], "hold": 2 }
-      ]
-    }
+    "idle_north": { "fps": 1, "loop": true, "frames": [ { "sheet": "mover", "sprite": "idle_north" } ] },
+    "walk_north": { "fps": 15, "loop": true, "frames": [
+      { "sheet": "mover", "sprite": "walk_north_1", "hold": 2 },
+      { "sheet": "mover", "sprite": "walk_north_2", "hold": 2 },
+      { "sheet": "mover", "sprite": "walk_north_3", "hold": 2 },
+      { "sheet": "mover", "sprite": "walk_north_4", "hold": 2 }
+    ] },
+    "idle_south": { "fps": 1, "loop": true, "frames": [ { "sheet": "mover", "sprite": "idle_south" } ] },
+    "walk_south": { "fps": 15, "loop": true, "frames": [
+      { "sheet": "mover", "sprite": "walk_south_1", "hold": 2 },
+      { "sheet": "mover", "sprite": "walk_south_2", "hold": 2 },
+      { "sheet": "mover", "sprite": "walk_south_3", "hold": 2 },
+      { "sheet": "mover", "sprite": "walk_south_4", "hold": 2 }
+    ] },
+    "idle_east": { "fps": 1, "loop": true, "frames": [ { "sheet": "mover", "sprite": "idle_east" } ] },
+    "walk_east": { "fps": 15, "loop": true, "frames": [
+      { "sheet": "mover", "sprite": "walk_east_1", "hold": 2 },
+      { "sheet": "mover", "sprite": "walk_east_2", "hold": 2 },
+      { "sheet": "mover", "sprite": "walk_east_3", "hold": 2 },
+      { "sheet": "mover", "sprite": "walk_east_4", "hold": 2 }
+    ] }
   }
 }

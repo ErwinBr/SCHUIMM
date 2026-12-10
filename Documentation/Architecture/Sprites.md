@@ -163,6 +163,18 @@ For example, a head trimmed to 20 × 24 pixels whose figure stands 90 pixels bel
 the pivot `[10, 90]`. SCHUIMM does not read rotated atlas entries, polygonal regions or the
 formats of external atlas tools.
 
+### Examples in the ActorDemo
+
+- [`cook.sprites.json`](../../Applications/ActorDemo/Assets/Actors/Cook/cook.sprites.json): two
+  pages, `cook_1.png` and `cook_2.png`, each with a grid (one cell left unused with `null`), and
+  the talking frames as trimmed manual sprites on the second page: their pivots (`[13, 64]`,
+  `[7, 64]`) keep the feet where the untrimmed cell had them. The walks, talking and stirring
+  alternate pages with every drawing.
+- [`mover.sprites.json`](../../Applications/ActorDemo/Assets/Actors/Mover/mover.sprites.json):
+  one regular grid on one page.
+- [`walker.sprites.json`](../../Applications/ActorDemo/Assets/Actors/Walker/walker.sprites.json):
+  packed manual sprites of different sizes and pivots; the wave clip shows two of them twice.
+
 ## Validation
 
 The usual rules of every engine format apply:

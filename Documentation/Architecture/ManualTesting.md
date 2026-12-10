@@ -267,6 +267,34 @@ map (`Rooms/Street/slope-scale.png`: the street gets nearer downwards and slopes
   round. Each key prints the street's state, now with the light map, the sign's and visitor's
   light, the visitor's tint, the plank's scale and whether the courier walks.
 
+### Sprites, pages and frame rates (Milestone 4.10 Part I)
+
+The cook's art is one spritesheet on two texture pages (`Actors/Cook/cook.sprites.json`:
+`cook_1.png` holds the even columns of the drawn sheet, `cook_2.png` the odd ones; a grid on
+each, an unused cell, and trimmed talking sprites with their own pivots). Its walks, talking and
+stirring change page with every drawing, and the walks start on the second page; the mover uses
+one regular grid, the walker packed rectangles, and the lamp, fan, door and flag standalone
+images ([Sprites.md](Sprites.md), [Animation.md](Animation.md)).
+
+1. In the kitchen, ask "Have you seen my keys?" and watch the cook walk to the window and back
+   in every direction: no flicker, jump or wrong frame when the page changes, the feet stay on the
+   ground point (the trimmed talking frames too: the body does not shift when the mouth opens),
+   and the westward walk (east mirrored) is placed like the eastward one.
+2. Hover over the cook while it walks and stirs: it is picked exactly on its visible pixels, on
+   both pages.
+3. Timing is that of earlier builds: the cook's walk is 6 FPS with every drawing held 13
+   timeline frames (about 2.2 s per drawing), the mover and the flag 15 FPS on twos, the walker's
+   wave 15 FPS ending on a longer hold, the lamp and the door 60 FPS. Nothing runs faster or
+   slower with VSync off or on a 120 or 144 Hz display.
+4. Pause the game (Escape) while the cook walks or stirs: its drawing and the part of its current
+   frame stay; after resuming it goes on from there.
+5. Save (or Shift+F5) while the cook walks (its first drawing is on the second page), go on, and
+   load (Shift+F9): the same drawing comes back and the walk continues smoothly. Quit,
+   start ActorDemo again and load the save: the same.
+6. `ActorDemo --auto` sends the cook to the window during the kitchen visit; its snapshots every
+   2 s and relaunches every 5 s restore it mid-walk (the log shows "kitchen: the cook reached the
+   window" with "Snapshot restored" and "Relaunch" lines before it).
+
 ### Saving and loading
 
 Everything here except Shift+F5/Shift+F9 is ActorDemo's own policy, written in
@@ -346,7 +374,9 @@ completion tokens, array storage and room resource cache.
 Use `--frames N --screenshot FILE.ppm` to capture the last rendered frame.
 
 If `Applications/ActorDemo/LocalAssets` exists (it is not in git; see its README), its files replace
-the repository's generated walker art when the demo is built.
+the repository's generated files at the same paths when the demo is built (currently the mover's
+`mover.png` and `mover.anim.json`, whose standalone frames then leave the generated
+`mover.sprites.json` unused).
 
 With a game that defines [software cursors](Adventure.md#software-cursors), hover over a
 pickable object and switch between two cursors with different hotspots. Check that the click

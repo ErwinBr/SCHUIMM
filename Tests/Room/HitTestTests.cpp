@@ -1,5 +1,6 @@
 #include "TestAssets.h"
 #include "TestFramework.h"
+#include "TestImage.h"
 #include "TestPng.h"
 
 #include "Core/Logging/Logger.h"
@@ -8,6 +9,7 @@
 
 #include <memory>
 #include <string_view>
+#include <vector>
 
 using namespace schuimm;
 using namespace schuimm::room;
@@ -366,4 +368,43 @@ SCHUIMM_TEST(RoomHit_TransparentEntitiesAreNotPickedButArtworkFreeRegionsAre)
     seen.opacity = 1.0f;
     REQUIRE(room->layer("veil")->setAppearance(seen).has_value());
     CHECK(front({10.5f, 28.5f}).isNull());
+}
+
+// Milestone 4.10 Part I: an animation whose sprites lie on two pages of a spritesheet is picked
+// by the alpha of the page its current sprite is on.
+SCHUIMM_TEST(RoomHit_SpritesheetPagesArePickedByTheirOwnAlpha)
+{
+    HitScene scene(R"({ "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
+        "objects": [ { "id": "paged", "position": [50, 50], "animation_resources": { "main": "paged.anim.json" },
+                       "animations": { "idle": { "resource": "main", "clip": "idle" } }, "default_animation": "idle" } ] })");
+    // Page a (3 x 2): an L lying down. Page b (2 x 3): an L the other way round. O is opaque, T
+    // transparent.
+#define O 200, 100, 50, 255
+#define T 0, 0, 0, 0
+    const std::vector<std::uint8_t> pageA = {O, T, T, /**/ O, O, O};
+    const std::vector<std::uint8_t> pageB = {T, O, /**/ T, O, /**/ O, O};
+#undef O
+#undef T
+    REQUIRE(fs::writeFile(path::join(scene.root, "page_a.png"), test::rgbaPng(3, 2, pageA)).has_value());
+    REQUIRE(fs::writeFile(path::join(scene.root, "page_b.png"), test::rgbaPng(2, 3, pageB)).has_value());
+    scene.write("paged.sprites.json", R"({ "version": 1, "pages": { "a": "page_a.png", "b": "page_b.png" },
+        "sprites": { "lying": { "page": "a", "source": [0, 0, 3, 2], "pivot": [0, 2] },
+                     "standing": { "page": "b", "source": [0, 0, 2, 3], "pivot": [0, 3] } } })");
+    scene.write("paged.anim.json", R"({ "version": 1, "spritesheets": { "s": "paged.sprites.json" }, "clips": {
+        "idle": { "fps": 30, "loop": true, "frames": [ { "sheet": "s", "sprite": "lying" }, { "sheet": "s", "sprite": "standing" } ] } } })");
+    auto room = scene.create();
+    const auto paged = room->object("paged")->handle();
+    // Page a: x 50..53, y 48..50.
+    CHECK(room->entityAt({50.5f, 48.5f}).asObject() == paged);
+    CHECK(room->entityAt({51.5f, 48.5f}).asObject().isNull());
+    CHECK(room->entityAt({52.5f, 49.5f}).asObject() == paged);
+    room->update(1.0 / 30.0); // Page b: x 50..52, y 47..50.
+    CHECK_EQ(room->object("paged")->player().frameIndex(), std::size_t{1});
+    CHECK(room->entityAt({50.5f, 47.5f}).asObject().isNull());
+    CHECK(room->entityAt({51.5f, 47.5f}).asObject() == paged);
+    CHECK(room->entityAt({50.5f, 49.5f}).asObject() == paged);
+    CHECK(room->entityAt({52.5f, 49.5f}).asObject().isNull()); // Outside page b's sprite.
+    room->update(1.0 / 30.0); // Back on page a.
+    CHECK(room->entityAt({52.5f, 49.5f}).asObject() == paged);
+    CHECK(room->entityAt({51.5f, 47.5f}).asObject().isNull());
 }

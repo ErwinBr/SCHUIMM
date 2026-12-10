@@ -6,6 +6,8 @@
 #include "TestFramework.h"
 
 #include "Animation/AnimationResourceLoader.h"
+#include "Animation/AnimationTime.h"
+#include "Animation/SpriteSheetLoader.h"
 #include "Core/Logging/Logger.h"
 #include "Resource/Image/ImageLoader.h"
 #include "Room/ActorResourceLoader.h"
@@ -50,7 +52,7 @@ struct Scene {
     script::ScriptHost host{logger};
     LoadedRoom room;
 
-    explicit Scene(std::string_view animation = animationText)
+    explicit Scene(std::string_view animation = animationText, std::string_view spriteSheet = {})
     {
         const AssetLocator locator = testAssetLocator();
         const animation::ImageSizeFunction sizes = [&locator](const AssetPath& image) -> Result<Extent2D> {
@@ -58,7 +60,18 @@ struct Scene {
             if (!info) return std::unexpected(info.error());
             return info->size;
         };
-        auto decoded = animation::decodeAnimationResource(bytesOf(animation), "blob.anim.json", sizes, {}); // No spritesheets.
+        // One optional spritesheet, Anim/blob.sprites.json, decoded with the real image sizes.
+        animation::SpriteSheetFunction sheets;
+        if (!spriteSheet.empty()) {
+            auto sheet = animation::decodeSpriteSheet(bytesOf(spriteSheet), "blob.sprites.json", sizes);
+            REQUIRE(sheet.has_value());
+            sheets = [shared = std::make_shared<const animation::SpriteSheet>(std::move(*sheet))](const AssetPath& path)
+                -> Result<std::shared_ptr<const animation::SpriteSheet>> {
+                if (path.view() != "Anim/blob.sprites.json") return makeError(ErrorCode::NotFound, "no such sheet");
+                return shared;
+            };
+        }
+        auto decoded = animation::decodeAnimationResource(bytesOf(animation), "blob.anim.json", sizes, sheets);
         REQUIRE(decoded.has_value());
         const auto shared = std::make_shared<const animation::AnimationResource>(std::move(*decoded));
         const AnimationResolver resolver = [shared](const AssetPath&) -> Result<std::shared_ptr<const animation::AnimationResource>> {
@@ -368,4 +381,77 @@ SCHUIMM_TEST(RoomGraphics_PreparesAndDrawsAnimatedObjects)
     CHECK(renderer.sprites[0].source == (RectF{2, 0, 2, 2}));
     CHECK(renderer.sprites[0].destination == (RectF{40, 58, 2, 2})); // Pivot (0, 2).
     CHECK_EQ(renderer.texturesCreated, 2); // Playback never creates textures.
+}
+
+// Milestone 4.10 Part I: an idle clip on two pages of a spritesheet (rgba_4x2.png and
+// interlaced_rgba_5x5.png), and a standalone image.
+constexpr std::string_view pagedSheet = R"({ "version": 1,
+  "pages": { "small": "Images/rgba_4x2.png", "large": "Images/interlaced_rgba_5x5.png" },
+  "sprites": { "one": { "page": "small", "source": [0, 0, 2, 2], "pivot": [1, 2] },
+               "two": { "page": "large", "source": [1, 1, 3, 4], "pivot": [1, 4] } } })";
+constexpr std::string_view pagedAnimation = R"({ "version": 1, "spritesheets": { "blob": "Anim/blob.sprites.json" }, "clips": {
+  "idle": { "fps": 30, "loop": true, "frames": [ { "sheet": "blob", "sprite": "one" }, { "sheet": "blob", "sprite": "two" } ] },
+  "glow": { "fps": 60, "loop": true, "frames": [ { "image": "Images/rgb_3x1.png" } ] } } })";
+
+SCHUIMM_TEST(RoomGraphics_SwitchesTexturePagesAsTheClipAdvances)
+{
+    Scene scene(pagedAnimation, pagedSheet);
+    FakeRenderer renderer;
+    const AssetLocator locator = testAssetLocator();
+    ResourceCache<Image> images(locator, loadImage);
+    TextureCache textures(renderer, images);
+    const auto prepared = RoomTextures::prepare(textures, scene.room).value();
+    CHECK_EQ(renderer.texturesCreated, 3); // Both pages and the glow image, each once.
+    const Texture* small = prepared.find(AssetPath::parse("Images/rgba_4x2.png").value());
+    const Texture* large = prepared.find(AssetPath::parse("Images/interlaced_rgba_5x5.png").value());
+    REQUIRE(small != nullptr);
+    REQUIRE(large != nullptr);
+    const auto instance = RoomInstance::create(scene.room, scene.host).value();
+    const std::uint64_t generation = instance->actor("front")->player().playbackGeneration();
+
+    const auto draw = [&] {
+        renderer.sprites.clear();
+        REQUIRE(drawRoom(renderer, instance->drawList(), prepared).has_value());
+        REQUIRE(renderer.sprites.size() == 2);
+    };
+    // Page "small": back (mirrored, at 30, 20) then front (scale 2, at 10, 50).
+    draw();
+    CHECK(renderer.sprites[0].texture == small);
+    CHECK(renderer.sprites[0].flipX);
+    CHECK(renderer.sprites[0].source == (RectF{0, 0, 2, 2}));
+    CHECK(renderer.sprites[0].destination == (RectF{29, 18, 2, 2}));
+    CHECK(renderer.sprites[1].texture == small);
+    CHECK(renderer.sprites[1].destination == (RectF{8, 46, 4, 4}));
+    // Page "large": the other texture, its own source and pivot; the order stays back to front.
+    instance->update(1.0 / 30.0);
+    draw();
+    CHECK(renderer.sprites[0].texture == large);
+    CHECK(renderer.sprites[0].source == (RectF{1, 1, 3, 4}));
+    // Mirrored: the pivot becomes 3 - 1 = 2 from the left edge, the ground point stays at x 30.
+    CHECK(renderer.sprites[0].flipX);
+    CHECK(renderer.sprites[0].destination == (RectF{28, 16, 3, 4}));
+    CHECK(renderer.sprites[1].texture == large);
+    CHECK(renderer.sprites[1].destination == (RectF{8, 42, 6, 8}));
+    // Back to the first page; playback was never restarted by a change of page.
+    instance->update(1.0 / 30.0);
+    draw();
+    CHECK(renderer.sprites[0].texture == small);
+    CHECK(renderer.sprites[1].source == (RectF{0, 0, 2, 2}));
+    CHECK_EQ(instance->actor("front")->player().playbackGeneration(), generation);
+    CHECK_EQ(instance->actor("front")->player().position(), std::uint64_t{0});
+    CHECK_EQ(renderer.texturesCreated, 3);
+}
+
+SCHUIMM_TEST(RoomGraphics_AnOversizedPageFailsWithItsPath)
+{
+    // Loading reads only the page headers; the texture is what the GPU refuses.
+    Scene scene(pagedAnimation, pagedSheet);
+    FakeRenderer renderer;
+    renderer.maxTextureSize = 4; // The 5 x 5 page is too large.
+    const AssetLocator locator = testAssetLocator();
+    ResourceCache<Image> images(locator, loadImage);
+    TextureCache textures(renderer, images);
+    const auto prepared = RoomTextures::prepare(textures, scene.room);
+    REQUIRE(!prepared.has_value());
+    CHECK(prepared.error().message.contains("Images/interlaced_rgba_5x5.png"));
 }

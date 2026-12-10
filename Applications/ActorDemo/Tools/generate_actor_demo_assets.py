@@ -28,9 +28,12 @@ Courtyard (Rooms/Courtyard/*.png): a 960 x 540 background with a raised balcony,
 Fan (Rooms/Courtyard/fan.png, 240 x 56): a standing fan in 48 x 56 cells: column 0 at rest,
 columns 1..4 the blades turning by 45 degrees per frame.
 
-Cook (Actors/Cook/cook.png, 192 x 256): the mover's build in white with a toque, in 32 x 64
-cells; rows north, south, east (west is east mirrored), columns idle, four walking frames and a
-talking frame (mouth open); row 3: four frames of stirring with a ladle (east).
+Cook (Actors/Cook/cook_1.png and cook_2.png, 96 x 256 each): the mover's build in white with a
+toque, in 32 x 64 cells, drawn as one 192 x 256 sheet and split into two texture pages of its
+spritesheet (cook.sprites.json): rows north, south, east (west is east mirrored), columns idle,
+four walking frames and a talking frame (mouth open); row 3: four frames of stirring with a ladle
+(east). Page 1 has the even columns (0, 2, 4) and page 2 the odd ones (1, 3, 5), so the walks,
+the talking and the stirring change page with every drawing.
 
 Kitchen (Rooms/Kitchen/*.png): a 640 x 360 background with a shelf at the left edge, a stove
 with a soup pot and a radio. The dialogue panel (Interface/dialogue-panel.png) is a 616 x 144
@@ -86,6 +89,12 @@ class Canvas:
     def outlined(self, x, y, w, h, colour):
         self.rect(x, y, w, h, OUTLINE)
         self.rect(x + 1, y + 1, w - 2, h - 2, colour)
+
+    def columns(self, width, indices):
+        """A canvas of the given `width`-pixel columns, side by side in that order."""
+        part = Canvas(width * len(indices), self.height)
+        part.pixels = [sum((row[i * width:(i + 1) * width] for i in indices), []) for row in self.pixels]
+        return part
 
     def png(self):
         raw = b"".join(b"\x00" + bytes(c for p in row for c in p) for row in self.pixels)
@@ -895,7 +904,9 @@ if __name__ == "__main__":
     write("../Items/cord.png", cord_sprite())
     write("../Items/coins.png", coins_sprite())
     write("../Rooms/Courtyard/plaque.png", plaque())
-    write("Cook/cook.png", cook())
+    cook_sheet = cook()
+    write("Cook/cook_1.png", cook_sheet.columns(32, [0, 2, 4]))
+    write("Cook/cook_2.png", cook_sheet.columns(32, [1, 3, 5]))
     write("../Rooms/Kitchen/background.png", kitchen_background())
     write("../Rooms/Kitchen/stove.png", stove())
     write("../Rooms/Kitchen/radio.png", radio())
