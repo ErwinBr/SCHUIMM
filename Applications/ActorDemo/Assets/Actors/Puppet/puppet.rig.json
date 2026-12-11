@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "spritesheets": { "p": "Actors/Puppet/puppet.sprites.json" },
+  "nodes": [
+    { "name": "root" },
+    { "name": "arm_back", "parent": "torso", "position": [-8, -23], "rotation": 8, "draw_order": -1,
+      "sprite": { "sheet": "p", "sprite": "arm" } },
+    { "name": "legs", "parent": "root", "sprite": { "sheet": "p", "sprite": "legs_stand" } },
+    { "name": "torso", "parent": "root", "position": [0, -14], "sprite": { "sheet": "p", "sprite": "torso" } },
+    { "name": "head", "parent": "torso", "position": [0, -25], "sprite": { "sheet": "p", "sprite": "head" } },
+    { "name": "eyes", "parent": "head", "position": [0, -9], "sprite": { "sheet": "p", "sprite": "eyes" } },
+    { "name": "mouth", "parent": "head", "position": [0, -4], "sprite": { "sheet": "p", "sprite": "mouth_smile" } },
+    { "name": "arm_front", "parent": "torso", "position": [8, -23], "rotation": -8, "draw_order": 1,
+      "sprite": { "sheet": "p", "sprite": "arm" } }
+  ]
+}

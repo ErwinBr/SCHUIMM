@@ -2,6 +2,7 @@
   "version": 1,
   "id": "hall",
   "size": { "width": 640, "height": 360 },
+  "script": "Rooms/Hall/Hall.sch",
   "layers": [
     { "id": "hall_background", "sprite": "Rooms/Hall/background.png", "position": [0, 0] }
   ],
@@ -11,6 +12,7 @@
       "scale": 1.5 },
     { "id": "guard_02", "actor": "Actors/Walker/walker.actor.json", "position": [470, 230], "facing": "west",
       "scale": 1.5 },
+    { "id": "puppet", "actor": "Actors/Puppet/puppet.actor.json", "position": [220, 300] },
     { "id": "lamp_left", "actor": "Actors/Lamp/lamp.actor.json", "position": [90, 200], "scale": 2.0 },
     { "id": "lamp_right", "actor": "Actors/Lamp/lamp.actor.json", "position": [560, 200], "scale": 2.0 }
   ]

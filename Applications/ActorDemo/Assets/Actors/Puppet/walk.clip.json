@@ -1,0 +1,18 @@
+{
+  "version": 1, "fps": 12, "length": 12, "loop": true,
+  "tracks": [
+    { "node": "legs", "property": "sprite", "keyframes": [
+      { "frame": 0, "value": { "sheet": "p", "sprite": "legs_stride_a" } },
+      { "frame": 3, "value": { "sheet": "p", "sprite": "legs_stand" } },
+      { "frame": 6, "value": { "sheet": "p", "sprite": "legs_stride_b" } },
+      { "frame": 9, "value": { "sheet": "p", "sprite": "legs_stand" } } ] },
+    { "node": "torso", "property": "position", "keyframes": [
+      { "frame": 0, "value": [0, -14] }, { "frame": 3, "value": [0, -15] }, { "frame": 6, "value": [0, -14] },
+      { "frame": 9, "value": [0, -15] }, { "frame": 12, "value": [0, -14] } ] },
+    { "node": "arm_front", "property": "rotation", "keyframes": [
+      { "frame": 0, "value": -25 }, { "frame": 6, "value": 20 }, { "frame": 12, "value": -25 } ] },
+    { "node": "arm_back", "property": "rotation", "keyframes": [
+      { "frame": 0, "value": 20 }, { "frame": 6, "value": -25 }, { "frame": 12, "value": 20 } ] }
+  ],
+  "spritesheets": { "p": "Actors/Puppet/puppet.sprites.json" }
+}

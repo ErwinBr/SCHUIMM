@@ -1,0 +1,7 @@
+{
+  "version": 1, "fps": 12, "length": 40, "loop": true,
+  "tracks": [
+    { "node": "eyes", "property": "visible", "keyframes": [
+      { "frame": 0, "value": true }, { "frame": 36, "value": false }, { "frame": 38, "value": true } ] }
+  ]
+}

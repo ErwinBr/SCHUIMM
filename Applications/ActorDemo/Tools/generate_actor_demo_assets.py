@@ -56,6 +56,12 @@ Street (Rooms/Street/*.png): the scenery layers of a 1280 x 440 room wider and t
 screen: a sky and mountains for the distance, the houses and plaza, a market stall, a diagonal
 railing, a tree, a lamp post for the foreground, fog streaks, a frame fixed to the screen, a
 waving flag (four 40 x 48 frames), an inn sign, an old sign, a pennant and a plank.
+Puppet (Actors/Puppet/puppet_body.png 64 x 48 and puppet_face.png 32 x 16): the parts of a rigged
+marionette, two texture pages of one spritesheet (puppet.sprites.json). The body page holds the
+torso (20 x 26), the head (18 x 18, a blank face), an arm (6 x 18, the hand at its bottom) and
+three leg drawings (18 x 16: standing and two strides). The face page holds the eyes (open and
+wide), and three mouths (a smile, open, a frown). The rig (puppet.rig.json) places them; nothing
+in the images is positioned for a particular pose.
 """
 
 import math
@@ -869,6 +875,66 @@ def plank():
     return canvas
 
 
+PUPPET_WOOD = (196, 150, 98, 255)
+PUPPET_WOOD_DARK = (150, 104, 62, 255)
+PUPPET_SHIRT = (64, 160, 110, 255)
+PUPPET_SHIRT_DARK = (40, 116, 78, 255)
+PUPPET_TROUSERS = (70, 60, 120, 255)
+PUPPET_CHEEK = (232, 150, 140, 255)
+PUPPET_MOUTH = (150, 40, 50, 255)
+
+
+def puppet_legs(canvas, ox, oy, stride):
+    """Two legs in an 18 x 16 cell; the feet touch its bottom. stride: 0, 1 or -1."""
+    for side, x in ((-1, 3), (1, 10)):
+        shift = stride * side * 2
+        canvas.outlined(ox + x + shift, oy, 5, 14, PUPPET_TROUSERS)
+        canvas.outlined(ox + x + shift - (1 if side < 0 else 0), oy + 12, 6, 4, PUPPET_WOOD_DARK)
+
+
+def puppet_body():
+    canvas = Canvas(64, 48)
+    # Torso (0, 0, 20, 26): a shirt with a belt; the hip joint is its bottom centre.
+    canvas.outlined(0, 0, 20, 26, PUPPET_SHIRT)
+    canvas.rect(1, 1, 18, 3, PUPPET_SHIRT_DARK)
+    canvas.rect(1, 20, 18, 3, PUPPET_WOOD_DARK)
+    canvas.rect(9, 20, 2, 3, (230, 200, 80, 255))  # Buckle.
+    # Head (20, 0, 18, 18): wooden, with hair and cheeks; eyes and mouth are nodes of their own.
+    canvas.outlined(20, 0, 18, 18, PUPPET_WOOD)
+    canvas.rect(21, 1, 16, 4, HAIR)
+    canvas.rect(23, 11, 2, 2, PUPPET_CHEEK)
+    canvas.rect(33, 11, 2, 2, PUPPET_CHEEK)
+    # Arm (38, 0, 6, 18): a sleeve and a wooden hand; the shoulder joint is near its top.
+    canvas.outlined(38, 0, 6, 13, PUPPET_SHIRT_DARK)
+    canvas.outlined(38, 12, 6, 6, PUPPET_WOOD)
+    # Legs (44, 0 / 16 / 32, 18 x 16): standing, then the two strides of the walk.
+    puppet_legs(canvas, 44, 0, 0)
+    puppet_legs(canvas, 44, 16, 1)
+    puppet_legs(canvas, 44, 32, -1)
+    return canvas
+
+
+def puppet_face():
+    canvas = Canvas(32, 16)
+    # Eyes (0, 0, 12, 4) and wide eyes (8, 8, 12, 5).
+    canvas.rect(1, 1, 3, 3, EYE)
+    canvas.rect(8, 1, 3, 3, EYE)
+    canvas.outlined(8, 8, 5, 5, (250, 250, 250, 255))
+    canvas.outlined(15, 8, 5, 5, (250, 250, 250, 255))
+    canvas.rect(10, 10, 1, 1, EYE)
+    canvas.rect(17, 10, 1, 1, EYE)
+    # Mouths: a smile (12, 0, 8, 4), open (20, 0, 6, 6), a frown (0, 8, 8, 4).
+    canvas.rect(12, 0, 1, 2, PUPPET_MOUTH)
+    canvas.rect(13, 2, 6, 2, PUPPET_MOUTH)
+    canvas.rect(19, 0, 1, 2, PUPPET_MOUTH)
+    canvas.outlined(20, 0, 6, 6, PUPPET_MOUTH)
+    canvas.rect(22, 2, 2, 2, (60, 10, 20, 255))
+    canvas.rect(0, 2, 1, 2, PUPPET_MOUTH)
+    canvas.rect(1, 0, 6, 2, PUPPET_MOUTH)
+    canvas.rect(7, 2, 1, 2, PUPPET_MOUTH)
+    return canvas
+
+
 def write(relative, canvas):
     path = os.path.join(ROOT, relative)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -929,3 +995,5 @@ if __name__ == "__main__":
     write("../Rooms/Street/old-sign.png", old_sign())
     write("../Rooms/Street/banner.png", street_banner())
     write("../Rooms/Street/plank.png", plank())
+    write("Puppet/puppet_body.png", puppet_body())
+    write("Puppet/puppet_face.png", puppet_face())

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "pages": {
+    "body": "Actors/Puppet/puppet_body.png",
+    "face": "Actors/Puppet/puppet_face.png"
+  },
+  "grids": [
+    {
+      "page": "body",
+      "origin": [44, 0],
+      "cell_size": [18, 16],
+      "columns": 1,
+      "rows": 3,
+      "pivot": [9, 16],
+      "names": ["legs_stand", "legs_stride_a", "legs_stride_b"]
+    }
+  ],
+  "sprites": {
+    "torso": { "page": "body", "source": [0, 0, 20, 26], "pivot": [10, 26] },
+    "head": { "page": "body", "source": [20, 0, 18, 18], "pivot": [9, 17] },
+    "arm": { "page": "body", "source": [38, 0, 6, 18], "pivot": [3, 2] },
+    "eyes": { "page": "face", "source": [0, 0, 12, 4], "pivot": [6, 2] },
+    "eyes_wide": { "page": "face", "source": [8, 8, 12, 5], "pivot": [6, 2] },
+    "mouth_smile": { "page": "face", "source": [12, 0, 8, 4], "pivot": [4, 2] },
+    "mouth_open": { "page": "face", "source": [20, 0, 6, 6], "pivot": [3, 3] },
+    "mouth_frown": { "page": "face", "source": [0, 8, 8, 4], "pivot": [4, 2] }
+  }
+}

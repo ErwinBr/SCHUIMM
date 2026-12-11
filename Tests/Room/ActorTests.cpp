@@ -1157,7 +1157,8 @@ SCHUIMM_TEST(RoomActors_DemoRoomsAreValid)
     const AssetLocator locator = AssetLocator::create(root).value();
     RoomLibrary library(locator, *program);
     auto hall = instantiate(library, host, "Rooms/Hall.room.json");
-    CHECK_EQ(hall->actors().size(), std::size_t{5});
+    CHECK_EQ(hall->actors().size(), std::size_t{6});
+    CHECK(hall->actor("puppet")->isRigged());
     const script::ObjectRef hallHero = hall->actor("visitor")->handle();
     hall.reset();
     auto garden = instantiate(library, host, "Rooms/Garden.room.json");
@@ -1166,11 +1167,14 @@ SCHUIMM_TEST(RoomActors_DemoRoomsAreValid)
     CHECK(garden->actor("visitor")->handle() != hallHero);
     CHECK(garden->actor("visitor")->resource().id == "walker");
     CHECK(!garden->actor("lamp")->visible());
-    CHECK_EQ(library.actors().actorCount(), std::size_t{2});
+    CHECK_EQ(library.actors().actorCount(), std::size_t{3});
     // The walker's and the lamp's animations and the garden door's; their images (walker, two
-    // lamps, door) and the two rooms' backgrounds.
+    // lamps, door), the puppet's two pages and the two rooms' backgrounds; the puppet's rig and
+    // its ten clips.
     CHECK_EQ(library.actors().animationCount(), std::size_t{3});
-    CHECK_EQ(library.actors().imageCount(), std::size_t{6});
+    CHECK_EQ(library.actors().imageCount(), std::size_t{8});
+    CHECK_EQ(library.actors().rigCount(), std::size_t{1});
+    CHECK_EQ(library.actors().keyframeClipCount(), std::size_t{10});
     // Every directional combination the demo uses resolves.
     ActorInstance& hero = *garden->actor("visitor");
     for (const Facing facing : allFacings) CHECK(hero.setFacing(facing).has_value());

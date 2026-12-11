@@ -1,0 +1,13 @@
+{
+  "version": 1, "fps": 12, "length": 24, "loop": true,
+  "tracks": [
+    { "node": "arm_back", "property": "rotation", "keyframes": [
+      { "frame": 0, "value": 8 }, { "frame": 12, "value": -40 }, { "frame": 24, "value": 8 } ] },
+    { "node": "arm_back", "property": "draw_order", "keyframes": [
+      { "frame": 0, "value": -1 }, { "frame": 12, "value": 2 } ] },
+    { "node": "arm_front", "property": "rotation", "keyframes": [
+      { "frame": 0, "value": -8 }, { "frame": 12, "value": 40 }, { "frame": 24, "value": -8 } ] },
+    { "node": "arm_front", "property": "draw_order", "keyframes": [
+      { "frame": 0, "value": 1 }, { "frame": 12, "value": -2 } ] }
+  ]
+}

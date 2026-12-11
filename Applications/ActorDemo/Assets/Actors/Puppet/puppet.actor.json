@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "id": "puppet",
+  "name": "Puppet",
+  "script": "Actors/Puppet/puppet.sch",
+  "rig": "Actors/Puppet/puppet.rig.json",
+  "channels": ["gesture", "face", "blink"],
+  "animations": {
+    "idle": {
+      "east": { "clip": "Actors/Puppet/idle.clip.json" },
+      "west": { "clip": "Actors/Puppet/idle.clip.json", "flip_x": true },
+      "fallback": "east"
+    },
+    "walk": {
+      "east": { "clip": "Actors/Puppet/walk.clip.json" },
+      "west": { "clip": "Actors/Puppet/walk.clip.json", "flip_x": true },
+      "fallback": "east"
+    },
+    "bow": {
+      "east": { "clip": "Actors/Puppet/bow.clip.json" },
+      "west": { "clip": "Actors/Puppet/bow.clip.json", "flip_x": true },
+      "fallback": "east"
+    },
+    "wave": {
+      "east": { "clip": "Actors/Puppet/wave.clip.json" },
+      "west": { "clip": "Actors/Puppet/wave.clip.json", "flip_x": true },
+      "fallback": "east",
+      "on_finish": "release"
+    },
+    "squash": {
+      "east": { "clip": "Actors/Puppet/squash.clip.json" },
+      "west": { "clip": "Actors/Puppet/squash.clip.json", "flip_x": true },
+      "fallback": "east",
+      "on_finish": "release"
+    },
+    "swap": {
+      "east": { "clip": "Actors/Puppet/swap.clip.json" },
+      "west": { "clip": "Actors/Puppet/swap.clip.json", "flip_x": true },
+      "fallback": "east"
+    },
+    "spin": {
+      "east": { "clip": "Actors/Puppet/spin.clip.json" },
+      "west": { "clip": "Actors/Puppet/spin.clip.json", "flip_x": true },
+      "fallback": "east",
+      "on_finish": "release"
+    },
+    "surprised": {
+      "east": { "clip": "Actors/Puppet/surprised.clip.json" },
+      "west": { "clip": "Actors/Puppet/surprised.clip.json", "flip_x": true },
+      "fallback": "east"
+    },
+    "sad": {
+      "east": { "clip": "Actors/Puppet/sad.clip.json" },
+      "west": { "clip": "Actors/Puppet/sad.clip.json", "flip_x": true },
+      "fallback": "east"
+    },
+    "blink": {
+      "east": { "clip": "Actors/Puppet/blink.clip.json" },
+      "west": { "clip": "Actors/Puppet/blink.clip.json", "flip_x": true },
+      "fallback": "east"
+    }
+  },
+  "default_animation": "idle",
+  "default_facing": "east",
+  "default_scale": 2.0,
+  "perspective_scale": false,
+  "movement": { "speed": 90, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false }
+}

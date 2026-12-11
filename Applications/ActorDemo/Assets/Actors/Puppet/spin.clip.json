@@ -1,0 +1,9 @@
+{
+  "version": 1, "fps": 30, "length": 45, "loop": false,
+  "tracks": [
+    { "node": "head", "property": "rotation", "keyframes": [
+      { "frame": 0, "value": 0, "interpolation": "ease_in_out" }, { "frame": 45, "value": 720 } ] },
+    { "node": "head", "property": "tint", "keyframes": [
+      { "frame": 0, "value": "#FFFFFF" }, { "frame": 22, "value": "#FFC060" }, { "frame": 45, "value": "#FFFFFF" } ] }
+  ]
+}

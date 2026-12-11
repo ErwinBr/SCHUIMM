@@ -295,6 +295,62 @@ images ([Sprites.md](Sprites.md), [Animation.md](Animation.md)).
    2 s and relaunches every 5 s restore it mid-walk (the log shows "kitchen: the cook reached the
    window" with "Snapshot restored" and "Relaunch" lines before it).
 
+### The hall: a rigged puppet (Milestone 4.10 Part II)
+
+The hall's puppet (`Actors/Puppet`) is a rigged actor ([Rigs.md](Rigs.md)): a hierarchy of
+eight nodes (root, legs, torso, head, eyes, mouth, two arms) drawn from one spritesheet on two
+texture pages (`puppet_body.png`, `puppet_face.png`, made by
+`Tools/generate_actor_demo_assets.py`), animated by keyframe clips on four channels: `base`
+(idle, walk, bow), `gesture` (wave, squash, swap, spin), `face` (surprised, sad) and `blink`.
+The keys are in `Rooms/Hall/Hall.sch`; after each one the log prints every channel's animation
+(`hall: base idle, gesture wave, face , blink blink, ...`). Press **Tab** until the hall shows.
+
+1. **Hierarchy and interpolation.** Standing, the head sways smoothly (idle, ease in/out) and the
+   eyes and mouth turn with it; the front arm moves with the torso's breathing. No part drifts
+   away from its parent or jumps at the loop point.
+2. **Sprite switching.** **9** walks the puppet right and back: the legs change drawing every
+   three frames, the arms swing; walking west mirrors the whole rig about its feet. **6** cycles
+   the face: surprised (open mouth, wide eyes: other sprites, from the second page), sad (frown),
+   none.
+3. **Independent x/y scale.** **3** squashes and stretches the whole puppet from its feet (wider
+   and shorter, then thinner and taller) and ends at its normal size; then the gesture is
+   released.
+4. **Visibility.** The eyes close briefly every few seconds (the `blink` channel); **7** pauses
+   the blinking (eyes stay as they are) and resumes it, independently of every other channel.
+5. **Draw order.** **4** swings the arms so the back arm comes in front of the body and the front
+   arm goes behind it, every second; **4** again stops it.
+6. **Several channels and per-property overrides.** **U**: the puppet walks (base), waves
+   (gesture, only the front arm and head), looks surprised (face, only the mouth and eyes) and
+   blinks, all at once; the legs and back arm still walk. With **6** to the sad face, the head
+   tilts (the face clip animates the head's rotation) over the idle's sway; stopping the face
+   (**6** again) gives the sway back.
+7. **Latest started wins, base included.** Start the wave (**1**) and then bow (**2**): the bow,
+   started later on base, takes the front arm and the head from the wave while it runs. Bow
+   first, then **1**: the wave's arm and head win over the bow; the bow still holds the torso.
+8. **Hold and release.** The bow (**2**) stops bowed and stays bowed (hold) until **2** again.
+   The wave (**1**) ends with the arm raised and is then released: the arm drops back to the
+   idle at once. The log prints `hall: the wave ended` when the waiting coroutine continues.
+9. **Pause and resume one channel.** During the swap (**4**) or the spin (**5**), **8** freezes
+   that gesture where it is while the head sway, the blink and any walk go on; **8** resumes it.
+10. **Multi-revolution rotation.** **5** spins the head twice (720 degrees, easing in and out)
+    while tinting it orange halfway; it ends upright.
+11. **Picking.** With the Look cursor, click the puppet's raised hand during a wave, its arm in
+    front of the walker and the space between its arm and body: only painted pixels of the parts
+    as drawn select it (`puppet: looked at N times, ...`); a click through a gap selects what is
+    behind. Talk to it: it waves.
+12. **Saving with several channels.** Press **U**, then **7**, then F5 while it walks and waves;
+    let it go on; F9: the walk, the wave (its waiting coroutine prints `the wave ended` once),
+    the surprised face and the paused blink come back exactly as they were. Quit, start
+    ActorDemo again and load the quicksave: the same.
+
+`ActorDemo --auto` presses every hall key once in the tour (`hall_tour()` in `Hall.sch`), then
+saves as `tour_hall` while the puppet walks, waves, looks surprised and has its blinking paused,
+loads it and prints `tour: before saving, ...` and `tour: after loading, ...`, which must agree
+(only the position moves on by one frame). `ActorDemo --load tour_hall --save-dir <the same
+folder>` starts from that save. `Adventure_TheDemoPuppetIsDrawnAndPickedAsItsPartsMove` checks
+the two pages and the picking of the raised hand; `Animation_RestoredRigChannelsMatchUninterruptedPlayback`
+compares a restored rigged session with an uninterrupted one frame by frame.
+
 ### Saving and loading
 
 Everything here except Shift+F5/Shift+F9 is ActorDemo's own policy, written in
@@ -339,7 +395,8 @@ engine has no save menu, slots or quicksave of its own; another game lays them o
   the same from the command line.
 
 `ActorDemoSmoke` runs `ActorDemo --auto`, which starts the game's `auto_tour()`: the menu, the
-courtyard's and kitchen's smoke callbacks, both doors, the inventory, the hall, the street (its
+courtyard's and kitchen's smoke callbacks, both doors, the inventory, the hall (every puppet key,
+then a save and load with four channels active), the street (its
 smoke callback presses each street key once) and the pause menu,
 with two thumbnail captures shown in the preview while paused (the tour runs in a coroutine that
 is not pauseable); it ends with `quit_game()`, so the run lasts as long as the tour (about 25

@@ -841,6 +841,23 @@ inline std::string describeChannels(const room::AnimationChannels& channels)
     return text;
 }
 
+// A rigged actor's evaluated pose: every node's values, then the drawing order.
+inline std::string describePose(const room::ActorInstance& actor)
+{
+    if (!actor.isRigged()) return {};
+    const animation::Pose& pose = actor.pose();
+    std::string text = " pose";
+    for (const animation::EvaluatedNode& node : pose.nodes()) {
+        const animation::NodeValues& v = node.local;
+        text += concat(" (", v.position.x, ",", v.position.y, " r", v.rotation, " s", v.scale.x, ",", v.scale.y, " o", node.opacity,
+                       " v", node.visible, " d", v.drawOrder, " ",
+                       v.sprite != nullptr ? concat(v.sprite->image.view(), "@", v.sprite->source.x, ",", v.sprite->source.y) : "-", ")");
+    }
+    text += " order";
+    for (const std::size_t index : pose.drawOrder()) text += concat(" ", index);
+    return text;
+}
+
 inline std::string describe(WorldGame& w)
 {
     AdventureRuntime& runtime = w.runtime();
@@ -856,7 +873,7 @@ inline std::string describe(WorldGame& w)
             text += concat("  actor ", actor.id(), " '", actor.name(), "' ", actor.position().x, ",", actor.position().y, " facing ",
                            static_cast<int>(actor.facing()), " visible ", actor.visible(), " pauseable ", actor.pauseable(), " scale ",
                            actor.baseScale(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), describeAppearance(actor.appearance()), describeLight(actor.lightMapEnabled()), " animation ", actor.animation(), " position ",
-                           actor.player().state().position, describeChannels(actor.channels()),
+                           actor.player().state().position, describeChannels(actor.channels()), describePose(actor),
                            describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
         }
         for (const room::SceneryLayer& layer : room->layers()) text += describeLayer(layer);

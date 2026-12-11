@@ -1947,3 +1947,74 @@ SCHUIMM_TEST(Adventure_TheDemoStreetPicksAndDrawsWhatItShows)
     CHECK(!courier.pendingIdle());
     host.stopAll();
 }
+
+
+// --- The ActorDemo hall: a rigged puppet among sprite actors (Milestone 4.10 Part II) ------------
+
+SCHUIMM_TEST(Adventure_TheDemoPuppetIsDrawnAndPickedAsItsPartsMove)
+{
+    const std::string root = test::makeScratchDirectory("demo_hall");
+    copyTree(SCHUIMM_ACTOR_DEMO_ASSET_DIR, root);
+    const AssetLocator locator = AssetLocator::create(root).value();
+    const AssetPath gamePath = AssetPath::parse("ActorDemo.game.json").value();
+    compileDemoGame(locator, gamePath);
+
+    Logger logger{LogLevel::Off};
+    script::ScriptHost host{logger};
+    auto natives = AdventureNatives::bind(host.natives());
+    REQUIRE(natives.has_value());
+    Camera2D camera{Extent2D{640, 360}};
+    auto created = AdventureRuntime::create(host, *natives, locator, gamePath, &camera);
+    REQUIRE(created.has_value());
+    AdventureRuntime& runtime = **created;
+    REQUIRE(runtime.enterRoom(AssetPath::parse("Rooms/Hall.room.json").value()).has_value());
+    room::RoomInstance& hall = *runtime.activeRoom();
+    room::ActorInstance& puppet = *hall.actor("puppet");
+    REQUIRE(puppet.isRigged());
+    const auto frame = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 1.0 / 60.0) {
+            runtime.update(1.0 / 60.0);
+            host.update(1.0 / 60.0);
+        }
+    };
+    frame(0.1);
+    const auto pick = [&](Vec2 point) { return hall.entityAt(point, runtime.context().sceneView()).asObject(); };
+    const auto parts = [&] {
+        for (const room::RoomDrawItem& item : hall.drawList(runtime.context().sceneView()).items) {
+            if (item.kind == room::RoomDrawKind::Actor && &hall.actors()[item.index] == &puppet) return item.parts;
+        }
+        REQUIRE(false);
+        return std::vector<room::RoomSprite>{};
+    };
+
+    // One rig on two texture pages: the body parts and the face.
+    std::set<std::string> pages;
+    for (const room::RoomSprite& part : parts()) pages.insert(std::string(part.image->view()));
+    CHECK(pages == (std::set<std::string>{"Actors/Puppet/puppet_body.png", "Actors/Puppet/puppet_face.png"}));
+
+    CHECK(pick(puppet.position() + Vec2{0, -50}) == puppet.handle()); // The torso.
+
+    // The wave raises the arm by more than a quarter turn, above the shoulder: the hand is picked
+    // where it is drawn (the middle of the hand in the arm sprite is (3, 15)).
+    REQUIRE(runtime.start("puppet_wave").has_value());
+    frame(0.4);
+    CHECK_EQ(puppet.channels().channel(1).animation, std::string("wave"));
+    std::optional<Vec2> hand;
+    for (const room::RoomSprite& part : parts()) {
+        if (part.source == (RectI{38, 0, 6, 18})) {
+            const Vec2 point = part.transform->apply({3, 15});
+            if (!hand || point.y < hand->y) hand = point; // The raised one.
+        }
+    }
+    REQUIRE(hand.has_value());
+    const Vec2 shoulder = puppet.position() + Vec2{16, -74}; // (8, -37) in the rig, scale 2.
+    CHECK(hand->y < shoulder.y);
+    CHECK(pick(*hand) == puppet.handle());
+
+    // The wave ends with the arm up and is released: the arm hangs again, nothing is there.
+    frame(2.0);
+    CHECK_EQ(puppet.channels().channel(1).player.status(), animation::PlaybackStatus::Finished);
+    CHECK(!puppet.channels().contributes(1));
+    CHECK(pick(*hand).isNull());
+    host.stopAll();
+}

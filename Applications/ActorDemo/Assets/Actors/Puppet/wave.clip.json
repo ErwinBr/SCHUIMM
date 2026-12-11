@@ -1,0 +1,14 @@
+{
+  "version": 1, "fps": 24, "length": 48, "loop": false,
+  "tracks": [
+    { "node": "arm_front", "property": "rotation", "keyframes": [
+      { "frame": 0, "value": -8, "interpolation": "ease_out" },
+      { "frame": 8, "value": -150, "interpolation": "ease_in_out" },
+      { "frame": 16, "value": -115, "interpolation": "ease_in_out" },
+      { "frame": 24, "value": -150, "interpolation": "ease_in_out" },
+      { "frame": 32, "value": -115, "interpolation": "ease_in_out" },
+      { "frame": 40, "value": -150 } ] },
+    { "node": "head", "property": "rotation", "keyframes": [
+      { "frame": 0, "value": 0, "interpolation": "ease_out" }, { "frame": 8, "value": -6 } ] }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "version": 1, "fps": 12, "length": 1, "loop": false,
+  "spritesheets": { "p": "Actors/Puppet/puppet.sprites.json" },
+  "tracks": [
+    { "node": "mouth", "property": "sprite", "keyframes": [ { "frame": 0, "value": { "sheet": "p", "sprite": "mouth_open" } } ] },
+    { "node": "eyes", "property": "sprite", "keyframes": [ { "frame": 0, "value": { "sheet": "p", "sprite": "eyes_wide" } } ] }
+  ]
+}

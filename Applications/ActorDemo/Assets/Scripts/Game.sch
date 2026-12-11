@@ -103,13 +103,18 @@ func next_room() -> room:
 # The tour saves itself to a file and loads it again. The save keeps the rest of the tour (this
 # coroutine waits in save_game()), so after the load the tour goes on from there, as it did after
 # saving. The marker save tells the two apart: it is deleted before loading, and files on disk
-# are not part of a save. The save "tour" stays for ActorDemo --load tour.
+# are not part of a save. The save "tour" stays for ActorDemo --load tour; the hall's
+# "tour_hall" for ActorDemo --load tour_hall.
 func save_and_load_tour():
+	save_and_load("tour", "Tour: the street")
+
+
+func save_and_load(name: string, title: string):
 	var marked: bool = save_game("tour_marker", "Tour marker")
-	if save_game("tour", "Tour: the street") and has_save("tour_marker"):
+	if save_game(name, title) and has_save("tour_marker"):
 		var deleted: bool = delete_save("tour_marker")
 		print("tour: saved, loading the save")
-		var loaded: bool = load_game("tour")
+		var loaded: bool = load_game(name)
 		print("tour: the save could not be loaded: " + get_save_error())
 		return
 	print("tour: continued after loading the save")
@@ -138,6 +143,9 @@ func tour_steps():
 	wait(2.5)
 	change_room(hall)
 	wait(1.0)
+	# Saved while the rigged puppet walks (base), waves (gesture), looks surprised (face) and
+	# has its blinking paused: all four channels continue after loading.
+	hall_tour()
 	change_room(street)
 	wait(2.0)
 	# Saved at night, in the middle of the courier's forced entrance (a walk the save continues)

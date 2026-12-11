@@ -1,0 +1,11 @@
+{
+  "version": 1, "fps": 24, "length": 24, "loop": false,
+  "tracks": [
+    { "node": "torso", "property": "rotation", "keyframes": [
+      { "frame": 0, "value": 0, "interpolation": "ease_in_out" }, { "frame": 20, "value": 30 } ] },
+    { "node": "head", "property": "rotation", "keyframes": [
+      { "frame": 0, "value": 0, "interpolation": "ease_in_out" }, { "frame": 20, "value": 15 } ] },
+    { "node": "arm_front", "property": "rotation", "keyframes": [
+      { "frame": 0, "value": -8, "interpolation": "ease_in_out" }, { "frame": 20, "value": -40 } ] }
+  ]
+}

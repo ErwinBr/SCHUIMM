@@ -1839,3 +1839,139 @@ SCHUIMM_TEST(Manifest_RigsClipsTheirSheetsAndImagesAreListed)
     CHECK(page.fingerprints.media != clip.fingerprints.media);
     CHECK(page.fingerprints.resources == clip.fingerprints.resources);
 }
+
+// Milestone 4.10 Part II: a rigged actor with four channels saved while three of them play (one
+// of them paused) and scripts wait for two of their playbacks; the restored game continues
+// exactly like the uninterrupted one: the evaluated poses, statuses, precedences, completions
+// (a held wave, a released nod) and the coroutines' output, at an uneven frame rate.
+namespace {
+
+void rigTheCook(const WorldGame& g)
+{
+    g.write("Art/puppet.rig.json", R"({ "version": 1, "nodes": [
+  { "name": "body", "sprite": { "image": "Art/sheet.png", "source": [0, 0, 16, 24], "pivot": [8, 24] } },
+  { "name": "head", "parent": "body", "position": [0, -24], "sprite": { "image": "Art/sheet.png", "source": [16, 0, 12, 12], "pivot": [6, 12] } },
+  { "name": "eyes", "parent": "head", "position": [0, -6], "sprite": { "image": "Art/sheet.png", "source": [28, 0, 8, 2], "pivot": [4, 1] } },
+  { "name": "arm", "parent": "body", "position": [6, -20], "draw_order": 1, "sprite": { "image": "Art/sheet.png", "source": [36, 0, 4, 12], "pivot": [2, 1] } },
+  { "name": "legs", "parent": "body", "draw_order": -1, "sprite": { "image": "Art/sheet.png", "source": [40, 0, 12, 8], "pivot": [6, 0] } } ] })");
+    g.write("Art/idle.clip.json", R"({ "version": 1, "fps": 12, "length": 24, "loop": true, "tracks": [
+  { "node": "head", "property": "rotation", "keyframes": [ { "frame": 0, "value": -3, "interpolation": "ease_in_out" },
+    { "frame": 12, "value": 3, "interpolation": "ease_in_out" }, { "frame": 24, "value": -3 } ] } ] })");
+    g.write("Art/walk.clip.json", R"({ "version": 1, "fps": 12, "length": 8, "loop": true, "tracks": [
+  { "node": "legs", "property": "scale", "keyframes": [ { "frame": 0, "value": [1, 1] }, { "frame": 4, "value": [0.6, 1.1] }, { "frame": 8, "value": [1, 1] } ] },
+  { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": -20 }, { "frame": 4, "value": 20 }, { "frame": 8, "value": -20 } ] } ] })");
+    g.write("Art/wave.clip.json", R"({ "version": 1, "fps": 10, "length": 8, "loop": false, "tracks": [
+  { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": 0, "interpolation": "ease_out" }, { "frame": 4, "value": -150 },
+    { "frame": 8, "value": -120 } ] },
+  { "node": "head", "property": "rotation", "keyframes": [ { "frame": 0, "value": 0 }, { "frame": 8, "value": -10 } ] },
+  { "node": "arm", "property": "draw_order", "keyframes": [ { "frame": 0, "value": 1 }, { "frame": 5, "value": -2 } ] } ] })");
+    g.write("Art/nod.clip.json", R"({ "version": 1, "fps": 20, "length": 10, "loop": false, "tracks": [
+  { "node": "head", "property": "rotation", "keyframes": [ { "frame": 0, "value": 0, "interpolation": "ease_in" }, { "frame": 5, "value": 20 },
+    { "frame": 10, "value": 5 } ] } ] })");
+    g.write("Art/blink.clip.json", R"({ "version": 1, "fps": 10, "length": 6, "loop": true, "tracks": [
+  { "node": "eyes", "property": "visible", "keyframes": [ { "frame": 0, "value": true }, { "frame": 4, "value": false } ] } ] })");
+    g.write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch", "rig": "Art/puppet.rig.json",
+  "channels": ["gesture", "face", "blink"],
+  "animations": { "idle": { "any": { "clip": "Art/idle.clip.json" } },
+                  "walk": { "east": { "clip": "Art/walk.clip.json" }, "west": { "clip": "Art/walk.clip.json", "flip_x": true }, "fallback": "east" },
+                  "wave": { "any": { "clip": "Art/wave.clip.json" } },
+                  "nod": { "any": { "clip": "Art/nod.clip.json" }, "on_finish": "release" },
+                  "blink": { "any": { "clip": "Art/blink.clip.json" } } },
+  "default_animation": "idle", "default_facing": "south", "perspective_scale": false,
+  "movement": { "speed": 100, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false } })");
+    auto global = fs::readFile(path::join(g.root, "Scripts/Global.sch"));
+    REQUIRE(global.has_value());
+    std::string text(reinterpret_cast<const char*>(global->data()), global->size());
+    text += R"(
+func puppet_show():
+	var cook: actor = get_actor("cook_2")
+	play_animation(cook, "blink", "blink")
+	var waving: operation = play_animation(cook, "wave", "gesture")
+	var nodding: operation = play_animation(cook, "nod", "face")
+	pause_animation(cook, "blink")
+	walk_to(cook, vec2(360, 200))
+	print("walked " + get_animation(cook, "gesture") + " " + get_animation(cook, "face"))
+	wait(nodding)
+	print("nodded")
+	wait(waving)
+	print("waved")
+	resume_animation(cook, "blink")
+	wait(play_animation(cook, "nod", "face"))
+	print("nodded again")
+)";
+    g.write("Scripts/Global.sch", text);
+}
+
+} // namespace
+
+SCHUIMM_TEST(Animation_RestoredRigChannelsMatchUninterruptedPlayback)
+{
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    const auto start = [](WorldGame& w) {
+        (void)w.joined();
+        w.call("puppet_show");
+        w.frames(3, 0.0611); // The walk, the wave, the nod and the paused blink are under way.
+        (void)w.joined();
+    };
+    std::vector<std::string> straight;
+    {
+        WorldGame w(nullptr, std::nullopt, rigTheCook);
+        start(w);
+        const room::ActorInstance& cook = *w.runtime().activeRoom()->actor("cook_2");
+        REQUIRE(cook.isRigged());
+        CHECK_EQ(cook.channels().channel(3).player.status(), animation::PlaybackStatus::Paused);
+        std::string all;
+        for (int i = 0; i < 90; ++i) {
+            w.frames(1, steps[i % 6]);
+            straight.push_back(describe(w) + w.joined());
+            all += straight.back();
+        }
+        CHECK(w.errors.empty());
+        CHECK(all.contains("walked wave nod"));
+        CHECK(all.contains("nodded\n"));
+        CHECK(all.contains("waved"));
+        CHECK(all.contains("nodded again"));
+        CHECK(all.contains("[gesture wave 3 ")); // Finished, held.
+        CHECK(all.contains("[face nod 3 "));     // Finished, released.
+    }
+    WorldGame w(nullptr, std::nullopt, rigTheCook);
+    start(w);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    CHECK_EQ(snapshot->operations.playbacks.size(), std::size_t{3}); // The blink, the wave and the nod.
+    w.frames(7, 0.05); // Diverge, then go back.
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    (void)w.joined();
+    for (int i = 0; i < 90; ++i) {
+        w.frames(1, steps[i % 6]);
+        CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+    }
+
+    // Inconsistent channel states are refused and the running game is left as it is.
+    const std::string before = describe(w);
+    const auto rejects = [&](const char* what, const std::function<void(SessionSnapshot&)>& change) {
+        SessionSnapshot bad = *snapshot;
+        change(bad);
+        const Status status = w.session->restoreSnapshot(bad);
+        if (status.has_value()) std::fprintf(stderr, "    accepted: %s\n", what);
+        CHECK(!status.has_value());
+        CHECK_EQ(describe(w), before);
+    };
+    const auto cookChannels = [](SessionSnapshot& s) -> room::AnimationChannels::State& {
+        for (auto& actor : s.world.room->actors) {
+            if (actor.id == "cook_2") return actor.state.channels;
+        }
+        REQUIRE(false);
+        return s.world.room->actors[0].state.channels;
+    };
+    rejects("past the wave's end", [&](SessionSnapshot& s) {
+        cookChannels(s).channels[1].playback.position = std::uint64_t{9} * animation::timelineUnitsPerFrame;
+    });
+    rejects("a looping blink finished", [&](SessionSnapshot& s) {
+        cookChannels(s).channels[3].playback.status = animation::PlaybackStatus::Finished;
+    });
+    rejects("equal precedences", [&](SessionSnapshot& s) {
+        cookChannels(s).channels[2].precedence = cookChannels(s).channels[1].precedence;
+    });
+    rejects("the nod held", [&](SessionSnapshot& s) { cookChannels(s).channels[2].end = room::AnimationEnd::Hold; });
+}

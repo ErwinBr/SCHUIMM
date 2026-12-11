@@ -72,6 +72,9 @@ constexpr std::string_view raiseClip = R"({ "version": 1, "fps": 10, "length": 1
 // The arm points sideways (90 degrees clockwise: to the left) for a second.
 constexpr std::string_view tiltClip = R"({ "version": 1, "fps": 10, "length": 10, "loop": false, "tracks": [
     { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": 90 } ] } ] })";
+// The arm hidden.
+constexpr std::string_view hideClip = R"({ "version": 1, "fps": 10, "length": 10, "loop": true, "tracks": [
+    { "node": "arm", "property": "visible", "keyframes": [ { "frame": 0, "value": false } ] } ] })";
 // The arm flattened to nothing: a singular transform.
 constexpr std::string_view flatClip = R"({ "version": 1, "fps": 10, "length": 10, "loop": true, "tracks": [
     { "node": "arm", "property": "scale", "keyframes": [ { "frame": 0, "value": [0, 1] } ] } ] })";
@@ -82,7 +85,8 @@ constexpr std::string_view puppetActor = R"({ "version": 1, "id": "puppet", "rig
       "idle": { "any": { "clip": "bob.clip.json" } },
       "raise": { "east": { "clip": "raise.clip.json" }, "west": { "clip": "raise.clip.json", "flip_x": true } },
       "tilt": { "any": { "clip": "tilt.clip.json" }, "on_finish": "release" },
-      "flat": { "any": { "clip": "flat.clip.json" } } },
+      "flat": { "any": { "clip": "flat.clip.json" } },
+      "hide": { "any": { "clip": "hide.clip.json" } } },
     "default_animation": "idle", "default_facing": "east" })";
 
 constexpr std::string_view roomText = R"({ "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
@@ -110,6 +114,7 @@ struct RigScene {
         write("raise.clip.json", raiseClip);
         write("tilt.clip.json", tiltClip);
         write("flat.clip.json", flatClip);
+        write("hide.clip.json", hideClip);
         write("puppet.actor.json", puppetActor);
         write("test.room.json", roomText);
     }
@@ -180,7 +185,7 @@ SCHUIMM_TEST(RiggedActor_LoadsItsRigAndBindsEachClipOnce)
     CHECK(resource.isRigged());
     CHECK(resource.animationResources.empty());
     CHECK_EQ(resource.rig->path.view(), std::string_view("puppet.rig.json"));
-    CHECK_EQ(resource.rig->clips.size(), std::size_t{4});
+    CHECK_EQ(resource.rig->clips.size(), std::size_t{5});
     // Both facings of "raise" play the same bound clip; only the mirroring differs.
     auto east = resource.resolve("raise", Facing::East);
     auto west = resource.resolve("raise", Facing::West);
@@ -194,7 +199,7 @@ SCHUIMM_TEST(RiggedActor_LoadsItsRigAndBindsEachClipOnce)
     CHECK(resource.resolve("tilt", Facing::South)->end == AnimationEnd::Release);
     // Shared through the library: a second actor resource naming the rig reuses it.
     CHECK_EQ(scene.library.actors().rigCount(), std::size_t{1});
-    CHECK_EQ(scene.library.actors().keyframeClipCount(), std::size_t{4});
+    CHECK_EQ(scene.library.actors().keyframeClipCount(), std::size_t{5});
 
     // Every sprite the actor can show: the rest sprites (clips here switch none).
     std::vector<std::string> sprites;
@@ -387,6 +392,11 @@ SCHUIMM_TEST(RiggedActor_IsPickedThroughItsNodeTransforms)
     CHECK(front({106, 97}).isNull());
     CHECK(front({100, 96}) == handle);
 
+    // A hidden node is neither drawn nor picked.
+    REQUIRE(puppet.playAnimation("hide", "gesture").has_value());
+    CHECK(front({106, 97}).isNull());
+    CHECK(front({100, 96}) == handle);
+
     // A custom hit area replaces the artwork, as for sprite actors.
     const auto boxed = actorOf(*room, "boxed").handle();
     CHECK(front({150, 46}).isNull());           // Its body.
@@ -426,4 +436,36 @@ SCHUIMM_TEST(RiggedActor_ChannelStatesRoundTripWithTheirPose)
     const auto before = restored.captureState().channels;
     CHECK(!restored.restoreState(bad).has_value());
     CHECK(restored.captureState().channels == before);
+}
+
+// Hidden and overlapping nodes, actor depth among other entities, and the room's perspective.
+SCHUIMM_TEST(RiggedActor_HiddenNodesDepthAndPerspective)
+{
+    RigScene scene;
+    scene.write("test.room.json", R"({ "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
+        "scale_map": { "type": "linear", "points": [ { "y": 0, "scale": 0.5 }, { "y": 200, "scale": 1.5 } ] },
+        "actors": [
+          { "id": "near", "actor": "puppet.actor.json", "position": [100, 150] },
+          { "id": "far", "actor": "puppet.actor.json", "position": [102, 100] } ] })");
+    auto room = scene.create();
+    ActorInstance& nearer = actorOf(*room, "near");
+    ActorInstance& farther = actorOf(*room, "far");
+    // The scale map scales the whole rig about its ground point: 1.25 at y 150, 1 at y 100.
+    CHECK(near(nearer.effectiveScale(), 1.25f));
+    CHECK(sameRect(room->artworkBounds(nearer), {97.5f, 140, 11.25f, 10}));
+    CHECK(sameRect(room->artworkBounds(farther), {100, 92, 9, 8}));
+    // Each rigged actor is one entity in the room's depth order: the nearer one is drawn later,
+    // all its parts together, and is picked first where they overlap.
+    const RoomDrawList list = room->drawList();
+    REQUIRE(list.items.size() == 2);
+    CHECK(&room->actors()[list.items[0].index] == &farther);
+    CHECK(&room->actors()[list.items[1].index] == &nearer);
+    CHECK(list.items[1].parts.size() == 2);
+    REQUIRE(nearer.setPosition({102, 101}).has_value()); // Overlapping the far one, just in front.
+    CHECK(room->entityAt({101, 96}).asObject() == nearer.handle());
+    // Its hidden arm leaves the other's body visible and clickable behind it.
+    REQUIRE(nearer.playAnimation("hide", "gesture").has_value());
+    REQUIRE(farther.playAnimation("tilt", "gesture").has_value());
+    CHECK(room->entityAt({107.5f, 98.5f}).asObject().isNull());
+    CHECK(room->entityAt({104.5f, 94.5f}).asObject() == farther.handle()); // Its turned arm, beside the near body.
 }

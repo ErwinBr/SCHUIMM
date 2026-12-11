@@ -303,6 +303,9 @@ func key_pressed(key: Key):
 	# The street's keys (Street.sch), only while the street is the room.
 	if street_key(key):
 		return
+	# The hall's keys (Hall.sch): the rigged puppet.
+	if hall_key(key):
+		return
 
 	var character: actor = player()
 	if not is_valid(character):

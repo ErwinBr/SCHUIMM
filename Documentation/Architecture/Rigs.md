@@ -393,10 +393,22 @@ mapping, a clip that does not fit the rig); channels animating the pose by lates
 `release` and `hold`, the rest pose with every channel stopped; the pose cache; drawing parts
 with full transforms, mirroring and scaling about the ground point; bounds; picking through node
 transforms (alpha, turned nodes, singular transforms, custom hit areas); and channel state round
-trips with the refusal of a position past a clip's end.
+trips with the refusal of a position past a clip's end; hidden nodes (neither drawn nor
+picked), rigged actors as single entities in the room's depth order (overlapping, picked front
+first, through a hidden part to the one behind) and the room's perspective scaling the whole rig
+about its ground point.
 `Tests/Graphics/RoomGraphicsTests.cpp` (`RoomGraphics_PreparesAndDrawsRiggedActors`) prepares
 textures for rest and clip-only sprites and draws parts with their transforms, opacity and tint;
 `SpriteBatcherTests.cpp` checks a sprite transform with shear.
 `Tests/Adventure/RuntimeTests.cpp` (`Runtime_RiggedActorsMeasureEveryDrawnNode`) measures a rigged
 actor through the script natives, and `SnapshotTests.cpp`
-(`Manifest_RigsClipsTheirSheetsAndImagesAreListed`) checks the fingerprint.
+(`Manifest_RigsClipsTheirSheetsAndImagesAreListed`) checks the fingerprint;
+`Animation_RestoredRigChannelsMatchUninterruptedPlayback` restores a rigged actor saved with a
+walk on base, a wave and a nod waited for by a coroutine and a paused blink, and compares it frame
+by frame (every node's evaluated values and the drawing order, channel statuses, positions,
+precedences, the held and released completions, the coroutine's output) with an uninterrupted
+session at an uneven frame rate, then refuses inconsistent channel states (a position past the
+end, a finished loop, equal precedences, a changed completion).
+`AdventureTests.cpp` (`Adventure_TheDemoPuppetIsDrawnAndPickedAsItsPartsMove`) checks the
+ActorDemo puppet: one rig on two texture pages, and its raised hand picked only while the wave
+holds it up. The demo itself is described in [ManualTesting.md](ManualTesting.md#the-hall-a-rigged-puppet-milestone-410-part-ii).
