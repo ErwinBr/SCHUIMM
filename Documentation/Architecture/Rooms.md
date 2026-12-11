@@ -122,10 +122,14 @@ current instance. Each object can have one of three visuals:
 - a **static sprite**: `sprite` (asset path) and `pivot`, as for layers;
 - an **animation configuration**:
   - `animation_resources`: `{ name: .anim.json path }`;
-  - `animations`: `{ name: { "resource", "clip" } }`, with no directions;
-  - `default_animation`.
+  - `animations`: `{ name: { "resource", "clip", "on_finish"? } }`, with no directions;
+    `on_finish` is `"hold"` (default) or `"release"`
+    ([Animation.md](Animation.md#completion-hold-or-release));
+  - `default_animation`, which plays on base;
+  - optionally `channels`: the [playback channels](Animation.md#playback-channels) besides base
+    (`["light", "smoke"]`); only an animated object or layer has channels.
 
-  All three are required together, and every frame carries its own pivot, so `pivot` is not
+  The first three are required together, and every frame carries its own pivot, so `pivot` is not
   allowed. Clips are resolved when the room is loaded (`LoadedRoom::objectAnimations`), through
   the same animation and image caches as actors;
 - **text**, laid out in one of the game's fonts:
@@ -445,11 +449,12 @@ It replaces the earlier `background` and `props`, which had no run-time instance
   interface scene. A handle becomes stale with its room or interface instance and never names a
   later instance's layer: entering the room again creates new layers with authored defaults.
 - **State.** Position, visibility, pauseability (`null` follows the owner), `blocks_picking`, and
-  for an animated layer its animation playback. Changing state never changes the resource.
+  for an animated layer its playback channels. Changing state never changes the resource.
 - **What scripts can do.** `get_position`/`set_position`, `is_visible`/`set_visible`,
   `is_pauseable`/`set_pauseable`, `get_width`/`get_height`/`get_size`/`get_hotspot` (the
-  unscaled artwork), the animation natives (`play_animation`, `get_animation`, `stop_animation`,
-  `pause_animation`, `resume_animation`; a static layer has no animations),
+  unscaled artwork of the sprite shown), the animation natives (`play_animation`, `get_animation`,
+  `stop_animation`, `pause_animation`, `resume_animation`, with or without a channel; a static
+  layer has no animations),
   `blocks_picking`/`set_blocks_picking`, `is_valid` and `as_layer`.
 - **What they cannot.** Everything interactive: names, `set_interactive`, speech, interaction
   positions, approach (`walk_to_entity`), handlers and events. Those natives take an `entity`

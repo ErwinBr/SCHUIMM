@@ -490,7 +490,8 @@ private:
         script::ObjectRef entity;
         bool actor = false;
         bool persistent = false;
-        std::uint64_t generation = 0;
+        std::size_t channel = 0; // Index in the entity's AnimationChannels.
+        std::uint64_t generation = 0; // That channel's playback generation.
         script::CompletionRef token;
     };
 
@@ -530,15 +531,15 @@ private:
     void abandonWalk(const script::CompletionToken* identity);
     void refreshApproaches(bool confirmArrivals);
     [[nodiscard]] script::CompletionRef takeApproach(std::size_t index, room::ActorInstance* actor);
-    script::NativeResult playAnimation(const script::Value& entity, std::string_view name);
-    // The player of an entity (actor or animated object).
-    [[nodiscard]] static const animation::AnimationPlayer& playerOf(const Entity& entity) noexcept;
+    script::NativeResult playAnimation(const script::Value& entity, std::string_view name, std::string_view channel);
+    // The playback channels of an entity (actor, object or layer; only base for static artwork).
+    [[nodiscard]] static const room::AnimationChannels& channelsOf(const Entity& entity) noexcept;
     void cancelAll(const std::string& reason, bool includeInterfaces = false);
     void detach();
 
     // RoomEventListener: record outcomes as they happen.
     void movementEnded(script::ObjectRef actor, room::MovementRequestId request, room::MovementOutcome outcome) override;
-    void playbackEnded(script::ObjectRef entity, bool isActor, std::uint64_t generation,
+    void playbackEnded(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
                        room::PlaybackOutcome outcome) override;
     void roomDestroyed() override;
 

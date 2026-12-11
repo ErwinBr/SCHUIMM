@@ -321,10 +321,7 @@ RoomObject::State RoomObject::captureState() const
     state.perspectiveScaling = perspectiveScaling_;
     for (const auto& [flag, value] : flags) state.flags.emplace_back(flag, value);
     state.text = text_;
-    const ArtworkAnimation::State artwork = artwork_.captureState();
-    state.animation = artwork.animation;
-    state.playback = artwork.playback;
-    state.reportedGeneration = artwork.reportedGeneration;
+    state.artwork = artwork_.captureState();
     return state;
 }
 
@@ -340,8 +337,7 @@ Status RoomObject::restoreState(const State& state)
     AppearanceCapabilities allowed = appearanceCapabilities();
     allowed.flip = !state.text.has_value();
     if (auto status = checkAppearance(state.appearance, allowed, what()); !status) return status;
-    auto artwork = artwork_.restored({state.animation, state.playback, state.reportedGeneration},
-                                     what());
+    auto artwork = artwork_.restored(state.artwork, what());
     if (!artwork) return std::unexpected(artwork.error());
     std::map<std::string, bool, std::less<>> restoredFlags;
     for (const auto& [flag, value] : state.flags) {
@@ -365,29 +361,29 @@ Status RoomObject::restoreState(const State& state)
     return {};
 }
 
-Status RoomObject::playAnimation(std::string_view name)
+Status RoomObject::playAnimation(std::string_view name, std::string_view channel)
 {
-    return artwork_.play(name, reporter(), what());
+    return artwork_.play(name, channel, reporter(), what());
 }
 
-Status RoomObject::restartAnimation()
+Status RoomObject::restartAnimation(std::string_view channel)
 {
-    return artwork_.restart(reporter(), what());
+    return artwork_.restart(channel, reporter(), what());
 }
 
-Status RoomObject::pauseAnimation()
+Status RoomObject::pauseAnimation(std::string_view channel)
 {
-    return artwork_.pause(what());
+    return artwork_.pause(channel, what());
 }
 
-Status RoomObject::resumeAnimation()
+Status RoomObject::resumeAnimation(std::string_view channel)
 {
-    return artwork_.resume(what());
+    return artwork_.resume(channel, what());
 }
 
-Status RoomObject::stopAnimation()
+Status RoomObject::stopAnimation(std::string_view channel)
 {
-    return artwork_.stop(reporter(), what());
+    return artwork_.stop(channel, reporter(), what());
 }
 
 RoomObject* RoomInstance::object(std::string_view id) noexcept
@@ -923,7 +919,7 @@ Extent2D RoomInstance::imageSize(const AssetPath& path) const noexcept
 
 std::optional<RectF> RoomInstance::artworkBounds(const ActorInstance& actor) const
 {
-    if (!actor.player().hasClip()) return std::nullopt;
+    if (!actor.channels().shown()) return std::nullopt;
     return frameSprite(actor.renderState()).destination;
 }
 

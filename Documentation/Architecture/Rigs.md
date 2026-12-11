@@ -178,7 +178,7 @@ are always rejected before playback, never discovered during it.
 4. the drawn nodes are sorted into drawing order.
 
 Which clips contribute, and in what precedence, is decided by whoever plays them (playback
-channels). The pose only applies them in the order it is given.
+channels, [Animation.md](Animation.md#playback-channels)). The pose only applies them in the order it is given.
 
 ### Transforms
 

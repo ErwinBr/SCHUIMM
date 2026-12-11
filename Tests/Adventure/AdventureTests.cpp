@@ -53,8 +53,8 @@ constexpr std::string_view walkerAnimation = R"({ "version": 1, "clips": {
   "north": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "hold": 30 } ] }
 } })";
 
-// Walks in every direction ("any"); "look_up" exists only facing north.
-constexpr std::string_view walkerActor = R"({ "version": 1, "id": "walker",
+// Walks in every direction ("any"); "look_up" exists only facing north. A "gesture" channel.
+constexpr std::string_view walkerActor = R"({ "version": 1, "id": "walker", "channels": ["gesture"],
   "animation_resources": { "main": "Art/walker.anim.json" },
   "animations": {
     "idle": { "any": { "resource": "main", "clip": "idle" } },
@@ -85,7 +85,7 @@ constexpr std::string_view plazaRoom = R"({ "version": 1, "id": "plaza", "size":
       "animation_resources": { "main": "Art/fan.anim.json" },
       "animations": { "still": { "resource": "main", "clip": "still" }, "spin": { "resource": "main", "clip": "spin" },
                       "burst": { "resource": "main", "clip": "burst" } },
-      "default_animation": "still" },
+      "default_animation": "still", "channels": ["light"] },
     { "id": "lamp", "sprite": "Art/sheet.png", "position": [20, 20] },
     { "id": "hero", "position": [5, 5] } ],
   "actors": [
@@ -366,6 +366,10 @@ SCHUIMM_TEST(Adventure_InvalidRequestsAreErrorsAndChangeNothing)
     expectError("print(get_animation(lamp))", "object 'lamp' has no animations");
     expectError("set_direction(plant, Direction.EAST)\n\tplay_animation(hero, \"look_up\")", "play_animation(): ");
     CHECK_EQ(f.actor("hero").animation(), std::string("idle"));
+    expectError("play_animation(hero, \"wave\", \"face\")", "actor 'hero' has no animation channel 'face'");
+    expectError("stop_animation(plant, \"gesture\")", "actor 'plant' has no animation channel 'gesture'");
+    expectError("print(get_animation(lamp, \"light\"))", "object 'lamp' has no animations");
+    expectError("pause_animation(get_object(\"fan\"), \"base \")", "object 'fan' has no animation channel 'base '");
     expectError("walk_to(plant, vec2(10, 10))", "walk_to(): ");
     expectError("walk_to(hero, vec2(0, 1e300 * 1e300))", "walk_to(): the destination is not a finite position");
     CHECK(!f.actor("hero").isWalking());
@@ -501,6 +505,48 @@ SCHUIMM_TEST(Adventure_PlayAnimationReturnsAnOperation)
     CHECK_EQ(f.joined(), std::string("returned at once\nwaved\nstill done\n"));
     f.frames(3, 0.1);
     CHECK_EQ(f.joined(), std::string("returned at once\nwaved\nstill done\nburst\n"));
+    CHECK(f.errors.empty());
+    CHECK_EQ(f.adventure.pendingPlaybacks(), std::size_t{0});
+}
+
+SCHUIMM_TEST(Adventure_ChannelsHaveTheirOwnPlaybacks)
+{
+    Fixture f;
+    f.start("func walker():\n"
+            "\twalk_to(get_actor(\"hero\"), vec2(250, 100))\n"
+            "\tprint(\"arrived \" + get_animation(get_actor(\"hero\")))\n"
+            "func watch(op: operation, name: string):\n\twait(op)\n\tprint(name + \" completed\")\n"
+            "func main():\n"
+            "\tvar hero = get_actor(\"hero\")\n"
+            "\tspawn walker()\n"
+            "\tyield()\n"
+            "\tvar wave = play_animation(hero, \"wave\", \"gesture\")\n" // While walking: the walk goes on.
+            "\tprint(get_animation(hero) + \" \" + get_animation(hero, \"gesture\") + \" \" + get_animation(hero, \"base\"))\n"
+            "\tplay_animation(hero, \"wave\", \"gesture\")\n" // Playing: the same operation (one pending).
+            "\twait(wave)\n"
+            "\tprint(\"waved \" + str(is_walking(hero)))\n"
+            "\tvar fan = get_object(\"fan\")\n"
+            "\tvar burst = play_animation(fan, \"burst\", \"light\")\n"
+            "\tvar base = play_animation(fan, \"burst\")\n" // Another channel: another operation.
+            "\tspawn watch(burst, \"light\")\n\tspawn watch(base, \"base\")\n"
+            "\tyield()\n"
+            "\tstop_animation(fan, \"light\")\n" // Cancels only the light playback's waiters.
+            "\tpause_animation(fan, \"light\")\n\tresume_animation(fan, \"light\")\n");
+    f.frame();
+    f.frame();
+    // The walk's animation is selected at the room's next update: base still idles here.
+    CHECK_EQ(f.joined(), std::string("idle wave idle\n"));
+    CHECK_EQ(f.adventure.pendingPlaybacks(), std::size_t{1});
+    CHECK(f.actor("hero").isWalking());
+    f.frames(10, 0.05); // 12 frames of wave at 60 FPS: 0.2 s.
+    CHECK(contains(f.joined(), "waved True\n"));
+    CHECK_EQ(f.actor("hero").animation(), std::string("walk")); // The walk went on underneath.
+    f.frames(40, 0.05);
+    CHECK(contains(f.joined(), "base completed\n"));
+    CHECK(!contains(f.joined(), "light completed"));
+    CHECK(contains(f.joined(), "arrived walk\n")); // Idle is selected once the arrival settles.
+    CHECK_EQ(f.actor("hero").animation(), std::string("idle"));
+    CHECK_EQ(f.cancelled, 1);
     CHECK(f.errors.empty());
     CHECK_EQ(f.adventure.pendingPlaybacks(), std::size_t{0});
 }

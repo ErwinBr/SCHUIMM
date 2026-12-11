@@ -297,12 +297,12 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     // The schemas before Milestone 4.9 Part I (scenery layers, depth, appearance) and Part II
     // (light maps, perspective participation, forced walks), Part III (the camera's requested
     // position, smoothing, dead zone, movement and zoom) and Milestone 4.10 Part I (animation
-    // positions in flicks, no animation clocks).
-    static_assert(snapshotSchemaVersion == 5u);
-    for (const std::uint32_t old : {1u, 2u, 3u, 4u}) {
+    // positions in flicks, no animation clocks) and Part II (animation playback channels).
+    static_assert(snapshotSchemaVersion == 6u);
+    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 5)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 6)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -441,7 +441,7 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
     rejects("room", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->id = "garden"; });
     rejects("actors", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors.pop_back(); });
     rejects("facing", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[0].state.facing = static_cast<room::Facing>(99); });
-    rejects("animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[1].state.animation = "missing"; });
+    rejects("animation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[1].state.artwork.channels.channels[0].animation = "missing"; });
     rejects("font", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[2].state.text->font = "missing"; });
     rejects("items", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.items.pop_back(); });
     rejects("inventory", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.inventory.push_back(s.world.inventory[0]); });
@@ -461,8 +461,8 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
     rejects("layer position", ErrorCode::InvalidData, [&](SessionSnapshot& s) {
         layer(s, "backdrop").state.position.x = std::numeric_limits<float>::infinity();
     });
-    rejects("layer animation", ErrorCode::InvalidData, [&](SessionSnapshot& s) { layer(s, "pennant").state.artwork.animation = "missing"; });
-    rejects("static layer animation", ErrorCode::InvalidData, [&](SessionSnapshot& s) { layer(s, "backdrop").state.artwork.animation = "flutter"; });
+    rejects("layer animation", ErrorCode::InvalidData, [&](SessionSnapshot& s) { layer(s, "pennant").state.artwork.channels.channels[0].animation = "missing"; });
+    rejects("static layer animation", ErrorCode::InvalidData, [&](SessionSnapshot& s) { layer(s, "backdrop").state.artwork.channels.channels[0].animation = "flutter"; });
     rejects("layer opacity", ErrorCode::InvalidData, [&](SessionSnapshot& s) { layer(s, "backdrop").state.appearance.opacity = 2.0f; });
     rejects("light map", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->lightMap = "night"; });
     rejects("interface light", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].objects[0].state.lightMapEnabled = true; });
@@ -1453,7 +1453,7 @@ SCHUIMM_TEST(Animation_PlaybackStateIsCheckedAgainstItsClip)
     REQUIRE(snapshot->operations.playbacks.size() == 1);
     const PlaybackRecord record = snapshot->operations.playbacks[0];
     const std::size_t waver = record.entity.id;
-    const animation::AnimationPlayer::State waving = snapshot->world.room->actors[waver].state.playback;
+    const animation::AnimationPlayer::State waving = snapshot->world.room->actors[waver].state.channels.channels[0].playback;
     REQUIRE(waving.status == animation::PlaybackStatus::Playing);
     REQUIRE(waving.generation == record.generation);
     // Part way into a timeline frame: the fraction is saved, not rounded away.
@@ -1473,7 +1473,7 @@ SCHUIMM_TEST(Animation_PlaybackStateIsCheckedAgainstItsClip)
         CHECK_EQ(describe(w), before);
     };
     const auto actor = [&](SessionSnapshot& s) -> animation::AnimationPlayer::State& {
-        return s.world.room->actors[waver].state.playback;
+        return s.world.room->actors[waver].state.channels.channels[0].playback;
     };
     rejects("at the end", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).position = 18 * U; });
     rejects("past the end", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).position = 18 * U + 1; });
@@ -1481,17 +1481,17 @@ SCHUIMM_TEST(Animation_PlaybackStateIsCheckedAgainstItsClip)
     rejects("finished early", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).status = animation::PlaybackStatus::Finished; });
     rejects("stopped with progress", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).status = animation::PlaybackStatus::Stopped; });
     rejects("looping finished", "does not fit its clip", [&](SessionSnapshot& s) {
-        animation::AnimationPlayer::State& idle = s.world.room->actors[0].state.playback; // The cook idles (30 frames).
+        animation::AnimationPlayer::State& idle = s.world.room->actors[0].state.channels.channels[0].playback; // The cook idles (30 frames).
         idle.status = animation::PlaybackStatus::Finished;
         idle.position = 30 * U;
     });
     rejects("object past its loop", "does not fit its clip", [](SessionSnapshot& s) {
         room::RoomObject::State& fan = std::ranges::find(s.world.room->objects, std::string("fan"), &ObjectRecord::id)->state;
-        fan.playback.position = 12 * U; // spin: two exposures of 6.
+        fan.artwork.channels.channels[0].playback.position = 12 * U; // spin: two exposures of 6.
     });
     rejects("layer past its loop", "does not fit its clip", [](SessionSnapshot& s) {
         LayerRecord& pennant = *std::ranges::find(s.world.room->layers, std::string("pennant"), &LayerRecord::id);
-        pennant.state.artwork.playback.position = 12 * U + 5;
+        pennant.state.artwork.channels.channels[0].playback.position = 12 * U + 5;
     });
     // The operation's playback must be the actor's current or an earlier one, never a stopped one.
     rejects("newer operation", "is newer than the entity's playback", [](SessionSnapshot& s) {
@@ -1546,6 +1546,51 @@ SCHUIMM_TEST(Animation_RestoredPlaybackMatchesUninterruptedPlayback)
         w.frames(1, steps[i % 6]);
         CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
     }
+}
+
+// A gesture on its own channel while the actor walks on base, saved part way: the restored game
+// goes on exactly like the uninterrupted one (positions, generations, precedences, the operation).
+SCHUIMM_TEST(Animation_RestoredChannelsMatchUninterruptedPlayback)
+{
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    std::vector<std::string> straight;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call("gesture");
+        w.frames(2, 0.0173);
+        std::string all;
+        for (int i = 0; i < 60; ++i) {
+            w.frames(1, steps[i % 6]);
+            straight.push_back(describe(w) + w.joined());
+            all += straight.back();
+        }
+        CHECK(all.contains("walked wave"));
+        CHECK(all.contains("gestured"));
+        CHECK(all.contains("[gesture wave 3 ")); // Finished, held.
+        CHECK(straight.back().contains("playbacks 0"));
+    }
+    WorldGame w;
+    (void)w.joined();
+    w.call("gesture");
+    w.frames(2, 0.0173);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    REQUIRE(snapshot->operations.playbacks.size() == 1);
+    CHECK_EQ(snapshot->operations.playbacks[0].channel, std::string("gesture"));
+    w.frames(5, 0.05); // Diverge, then go back.
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    (void)w.joined();
+    for (int i = 0; i < 60; ++i) {
+        w.frames(1, steps[i % 6]);
+        CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+    }
+    // An operation on a channel the entity does not have is rejected.
+    SessionSnapshot bad = *snapshot;
+    bad.operations.playbacks[0].channel = "face";
+    const Status status = w.session->restoreSnapshot(bad);
+    REQUIRE(!status.has_value());
+    CHECK(status.error().message.contains("the entity has no channel 'face'"));
 }
 
 // A walk whose drawings alternate between two pages of a spritesheet, saved while the second

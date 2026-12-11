@@ -31,8 +31,9 @@ namespace schuimm::adventure {
 // of another schema version is incompatible (no migration).
 // 2: Milestone 4.9 Part I (scenery layers, depth, appearance); 3: Part II (light maps, perspective
 // participation of objects and layers, forced walks); 4: Part III (camera operations); 5:
-// Milestone 4.10 Part I (animation positions in flicks of timeline frames, no animation clocks).
-inline constexpr std::uint32_t snapshotSchemaVersion = 5;
+// Milestone 4.10 Part I (animation positions in flicks of timeline frames, no animation clocks);
+// 6: Part II (animation playback channels, operations per channel).
+inline constexpr std::uint32_t snapshotSchemaVersion = 6;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
 inline constexpr std::uint32_t engineCompatibilityVersion = 1;
@@ -270,7 +271,8 @@ struct InteractionRecord {
 struct PlaybackRecord {
     SnapshotReference entity; // An actor or object (room or interface).
     bool persistent = false;  // An interface object's: it outlives the room.
-    std::uint64_t generation = 0;
+    std::string channel;      // The entity's animation channel ("base" or a declared one).
+    std::uint64_t generation = 0; // That channel's playback generation.
     SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);
 };
 

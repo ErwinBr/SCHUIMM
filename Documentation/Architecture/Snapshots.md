@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion` (5 since Milestone 4.10 Part I): the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (6 since Milestone 4.10 Part II): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -284,14 +284,14 @@ What is recorded:
   and previous room and the entry object. Map images are never stored: they belong to the
   resource, whose media the compatibility check covers.
 * **Actors:** name, position, facing, visibility, interactivity, pauseability, base scale,
-  perspective scaling, walk speed, light map participation, the depth if fixed, the appearance (never a rotation or flip), the logical animation and its selection, the playback
-  (clip, status, position, generation; [below](#animation-playback)), the movement
+  perspective scaling, walk speed, light map participation, the depth if fixed, the appearance (never a rotation or flip), the playback channels
+  ([below](#animation-playback)) and base's animation selection, the movement
   (status, request, requested and resolved destinations, the path, the next waypoint, the
-  distance travelled along its segment and the mode: navigated or forced), and the behaviour. The flip and the clip are derived again from the animation and facing.
+  distance travelled along its segment and the mode: navigated or forced), and the behaviour. Each channel's flip and clip are derived again from its animation and the facing.
 * **Objects** (room and interface): name, position, visibility, interactivity, pauseability,
   flags, the [depth](Rooms.md#depth) if fixed (room objects only), the
   [appearance](Rooms.md#projection-and-appearance) (parallax and zoom factor in rooms only), light map and
-  [perspective](Rooms.md#perspective) participation (always off in interfaces), the text appearance, the animation and its playback, the run-time image (`set_image`:
+  [perspective](Rooms.md#perspective) participation (always off in interfaces), the text appearance, the playback channels, the run-time image (`set_image`:
   an image record and the display size), and the behaviour.
 * **Depth** (actors, objects, layers): without a depth line the stored depth is one that was
   supplied, within ±1,048,576. With a line it is the reference depth's offset from y, within
@@ -299,9 +299,9 @@ What is recorded:
   move can produce. Anything else is rejected.
 * **Scenery layers** (room and interface), by id: position, visibility, pauseability
   (`null` inherits), `blocks_picking`, the depth if fixed (room layers only), the appearance, light map and perspective
-  participation (always off in interfaces), and for an animated layer the logical animation, its
-  playback. A static layer's record carries no animation;
-  one that does, or that names an animation the layer does not have, is rejected.
+  participation (always off in interfaces), and the playback channels. A static layer's (or
+  static object's) record has only an unused base channel; one that names an animation, or one
+  that names an animation the entity does not have, is rejected.
 * **Interfaces:** id, position, visibility, modality, order, pauseability, opacity, the fade in
   progress (target, rate, token), the behaviour, the layers and the objects.
 * **Items:** name, visibility, interactivity, pauseability, position, opacity and tint, the interface they are
@@ -359,9 +359,11 @@ Text layouts, textures, hit testing and the authored-identifier tables are deriv
 
 ### Animation playback
 
-A playback (actor, object or animated layer) stores the logical animation, and the player's
-state ([Animation.md](Animation.md#playback)): whether a clip is selected, the status, the
-**position** and the generation. The position is the exact integer timeline position, in
+An actor, object or layer stores its [playback channels](Animation.md#playback-channels): the
+precedence counter and, for every channel in declaration order (base first), its name, logical
+animation, completion behaviour (`hold` or `release`), precedence, the generation of the last
+playback it reported as ended, and the player's state ([Animation.md](Animation.md#playback)):
+whether a clip is selected, the status, the **position** and the generation. The position is the exact integer timeline position, in
 1/705 600 000 of a timeline frame, so the fraction of the current frame survives a save and a
 restored game continues bit for bit like one that was never interrupted. There is no clock
 remainder: animation time is converted statelessly from each update's delta. The clip is derived
@@ -369,6 +371,13 @@ again from the animation (and an actor's facing) and the state is checked agains
 - `Stopped` at position 0;
 - `Playing` or `Paused` before the clip's end (`length × 705 600 000`);
 - `Finished` only for a non-looping clip, exactly at its end.
+
+The channels are checked too: the same names in the same order as the resource declares; an
+existing animation for each channel that has one (a channel without one has no playback, no
+precedence and `hold`); the animation's own completion behaviour; precedences unique among the
+channels that have one and below the counter; a playing, paused or finished playback has a
+precedence. Which channels contribute, and so what is drawn, follows from the statuses,
+completion behaviours and precedences.
 
 Anything else is rejected and changes nothing. Sprites, sheets and texture pages are never
 stored: they belong to the resources and media the compatibility check covers, and the current
@@ -385,8 +394,9 @@ them exactly where they were; nothing is restarted, re-pathed or replayed.
 * **Interactions:** the actor, the target and event, the arguments while the handler is not yet
   dispatched, the room target, the completion token, the approach (a walk's request and the
   arrival pose: position, facing), and the handler coroutine once it runs.
-* **Animation playbacks** (`play_animation`): the actor or object, whether the animation is
-  persistent, the playback generation it waits for, and the token.
+* **Animation playbacks** (`play_animation`): the actor, object or layer, whether the animation is
+  persistent, the channel by name, that channel's playback generation it waits for, and the
+  token.
 * **Speech lines:** the id, the speaker (an entity or the narrator), the text, the time left,
   whether it is timed, the style (font, colours, outline, `show_text`), the voice sound, the
   pause context, the talking animation's generation, and the token. The text is laid out
@@ -406,8 +416,9 @@ caller cancels the interaction, as for the original operations.
 walk's request (an idle actor has no request, a moving one a unique live one); the path points
 are finite and inside the coordinate range, the waypoint and progress are in range, and a
 moving actor can walk; every token is pending and used by one operation only; the arguments
-match the handler's parameters; a playback's persistence matches its entity, and its
-generation is not newer than its entity's restored playback and does not name a stopped one; speech line ids
+match the handler's parameters; a playback's persistence matches its entity, its
+channel is one the entity has, and its generation is not newer than that channel's restored
+playback and does not name a stopped one; speech line ids
 are unique and below the next id, with one narration line and one line per speaker, a known
 font and colours in range; recorded tokens are completed and not yet delivered; a save error
 belongs to a live coroutine with no other one and is 1 to 1024 bytes of UTF-8.

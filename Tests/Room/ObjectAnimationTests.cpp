@@ -15,6 +15,7 @@
 #include "Room/RoomLibrary.h"
 #include "Room/RoomResourceLoader.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -425,9 +426,12 @@ namespace {
 struct PlaybackListener final : RoomEventListener {
     std::vector<std::string> events;
     void movementEnded(script::ObjectRef, MovementRequestId, MovementOutcome) override {}
-    void playbackEnded(script::ObjectRef entity, bool isActor, std::uint64_t generation, PlaybackOutcome outcome) override
+    void playbackEnded(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
+                       PlaybackOutcome outcome) override
     {
-        events.push_back(concat(isActor ? "actor" : "object", " #", entity.id, " g", generation, " ", toString(outcome)));
+        // Base keeps the old wording; other channels are named by index.
+        events.push_back(concat(isActor ? "actor" : "object", " #", entity.id, channel == 0 ? "" : concat(" c", channel), " g",
+                                generation, " ", toString(outcome)));
     }
     void roomDestroyed() override {}
 };
@@ -468,4 +472,145 @@ SCHUIMM_TEST(ObjectAnimation_PlaybackEndsAreReportedWhenTheyHappen)
     REQUIRE(snapshot.playAnimation("burst").has_value());
     CHECK_EQ(listener.events.size(), std::size_t{3});
     room->setEventListener(nullptr);
+}
+
+// --- Playback channels (AnimationChannels.h) ---
+
+namespace {
+
+// The workshop with a fan that has a "light" channel (burst releases), and an animated layer
+// with an "overlay" channel.
+std::unique_ptr<RoomInstance> channelWorkshop(Fixture& fixture, RoomLibrary& library)
+{
+    std::string text(workshopRoom);
+    const std::string_view from = R"("burst": { "resource": "main", "clip": "burst" } },
+      "default_animation": "idle" },)";
+    const std::size_t at = text.find(from);
+    REQUIRE(at != std::string::npos);
+    text.replace(at, from.size(), R"("burst": { "resource": "main", "clip": "burst", "on_finish": "release" },
+                      "puff": { "resource": "main", "clip": "burst" } },
+      "default_animation": "idle", "channels": ["light"] },)");
+    text.replace(text.find(R"("objects": [)"), 12, R"("layers": [
+    { "id": "sign", "position": [50, 50], "depth": 1,
+      "animation_resources": { "main": "Objects/Fan/fan.anim.json" },
+      "animations": { "idle": { "resource": "main", "clip": "idle" }, "puff": { "resource": "main", "clip": "burst" } },
+      "default_animation": "idle", "channels": ["overlay"] } ],
+  "objects": [)");
+    fixture.writeText("Rooms/Channels.room.json", text);
+    auto loaded = library.load(asset("Rooms/Channels.room.json"));
+    if (!loaded) std::fprintf(stderr, "%s\n", loaded.error().message.c_str());
+    REQUIRE(loaded.has_value());
+    auto instance = RoomInstance::create(*loaded, fixture.host);
+    REQUIRE(instance.has_value());
+    return std::move(*instance);
+}
+
+RectI shownSource(const AnimationChannels& channels)
+{
+    const auto shown = channels.shown();
+    REQUIRE(shown.has_value());
+    return shown->sprite->source;
+}
+
+} // namespace
+
+SCHUIMM_TEST(ObjectChannels_AreDeclaredAndChecked)
+{
+    Fixture fixture;
+    const auto with = [&](std::string_view fragment) {
+        return loadError(fixture, R"("default_animation": "idle" },)", concat(R"("default_animation": "idle", )", fragment, " },"));
+    };
+    CHECK(with(R"("channels": ["light", "smoke"])").empty());
+    CHECK(contains(with(R"("channels": ["base"])"), "objects[0].channels[0]: 'base' is always there: do not declare it"));
+    CHECK(contains(with(R"("channels": ["a", "a"])"), "objects[0].channels[1]: channel 'a' is declared twice"));
+    CHECK(contains(with(R"("channels": [""])"), "objects[0].channels[0]: invalid channel name ''"));
+    CHECK(contains(loadError(fixture, R"("id": "lamp",)", R"("id": "lamp", "channels": ["light"],)"),
+                   "objects[2].channels: only an animated object has playback channels"));
+    CHECK(contains(loadError(fixture, R"("burst": { "resource": "main", "clip": "burst" })",
+                             R"("burst": { "resource": "main", "clip": "burst", "on_finish": "loop" })"),
+                   "objects[0].animations.burst.on_finish: unknown completion 'loop'"));
+
+    const AssetLocator locator = fixture.locator();
+    RoomLibrary library(locator);
+    auto room = channelWorkshop(fixture, library);
+    RoomObject& fan = *room->object("fan");
+    REQUIRE(fan.channels().size() == 2);
+    const auto played = fan.playAnimation("burst", "smoke");
+    REQUIRE(!played.has_value());
+    CHECK(played.error().code == ErrorCode::NotFound);
+    CHECK(contains(played.error().message, "object 'fan' has no animation channel 'smoke'"));
+    CHECK(contains(room->layer("sign")->stopAnimation("light").error().message, "has no animation channel 'light'"));
+    // A static object has only base, and no animation controls at all.
+    RoomObject& lamp = *room->object("lamp");
+    CHECK(lamp.playAnimation("burst", "light").error().code == ErrorCode::InvalidState);
+}
+
+SCHUIMM_TEST(ObjectChannels_PrecedenceCompletionAndReports)
+{
+    Fixture fixture;
+    const AssetLocator locator = fixture.locator();
+    RoomLibrary library(locator);
+    auto room = channelWorkshop(fixture, library);
+    PlaybackListener listener;
+    room->setEventListener(&listener);
+    RoomObject& fan = *room->object("fan");
+    const RectI idle{0, 0, 32, 32};
+    const RectI burst0{0, 0, 16, 16};
+    const RectI burst1{16, 0, 32, 24};
+    CHECK(shownSource(fan.channels()) == idle);
+    REQUIRE(fan.playAnimation("puff", "light").has_value()); // Holds when finished.
+    CHECK(shownSource(fan.channels()) == burst0);
+    room->update(1.0);
+    CHECK(fan.channels().channel(1).player.status() == PlaybackStatus::Finished);
+    CHECK(shownSource(fan.channels()) == burst1);
+    const std::string id = concat("object #", fan.handle().id);
+    const std::uint64_t puff = fan.channels().channel(1).player.playbackGeneration();
+    CHECK(listener.events == (std::vector<std::string>{concat(id, " c1 g", puff, " finished")}));
+    // base's playback is unaffected and still playing.
+    CHECK(fan.player().status() == PlaybackStatus::Playing);
+    // burst releases: once finished, base shows again.
+    REQUIRE(fan.playAnimation("burst", "light").has_value());
+    const std::uint64_t burst = fan.channels().channel(1).player.playbackGeneration();
+    CHECK(shownSource(fan.channels()) == burst0);
+    room->update(1.0);
+    CHECK(shownSource(fan.channels()) == idle);
+    CHECK_EQ(listener.events.back(), concat(id, " c1 g", burst, " finished"));
+    // A new base request wins over a held channel; stopping a channel reports it replaced.
+    REQUIRE(fan.playAnimation("puff", "light").has_value());
+    const std::uint64_t puff2 = fan.channels().channel(1).player.playbackGeneration();
+    REQUIRE(fan.playAnimation("spinning").has_value());
+    CHECK(shownSource(fan.channels()) == idle); // spinning's first frame.
+    const std::uint64_t idleGeneration = 1;
+    CHECK(std::ranges::find(listener.events, concat(id, " g", idleGeneration, " replaced")) != listener.events.end());
+    REQUIRE(fan.stopAnimation("light").has_value());
+    CHECK_EQ(listener.events.back(), concat(id, " c1 g", puff2, " replaced"));
+    // Layers have channels too.
+    SceneryLayer& sign = *room->layer("sign");
+    REQUIRE(sign.playAnimation("puff", "overlay").has_value());
+    CHECK(shownSource(sign.channels()) == burst0);
+    REQUIRE(sign.stopAnimation("overlay").has_value());
+    CHECK(shownSource(sign.channels()) == idle);
+    room->setEventListener(nullptr);
+}
+
+SCHUIMM_TEST(ObjectChannels_StateRoundTripsAndIsValidated)
+{
+    Fixture fixture;
+    const AssetLocator locator = fixture.locator();
+    RoomLibrary library(locator);
+    auto room = channelWorkshop(fixture, library);
+    RoomObject& fan = *room->object("fan");
+    REQUIRE(fan.playAnimation("puff", "light").has_value());
+    room->update(0.05);
+    const RoomObject::State state = fan.captureState();
+    REQUIRE(state.artwork.channels.channels.size() == 2);
+    auto other = channelWorkshop(fixture, library);
+    RoomObject& copy = *other->object("fan");
+    REQUIRE(copy.restoreState(state).has_value());
+    CHECK(copy.captureState().artwork == state.artwork);
+    RoomObject::State bad = state;
+    bad.artwork.channels.channels[1].name = "smoke";
+    const Status status = copy.restoreState(bad);
+    REQUIRE(!status.has_value());
+    CHECK(contains(status.error().message, "object 'fan': channel 'light': saved as 'smoke'"));
 }

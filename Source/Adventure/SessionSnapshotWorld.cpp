@@ -12,7 +12,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -313,6 +315,50 @@ std::optional<std::string> AdventureRuntime::snapshotIneligibility(bool forSave)
 
 // --- capture -----------------------------------------------------------------------------------------
 
+namespace {
+
+// The captured playback channels of a live actor, object or layer (null if the id names none).
+const room::AnimationChannels::State* channelsOf(const WorldSnapshot& world, Domain domain, SnapshotId id)
+{
+    std::size_t index = static_cast<std::size_t>(id);
+    if (domain == Domain::Actor) {
+        if (!world.room || index >= world.room->actors.size()) return nullptr;
+        return &world.room->actors[index].state.channels;
+    }
+    if (domain == Domain::Object) {
+        if (world.room) {
+            if (index < world.room->objects.size()) return &world.room->objects[index].state.artwork.channels;
+            index -= world.room->objects.size();
+        }
+        for (const InterfaceRecord& scene : world.interfaces) {
+            if (index < scene.objects.size()) return &scene.objects[index].state.artwork.channels;
+            index -= scene.objects.size();
+        }
+        return nullptr;
+    }
+    if (domain != Domain::Layer) return nullptr;
+    if (world.room) {
+        if (index < world.room->layers.size()) return &world.room->layers[index].state.artwork.channels;
+        index -= world.room->layers.size();
+    }
+    for (const InterfaceRecord& scene : world.interfaces) {
+        if (index < scene.layers.size()) return &scene.layers[index].state.artwork.channels;
+        index -= scene.layers.size();
+    }
+    return nullptr;
+}
+
+// The index of `name` among the channels (nullopt if there is none of that name).
+std::optional<std::size_t> channelIndex(const room::AnimationChannels::State& channels, std::string_view name)
+{
+    for (std::size_t i = 0; i < channels.channels.size(); ++i) {
+        if (channels.channels[i].name == name) return i;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 Result<SessionSnapshot> AdventureRuntime::captureSnapshot() { return captureWith(nullptr); }
 
 Result<SessionSnapshot> AdventureRuntime::captureSaveSnapshot()
@@ -558,8 +604,16 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         const Domain domain = playback.actor                                   ? Domain::Actor
                               : mapper.isLive(Domain::Layer, playback.entity.id) ? Domain::Layer
                                                                                  : Domain::Object;
-        operations.playbacks.push_back({mapper.entity(domain, playback.entity),
-                                        playback.persistent, playback.generation, *playbackToken});
+        PlaybackRecord record{mapper.entity(domain, playback.entity), playback.persistent, {}, playback.generation,
+                              *playbackToken};
+        // The channel by name (an expired entity's is unknown and never checked).
+        if (record.entity.state == Reference::State::Live) {
+            if (const auto* channels = channelsOf(world, domain, record.entity.id);
+                channels != nullptr && playback.channel < channels->channels.size()) {
+                record.channel = channels->channels[playback.channel].name;
+            }
+        }
+        operations.playbacks.push_back(std::move(record));
     }
     for (const auto& line : context.speech_) {
         SpeechLineRecord record;
@@ -1108,41 +1162,6 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
     return {};
 }
 
-namespace {
-
-// The captured playback of a live actor, object or layer (null if the id names none).
-const animation::AnimationPlayer::State* playbackOf(const WorldSnapshot& world, Domain domain, SnapshotId id)
-{
-    std::size_t index = static_cast<std::size_t>(id);
-    if (domain == Domain::Actor) {
-        if (!world.room || index >= world.room->actors.size()) return nullptr;
-        return &world.room->actors[index].state.playback;
-    }
-    if (domain == Domain::Object) {
-        if (world.room) {
-            if (index < world.room->objects.size()) return &world.room->objects[index].state.playback;
-            index -= world.room->objects.size();
-        }
-        for (const InterfaceRecord& scene : world.interfaces) {
-            if (index < scene.objects.size()) return &scene.objects[index].state.playback;
-            index -= scene.objects.size();
-        }
-        return nullptr;
-    }
-    if (domain != Domain::Layer) return nullptr;
-    if (world.room) {
-        if (index < world.room->layers.size()) return &world.room->layers[index].state.artwork.playback;
-        index -= world.room->layers.size();
-    }
-    for (const InterfaceRecord& scene : world.interfaces) {
-        if (index < scene.layers.size()) return &scene.layers[index].state.artwork.playback;
-        index -= scene.layers.size();
-    }
-    return nullptr;
-}
-
-} // namespace
-
 Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, const snap::ReferenceShape& shape)
 {
     const WorldSnapshot& world = snapshot.world;
@@ -1309,8 +1328,11 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
             const bool inInterface = domain != Domain::Actor && playback.entity.id >= inRoom;
             if (playback.persistent != inInterface) return fail(name, "persistent", "does not match the entity");
             // Generations only grow, and a playback a script started is never a stopped one: the
-            // operation's playback is the entity's current one or an earlier one.
-            if (const animation::AnimationPlayer::State* state = playbackOf(world, domain, playback.entity.id)) {
+            // operation's playback is the channel's current one or an earlier one.
+            if (const room::AnimationChannels::State* channels = channelsOf(world, domain, playback.entity.id)) {
+                const auto index = channelIndex(*channels, playback.channel);
+                if (!index) return fail(name, "channel", concat("the entity has no channel '", playback.channel, "'"));
+                const animation::AnimationPlayer::State* state = &channels->channels[*index].playback;
                 if (playback.generation > state->generation) {
                     return fail(name, "generation", "is newer than the entity's playback");
                 }
@@ -1849,7 +1871,15 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         auto entity = mapper.handle(record.entity, record.entity.domain);
         auto token = restore.token(record.token);
         if (!entity || !token) return makeError(ErrorCode::InvalidData, "an animation operation cannot be restored");
-        context.playbacks_.push_back({*entity, record.entity.domain == Domain::Actor, record.persistent, record.generation, std::move(*token)});
+        // A live entity's channel was validated; an expired entity's playback never reports again.
+        std::size_t channel = std::numeric_limits<std::size_t>::max();
+        if (record.entity.state == Reference::State::Live) {
+            if (const auto* channels = channelsOf(snapshot.world, record.entity.domain, record.entity.id)) {
+                channel = channelIndex(*channels, record.channel).value_or(channel);
+            }
+        }
+        context.playbacks_.push_back({*entity, record.entity.domain == Domain::Actor, record.persistent, channel,
+                                      record.generation, std::move(*token)});
     }
     for (const SpeechLineRecord& record : operations.speech) {
         AdventureContext::SpeechLine line;

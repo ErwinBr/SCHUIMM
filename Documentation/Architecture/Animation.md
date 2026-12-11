@@ -191,8 +191,9 @@ stays alive as long as any player uses it, even if the resource cache unloads it
 | `pause()` / `resume()` | Playing ↔ paused, keeping the fraction; no effect in other states. |
 | `advance(flicks)` | Advances a playing clip. Returns `{finished}`, which is true only in the update where a non-looping clip completes, never again after that. |
 
-Script controls (`play_animation`, `pause_animation`, …) and their waits are unchanged
-([Actors.md](Actors.md)); they observe the same statuses and generations.
+Script controls (`play_animation`, `pause_animation`, …) and their waits
+([Adventure.md](Adventure.md#animation-operations)) observe the same statuses and generations,
+per playback channel (below).
 
 **Saving state:** `AnimationPlayer::State` is four plain values: whether a clip is selected, the
 status, the position and the generation. The clip is saved separately by name. `fits(clip, state)`
@@ -201,13 +202,113 @@ says whether a state is one the clip can be in, and `restoreState` refuses any o
 - `Playing` or `Paused`: position below `length × 705 600 000`;
 - `Finished`: a non-looping clip, at exactly its end.
 
+## Playback channels
+
+An entity can play several animations at once, each on its own **channel**. Every animated
+entity has them: actors, room and interface objects, and scenery layers
+(`Source/Room/AnimationChannels.h`).
+
+- **`base`** always exists. Walking, `set_animation`, speech's talk animation and every script
+  call without a channel use it, so games that never name a channel behave as before.
+- **Declared channels** are listed in the resource, besides base:
+
+  ```json
+  "channels": ["expression", "gesture"]
+  ```
+
+  on the actor resource's root, or on an animated object or layer next to `animations`. Names
+  are identifiers, unique, never `base`; at most 15. Naming a channel the entity does not declare
+  is an error ("actor 'hero' has no animation channel 'gesture'"); nothing changes.
+- **Any animation on any channel.** Channels are not tied to animations: an actor's
+  directional animations resolve for its facing on every channel.
+
+Each channel has its own logical animation, its own `AnimationPlayer` (status, position,
+generation) and a **precedence**: a number from the entity's own counter.
+
+### Precedence: the latest started wins
+
+Of the channels that contribute, the one with the highest precedence wins what it animates: for
+sprite animations the whole sprite, for a rig each node property its clip has a track for
+([Rigs.md](Rigs.md)). base has no special rank. A channel takes the entity's newest precedence
+only when a playback really starts from a request:
+- another animation is played on it, or a stopped or finished one is played again;
+- it is restarted.
+
+These keep the precedence:
+- a request for the animation the channel is already playing or paused on (a no-op: the same
+  playback goes on);
+- pausing, resuming, advancing, finishing and stopping;
+- turning: the same animation resolved for another facing.
+
+**Contribution** follows the playback status:
+
+| Status | Contributes |
+|---|---|
+| Playing, Paused | yes (a paused channel keeps its pose) |
+| Finished | if its completion behaviour is `hold`; not if it is `release` |
+| Stopped | no |
+
+When no channel contributes, sprite artwork shows the first frame of base's clip, as a stopped
+entity always did.
+
+### Completion: hold or release
+
+Each logical animation may say what happens when its playback finishes:
+
+```json
+"wave": { "on_finish": "release", "south": { "resource": "main", "clip": "wave_south" } }
+```
+
+on an actor animation (next to the facings or `any`), or in an object or layer animation mapping
+(`{ "resource": "main", "clip": "burst", "on_finish": "release" }`).
+- `hold` (the default) keeps the last pose, as non-looping animations always did.
+- `release` removes the channel's contribution once it finishes: what is under it shows again.
+
+Both finish the same way: an operation waiting for the playback completes at the end of the
+clip. A looping animation never finishes. The script language has no optional arguments, so the
+completion behaviour belongs to the animation, not to each `play_animation` call.
+
+### Turning
+
+When an actor turns, every channel other than base resolves its animation for the new facing.
+- The **same playback goes on**: its generation, status and frame position carry over to the
+  new clip. On a looping clip the position wraps; on a shorter non-looping clip a playing
+  position past the end finishes it (reported as finished). Nobody waiting for it is cancelled.
+- An animation with **no clip for the new facing** stops on that channel (its waiters are
+  cancelled, "replaced"). Turning never fails because of another channel. Turning back finds the
+  clip again, stopped.
+- base keeps its 4.9 behaviour: a different clip starts from its beginning
+  ([Actors.md](Actors.md#facing-and-directional-animation)).
+
+### Walking and pausing
+
+Walking selects its clips on base only. A gesture on another channel goes on while the actor
+walks, turns and arrives, and a walk is never cancelled by a request on another channel. (A
+request on base still stops the walk, as before.)
+
+Game pause freezes every channel of a pauseable entity; `pause_animation` pauses one channel.
+
+### Reports and saving
+
+Each channel reports its own playback ends with the channel's index
+(`RoomEventListener::playbackEnded`), so an operation is identified by entity, channel and
+generation ([Adventure.md](Adventure.md#animation-operations)).
+
+`AnimationChannels::State` holds, per channel in declaration order, its name, logical
+animation, completion behaviour, player state, precedence and last reported generation, and the
+precedence counter. Restoring checks it against the resource: the same channel names, an
+existing animation for each one used (and a clip for the facing if the playback has one), the
+animation's completion behaviour, a player state that fits the clip, and precedences that are
+unique among started channels and below the counter ([Snapshots.md](Snapshots.md)).
+
 ## Not included
 
 Keyframe tracks belong to rig clips ([Rigs.md](Rigs.md)), not to sprite animations. There are
 no animation events, blending, cross-fading, state machines,
 skeletal animation, fractional FPS (23.976), runtime atlas packing or automatic page splitting.
-Changing direction does not keep the phase of the previous clip: see
-[Actors.md](Actors.md#facing-and-directional-animation).
+On base, changing direction does not keep the phase of the previous clip: see
+[Actors.md](Actors.md#facing-and-directional-animation). Channels have no priorities, weights,
+blending or layers within a channel; there is no per-call completion override.
 
 ## Tests
 
@@ -230,3 +331,18 @@ Changing direction does not keep the phase of the previous clip: see
   outliving its cache entry, and `fits` / `restoreState`.
 
 `Tests/Animation/SpriteSheetTests.cpp` covers the spritesheet format ([Sprites.md](Sprites.md)).
+
+Playback channels are covered by:
+- `Tests/Room/ActorTests.cpp` (`ActorChannels_*`): declarations and their errors, unknown
+  channels changing nothing, latest-started precedence (no-op requests, pause and resume keep
+  it; a new base request or a restart takes it), hold and release, stopping removing a
+  contribution, the legacy stopped look, turning (the same playback carried over, wrapping, a
+  missing facing stopping only that channel), and channel state round trips with every rejection;
+- `Tests/Room/ObjectAnimationTests.cpp` (`ObjectChannels_*`): the room format (`channels`,
+  `on_finish`), objects and layers, per-channel end reports, restoring;
+- `Tests/Adventure/AdventureTests.cpp` (`Adventure_ChannelsHaveTheirOwnPlaybacks`): the script
+  overloads, a gesture during a walk, per-channel operations and cancellation, unknown channel
+  errors;
+- `Tests/Adventure/SnapshotTests.cpp` (`Animation_RestoredChannelsMatchUninterruptedPlayback`):
+  a game saved during a gesture on another channel while walking continues exactly like the
+  uninterrupted one, and an operation naming an unknown channel is rejected.

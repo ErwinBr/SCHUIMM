@@ -11,6 +11,7 @@
 #include "Room/ActorMovement.h"
 #include "Script/Runtime/Value.h"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace schuimm::room {
@@ -32,8 +33,9 @@ enum class PlaybackOutcome : std::uint8_t {
 class RoomEventListener {
 public:
     virtual void movementEnded(script::ObjectRef actor, MovementRequestId request, MovementOutcome outcome) = 0;
-    // `generation`: the player's playbackGeneration() of the playback that ended.
-    virtual void playbackEnded(script::ObjectRef entity, bool isActor, std::uint64_t generation,
+    // `channel`: the index of the entity's animation channel (AnimationChannels.h, 0 is base);
+    // `generation`: that channel's playbackGeneration() of the playback that ended.
+    virtual void playbackEnded(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
                                PlaybackOutcome outcome) = 0;
     // First thing the room's destructor does: the room and its entities still exist.
     virtual void roomDestroyed() = 0;
@@ -51,9 +53,10 @@ struct RoomEventSink {
     {
         if (listener != nullptr) listener->movementEnded(actor, request, outcome);
     }
-    void playbackEnded(script::ObjectRef entity, bool isActor, std::uint64_t generation, PlaybackOutcome outcome) const
+    void playbackEnded(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
+                       PlaybackOutcome outcome) const
     {
-        if (listener != nullptr) listener->playbackEnded(entity, isActor, generation, outcome);
+        if (listener != nullptr) listener->playbackEnded(entity, isActor, channel, generation, outcome);
     }
 };
 

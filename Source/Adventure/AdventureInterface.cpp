@@ -289,12 +289,21 @@ const script::NativeInterface& adventureInterface()
         add("set_direction", {Actor, direction}, None, immediate,
             "Turns the actor; its animation must have a clip for the direction (a walk stops).");
         // Animation.
-        add("get_animation", {Entity}, String, immediate, "The current logical animation.");
+        // Without a channel: the base channel (Animation.md, "Playback channels").
+        add("get_animation", {Entity}, String, immediate, "The current logical animation on the base channel.");
+        add("get_animation", {Entity, String}, String, immediate,
+            "The logical animation on a channel (\"\" if none was ever played there).");
         add("play_animation", {Entity, String}, Operation, NativeCategory::Background,
             "Plays a logical animation and returns its playback, which wait() can wait for (not a looping one).");
+        add("play_animation", {Entity, String, String}, Operation, NativeCategory::Background,
+            "Plays a logical animation on a channel; the most recently started channel wins what it animates.");
         add("stop_animation", {Entity}, None, immediate, "Stops the playback (waiters of it are cancelled).");
+        add("stop_animation", {Entity, String}, None, immediate,
+            "Stops the playback on a channel, removing what it contributes (waiters are cancelled).");
         add("pause_animation", {Entity}, None, immediate, "Pauses the playback; walking goes on.");
+        add("pause_animation", {Entity, String}, None, immediate, "Pauses the playback on a channel; it keeps its pose.");
         add("resume_animation", {Entity}, None, immediate, "Resumes a paused playback.");
+        add("resume_animation", {Entity, String}, None, immediate, "Resumes a paused playback on a channel.");
         // Movement.
         add("walk_to", {Actor, Vec2}, None, NativeCategory::Suspending,
             "Walks to the nearest reachable point of the destination and waits until the actor arrives.");

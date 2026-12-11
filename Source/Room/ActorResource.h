@@ -24,6 +24,7 @@
 #include "Animation/AnimationResource.h"
 #include "Core/Common/Error.h"
 #include "Resource/AssetPath.h"
+#include "Room/AnimationEnd.h"
 #include "Room/Facing.h"
 #include "Room/HitArea.h"
 #include "Room/InteractionPoint.h"
@@ -68,6 +69,7 @@ struct ActorClipMapping {
 };
 
 struct ActorAnimation {
+    AnimationEnd end = AnimationEnd::Hold; // on_finish.
     std::array<std::optional<ActorClipMapping>, facingCount> directions;
     std::optional<ActorClipMapping> any;
     std::optional<Facing> fallback; // Has an explicit mapping in `directions`.
@@ -81,6 +83,7 @@ struct ActorAnimationResource {
 struct ResolvedActorClip {
     animation::AnimationClipRef clip;
     bool flipX = false;
+    AnimationEnd end = AnimationEnd::Hold;
 };
 
 struct ActorResource {
@@ -90,7 +93,10 @@ struct ActorResource {
     std::optional<AssetPath> script;
     std::map<std::string, ActorAnimationResource, std::less<>> animationResources;
     std::map<std::string, ActorAnimation, std::less<>> animations;
-    std::string defaultAnimation;
+    std::string defaultAnimation; // Plays on base.
+    // Declared playback channels besides base (AnimationChannels.h); every animation can play on
+    // any channel.
+    std::vector<std::string> channels;
     Facing defaultFacing = Facing::South;
     float defaultScale = 1.0f; // Base scale.
     // Whether the room's scale map scales the actor (its effective scale is base x perspective).

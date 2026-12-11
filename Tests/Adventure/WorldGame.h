@@ -140,7 +140,7 @@ struct WorldGame {
         write("Art/fan.anim.json", R"({ "version": 1, "clips": {
   "spin": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 16], "hold": 6 },
                                      { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [4, 16], "hold": 6 } ] } } })");
-        write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch",
+        write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch", "channels": ["gesture"],
   "animation_resources": { "main": "Art/cook.anim.json" },
   "animations": { "idle": { "any": { "resource": "main", "clip": "idle" } },
                   "walk": { "any": { "resource": "main", "clip": "walk" } },
@@ -402,6 +402,14 @@ func narrate():
 func wave():
 	wait(play_animation(get_actor("cook_2"), "wave"))
 	print("waved")
+
+func gesture():
+	var cook: actor = get_actor("cook_2")
+	var waving: operation = play_animation(cook, "wave", "gesture")
+	walk_to(cook, vec2(360, 200))
+	print("walked " + get_animation(cook, "gesture"))
+	wait(waving)
+	print("gestured")
 
 func dim():
 	fade_out(get_interface("hud"), 0.5)
@@ -820,6 +828,19 @@ inline float fenceDepth(WorldGame& w)
     return fence != nullptr ? fence->depth() : 0.0f;
 }
 
+// The channels besides base (base is described by its entity).
+inline std::string describeChannels(const room::AnimationChannels& channels)
+{
+    std::string text;
+    for (std::size_t i = 1; i < channels.size(); ++i) {
+        const auto& channel = channels.channel(i);
+        text += concat(" [", channel.name, " ", channel.animation, " ", static_cast<int>(channel.player.status()), " ",
+                       channel.player.state().position, " g", channel.player.playbackGeneration(), " p", channel.precedence, "]");
+    }
+    if (const auto front = channels.front()) text += concat(" front ", *front);
+    return text;
+}
+
 inline std::string describe(WorldGame& w)
 {
     AdventureRuntime& runtime = w.runtime();
@@ -835,7 +856,8 @@ inline std::string describe(WorldGame& w)
             text += concat("  actor ", actor.id(), " '", actor.name(), "' ", actor.position().x, ",", actor.position().y, " facing ",
                            static_cast<int>(actor.facing()), " visible ", actor.visible(), " pauseable ", actor.pauseable(), " scale ",
                            actor.baseScale(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), describeAppearance(actor.appearance()), describeLight(actor.lightMapEnabled()), " animation ", actor.animation(), " position ",
-                           actor.player().state().position, describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
+                           actor.player().state().position, describeChannels(actor.channels()),
+                           describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
         }
         for (const room::SceneryLayer& layer : room->layers()) text += describeLayer(layer);
         for (const room::RoomObject& object : room->objects()) {

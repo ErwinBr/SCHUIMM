@@ -101,11 +101,10 @@ ActorInstance::ActorInstance(std::string id, script::ObjectRef handle, std::shar
     , perspectiveScaling_(resource_->perspectiveScale)
     , lightMapEnabled_(configuration.lightMapEnabled)
     , perspective_(std::move(perspective))
-    , animation_(configuration.animation)
-    , flipX_(clip.flipX)
+    , channels_(resource_->channels)
     , walkSpeed_(configuration.walkSpeed.value_or(resource_->movement ? resource_->movement->speed : 0.0f))
 {
-    player_.play(std::move(clip.clip));
+    (void)channels_.select(0, configuration.animation, channelClip(std::move(clip)), AnimationChannels::Selection::Play, {});
 }
 
 Status ActorInstance::setPosition(Vec2 position)
@@ -129,9 +128,7 @@ ActorInstance::State ActorInstance::captureState() const
     state.perspectiveScaling = perspectiveScaling_;
     state.walkSpeed = walkSpeed_;
     state.lightMapEnabled = lightMapEnabled_;
-    state.animation = animation_;
-    state.playback = player_.state();
-    state.reportedGeneration = reportedGeneration_;
+    state.channels = channels_.captureState();
     state.animationSelection = animationSelection_;
     state.movement = movement_.state();
     state.depth = depth_.state();
@@ -156,11 +153,19 @@ Status ActorInstance::restoreState(const State& state)
     } else if (state.walkSpeed != walkSpeed_) {
         return fail("an actor that cannot walk has no walk speed of its own");
     }
-    auto clip = resource_->resolve(state.animation, state.facing);
-    if (!clip) return fail(clip.error().message);
-    if (!state.playback.hasClip) clip->clip = {};
-    animation::AnimationPlayer player;
-    if (!player.restoreState(clip->clip, state.playback)) return fail("the animation state does not fit its clip");
+    const auto resolve = [&](std::string_view name, bool needClip) -> Result<ChannelClip> {
+        const auto found = resource_->animations.find(name);
+        if (found == resource_->animations.end()) {
+            return makeError(ErrorCode::InvalidData, concat("no animation '", name, "'"));
+        }
+        if (!needClip) return ChannelClip{{}, false, found->second.end};
+        auto clip = resource_->resolve(name, state.facing);
+        if (!clip) return std::unexpected(clip.error());
+        return channelClip(std::move(*clip));
+    };
+    auto channels = channels_.restored(state.channels, resolve);
+    if (!channels) return fail(channels.error().message);
+    if (!channels->base().player.hasClip()) return fail("base has no clip");
     if (!MovementController::valid(state.movement, maxActorCoordinate)) return fail("invalid movement");
     if (state.movement.status == MovementStatus::Moving) {
         if (!canWalk()) return fail("an actor that cannot walk is walking");
@@ -186,10 +191,7 @@ Status ActorInstance::restoreState(const State& state)
     perspectiveScaling_ = state.perspectiveScaling;
     walkSpeed_ = state.walkSpeed;
     lightMapEnabled_ = state.lightMapEnabled;
-    animation_ = state.animation;
-    flipX_ = clip->flipX;
-    player_ = std::move(player);
-    reportedGeneration_ = state.reportedGeneration;
+    channels_ = std::move(*channels);
     animationSelection_ = state.animationSelection;
     movement_.restore(state.movement);
     pendingIdle_ = false;
@@ -232,41 +234,47 @@ void ActorInstance::endWalk(MovementOutcome outcome)
     if (events_ != nullptr) events_->movementEnded(handle_, request, outcome);
 }
 
-void ActorInstance::reportPlaybackChange(std::uint64_t before) noexcept
+bool ActorInstance::control(std::size_t channel, Control control) noexcept
 {
-    if (player_.playbackGeneration() == before || reportedGeneration_ == before) return;
-    reportedGeneration_ = before;
-    if (events_ != nullptr) events_->playbackEnded(handle_, true, before, PlaybackOutcome::Replaced);
-}
-
-void ActorInstance::restartAnimation() noexcept
-{
-    settleIdle();
-    const std::uint64_t before = player_.playbackGeneration();
-    player_.restart();
-    if (player_.playbackGeneration() != before) ++animationSelection_; // An explicit request.
-    reportPlaybackChange(before);
-}
-
-void ActorInstance::stopAnimation() noexcept
-{
-    settleIdle();
-    const std::uint64_t before = player_.playbackGeneration();
-    player_.stop();
-    if (player_.playbackGeneration() != before) ++animationSelection_;
-    reportPlaybackChange(before);
-}
-
-animation::AdvanceResult ActorInstance::update(std::uint64_t flicks) noexcept
-{
-    const animation::AdvanceResult result = player_.advance(flicks);
-    if (result.finished) {
-        reportedGeneration_ = player_.playbackGeneration();
-        if (events_ != nullptr) {
-            events_->playbackEnded(handle_, true, player_.playbackGeneration(), PlaybackOutcome::Finished);
-        }
+    if (channel == 0) settleIdle();
+    const std::uint64_t before = channels_.channel(channel).player.playbackGeneration();
+    switch (control) {
+    case Control::Restart: channels_.restart(channel, reporter()); break;
+    case Control::Pause: channels_.pause(channel); break;
+    case Control::Resume: channels_.resume(channel); break;
+    case Control::Stop: channels_.stop(channel, reporter()); break;
     }
-    return result;
+    // Restarting or stopping base is an explicit request (Speech.cpp watches animationSelection).
+    if (channel == 0 && channels_.base().player.playbackGeneration() != before) ++animationSelection_;
+    return true;
+}
+
+Status ActorInstance::control(std::string_view channel, Control control)
+{
+    const auto index = channels_.require(channel, concat("actor '", id_, "'"));
+    if (!index) return std::unexpected(index.error());
+    (void)this->control(*index, control);
+    return {};
+}
+
+Status ActorInstance::restartAnimation(std::string_view channel)
+{
+    return control(channel, Control::Restart);
+}
+
+Status ActorInstance::pauseAnimation(std::string_view channel)
+{
+    return control(channel, Control::Pause);
+}
+
+Status ActorInstance::resumeAnimation(std::string_view channel)
+{
+    return control(channel, Control::Resume);
+}
+
+Status ActorInstance::stopAnimation(std::string_view channel)
+{
+    return control(channel, Control::Stop);
 }
 
 void ActorInstance::stopWalking()
@@ -292,7 +300,7 @@ void ActorInstance::beginWalk(MovementRequestId request, Vec2 requested, Vec2 re
     const Status walk = changeAnimation(resource_->movement->walkAnimation, facing,
                                         newRequest ? RestartFinished::Yes : RestartFinished::No);
     SCHUIMM_ASSERT(walk.has_value(), "the walk animation was checked for every facing of the walk");
-    if (newRequest) player_.resume();
+    if (newRequest) channels_.resume(0);
 }
 
 void ActorInstance::completeWalk(MovementRequestId request, Vec2 requested, Vec2 resolved, MovementMode mode)
@@ -345,25 +353,34 @@ Status ActorInstance::changeAnimation(std::string_view name, Facing facing, Rest
     // Resolve the whole combination first: nothing changes unless it resolves.
     auto clip = resource_->resolve(name, facing);
     if (!clip) return std::unexpected(clip.error());
-    // `name` may refer to animation_ itself (setFacing): compare and copy before assigning.
-    const bool otherAnimation = name != animation_;
-    std::string animation(name);
-    animation_ = std::move(animation);
+    // `name` may refer to base's animation itself (setFacing): compare before selecting.
+    const bool otherAnimation = name != channels_.base().animation;
+    const bool turned = facing != facing_;
     pendingIdle_ = false; // Whatever was pending, this animation is the one selected now.
     facing_ = facing;
-    flipX_ = clip->flipX;
-    bool restarted = false;
-    if (!(clip->clip == player_.clip()) || restart == RestartFinished::Yes) {
-        // A different clip starts from its beginning; for the same clip, play() restarts it only
-        // if it is stopped or finished and leaves it untouched if it is playing or paused.
-        const std::uint64_t before = player_.playbackGeneration();
-        restarted = player_.play(std::move(clip->clip));
-        reportPlaybackChange(before);
-    }
+    // A different clip starts from its beginning; for the same clip, an explicit request (Play)
+    // restarts it only if it is stopped or finished and leaves it untouched if it is playing or
+    // paused.
+    const bool started = channels_.select(0, name, channelClip(std::move(*clip)),
+                                          restart == RestartFinished::Yes ? AnimationChannels::Selection::Play
+                                                                          : AnimationChannels::Selection::Continue,
+                                          reporter());
     // A new logical request: another animation, or the same one explicitly played again. A
     // facing change (same animation, perhaps another clip) is not one.
-    if (otherAnimation || (restart == RestartFinished::Yes && restarted)) ++animationSelection_;
+    if (otherAnimation || (restart == RestartFinished::Yes && started)) ++animationSelection_;
+    if (turned) refaceChannels();
     return {};
+}
+
+void ActorInstance::refaceChannels()
+{
+    for (std::size_t i = 1; i < channels_.size(); ++i) {
+        const AnimationChannels::Channel& channel = channels_.channel(i);
+        if (channel.animation.empty()) continue;
+        // An animation without a clip for this facing stops on this channel (turning never fails).
+        auto clip = resource_->resolve(channel.animation, facing_);
+        channels_.retarget(i, clip ? channelClip(std::move(*clip)) : ChannelClip{}, reporter());
+    }
 }
 
 // The public animation requests cancel a walk once they succeed: an explicit request owns the
@@ -378,22 +395,34 @@ Status ActorInstance::setAnimation(std::string_view name, Facing facing)
 Status ActorInstance::setFacing(Facing facing)
 {
     // A pending idle settles in the new facing (an approach ends idle, facing its target).
-    const std::string& animation = pendingIdle_ ? resource_->movement->idleAnimation : animation_;
+    const std::string& animation = pendingIdle_ ? resource_->movement->idleAnimation : channels_.base().animation;
     auto status = changeAnimation(animation, facing, RestartFinished::No);
     if (status) endWalk(MovementOutcome::Stopped);
     return status;
 }
 
-Status ActorInstance::playAnimation(std::string_view name)
+Status ActorInstance::playAnimation(std::string_view name, std::string_view channel)
 {
-    auto status = changeAnimation(name, facing_, RestartFinished::Yes);
-    if (status) endWalk(MovementOutcome::Stopped);
-    return status;
+    const auto index = channels_.require(channel, concat("actor '", id_, "'"));
+    if (!index) return std::unexpected(index.error());
+    if (*index == 0) {
+        auto status = changeAnimation(name, facing_, RestartFinished::Yes);
+        if (status) endWalk(MovementOutcome::Stopped);
+        return status;
+    }
+    auto clip = resource_->resolve(name, facing_);
+    if (!clip) return std::unexpected(clip.error());
+    (void)channels_.select(*index, name, channelClip(std::move(*clip)), AnimationChannels::Selection::Play, reporter());
+    return {};
 }
 
 ActorRenderState ActorInstance::renderState() const
 {
-    return makeActorRenderState(player_.currentSprite(), position_, effectiveScale(), flipX_);
+    // base always has a clip (it is checked on creation, selection and restore), so something is
+    // shown.
+    const auto shown = channels_.shown();
+    SCHUIMM_ASSERT(shown.has_value(), "an actor's base channel always has a clip");
+    return makeActorRenderState(*shown->sprite, position_, effectiveScale(), shown->flipX);
 }
 
 } // namespace schuimm::room

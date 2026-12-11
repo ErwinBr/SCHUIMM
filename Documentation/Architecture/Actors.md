@@ -71,7 +71,8 @@ its clips and images are in the same folder.
 | `script` | asset path | the actor script source (`.sch`): its `actor:` declaration is the behaviour of every actor using this resource. See [Scripts](#scripts). |
 | `animation_resources` | object, **required** | at least one; a local name (identifier) maps to an `*.anim.json` asset |
 | `animations` | object, **required** | at least one; logical animation name (identifier) to its facing mappings |
-| `default_animation` | identifier, **required** | must be one of `animations` |
+| `default_animation` | identifier, **required** | must be one of `animations`; plays on base |
+| `channels` | array of identifiers | the [playback channels](Animation.md#playback-channels) besides base, e.g. `["expression", "gesture"]`; unique, not `base`, at most 15 |
 | `default_facing` | facing, **required** | the default animation must resolve with it |
 | `default_scale` | number | the base scale: default 1, from 0.001 to 1000 |
 | `interactive` | boolean | initial interactivity, defaults to `true` |
@@ -84,8 +85,9 @@ its clips and images are in the same folder.
 **Animations:**
 - A **mapping** is `{ "resource": <local name>, "clip": <clip name>, "flip_x": <boolean, default false> }`.
   The clip must exist in that animation resource.
-- An **animation** contains either `"any"` alone, or one or more facing names plus an optional
-  `"fallback"`.
+- An **animation** contains either `"any"`, or one or more facing names plus an optional
+  `"fallback"`. Either form may add `"on_finish": "hold"` (the default) or `"release"`: what a
+  finished playback of it does ([Animation.md](Animation.md#completion-hold-or-release)).
 - `"any"` is one mapping used for every facing.
 - `"fallback"` must name one of the animation's mapped facings; there are no chains.
 - **Facing names:** `north`, `north_east`, `east`, `south_east`, `south`, `south_west`, `west`,
@@ -181,8 +183,9 @@ south clip:
   returns a `std::unique_ptr` and the room owns its actors that way, so an identity is never
   duplicated, overwritten or moved out of its room, and an actor's address is fixed for its
   lifetime.
-- **State:** position, facing, visibility, scale, the logical animation and its playback. All of
-  it lives in the instance; the resources never change.
+- **State:** position, facing, visibility, scale, and the playback channels (base and the
+  declared ones), each with its logical animation and playback. All of it lives in the instance;
+  the resources never change.
 - **Validation:** changes are validated, and a failed one leaves the actor exactly as it was.
   - `setPosition` requires finite coordinates within 2^20.
   - `setBaseScale` requires a value from 0.001 to 1000.
@@ -196,8 +199,13 @@ south clip:
   status. Re-asserting the current animation every frame therefore leaves a finished clip on its
   last frame.
 - **Playback controls:** `restartAnimation`, `pauseAnimation`, `resumeAnimation`,
-  `stopAnimation`.
-- **Two identities.** `player().playbackGeneration()` names the *clip playback*: it changes
+  `stopAnimation`, for base (they cannot fail) or for a named channel (`NotFound` for an unknown
+  one). `playAnimation(name, channel)` plays on a channel; only a request on base stops a walk.
+- **Channels:** `channels()` gives every channel's animation, player and precedence; what is drawn
+  is the sprite of the latest-started contributing channel
+  ([Animation.md](Animation.md#playback-channels)). `animation()`, `player()` and `flipX()` are
+  base's animation and playback, and the mirroring of the sprite shown.
+- **Two identities** (of base). `player().playbackGeneration()` names the *clip playback*: it changes
   whenever the clip starts, restarts or stops, including when a facing change selects another
   directional clip. `animationSelection()` names the *logical animation request*: it changes
   when another animation is selected (by a script or a walk), when the same animation is
@@ -206,7 +214,7 @@ south clip:
   know whether their request is still the latest one compare the selection (speech's talking
   animation, [Speech.md](Speech.md#talking-animations)); waits for a playback use the playback
   generation.
-- **Advancing:** `update(flicks)` advances playback ([Animation.md](Animation.md#animation-time)); nothing else does.
+- **Advancing:** `update(flicks)` advances every channel ([Animation.md](Animation.md#animation-time)); nothing else does.
 
 **Position and scale:**
 - `position` is the actor's **ground point** in room coordinates, normally its feet. The current

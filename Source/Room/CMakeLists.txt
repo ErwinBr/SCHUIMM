@@ -11,6 +11,9 @@ add_library(schuimm_room STATIC
     ActorLibrary.cpp
     ActorMovement.cpp
     ActorRenderState.cpp
+    AnimationChannels.cpp
+    AnimationEnd.cpp
+    AnimationEndLoader.cpp
     ArtworkAnimation.cpp
     ObjectAnimation.cpp
     ActorResource.cpp

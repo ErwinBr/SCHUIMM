@@ -82,11 +82,13 @@ namespace schuimm::room {
 //   * position and visibility, through validated setters (a position must be finite and within
 //     maxActorCoordinate, so nothing invalid reaches depth sorting or drawing);
 //   * flags, free-form state for the game;
-//   * for an animated object (its definition has an animation configuration): the current
-//     logical animation and its own AnimationPlayer. Objects sharing animation resources never
-//     share playback. The default animation starts when the object is created.
+//   * for an animated object (its definition has an animation configuration): its playback
+//     channels, each with a logical animation and its own AnimationPlayer. Objects sharing
+//     animation resources never share playback. The default animation starts on base when the
+//     object is created.
 //
-// Animation controls follow the AnimationPlayer's same-clip rule (AnimationPlayer.h):
+// Animation controls act on one playback channel (base unless named; AnimationChannels.h) and
+// follow the AnimationPlayer's same-clip rule (AnimationPlayer.h):
 // playAnimation of the animation that is playing or paused continues it untouched; of a stopped
 // or finished one restarts it; of another one starts that from its beginning. On a static or
 // invisible-hotspot object (no animation configuration) every animation control fails with
@@ -195,20 +197,23 @@ public:
     [[nodiscard]] bool isAnimated() const noexcept { return artwork_.isAnimated(); }
     // Its resolved animations; nullptr for a static object.
     [[nodiscard]] const ObjectAnimationSet* animations() const noexcept { return artwork_.animations(); }
-    // The current logical animation; empty for a static object.
+    // base's logical animation; empty for a static object.
     [[nodiscard]] const std::string& animation() const noexcept { return artwork_.animation(); }
-    // NotFound for an unknown animation, InvalidState for a static object (state unchanged).
-    [[nodiscard]] Status playAnimation(std::string_view name);
-    [[nodiscard]] Status restartAnimation();
-    [[nodiscard]] Status pauseAnimation();
-    [[nodiscard]] Status resumeAnimation();
-    [[nodiscard]] Status stopAnimation();
-    // The object's playback (a player without clip for a static object).
-    [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return artwork_.player(); }
-    // Advances playback by flicks of animation time (RoomInstance::update; nothing else does).
-    animation::AdvanceResult update(std::uint64_t flicks) noexcept { return artwork_.update(flicks, reporter()); }
+    // The playback channels (AnimationChannels.h; only base for a static object).
+    [[nodiscard]] const AnimationChannels& channels() const noexcept { return artwork_.channels(); }
+    // base's playback.
+    [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return channels().base().player; }
+    // On `channel` (base or a declared one). NotFound for an unknown animation or channel,
+    // InvalidState for a static object (state unchanged).
+    [[nodiscard]] Status playAnimation(std::string_view name, std::string_view channel = baseChannel);
+    [[nodiscard]] Status restartAnimation(std::string_view channel = baseChannel);
+    [[nodiscard]] Status pauseAnimation(std::string_view channel = baseChannel);
+    [[nodiscard]] Status resumeAnimation(std::string_view channel = baseChannel);
+    [[nodiscard]] Status stopAnimation(std::string_view channel = baseChannel);
+    // Advances every channel by flicks of animation time (RoomInstance::update; nothing else does).
+    void update(std::uint64_t flicks) noexcept { artwork_.update(flicks, reporter()); }
     // Advances playback by engine time (see ActorInstance::advanceAnimation).
-    animation::AdvanceResult advanceAnimation(double seconds) noexcept { return artwork_.advance(seconds, reporter()); }
+    void advanceAnimation(double seconds) noexcept { artwork_.advance(seconds, reporter()); }
 
     // Session snapshots (Snapshots.md): the object's own state. The image override is set
     // separately (setImage); the text appearance is checked by the caller (fonts).
@@ -224,9 +229,7 @@ public:
         bool perspectiveScaling = false;
         std::vector<std::pair<std::string, bool>> flags;
         std::optional<TextAppearance> text;
-        std::string animation;
-        animation::AnimationPlayer::State playback;
-        std::uint64_t reportedGeneration = 0;
+        ArtworkAnimation::State artwork;
     };
     [[nodiscard]] State captureState() const;
     // Applies a captured state: checked first (nothing changes on failure), no events.

@@ -2,6 +2,7 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Resource/Json/JsonDecoder.h"
+#include "Room/AnimationEndLoader.h"
 #include "Room/HitAreaLoader.h"
 #include "Room/InteractionPointLoader.h"
 #include "Room/SpeechStyleLoader.h"
@@ -32,7 +33,7 @@ public:
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "actor resource", 1, actorResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "script", "animation_resources", "animations",
-                                              "default_animation", "default_facing", "default_scale",
+                                              "default_animation", "channels", "default_facing", "default_scale",
                                               "perspective_scale", "light_map_enabled", "movement", "interactive", "hit_area", "interaction",
                                               "speech", "pauseable"}));
         ActorResource actor;
@@ -55,6 +56,9 @@ public:
         SCHUIMM_JSON_TRY(required(root, "", "animations", value));
         SCHUIMM_JSON_TRY(readAnimations(*value, "animations", actor));
 
+        if (const Json* channels = optional(root, "channels")) {
+            SCHUIMM_JSON_TRY(readChannels(*this, *channels, "channels", actor.channels));
+        }
         SCHUIMM_JSON_TRY(required(root, "", "default_animation", value));
         SCHUIMM_JSON_TRY(readIdentifier(*value, "default_animation", actor.defaultAnimation));
         if (!actor.hasAnimation(actor.defaultAnimation)) {
@@ -179,9 +183,12 @@ private:
                          ActorAnimation& out) const
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
+        if (const Json* end = optional(value, "on_finish")) {
+            SCHUIMM_JSON_TRY(readAnimationEnd(*this, *end, member(path, "on_finish"), out.end));
+        }
         if (const Json* any = optional(value, "any")) {
             for (const auto& item : value.items()) {
-                if (item.key() != "any") {
+                if (item.key() != "any" && item.key() != "on_finish") {
                     return fail(member(path, item.key()), "not allowed in an animation that uses \"any\"");
                 }
             }
@@ -191,7 +198,7 @@ private:
             return {};
         }
         for (const auto& item : value.items()) {
-            if (item.key() == "fallback" || item.key() == "any") continue; // "any" here is null: omitted.
+            if (item.key() == "fallback" || item.key() == "any" || item.key() == "on_finish") continue; // "any" here is null: omitted.
             const std::string itemPath = member(path, item.key());
             const auto facing = parseFacing(item.key());
             if (!facing) {

@@ -11,7 +11,7 @@
 // moved out of its room, and an actor's address is fixed for its whole lifetime.
 //
 // State (all of it here, none in the resources): ground position (room coordinates), facing,
-// visibility, scale, the logical animation and its playback. State changes are validated: a
+// visibility, scale, and the playback channels with their logical animations. State changes are validated: a
 // failed change leaves the actor exactly as it was.
 //
 //   * setAnimation(name, facing) changes both at once: the combination is resolved first and the
@@ -35,6 +35,7 @@
 
 #include "Animation/AnimationPlayer.h"
 #include "Animation/AnimationTime.h"
+#include "Room/AnimationChannels.h"
 #include "Room/RoomEvents.h"
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
@@ -182,44 +183,53 @@ public:
     [[nodiscard]] Status setWalkSpeed(float speed);
 
     // --- Animation -----------------------------------------------------------------------------
-    [[nodiscard]] const std::string& animation() const noexcept { return animation_; }
-    // The logical animation request's identity (see the class comment).
+    // Playback channels (AnimationChannels.h): base, which walking and the methods above use, and
+    // the channels the resource declares. Every animation can play on any channel, resolved for
+    // the actor's facing; turning re-resolves every channel (an animation that has no clip for
+    // the new facing stops on a channel other than base, whose clip is required).
+    [[nodiscard]] const AnimationChannels& channels() const noexcept { return channels_; }
+    // base's logical animation, its playback, and the mirroring of the sprite shown.
+    [[nodiscard]] const std::string& animation() const noexcept { return channels_.base().animation; }
+    [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return channels_.base().player; }
+    [[nodiscard]] animation::PlaybackStatus playbackStatus() const noexcept { return player().status(); }
+    [[nodiscard]] bool flipX() const noexcept
+    {
+        const auto shown = channels_.shown();
+        return shown && shown->flipX;
+    }
+    // The logical animation request's identity on base (see the class comment).
     [[nodiscard]] std::uint64_t animationSelection() const noexcept { return animationSelection_; }
-    // Whether the resolved clip is drawn mirrored.
-    [[nodiscard]] bool flipX() const noexcept { return flipX_; }
-    // NotFound if the actor has no such animation or it has no clip for the current facing.
-    [[nodiscard]] Status playAnimation(std::string_view name);
-    // (setAnimation, setFacing and playAnimation cancel a walk when they succeed: an explicit
-    // animation request wins, and the walk does not override it at its next waypoint.)
-    void restartAnimation() noexcept;
-    void pauseAnimation() noexcept
-    {
-        settleIdle();
-        player_.pause();
-    }
-    void resumeAnimation() noexcept
-    {
-        settleIdle();
-        player_.resume();
-    }
-    void stopAnimation() noexcept;
-    [[nodiscard]] animation::PlaybackStatus playbackStatus() const noexcept { return player_.status(); }
-    [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return player_; }
+    // Plays `name` on `channel`. NotFound if the actor has no such animation or channel, or the
+    // animation has no clip for the current facing (nothing changes).
+    // (On base, setAnimation, setFacing and playAnimation cancel a walk when they succeed: an
+    // explicit animation request wins, and the walk does not override it at its next waypoint.
+    // Other channels never affect walking.)
+    [[nodiscard]] Status playAnimation(std::string_view name, std::string_view channel = baseChannel);
+    // The controls of base, which cannot fail, and of a named channel (NotFound for an unknown
+    // one). Restarting takes the newest precedence; the others keep it.
+    void restartAnimation() noexcept { (void)control(0, Control::Restart); }
+    void pauseAnimation() noexcept { (void)control(0, Control::Pause); }
+    void resumeAnimation() noexcept { (void)control(0, Control::Resume); }
+    void stopAnimation() noexcept { (void)control(0, Control::Stop); }
+    [[nodiscard]] Status restartAnimation(std::string_view channel);
+    [[nodiscard]] Status pauseAnimation(std::string_view channel);
+    [[nodiscard]] Status resumeAnimation(std::string_view channel);
+    [[nodiscard]] Status stopAnimation(std::string_view channel);
 
-    // Advances playback by flicks of animation time (AnimationTime.h).
-    animation::AdvanceResult update(std::uint64_t flicks) noexcept;
+    // Advances every channel by flicks of animation time (AnimationTime.h). True if a playback
+    // finished.
+    bool update(std::uint64_t flicks) noexcept { return channels_.advance(flicks, reporter()); }
     // Advances playback by engine time (RoomInstance::update). The player keeps the exact
     // fractional position, so a frozen actor, which is not advanced, resumes where it stopped.
-    animation::AdvanceResult advanceAnimation(double seconds) noexcept
-    {
-        return update(animation::animationFlicks(seconds));
-    }
+    bool advanceAnimation(double seconds) noexcept { return update(animation::animationFlicks(seconds)); }
 
-    // The current sprite as it is to be drawn (also when invisible: callers skip those).
+    // The sprite shown (AnimationChannels::shown) as it is to be drawn (also when invisible:
+    // callers skip those).
     [[nodiscard]] ActorRenderState renderState() const;
 
     // Session snapshots (Snapshots.md): the actor's own state, without its movement (restored
-    // separately). Never captured with an idle pending (snapshots are taken after it settled). The clip and mirroring follow from the animation and facing.
+    // separately). Never captured with an idle pending (snapshots are taken after it settled).
+    // Each channel's clip and mirroring follow from its animation and the facing.
     struct State {
         std::string name;
         Vec2 position;
@@ -231,9 +241,7 @@ public:
         bool perspectiveScaling = true;
         float walkSpeed = 0.0f;
         bool lightMapEnabled = true;
-        std::string animation;
-        animation::AnimationPlayer::State playback;
-        std::uint64_t reportedGeneration = 0;
+        AnimationChannels::State channels;
         std::uint64_t animationSelection = 0;
         MovementState movement; // The walk in progress, or the last one.
         std::optional<float> depth{}; // EntityDepth::state().
@@ -257,12 +265,20 @@ private:
     // For RoomInstance::update: moves along the path, turning and switching to idle on arrival.
     void advanceMovement(double seconds);
 
+    // base's animation and the facing together; turning re-resolves the other channels.
     Status changeAnimation(std::string_view name, Facing facing, RestartFinished restart);
+    enum class Control { Restart, Pause, Resume, Stop };
+    [[nodiscard]] bool control(std::size_t channel, Control control) noexcept;
+    [[nodiscard]] Status control(std::string_view channel, Control control);
+    // The other channels, for the facing the actor turned to.
+    void refaceChannels();
     // Ends the walk in progress, if any, and reports how (RoomEvents.h).
     void endWalk(MovementOutcome outcome);
-    // After a player change: reports the playback of `before` as replaced if it ended without
-    // finishing.
-    void reportPlaybackChange(std::uint64_t before) noexcept;
+    [[nodiscard]] PlaybackReporter reporter() const noexcept { return {handle_, events_, true}; }
+    [[nodiscard]] static ChannelClip channelClip(ResolvedActorClip clip) noexcept
+    {
+        return {std::move(clip.clip), clip.flipX, clip.end};
+    }
 
     ActorInstance(std::string id, script::ObjectRef handle, std::shared_ptr<const ActorResource> resource,
                   const ActorConfiguration& configuration, ResolvedActorClip clip, Perspective perspective);
@@ -283,15 +299,11 @@ private:
     bool perspectiveScaling_;
     bool lightMapEnabled_;
     Perspective perspective_;
-    std::string animation_;
-    bool flipX_;
-    animation::AnimationPlayer player_;
+    AnimationChannels channels_;
     float walkSpeed_;
     MovementController movement_;
-    // The room's event sink (set by RoomInstance; null outside a room) and the last playback
-    // generation whose end was reported.
+    // The room's event sink (set by RoomInstance; null outside a room).
     const RoomEventSink* events_ = nullptr;
-    std::uint64_t reportedGeneration_ = 0;
     std::uint64_t animationSelection_ = 0;
     bool pendingIdle_ = false; // Arrived; the walk clip plays until the idle is selected.
 };

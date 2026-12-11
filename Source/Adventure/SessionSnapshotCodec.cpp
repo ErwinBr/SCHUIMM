@@ -82,6 +82,33 @@ bool decodePlayback(SnapshotDecoder& in, animation::AnimationPlayer::State& stat
            in.u64(state.position, "an animation position") && in.u64(state.generation, "an animation generation");
 }
 
+// An entity's playback channels (AnimationChannels.h): every channel in declaration order, then
+// the precedence counter.
+void encodeChannels(ByteWriter& out, const room::AnimationChannels::State& state)
+{
+    encodeVector(out, state.channels, [](ByteWriter& o, const room::AnimationChannels::ChannelState& channel) {
+        o.string(channel.name);
+        o.string(channel.animation);
+        o.u8(static_cast<std::uint8_t>(channel.end));
+        encodePlayback(o, channel.playback);
+        o.u64(channel.precedence);
+        o.u64(channel.reportedGeneration);
+    });
+    out.u64(state.nextPrecedence);
+}
+
+bool decodeChannels(SnapshotDecoder& in, room::AnimationChannels::State& state)
+{
+    return decodeVector(in, state.channels, room::maxAnimationChannels, 43, recordCost, "animation channels",
+                        [](SnapshotDecoder& d, room::AnimationChannels::ChannelState& channel) {
+                            return d.string(channel.name, "a channel name") && d.string(channel.animation, "a channel animation") &&
+                                   d.enumeration(channel.end, room::AnimationEnd::Release, "a completion behaviour") &&
+                                   decodePlayback(d, channel.playback) && d.u64(channel.precedence, "a channel precedence") &&
+                                   d.u64(channel.reportedGeneration, "a reported generation");
+                        }) &&
+           in.u64(state.nextPrecedence, "a precedence counter");
+}
+
 void encodeMovement(ByteWriter& out, const room::MovementState& movement)
 {
     out.u8(static_cast<std::uint8_t>(movement.status));
@@ -171,9 +198,7 @@ void encodeActor(ByteWriter& out, const ActorRecord& actor)
     out.boolean(s.perspectiveScaling);
     out.f32(s.walkSpeed);
     out.boolean(s.lightMapEnabled);
-    out.string(s.animation);
-    encodePlayback(out, s.playback);
-    out.u64(s.reportedGeneration);
+    encodeChannels(out, s.channels);
     out.u64(s.animationSelection);
     encodeMovement(out, s.movement);
     encodeOptional(out, s.depth, [](ByteWriter& o, float v) { o.f32(v); });
@@ -190,8 +215,7 @@ bool decodeActor(SnapshotDecoder& in, ActorRecord& actor)
            in.boolean(s.interactive, "an actor interactivity") && in.boolean(s.pauseable, "an actor pauseability") &&
            in.f32(s.baseScale, "an actor scale") && in.boolean(s.perspectiveScaling, "a perspective flag") &&
            in.f32(s.walkSpeed, "a walk speed") && in.boolean(s.lightMapEnabled, "an actor light map flag") &&
-           in.string(s.animation, "an actor animation") && decodePlayback(in, s.playback) &&
-           in.u64(s.reportedGeneration, "a reported generation") && in.u64(s.animationSelection, "an animation selection") && decodeMovement(in, s.movement) &&
+           decodeChannels(in, s.channels) && in.u64(s.animationSelection, "an animation selection") && decodeMovement(in, s.movement) &&
            decodeOptional(in, s.depth, "an actor depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "an actor depth"); }) &&
            decodeAppearance(in, s.appearance) && decodeReference(in, actor.movementRequest) && decodeReference(in, actor.behaviour);
 }
@@ -214,9 +238,7 @@ void encodeObject(ByteWriter& out, const ObjectRecord& object)
         o.boolean(flag.second);
     });
     encodeOptional(out, s.text, encodeText);
-    out.string(s.animation);
-    encodePlayback(out, s.playback);
-    out.u64(s.reportedGeneration);
+    encodeChannels(out, s.artwork.channels);
     encodeReference(out, object.image);
     encodeVec2(out, object.imageSize);
     encodeReference(out, object.behaviour);
@@ -237,8 +259,7 @@ bool decodeObject(SnapshotDecoder& in, ObjectRecord& object)
                         [](SnapshotDecoder& d, std::pair<std::string, bool>& flag) {
                             return d.string(flag.first, "a flag name") && d.boolean(flag.second, "a flag value");
                         }) &&
-           decodeOptional(in, s.text, "an object text flag", decodeText) && in.string(s.animation, "an object animation") &&
-           decodePlayback(in, s.playback) && in.u64(s.reportedGeneration, "a reported generation") &&
+           decodeOptional(in, s.text, "an object text flag", decodeText) && decodeChannels(in, s.artwork.channels) &&
            decodeReference(in, object.image) &&
            decodeVec2(in, object.imageSize, "an image size") && decodeReference(in, object.behaviour);
 }
@@ -255,9 +276,7 @@ void encodeLayer(ByteWriter& out, const LayerRecord& layer)
     encodeAppearance(out, s.appearance);
     out.boolean(s.lightMapEnabled);
     out.boolean(s.perspectiveScaling);
-    out.string(s.artwork.animation);
-    encodePlayback(out, s.artwork.playback);
-    out.u64(s.artwork.reportedGeneration);
+    encodeChannels(out, s.artwork.channels);
 }
 
 bool decodeLayer(SnapshotDecoder& in, LayerRecord& layer)
@@ -271,8 +290,7 @@ bool decodeLayer(SnapshotDecoder& in, LayerRecord& layer)
            decodeOptional(in, s.depth, "a layer depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "a layer depth"); }) &&
            decodeAppearance(in, s.appearance) && in.boolean(s.lightMapEnabled, "a layer light map flag") &&
            in.boolean(s.perspectiveScaling, "a layer perspective flag") &&
-           in.string(s.artwork.animation, "a layer animation") &&
-           decodePlayback(in, s.artwork.playback) && in.u64(s.artwork.reportedGeneration, "a reported generation");
+           decodeChannels(in, s.artwork.channels);
 }
 
 void encodeRoom(ByteWriter& out, const RoomRecord& room)
@@ -527,6 +545,7 @@ void encodeOperations(ByteWriter& out, const OperationsSnapshot& operations)
     encodeVector(out, operations.playbacks, [](ByteWriter& o, const PlaybackRecord& playback) {
         encodeReference(o, playback.entity);
         o.boolean(playback.persistent);
+        o.string(playback.channel);
         o.u64(playback.generation);
         encodeReference(o, playback.token);
     });
@@ -582,9 +601,10 @@ bool decodeOperations(SnapshotDecoder& in, OperationsSnapshot& operations)
                                    decodeVec2(d, interaction.arrivalActorPosition, "an arrival actor position") &&
                                    decodeReference(d, interaction.handler);
                         }) &&
-           decodeVector(in, operations.playbacks, maxRecordsPerDomain, 21, recordCost, "playbacks",
+           decodeVector(in, operations.playbacks, maxRecordsPerDomain, 25, recordCost, "playbacks",
                         [](SnapshotDecoder& d, PlaybackRecord& playback) {
                             return decodeReference(d, playback.entity) && d.boolean(playback.persistent, "a persistence flag") &&
+                                   d.string(playback.channel, "a playback channel") &&
                                    d.u64(playback.generation, "a playback generation") && decodeReference(d, playback.token);
                         }) &&
            decodeVector(in, operations.speech, maxRecordsPerDomain, 60, recordCost, "speech lines",

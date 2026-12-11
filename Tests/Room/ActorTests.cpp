@@ -23,6 +23,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -397,10 +398,10 @@ SCHUIMM_TEST(Actor_PlayingTheCurrentAnimationDoesNotRestart)
     REQUIRE(actor.playAnimation("wave").has_value());
     CHECK(clipName(actor) == "wave_south");
     CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{0});
-    CHECK(actor.update(ticks(12)).finished);
+    CHECK(actor.update(ticks(12)));
     CHECK(actor.playbackStatus() == PlaybackStatus::Finished);
     CHECK_EQ(actor.player().frameIndex(), std::size_t{1}); // Stays on its last frame.
-    CHECK(!actor.update(ticks(12)).finished);
+    CHECK(!actor.update(ticks(12)));
     // A finished clip requested again starts over.
     REQUIRE(actor.playAnimation("wave").has_value());
     CHECK(actor.playbackStatus() == PlaybackStatus::Playing);
@@ -432,7 +433,7 @@ SCHUIMM_TEST(Actor_AnimationSelectionIdentifiesTheLogicalRequest)
     REQUIRE(actor.setAnimation("wave", Facing::South).has_value());
     CHECK(!changed());
     // A finished animation played again, an explicit restart and a stop are new requests.
-    CHECK(actor.update(ticks(100)).finished);
+    CHECK(actor.update(ticks(100)));
     REQUIRE(actor.setAnimation("wave", Facing::South).has_value()); // Re-asserting: still finished.
     CHECK(!changed());
     REQUIRE(actor.playAnimation("wave").has_value());
@@ -589,7 +590,7 @@ SCHUIMM_TEST(Actor_SetAnimationDoesNotRestartAFinishedClipButPlayAnimationDoes)
     const auto owner = makeActor("hero", heroResource());
     ActorInstance& actor = *owner;
     REQUIRE(actor.playAnimation("wave").has_value());
-    CHECK(actor.update(ticks(100)).finished);
+    CHECK(actor.update(ticks(100)));
     // Re-asserting the same animation (as movement code would) leaves it finished.
     REQUIRE(actor.setAnimation("wave", Facing::South).has_value());
     CHECK(actor.playbackStatus() == PlaybackStatus::Finished);
@@ -1236,4 +1237,225 @@ SCHUIMM_TEST(ActorLoader_ReadsSpeechStyles)
     CHECK(fails(R"("speech": {"outline_width": 99})", "speech.outline_width:"));
     CHECK(fails(R"("speech": {"offset": [0]})", "speech.offset"));
     CHECK(fails(R"("speech": {"size": 3})", "speech.size: unknown property"));
+}
+
+// --- Playback channels (AnimationChannels.h) ---
+
+namespace {
+
+// The hero with a gesture and a face channel; wave releases when it finishes.
+std::shared_ptr<const ActorResource> channelHero()
+{
+    std::string text = actorReplacing(R"("wave": { "south": { "resource": "main", "clip": "wave_south" }, "fallback": "south" })",
+                                      R"("wave": { "on_finish": "release", "south": { "resource": "main", "clip": "wave_south" },
+                                                   "fallback": "south" },
+    "bow": { "any": { "resource": "main", "clip": "wave_south" } })");
+    text.insert(text.find("\"version\": 1,") + 13, R"(
+  "channels": ["gesture", "face"],)");
+    auto decoded = decodeActor(text);
+    if (!decoded) std::fprintf(stderr, "%s\n", decoded.error().message.c_str());
+    REQUIRE(decoded.has_value());
+    return std::make_shared<const ActorResource>(std::move(*decoded));
+}
+
+// The source rectangle of the sprite the actor shows.
+RectI shownSource(const ActorInstance& actor)
+{
+    const auto shown = actor.channels().shown();
+    REQUIRE(shown.has_value());
+    return shown->sprite->source;
+}
+
+} // namespace
+
+SCHUIMM_TEST(ActorChannels_AreDeclaredAndChecked)
+{
+    const auto hero = channelHero();
+    CHECK(hero->channels == (std::vector<std::string>{"gesture", "face"}));
+    CHECK(hero->animations.at("wave").end == AnimationEnd::Release);
+    CHECK(hero->animations.at("bow").end == AnimationEnd::Hold);
+    const auto actor = makeActor("hero", hero);
+    REQUIRE(actor->channels().size() == 3);
+    CHECK_EQ(actor->channels().channel(0).name, std::string("base"));
+    CHECK_EQ(actor->channels().channel(2).name, std::string("face"));
+    CHECK(actor->channels().channel(1).animation.empty());
+    CHECK(!actor->channels().channel(1).player.hasClip());
+
+    CHECK_ACTOR_ERROR(actorWith(R"("channels": ["base"])"), ErrorCode::InvalidData,
+                      "channels[0]: 'base' is always there: do not declare it");
+    CHECK_ACTOR_ERROR(actorWith(R"("channels": ["gesture", "gesture"])"), ErrorCode::InvalidData,
+                      "channels[1]: channel 'gesture' is declared twice");
+    CHECK_ACTOR_ERROR(actorWith(R"("channels": ["2nd"])"), ErrorCode::InvalidData, "channels[0]: invalid channel name '2nd'");
+    CHECK_ACTOR_ERROR(actorWith(R"("channels": "gesture")"), ErrorCode::InvalidData, "channels");
+    CHECK_ACTOR_ERROR(actorWith(R"("channels": ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p"])"),
+                      ErrorCode::InvalidData, "at most 15 channels besides base, found 16");
+    CHECK_ACTOR_ERROR(actorReplacing(R"("glow": { "any")", R"("glow": { "on_finish": "fade", "any")"), ErrorCode::InvalidData,
+                      "animations.glow.on_finish: unknown completion 'fade' (expected \"hold\" or \"release\")");
+    // Unknown channels are errors, and nothing changes.
+    ActorInstance& a = *actor;
+    const auto played = a.playAnimation("wave", "gesturre");
+    REQUIRE(!played.has_value());
+    CHECK(played.error().code == ErrorCode::NotFound);
+    CHECK(contains(played.error().message, "actor 'hero' has no animation channel 'gesturre'"));
+    CHECK(!a.stopAnimation("x").has_value());
+    CHECK(!a.pauseAnimation("x").has_value());
+    CHECK(!a.resumeAnimation("x").has_value());
+    CHECK(!a.restartAnimation("x").has_value());
+    CHECK(a.playAnimation("wave", "base").has_value()); // base by name.
+    CHECK_EQ(a.animation(), std::string("wave"));
+}
+
+SCHUIMM_TEST(ActorChannels_TheLatestStartedChannelIsShown)
+{
+    const auto owner = makeActor("hero", channelHero());
+    ActorInstance& actor = *owner;
+    const RectI idle0{0, 0, 32, 64};
+    const RectI wave0{0, 64, 48, 64};
+    const RectI glow{0, 0, 16, 16};
+    CHECK(shownSource(actor) == idle0);
+    actor.update(ticks(3));
+    REQUIRE(actor.playAnimation("bow", "gesture").has_value());
+    CHECK(shownSource(actor) == wave0);
+    // base goes on underneath: its own timeline, not shown.
+    actor.update(ticks(4));
+    CHECK_EQ(actor.player().timelineFrame(), std::uint64_t{7});
+    CHECK_EQ(actor.channels().channel(1).player.timelineFrame(), std::uint64_t{4});
+    CHECK_EQ(actor.animation(), std::string("idle"));
+    // Requesting base's current animation again is a no-op: no new precedence.
+    REQUIRE(actor.playAnimation("idle").has_value());
+    CHECK(shownSource(actor) == wave0);
+    // Pausing and resuming keep precedence.
+    actor.pauseAnimation();
+    actor.resumeAnimation();
+    REQUIRE(actor.pauseAnimation("gesture").has_value());
+    REQUIRE(actor.resumeAnimation("gesture").has_value());
+    CHECK(shownSource(actor) == wave0);
+    // A new request on base takes the newest precedence and wins.
+    REQUIRE(actor.playAnimation("glow").has_value());
+    CHECK(shownSource(actor) == glow);
+    CHECK(actor.channels().channel(1).player.status() == PlaybackStatus::Playing); // Still playing, not shown.
+    // Restarting gesture makes it the latest again.
+    REQUIRE(actor.restartAnimation("gesture").has_value());
+    CHECK(shownSource(actor) == wave0);
+    // bow holds its last frame when it finishes, and still wins.
+    actor.update(ticks(12));
+    CHECK(actor.channels().channel(1).player.status() == PlaybackStatus::Finished);
+    CHECK((shownSource(actor) == RectI{48, 64, 48, 64}));
+    // Stopping removes the channel's contribution: base shows again.
+    REQUIRE(actor.stopAnimation("gesture").has_value());
+    CHECK(shownSource(actor) == glow);
+    // A stopped base with nothing else contributing shows the first frame of its clip, as ever.
+    actor.stopAnimation();
+    CHECK(shownSource(actor) == glow);
+    REQUIRE(actor.playAnimation("idle").has_value());
+    CHECK(shownSource(actor) == idle0);
+}
+
+SCHUIMM_TEST(ActorChannels_ReleaseStopsContributingWhenFinished)
+{
+    const auto owner = makeActor("hero", channelHero());
+    ActorInstance& actor = *owner;
+    REQUIRE(actor.playAnimation("wave", "face").has_value());
+    CHECK((shownSource(actor) == RectI{0, 64, 48, 64}));
+    const std::uint64_t generation = actor.channels().channel(2).player.playbackGeneration();
+    CHECK(actor.update(ticks(12)));
+    // Finished (an operation waiting for it completes) and released: base shows again.
+    CHECK(actor.channels().channel(2).player.status() == PlaybackStatus::Finished);
+    CHECK_EQ(actor.channels().channel(2).player.playbackGeneration(), generation);
+    CHECK(!actor.channels().contributes(2));
+    CHECK((shownSource(actor) == RectI{32, 0, 40, 72})); // base's idle, 12 frames in.
+    // Played again, it starts over and is the latest.
+    REQUIRE(actor.playAnimation("wave", "face").has_value());
+    CHECK((shownSource(actor) == RectI{0, 64, 48, 64}));
+}
+
+SCHUIMM_TEST(ActorChannels_TurningKeepsTheirPlaybacks)
+{
+    const auto owner = makeActor("hero", channelHero());
+    ActorInstance& actor = *owner;
+    REQUIRE(actor.playAnimation("idle", "gesture").has_value());
+    actor.update(ticks(7));
+    const std::uint64_t generation = actor.channels().channel(1).player.playbackGeneration();
+    const std::uint64_t precedence = actor.channels().channel(1).precedence;
+    // Turning re-resolves every channel: the same playback goes on, at the same position, on the
+    // facing's clip, with its mirroring; it is not a request, so precedence stays.
+    REQUIRE(actor.setFacing(Facing::East).has_value());
+    const auto& gesture = actor.channels().channel(1);
+    CHECK_EQ(gesture.player.clip().clip().name, std::string("idle_west"));
+    CHECK_EQ(gesture.player.playbackGeneration(), generation);
+    CHECK_EQ(gesture.player.timelineFrame(), std::uint64_t{7});
+    CHECK(gesture.flipX);
+    CHECK_EQ(gesture.precedence, precedence);
+    CHECK(actor.flipX());
+    // A position past the new clip's end wraps on a looping clip.
+    actor.update(ticks(15)); // 22 of idle_west's 20 frames: wrapped to 2.
+    CHECK_EQ(gesture.player.timelineFrame(), std::uint64_t{2});
+    REQUIRE(actor.setFacing(Facing::North).has_value()); // idle_north: 20 frames.
+    CHECK_EQ(gesture.player.timelineFrame(), std::uint64_t{2});
+    // An animation without a clip for the new facing stops on its channel; turning never fails.
+    REQUIRE(actor.playAnimation("look_up", "face").has_value());
+    REQUIRE(actor.setFacing(Facing::South).has_value());
+    const auto& face = actor.channels().channel(2);
+    CHECK(!face.player.hasClip());
+    CHECK(face.player.status() == PlaybackStatus::Stopped);
+    CHECK_EQ(face.animation, std::string("look_up"));
+    // Turning back finds its clip again, stopped (it is not replayed by turning).
+    REQUIRE(actor.setFacing(Facing::North).has_value());
+    CHECK(face.player.hasClip());
+    CHECK(face.player.status() == PlaybackStatus::Stopped);
+    // A finished playback stays finished when the new clip does not loop.
+    REQUIRE(actor.setFacing(Facing::South).has_value());
+    REQUIRE(actor.playAnimation("bow", "face").has_value());
+    actor.update(ticks(12));
+    REQUIRE(face.player.status() == PlaybackStatus::Finished);
+    REQUIRE(actor.setFacing(Facing::West).has_value()); // bow is "any": the same clip.
+    CHECK(face.player.status() == PlaybackStatus::Finished);
+}
+
+SCHUIMM_TEST(ActorChannels_StateRoundTripsAndIsValidated)
+{
+    const auto hero = channelHero();
+    const auto owner = makeActor("hero", hero);
+    ActorInstance& actor = *owner;
+    REQUIRE(actor.playAnimation("bow", "gesture").has_value());
+    actor.update(ticks(5));
+    REQUIRE(actor.playAnimation("wave", "face").has_value());
+    REQUIRE(actor.pauseAnimation("face").has_value());
+    const ActorInstance::State state = actor.captureState();
+    REQUIRE(state.channels.channels.size() == 3);
+    CHECK_EQ(state.channels.channels[1].name, std::string("gesture"));
+    CHECK(state.channels.channels[2].end == AnimationEnd::Release);
+
+    const auto copyOwner = makeActor("hero", hero);
+    ActorInstance& copy = *copyOwner;
+    REQUIRE(copy.restoreState(state).has_value());
+    CHECK(copy.captureState().channels == state.channels);
+    CHECK(shownSource(copy) == shownSource(actor));
+    // Played on in step.
+    actor.update(ticks(3));
+    copy.update(ticks(3));
+    CHECK(copy.captureState().channels == actor.captureState().channels);
+
+    const auto rejects = [&](std::string_view message, const std::function<void(ActorInstance::State&)>& corrupt) {
+        ActorInstance::State bad = state;
+        corrupt(bad);
+        const auto fresh = makeActor("hero", hero);
+        const AnimationChannels::State before = fresh->captureState().channels;
+        const Status status = fresh->restoreState(bad);
+        CHECK(!status.has_value());
+        if (!status) {
+            CHECK(status.error().code == ErrorCode::InvalidData);
+            CHECK(contains(status.error().message, message));
+        }
+        CHECK(fresh->captureState().channels == before);
+    };
+    rejects("animation channels saved", [](auto& s) { s.channels.channels.pop_back(); });
+    rejects("saved as 'gestures'", [](auto& s) { s.channels.channels[1].name = "gestures"; });
+    rejects("same precedence", [](auto& s) { s.channels.channels[2].precedence = s.channels.channels[1].precedence; });
+    rejects("beyond the counter", [](auto& s) { s.channels.nextPrecedence = s.channels.channels[2].precedence; });
+    rejects("completion behaviour does not match", [](auto& s) { s.channels.channels[1].end = AnimationEnd::Release; });
+    rejects("no animation 'dance'", [](auto& s) { s.channels.channels[1].animation = "dance"; });
+    rejects("does not fit its clip", [](auto& s) { s.channels.channels[1].playback.position = 13 * animation::timelineUnitsPerFrame; });
+    rejects("never started", [](auto& s) { s.channels.channels[2].precedence = 0; });
+    rejects("without an animation", [](auto& s) { s.channels.channels[2].animation.clear(); });
 }

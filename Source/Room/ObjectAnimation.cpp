@@ -9,6 +9,7 @@ Result<std::shared_ptr<const ObjectAnimationSet>> resolveObjectAnimations(const 
 {
     auto set = std::make_shared<ObjectAnimationSet>();
     set->defaultAnimation = config.defaultAnimation;
+    set->channels = config.channels;
     std::map<std::string, std::shared_ptr<const animation::AnimationResource>, std::less<>> loaded;
     for (const auto& [name, path] : config.resources) {
         auto resource = load(path);
@@ -29,7 +30,7 @@ Result<std::shared_ptr<const ObjectAnimationSet>> resolveObjectAnimations(const 
             return makeError(ErrorCode::InvalidData, concat("animations.", name, ".clip: no clip '", mapping.clip, "' in '",
                                                             config.resources.at(mapping.resource).view(), "'"));
         }
-        set->clips.emplace(name, std::move(*clip));
+        set->clips.emplace(name, ObjectAnimation{std::move(*clip), mapping.end});
     }
     if (set->find(set->defaultAnimation) == nullptr) {
         return makeError(ErrorCode::InvalidData, concat("default_animation: no animation '", set->defaultAnimation, "'"));

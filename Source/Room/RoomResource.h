@@ -11,6 +11,7 @@
 
 #include "Core/Common/Geometry.h"
 #include "Resource/AssetPath.h"
+#include "Room/AnimationEnd.h"
 #include "Room/EntityAppearance.h"
 #include "Room/Facing.h"
 #include "Room/HitArea.h"
@@ -36,6 +37,7 @@ inline constexpr int roomResourceVersion = 1;
 struct ObjectClipMapping {
     std::string resource; // Name in ObjectAnimationConfig::resources.
     std::string clip;
+    AnimationEnd end = AnimationEnd::Hold; // on_finish.
 
     friend bool operator==(const ObjectClipMapping&, const ObjectClipMapping&) = default;
 };
@@ -45,7 +47,8 @@ struct ObjectClipMapping {
 struct ObjectAnimationConfig {
     std::map<std::string, AssetPath, std::less<>> resources;         // Name -> .anim.json.
     std::map<std::string, ObjectClipMapping, std::less<>> animations; // Logical name -> clip.
-    std::string defaultAnimation;                                     // Plays when the room starts.
+    std::string defaultAnimation;                                     // Plays on base when the room starts.
+    std::vector<std::string> channels; // Declared playback channels besides base (AnimationChannels.h).
 
     friend bool operator==(const ObjectAnimationConfig&, const ObjectAnimationConfig&) = default;
 };

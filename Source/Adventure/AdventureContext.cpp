@@ -236,11 +236,11 @@ void AdventureContext::movementEnded(script::ObjectRef actor, room::MovementRequ
     walks_.erase(walk);
 }
 
-void AdventureContext::playbackEnded(script::ObjectRef entity, bool isActor, std::uint64_t generation,
+void AdventureContext::playbackEnded(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
                                      room::PlaybackOutcome outcome)
 {
     const auto playback = std::find_if(playbacks_.begin(), playbacks_.end(), [&](const Playback& p) {
-        return p.entity == entity && p.actor == isActor && p.generation == generation;
+        return p.entity == entity && p.actor == isActor && p.channel == channel && p.generation == generation;
     });
     if (playback == playbacks_.end()) return; // Nobody asked for an operation for it.
     if (outcome == room::PlaybackOutcome::Finished) {
@@ -330,11 +330,11 @@ Result<AdventureContext::Entity> AdventureContext::resolveRoomEntity(const Value
     return entity;
 }
 
-const animation::AnimationPlayer& AdventureContext::playerOf(const Entity& entity) noexcept
+const room::AnimationChannels& AdventureContext::channelsOf(const Entity& entity) noexcept
 {
-    return entity.actor != nullptr ? entity.actor->player()
-         : entity.layer != nullptr ? entity.layer->player()
-                                   : entity.object->player();
+    return entity.actor != nullptr ? entity.actor->channels()
+         : entity.layer != nullptr ? entity.layer->channels()
+                                   : entity.object->channels();
 }
 
 AdventureContext::EventHandler AdventureContext::eventHandler(const Entity& entity, std::string_view event) const
@@ -578,7 +578,7 @@ void AdventureContext::prepareApproaches()
     refreshApproaches(false);
 }
 
-NativeResult AdventureContext::playAnimation(const Value& entityValue, std::string_view name)
+NativeResult AdventureContext::playAnimation(const Value& entityValue, std::string_view name, std::string_view channel)
 {
     auto entity = resolve(entityValue, true);
     if (!entity) return failure(entity.error());
@@ -587,18 +587,20 @@ NativeResult AdventureContext::playAnimation(const Value& entityValue, std::stri
         completed->complete();
         return NativeResult::returnValue(Value::fromOperation(completed));
     }
-    const Status status = entity->actor != nullptr ? entity->actor->playAnimation(name)
-                        : entity->layer != nullptr ? entity->layer->playAnimation(name)
-                                                   : entity->object->playAnimation(name);
+    const Status status = entity->actor != nullptr ? entity->actor->playAnimation(name, channel)
+                        : entity->layer != nullptr ? entity->layer->playAnimation(name, channel)
+                                                   : entity->object->playAnimation(name, channel);
     if (!status) return failure(status.error());
-    const animation::AnimationPlayer& player = playerOf(*entity);
+    const room::AnimationChannels& channels = channelsOf(*entity);
+    const std::size_t index = *channels.find(channel); // It played, so the channel exists.
+    const animation::AnimationPlayer& player = channels.channel(index).player;
     const std::uint64_t generation = player.playbackGeneration();
     const script::ObjectRef handle = entityValue.asReference();
     const bool isActor = entity->actor != nullptr;
     // The same playback continues (the clip was already playing): the same operation.
     for (const Playback& playback : playbacks_) {
-        if (playback.entity == handle && playback.actor == isActor && playback.generation == generation &&
-            playback.token->isPending()) {
+        if (playback.entity == handle && playback.actor == isActor && playback.channel == index &&
+            playback.generation == generation && playback.token->isPending()) {
             return NativeResult::returnValue(Value::fromOperation(playback.token));
         }
     }
@@ -607,7 +609,7 @@ NativeResult AdventureContext::playAnimation(const Value& entityValue, std::stri
         token->setNotAwaitable(concat("animation '", name, "' loops, so its playback never completes; "
                                       "wait for a non-looping animation, or wait(seconds)"));
     }
-    playbacks_.push_back({handle, isActor, entity->scene != nullptr, generation, token});
+    playbacks_.push_back({handle, isActor, entity->scene != nullptr, index, generation, token});
     return NativeResult::returnValue(Value::fromOperation(token));
 }
 
@@ -952,8 +954,8 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
                     size = {static_cast<int>(std::ceil(bounds->width)), static_cast<int>(std::ceil(bounds->height))};
                     hotspot = entity->object->position() - Vec2{bounds->x, bounds->y};
                 }
-            } else if (const auto& player = playerOf(*entity); player.hasClip()) {
-                const auto& frame = player.currentSprite();
+            } else if (const auto shown = channelsOf(*entity).shown()) {
+                const auto& frame = *shown->sprite;
                 size = {frame.source.width, frame.source.height};
                 hotspot = frame.pivot;
             } else if (entity->object != nullptr && entity->object->definition().sprite) {
@@ -995,42 +997,58 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     };
 
     // --- Animation ---
-    natives["get_animation"] = [this](NativeContext&, Arguments a) {
+    // The channel is the optional last argument (overloads, AdventureInterface.cpp): without it, base.
+    const auto channelArgument = [](Arguments a, std::size_t index) -> std::string_view {
+        return a.size() > index ? a[index].asString() : room::baseChannel;
+    };
+    natives["get_animation"] = [this, channelArgument](NativeContext&, Arguments a) {
         auto e = resolve(a[0], true);
         if (!e) return failure(e.error());
         if (e->item != nullptr) return NativeResult::returnValue(Value::fromString(""));
-        if (e->layer != nullptr) {
-            if (!e->layer->isAnimated()) return NativeResult::error(concat("layer '", e->layer->id(), "' has no animations"));
-            return NativeResult::returnValue(Value::fromString(e->layer->animation()));
+        if (e->layer != nullptr && !e->layer->isAnimated()) {
+            return NativeResult::error(concat("layer '", e->layer->id(), "' has no animations"));
         }
         if (e->object != nullptr && !e->object->isAnimated()) {
             return NativeResult::error(concat("object '", e->object->id(), "' has no animations"));
         }
-        return NativeResult::returnValue(Value::fromString(e->actor != nullptr ? e->actor->animation() : e->object->animation()));
+        const room::AnimationChannels& channels = channelsOf(*e);
+        const std::string what = e->actor != nullptr ? concat("actor '", e->actor->id(), "'")
+                               : e->layer != nullptr ? concat("layer '", e->layer->id(), "'")
+                                                     : concat("object '", e->object->id(), "'");
+        auto index = channels.require(channelArgument(a, 1), what);
+        if (!index) return failure(index.error());
+        return NativeResult::returnValue(Value::fromString(channels.channel(*index).animation));
     };
-    natives["play_animation"] = [this](NativeContext&, Arguments a) { return playAnimation(a[0], a[1].asString()); };
+    natives["play_animation"] = [this, channelArgument](NativeContext&, Arguments a) {
+        return playAnimation(a[0], a[1].asString(), channelArgument(a, 2));
+    };
     // Playback controls: stop ends the playback (its waiters are cancelled at the next publish);
     // pause and resume keep it, and none of them affects walking.
-    const auto control = [this](void (room::ActorInstance::*actorControl)() noexcept,
-                                Status (room::RoomObject::*objectControl)(), Status (room::SceneryLayer::*layerControl)()) {
-        return [this, actorControl, objectControl, layerControl](NativeContext&, Arguments a) {
+    using Control = Status (*)(const Entity&, std::string_view);
+    const auto control = [this, channelArgument](Control apply) {
+        return [this, channelArgument, apply](NativeContext&, Arguments a) {
             auto e = resolve(a[0], true);
             if (!e) return failure(e.error());
             if (e->item != nullptr) return NativeResult::returnValue();
-            if (e->actor != nullptr) {
-                (e->actor->*actorControl)();
-                return NativeResult::returnValue();
-            }
-            const Status status = e->layer != nullptr ? (e->layer->*layerControl)() : (e->object->*objectControl)();
+            const Status status = apply(*e, channelArgument(a, 1));
             return status ? NativeResult::returnValue() : failure(status.error());
         };
     };
-    natives["stop_animation"] = control(&room::ActorInstance::stopAnimation, &room::RoomObject::stopAnimation,
-                                        &room::SceneryLayer::stopAnimation);
-    natives["pause_animation"] = control(&room::ActorInstance::pauseAnimation, &room::RoomObject::pauseAnimation,
-                                         &room::SceneryLayer::pauseAnimation);
-    natives["resume_animation"] = control(&room::ActorInstance::resumeAnimation, &room::RoomObject::resumeAnimation,
-                                          &room::SceneryLayer::resumeAnimation);
+    natives["stop_animation"] = control([](const Entity& e, std::string_view channel) {
+        return e.actor != nullptr ? e.actor->stopAnimation(channel)
+             : e.layer != nullptr ? e.layer->stopAnimation(channel)
+                                  : e.object->stopAnimation(channel);
+    });
+    natives["pause_animation"] = control([](const Entity& e, std::string_view channel) {
+        return e.actor != nullptr ? e.actor->pauseAnimation(channel)
+             : e.layer != nullptr ? e.layer->pauseAnimation(channel)
+                                  : e.object->pauseAnimation(channel);
+    });
+    natives["resume_animation"] = control([](const Entity& e, std::string_view channel) {
+        return e.actor != nullptr ? e.actor->resumeAnimation(channel)
+             : e.layer != nullptr ? e.layer->resumeAnimation(channel)
+                                  : e.object->resumeAnimation(channel);
+    });
 
     // --- Movement ---
     natives["walk_to"] = [this](NativeContext&, Arguments a) { return walkTo(a[0], a[1]); };

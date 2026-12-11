@@ -587,7 +587,8 @@ changes leave the notification state alone. Notifications coalesce to at most on
 runtime update. The handler runs without suspending. Any mutations it makes can queue a
 follow-up notification on the next update.
 
-For static items, `get_animation` returns an empty string. Animation controls have no effect,
+For static items, `get_animation` returns an empty string (with any channel name). Animation
+controls have no effect,
 and `play_animation` returns a completed operation that can safely be passed to `wait`.
 
 ## Interface lifecycle
@@ -951,9 +952,12 @@ image goes at the first frame after nothing holds the image any more.
 | `get_entity_at(position: vec2) -> entity` | immediate | room-only picking at a room-space point |
 | `get_entity_at_screen(position: vec2) -> entity` | immediate | unified picking at a virtual-screen point |
 | `get_direction(target: actor) -> Direction` / `set_direction(target, d)` | immediate | the current animation must have a clip for the direction; turning stops a walk |
-| `get_animation(target: entity) -> string` | immediate | the logical animation |
-| `play_animation(target: entity, name: string) -> operation` | background | see [Animation operations](#animation-operations) |
-| `stop_animation`, `pause_animation`, `resume_animation(target: entity)` | immediate | playback controls; they never affect walking |
+| `get_animation(target: entity) -> string` | immediate | the logical animation on base |
+| `get_animation(target: entity, channel: string) -> string` | immediate | the logical animation on a channel (`""` if none was played there) |
+| `play_animation(target: entity, name: string) -> operation` | background | on base; see [Animation operations](#animation-operations) |
+| `play_animation(target: entity, name: string, channel: string) -> operation` | background | on a channel ([Animation.md](Animation.md#playback-channels)) |
+| `stop_animation`, `pause_animation`, `resume_animation(target: entity)` | immediate | playback controls of base; they never affect walking |
+| `stop_animation`, `pause_animation`, `resume_animation(target: entity, channel: string)` | immediate | the same for a channel; stopping removes what the channel contributes |
 | `walk_to(target: actor, destination: vec2)` | suspending | see [walk_to](#walk_to) |
 | `force_walk_to(target: actor, destination: vec2)` | suspending | a straight line that ignores the walkable areas; see [force_walk_to](#force_walk_to) |
 | `walk_to_entity(character: actor, target: entity)` | suspending | walks to the target's authored position and applies its optional facing |
@@ -1500,20 +1504,23 @@ frame, so a snapshot boundary never has an idle pending ([Snapshots.md](Snapshot
 
 ## Animation operations
 
-`play_animation(target, name)` changes the logical animation and returns an `operation` for the
-resulting **playback**. It does not suspend.
+`play_animation(target, name)` changes the logical animation on base, and
+`play_animation(target, name, channel)` on a declared channel
+([Animation.md](Animation.md#playback-channels)); both return an `operation` for the resulting
+**playback**. They do not suspend. An unknown channel is a script error.
 - **Same playback.** If the clip was already playing or paused, the playback continues (the
   player's same-clip rule), and the same operation is returned.
 - **New playback.** Otherwise a new playback, and a new operation, starts.
-- **Identity** is the player's playback generation
-  ([Animation.md](Animation.md#playback)), not the animation name.
+- **Identity** is the entity, the channel and that channel's playback generation
+  ([Animation.md](Animation.md#playback)), not the animation name. Playbacks on different
+  channels are different operations, and ending one never touches another.
 
 How the playback ended, as the room reports it:
 
 | The playback | Waiters of the operation |
 |---|---|
 | finished (a non-looping clip reached its end) | resume, even if another playback started before publish |
-| ended unfinished: another `play_animation`, `stop_animation`, a walk's automatic walk/idle clip, a direction change selecting another clip | cancelled ("replaced") |
+| ended unfinished: another `play_animation` on its channel, `stop_animation` of its channel, a walk's automatic walk/idle clip (base), a direction change selecting another clip (base) or finding none (another channel) | cancelled ("replaced") |
 | the room was left or destroyed | cancelled ("destroyed") |
 | is paused | still waiting (pausing neither completes nor cancels) |
 
@@ -1537,6 +1544,7 @@ How the playback ended, as the room reports it:
 | `play_animation` (actor) | stops, if it succeeds (the explicit animation wins) | a new playback, unless the clip continues |
 | `stop_animation` | unchanged: an actor may walk with its animation stopped | replaced |
 | `pause_animation` / `resume_animation` | unchanged | unchanged (same playback) |
+| any of these with a channel other than base | unchanged | only that channel's playback |
 
 These are the actor contract of [Actors.md](Actors.md#movement), unchanged. The adventure layer
 only reports the outcomes.

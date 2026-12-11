@@ -7,6 +7,7 @@
 #include "Animation/AnimationResource.h"
 #include "Core/Common/Error.h"
 #include "Resource/AssetPath.h"
+#include "Room/AnimationEnd.h"
 #include "Room/RoomResource.h"
 
 #include <functional>
@@ -19,14 +20,20 @@
 
 namespace schuimm::room {
 
+struct ObjectAnimation {
+    animation::AnimationClipRef clip;
+    AnimationEnd end = AnimationEnd::Hold; // on_finish.
+};
+
 struct ObjectAnimationSet {
-    std::map<std::string, animation::AnimationClipRef, std::less<>> clips; // Logical name -> clip.
-    std::string defaultAnimation;
+    std::map<std::string, ObjectAnimation, std::less<>> clips; // Logical name -> clip.
+    std::string defaultAnimation;                              // Plays on base.
+    std::vector<std::string> channels;                         // Declared besides base.
     // The animation resources, for preparing textures (RoomTextures).
     std::vector<std::pair<AssetPath, std::shared_ptr<const animation::AnimationResource>>> resources;
 
     // nullptr if there is no such animation.
-    [[nodiscard]] const animation::AnimationClipRef* find(std::string_view name) const noexcept
+    [[nodiscard]] const ObjectAnimation* find(std::string_view name) const noexcept
     {
         const auto found = clips.find(name);
         return found == clips.end() ? nullptr : &found->second;

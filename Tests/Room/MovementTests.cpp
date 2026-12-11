@@ -1596,9 +1596,12 @@ struct RecordingListener final : RoomEventListener {
     {
         events.push_back(concat("walk #", actor.id, ".", request, " ", toString(outcome)));
     }
-    void playbackEnded(script::ObjectRef entity, bool isActor, std::uint64_t generation, PlaybackOutcome outcome) override
+    void playbackEnded(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
+                       PlaybackOutcome outcome) override
     {
-        events.push_back(concat(isActor ? "actor" : "object", " #", entity.id, " g", generation, " ", toString(outcome)));
+        // Base keeps the old wording; other channels are named by index.
+        events.push_back(concat(isActor ? "actor" : "object", " #", entity.id, channel == 0 ? "" : concat(" c", channel), " g",
+                                generation, " ", toString(outcome)));
     }
     void roomDestroyed() override { ++destroyed; }
 

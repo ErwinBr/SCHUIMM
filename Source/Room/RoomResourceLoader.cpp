@@ -5,6 +5,7 @@
 #include "Navigation/NavigationMap.h"
 #include "Resource/Json/JsonDecoder.h"
 #include "Room/ActorResource.h"
+#include "Room/AnimationEndLoader.h"
 #include "Room/HitAreaLoader.h"
 #include "Room/InterfaceResource.h"
 #include "Room/InteractionPointLoader.h"
@@ -286,13 +287,16 @@ private:
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "sprite", "position", "pivot", "animation_resources", "animations",
-                                                 "default_animation", "visible", "pauseable", "blocks_picking", "depth",
+                                                 "default_animation", "channels", "visible", "pauseable", "blocks_picking", "depth",
                                                  "depth_line", "parallax", "zoom_factor", "opacity", "tint", "rotation",
                                                  "flip_x", "flip_y", "light_map_enabled", "perspective_scale"}));
         SceneryLayerDefinition layer;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, layer.id));
         const bool animated = optional(value, "animation_resources") != nullptr || optional(value, "animations") != nullptr ||
                               optional(value, "default_animation") != nullptr;
+        if (!animated && optional(value, "channels") != nullptr) {
+            return fail(member(path, "channels"), "only an animated layer has playback channels");
+        }
         if (const Json* sprite = optional(value, "sprite")) {
             if (animated) {
                 return fail(member(path, "sprite"), "a layer has either a static sprite or animations "
@@ -332,7 +336,7 @@ private:
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "name", "sprite", "position", "pivot", "animation_resources", "animations",
-                                                 "default_animation", "interactive", "hit_area", "interaction", "text",
+                                                 "default_animation", "channels", "interactive", "hit_area", "interaction", "text",
                                                  "speech", "pauseable", "depth", "depth_line", "parallax", "zoom_factor",
                                                  "opacity", "tint", "rotation", "flip_x", "flip_y", "light_map_enabled", "perspective_scale"}));
         RoomObjectDefinition object;
@@ -342,6 +346,9 @@ private:
         }
         const bool animated = optional(value, "animation_resources") != nullptr || optional(value, "animations") != nullptr ||
                               optional(value, "default_animation") != nullptr;
+        if (!animated && optional(value, "channels") != nullptr) {
+            return fail(member(path, "channels"), "only an animated object has playback channels");
+        }
         if (const Json* sprite = optional(value, "sprite")) {
             if (animated) {
                 return fail(member(path, "sprite"), "an object has either a static sprite or animations "
@@ -479,7 +486,7 @@ private:
             const std::string itemPath = member(animationsPath, item.key());
             SCHUIMM_JSON_TRY(checkName(item.key(), itemPath, "animation"));
             SCHUIMM_JSON_TRY(readJsonObject(item.value(), itemPath));
-            SCHUIMM_JSON_TRY(onlyKnown(item.value(), itemPath, {"resource", "clip"}));
+            SCHUIMM_JSON_TRY(onlyKnown(item.value(), itemPath, {"resource", "clip", "on_finish"}));
             ObjectClipMapping mapping;
             const Json* part = nullptr;
             SCHUIMM_JSON_TRY(required(item.value(), itemPath, "resource", part));
@@ -490,12 +497,18 @@ private:
             }
             SCHUIMM_JSON_TRY(required(item.value(), itemPath, "clip", part));
             SCHUIMM_JSON_TRY(readString(*part, member(itemPath, "clip"), mapping.clip));
+            if (const Json* end = optional(item.value(), "on_finish")) {
+                SCHUIMM_JSON_TRY(readAnimationEnd(*this, *end, member(itemPath, "on_finish"), mapping.end));
+            }
             out.animations.emplace(item.key(), std::move(mapping));
         }
         SCHUIMM_JSON_TRY(required(value, path, "default_animation", field));
         SCHUIMM_JSON_TRY(readIdentifier(*field, member(path, "default_animation"), out.defaultAnimation));
         if (!out.animations.contains(out.defaultAnimation)) {
             return fail(member(path, "default_animation"), concat("no animation '", out.defaultAnimation, "'"));
+        }
+        if (const Json* channels = optional(value, "channels")) {
+            SCHUIMM_JSON_TRY(readChannels(*this, *channels, member(path, "channels"), out.channels));
         }
         return {};
     }

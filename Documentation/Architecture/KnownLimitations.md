@@ -203,10 +203,13 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   drawn and picked: an entity's logical position, interaction position, navigation and depth stay
   in room space, and the camera follows logical positions. Actors and items cannot be rotated or
   flipped; text objects cannot be flipped. Items have no authored opacity or tint (scripts only).
-* Animation supports one track and has no animation events, blending, state machines or
-  skeletal animation. A script can wait for a non-looping playback to finish.
+* Animation has no animation events, blending, cross-fading, state machines or priorities: of
+  an entity's [playback channels](Animation.md#playback-channels) (at most 16, base included)
+  the latest started wins. A script can wait for a non-looping playback to finish. Completion
+  (`hold` or `release`) belongs to the animation; the script language has no optional arguments,
+  so `play_animation` has no per-call override.
   [Rigs and keyframe clips](Rigs.md) load and evaluate, but nothing plays them yet (Milestone 4.10
-  Part II, Stage A). Rigs have no mesh deformation, inverse kinematics or constraints; at most
+  Part II, Stage C). Rigs have no mesh deformation, inverse kinematics or constraints; at most
   1024 nodes, 64 levels deep.
 * Clip frame rates are whole numbers from 1 to 240 FPS (no 23.976), and a clip is at most 2^20
   timeline frames. Animation time is rounded to the nearest flick (1/705 600 000 s) once per

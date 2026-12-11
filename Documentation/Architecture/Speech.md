@@ -108,7 +108,8 @@ still a line: `is_speaking()` reports it and `skip_speech()` ends it.
 
 An actor resource may name a talking animation (`"speech": {"animation": "talk"}`,
 [Actors.md](Actors.md)). When a line of a standing actor starts, the actor plays that animation
-(in its current facing, like every actor animation). When the line ends, by any means, the actor
+on its base [channel](Animation.md#playback-channels) (in its current facing, like every actor
+animation); other channels, such as a face or a gesture, play on. When the line ends, by any means, the actor
 returns to its idle animation only if the line's request is still the actor's **latest animation
 request** and the actor is not walking. The line remembers the actor's animation selection
 ([Actors.md](Actors.md), "Two identities"), so:

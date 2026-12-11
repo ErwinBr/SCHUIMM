@@ -23,7 +23,7 @@ Result<ResolvedActorClip> ActorResource::resolve(std::string_view animation, Fac
         return makeError(ErrorCode::NotFound, concat("actor '", id, "' animation '", animation, "' has no clip for facing '",
                                                      facingName(facing), "' and no fallback"));
     }
-    return ResolvedActorClip{mapping->clip, mapping->flipX};
+    return ResolvedActorClip{mapping->clip, mapping->flipX, entry.end};
 }
 
 } // namespace schuimm::room

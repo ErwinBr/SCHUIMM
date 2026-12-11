@@ -84,13 +84,25 @@ public:
     [[nodiscard]] bool isAnimated() const noexcept { return artwork_.isAnimated(); }
     [[nodiscard]] const ObjectAnimationSet* animations() const noexcept { return artwork_.animations(); }
     [[nodiscard]] const std::string& animation() const noexcept { return artwork_.animation(); }
-    [[nodiscard]] Status playAnimation(std::string_view name) { return artwork_.play(name, reporter(), what()); }
-    [[nodiscard]] Status restartAnimation() { return artwork_.restart(reporter(), what()); }
-    [[nodiscard]] Status pauseAnimation() { return artwork_.pause(what()); }
-    [[nodiscard]] Status resumeAnimation() { return artwork_.resume(what()); }
-    [[nodiscard]] Status stopAnimation() { return artwork_.stop(reporter(), what()); }
-    [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return artwork_.player(); }
-    animation::AdvanceResult advanceAnimation(double seconds) noexcept { return artwork_.advance(seconds, reporter()); }
+    [[nodiscard]] const AnimationChannels& channels() const noexcept { return artwork_.channels(); }
+    // base's playback.
+    [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return channels().base().player; }
+    // On `channel` (base or a declared one), like RoomObject's.
+    [[nodiscard]] Status playAnimation(std::string_view name, std::string_view channel = baseChannel)
+    {
+        return artwork_.play(name, channel, reporter(), what());
+    }
+    [[nodiscard]] Status restartAnimation(std::string_view channel = baseChannel)
+    {
+        return artwork_.restart(channel, reporter(), what());
+    }
+    [[nodiscard]] Status pauseAnimation(std::string_view channel = baseChannel) { return artwork_.pause(channel, what()); }
+    [[nodiscard]] Status resumeAnimation(std::string_view channel = baseChannel) { return artwork_.resume(channel, what()); }
+    [[nodiscard]] Status stopAnimation(std::string_view channel = baseChannel)
+    {
+        return artwork_.stop(channel, reporter(), what());
+    }
+    void advanceAnimation(double seconds) noexcept { artwork_.advance(seconds, reporter()); }
 
     // Session snapshots (Snapshots.md).
     struct State {
