@@ -52,8 +52,11 @@ bytes:
 * **program:** the compiled program;
 * **resources:** the game resource, its rooms, the actors placed in them, the animation
   resources of actors, objects and scenery layers, the interfaces and the items;
-* **resources** also include every spritesheet (`*.sprites.json`) an animation resource names;
-* **media:** scenery layer and object sprites, animation frame images, every page image of every
+* **resources** also include every spritesheet (`*.sprites.json`) an animation resource names,
+  and a rigged actor's rig (`*.rig.json`), its keyframe clips (`*.clip.json`) and the
+  spritesheets they name;
+* **media:** scenery layer and object sprites, animation frame images, a rig's and its clips'
+  images (rest sprites and sprites only a clip shows), every page image of every
   referenced spritesheet (used by a clip or not), item sprites,
   cursor artwork, fonts and audio recordings, and every room's light maps (selected or not) and
   texture scale map image.
@@ -371,6 +374,9 @@ again from the animation (and an actor's facing) and the state is checked agains
 - `Stopped` at position 0;
 - `Playing` or `Paused` before the clip's end (`length × 705 600 000`);
 - `Finished` only for a non-looping clip, exactly at its end.
+
+A rigged actor's channels play keyframe clips; they are checked the same way, against the bound
+clip's length and loop, and the pose follows from the restored channels ([Rigs.md](Rigs.md#saving)).
 
 The channels are checked too: the same names in the same order as the resource declares; an
 existing animation for each channel that has one (a channel without one has no playback, no

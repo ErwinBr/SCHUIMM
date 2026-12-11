@@ -37,36 +37,38 @@ Result<RoomTextures> RoomTextures::prepareArtwork(
         prepared.textures_.emplace(image, std::move(*texture));
     }
     // Every clip of every animation resource an actor, animated object or animated layer uses.
-    std::vector<std::pair<const AssetPath*, const animation::AnimationResource*>> resources;
+    const auto addSprite = [&](const animation::SpriteDefinition& sprite, std::string_view where) -> Status {
+        auto& slot = prepared.textures_[sprite.image];
+        if (!slot) {
+            auto texture = textures.load(ResourceId<Image>(sprite.image), settings);
+            if (!texture) return std::unexpected(texture.error());
+            slot = std::move(*texture);
+        }
+        const Extent2D size = slot->size();
+        const RectI& source = sprite.source;
+        if (source.x + source.width > size.width || source.y + source.height > size.height) {
+            return makeError(ErrorCode::InvalidData, concat(where, ": source rectangle does not fit the ", size.width, "x",
+                                                            size.height, " texture of '", sprite.image.view(), "'"));
+        }
+        return {};
+    };
+    // Every sprite an actor can show: its animation resources' frames, or its rig's rest sprites
+    // and its keyframe clips' sprites.
     for (const auto& actor : actors) {
         if (!actor) continue;
-        for (const auto& [name, animationResource] : actor->animationResources) {
-            resources.emplace_back(&animationResource.path, animationResource.resource.get());
-        }
+        if (auto status = actor->forEachSprite(addSprite); !status) return std::unexpected(status.error());
     }
     for (const auto animations : {objectAnimations, layerAnimations}) {
         for (const auto& set : animations) {
             if (!set) continue;
-            for (const auto& [path, resource] : set->resources) resources.emplace_back(&path, resource.get());
-        }
-    }
-    for (const auto& [path, resource] : resources) {
-        for (const animation::AnimationClip& clip : resource->clips) {
-            for (std::size_t i = 0; i < clip.frames.size(); ++i) {
-                const animation::AnimationFrame& frame = clip.frames[i];
-                auto& slot = prepared.textures_[frame.sprite.image];
-                if (!slot) {
-                    auto texture = textures.load(ResourceId<Image>(frame.sprite.image), settings);
-                    if (!texture) return std::unexpected(texture.error());
-                    slot = std::move(*texture);
-                }
-                const Extent2D size = slot->size();
-                const RectI& source = frame.sprite.source;
-                if (source.x + source.width > size.width || source.y + source.height > size.height) {
-                    return makeError(ErrorCode::InvalidData,
-                                     concat(path->view(), ": clips.", clip.name, ".frames[", i,
-                                            "]: source rectangle does not fit the ", size.width, "x", size.height,
-                                            " texture of '", frame.sprite.image.view(), "'"));
+            for (const auto& [path, resource] : set->resources) {
+                for (const animation::AnimationClip& clip : resource->clips) {
+                    for (std::size_t i = 0; i < clip.frames.size(); ++i) {
+                        const auto where = concat(path.view(), ": clips.", clip.name, ".frames[", i, "]");
+                        if (auto status = addSprite(clip.frames[i].sprite, where); !status) {
+                            return std::unexpected(status.error());
+                        }
+                    }
                 }
             }
         }

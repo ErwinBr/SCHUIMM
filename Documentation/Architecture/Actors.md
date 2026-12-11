@@ -69,7 +69,8 @@ its clips and images are in the same folder.
 | `speech` | object | how its actors speak: optional `font`, `color`, `outline_color`, `outline_width`, `offset` (from the ground point, scaled with the actor) and `animation` (an animation of this resource, played while speaking; the actor returns to idle when the line ends unless a walk or another animation took over). Anything left out comes from the game ([Speech.md](Speech.md#talking-animations)) |
 | `name` | string | initial display name used when a placement supplies none |
 | `script` | asset path | the actor script source (`.sch`): its `actor:` declaration is the behaviour of every actor using this resource. See [Scripts](#scripts). |
-| `animation_resources` | object, **required** | at least one; a local name (identifier) maps to an `*.anim.json` asset |
+| `animation_resources` | object, **required** without `rig` | at least one; a local name (identifier) maps to an `*.anim.json` asset |
+| `rig` | asset path | instead of `animation_resources`: a `*.rig.json`; the actor is drawn as the rig's nodes, animated by keyframe clips ([Rigs.md](Rigs.md#rigged-actors)) |
 | `animations` | object, **required** | at least one; logical animation name (identifier) to its facing mappings |
 | `default_animation` | identifier, **required** | must be one of `animations`; plays on base |
 | `channels` | array of identifiers | the [playback channels](Animation.md#playback-channels) besides base, e.g. `["expression", "gesture"]`; unique, not `base`, at most 15 |
@@ -85,6 +86,9 @@ its clips and images are in the same folder.
 **Animations:**
 - A **mapping** is `{ "resource": <local name>, "clip": <clip name>, "flip_x": <boolean, default false> }`.
   The clip must exist in that animation resource.
+- A **rigged actor's mapping** is `{ "clip": <*.clip.json>, "flip_x": <boolean, default false> }`:
+  a keyframe clip, bound to the actor's rig when the resource loads (a clip that does not fit the
+  rig fails the actor then).
 - An **animation** contains either `"any"`, or one or more facing names plus an optional
   `"fallback"`. Either form may add `"on_finish": "hold"` (the default) or `"release"`: what a
   finished playback of it does ([Animation.md](Animation.md#completion-hold-or-release)).
@@ -601,13 +605,17 @@ destination = { x − px·scale, y − pivot.y·scale, w·scale, h·scale }
 
 The ground point therefore stays fixed across frames, sizes, pivots, mirroring and scale.
 
+A **rigged actor** ([Rigs.md](Rigs.md#rigged-actors)) has no single frame: its draw item holds
+its node sprites (`RoomDrawItem::parts`), placed by its pose and `rigTransform()` (the rig's
+origin on the ground point, the effective scale, the mapping's mirroring).
+
 **Draw list:** `RoomInstance::drawList()` (`Room/RoomDrawList.h`) describes the whole room,
 back to front in the room's one [depth order](Rooms.md#depth) (ground y unless a depth or a
 depth line says otherwise):
 - every *visible* [scenery layer](Rooms.md#scenery-layers) (a background is a layer at the
   origin, depth 0), at its runtime position and current frame;
 - every *visible* room object that has a sprite, at its runtime position;
-- every *visible* actor, at its effective scale.
+- every *visible* actor, at its effective scale (a rigged actor as its node sprites).
 
 **Ties** at equal depth go to layers, then objects, then actors, each in file order, so the order
 is deterministic. There is no separate background pass.
@@ -620,7 +628,8 @@ on their position, using the image size from its header (`LoadedRoom::imageSizes
 graphics:
 - **`RoomTextures::prepare(textureCache, loadedRoom)`** creates, through the engine's
   `TextureCache`, one texture for each layer and object sprite, and each image any
-  of the room's actor, object and layer clips uses. Images shared by
+  of the room's actor, object and layer clips uses (for a rigged actor: its rig's rest sprites
+  and every sprite of its keyframe clips). Images shared by
   actors, clips or rooms get a single texture. It also checks each frame against its texture's
   real size. This happens once per room load; playback never decodes images or creates textures.
   Afterwards the decoded images may be unloaded. Destroying a room or its `RoomTextures` never

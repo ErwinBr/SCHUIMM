@@ -22,6 +22,8 @@
 //   4. otherwise an error: nothing else is ever chosen silently.
 
 #include "Animation/AnimationResource.h"
+#include "Animation/Pose.h"
+#include "Animation/Rig.h"
 #include "Core/Common/Error.h"
 #include "Resource/AssetPath.h"
 #include "Room/AnimationEnd.h"
@@ -62,8 +64,8 @@ struct ActorMovementConfig {
 };
 
 struct ActorClipMapping {
-    std::string resource; // Name in ActorResource::animationResources.
-    std::string clipName;
+    std::string resource; // Name in ActorResource::animationResources; empty for a rigged actor.
+    std::string clipName; // The clip's name, or a rigged actor's clip file (*.clip.json).
     bool flipX = false;
     animation::AnimationClipRef clip; // Resolved when the resource is loaded.
 };
@@ -80,6 +82,14 @@ struct ActorAnimationResource {
     std::shared_ptr<const animation::AnimationResource> resource;
 };
 
+// A rigged actor's rig and every keyframe clip its animations name, each bound to the rig once
+// when the actor resource is loaded (a clip that does not fit the rig fails the actor then).
+struct ActorRig {
+    AssetPath path;
+    std::shared_ptr<const animation::Rig> rig;
+    std::map<AssetPath, std::shared_ptr<const animation::BoundClip>> clips; // By clip file.
+};
+
 struct ResolvedActorClip {
     animation::AnimationClipRef clip;
     bool flipX = false;
@@ -91,7 +101,9 @@ struct ActorResource {
     // The actor's script source (.sch): its "actor:" declaration is the behaviour of every actor
     // using this resource, found in the game program by this path.
     std::optional<AssetPath> script;
+    // Either sprite animation resources (traditional artwork), or a rig.
     std::map<std::string, ActorAnimationResource, std::less<>> animationResources;
+    std::optional<ActorRig> rig;
     std::map<std::string, ActorAnimation, std::less<>> animations;
     std::string defaultAnimation; // Plays on base.
     // Declared playback channels besides base (AnimationChannels.h); every animation can play on
@@ -113,11 +125,19 @@ struct ActorResource {
 
     std::optional<std::string> displayName{};
 
+    [[nodiscard]] bool isRigged() const noexcept { return rig.has_value(); }
     [[nodiscard]] bool hasAnimation(std::string_view name) const { return animations.find(name) != animations.end(); }
 
     // The clip for `animation` facing `facing` (the resolution order above). NotFound names the
     // actor, the animation and the facing.
     [[nodiscard]] Result<ResolvedActorClip> resolve(std::string_view animation, Facing facing) const;
+
+    // Calls `visit` with every sprite an actor of this resource can show, and where it comes from
+    // ("Actors/Hero/hero.anim.json: clips.idle.frames[0]", "...rig.json: nodes.head", "...clip.json:
+    // sprites[1]"): every frame of every clip of its animation resources, or its rig's rest sprites
+    // and every sprite of its keyframe clips. Stops at the first error `visit` returns.
+    [[nodiscard]] Status forEachSprite(
+        const std::function<Status(const animation::SpriteDefinition& sprite, std::string_view where)>& visit) const;
 };
 
 } // namespace schuimm::room

@@ -81,6 +81,7 @@ public:
     // The whole timeline frame the position is in (the clip's length once finished).
     [[nodiscard]] std::uint64_t timelineFrame() const noexcept { return position_ / timelineUnitsPerFrame; }
     // Requires hasClip().
+    // Sprite clips only (!clip().isKeyframes()):
     [[nodiscard]] std::size_t frameIndex() const noexcept { return clip_.clip().frameAt(timelineFrame()); }
     [[nodiscard]] const AnimationFrame& currentFrame() const noexcept { return clip_.clip().frames[frameIndex()]; }
     [[nodiscard]] const SpriteDefinition& currentSprite() const noexcept { return currentFrame().sprite; }

@@ -605,7 +605,7 @@ NativeResult AdventureContext::playAnimation(const Value& entityValue, std::stri
         }
     }
     script::CompletionRef token = script::CompletionToken::create();
-    if (player.hasClip() && player.clip().clip().loop) {
+    if (player.hasClip() && player.clip().loop()) {
         token->setNotAwaitable(concat("animation '", name, "' loops, so its playback never completes; "
                                       "wait for a non-looping animation, or wait(seconds)"));
     }
@@ -953,6 +953,14 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
                 if (const auto bounds = entity->object->textBounds(fonts, entity->object->position())) {
                     size = {static_cast<int>(std::ceil(bounds->width)), static_cast<int>(std::ceil(bounds->height))};
                     hotspot = entity->object->position() - Vec2{bounds->x, bounds->y};
+                }
+            } else if (entity->actor != nullptr && entity->actor->isRigged()) {
+                // Every drawn node sprite in rig space, mirrored as shown (not scaled); the hotspot
+                // is the rig's origin within them.
+                const float mirror = entity->actor->flipX() ? -1.0f : 1.0f;
+                if (const auto bounds = entity->actor->pose().bounds(Transform2D::scaling(mirror, 1.0f))) {
+                    size = {static_cast<int>(std::ceil(bounds->width)), static_cast<int>(std::ceil(bounds->height))};
+                    hotspot = {-bounds->x, -bounds->y};
                 }
             } else if (const auto shown = channelsOf(*entity).shown()) {
                 const auto& frame = *shown->sprite;

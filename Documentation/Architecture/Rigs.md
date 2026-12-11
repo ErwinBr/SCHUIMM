@@ -22,7 +22,10 @@ system, and depends on no graphics, actors, rooms or scripts:
 | `Pose.h` | `bindClip`, `BoundClip`, `Pose` (evaluation, composition, drawing order, bounds) |
 
 Rigs and clips are immutable once loaded and shared through `shared_ptr`; each entity that uses
-them keeps its own pose and playback.
+them keeps its own pose and playback. Actors use them through a `rig` in their resource
+([Rigged actors](#rigged-actors)). A player's `AnimationClipRef` holds either a sprite clip or a
+bound keyframe clip; `AnimationPlayer` needs only the timing both have (`fps`, `length`, `loop`),
+so playback, waiting, completion and saving work the same for both.
 
 ## Terms
 
@@ -211,6 +214,10 @@ parent therefore **shears**, as artwork attached to a stretched part should.
 A transform with zero determinant (a scale of 0) is valid: its sprite degenerates to a line or a
 point and draws nothing visible.
 
+Rotations by whole quarter turns (90, 180, −270, 3690 degrees…) are exact: their sines and
+cosines are exactly 0 and ±1, never a floating-point residue such as sin(π) ≈ −8.7·10⁻⁸, so
+pixel art turned by a quarter stays on whole pixels and measures to whole numbers.
+
 ### Visual inheritance
 
 - **Visibility:** a node is shown only if it and every ancestor are visible.
@@ -240,6 +247,99 @@ Evaluation is deterministic: the same rig, clips and positions give bit-identica
 pose sizes its buffers for its rig on the first evaluation and reuses them; evaluating the same
 rig again allocates nothing, so a pose can be evaluated every frame. Callers keep a pose per
 entity and evaluate it only when something changed.
+
+## Rigged actors
+
+An actor resource uses either traditional artwork (`animation_resources`, sprite clips) or a
+rig, never both ([Actors.md](Actors.md#the-actor-resource-format-version-1)):
+
+```json
+{
+  "version": 1,
+  "id": "puppet",
+  "rig": "Actors/Puppet/puppet.rig.json",
+  "channels": ["gesture"],
+  "animations": {
+    "idle": { "any": { "clip": "Actors/Puppet/idle.clip.json" } },
+    "walk": { "east": { "clip": "Actors/Puppet/walk.clip.json" },
+              "west": { "clip": "Actors/Puppet/walk.clip.json", "flip_x": true } },
+    "wave": { "any": { "clip": "Actors/Puppet/wave.clip.json" }, "on_finish": "release" }
+  },
+  "default_animation": "idle",
+  "default_facing": "east"
+}
+```
+
+- A rigged actor's mapping is `{ "clip": <*.clip.json>, "flip_x" }`; facings, `any`,
+  `fallback`, `on_finish`, channels, movement and every other actor property work as for
+  traditional actors.
+- **Binding happens once, when the actor resource loads.** Every clip the actor names is bound
+  to its rig (`bindClip`); a clip that does not fit the rig fails the actor resource then, with
+  the mapping's path (`puppet.actor.json: animations.wave.any.clip: ...`). A clip named by several
+  mappings is bound once and shared, so the east and west walks above are the same clip (only
+  the mirroring differs).
+- Rigs and clips are cached by the actor library (`ActorLibrary::loadRig`,
+  `loadKeyframeClip`) and shared by every actor resource that names them; each actor resource
+  binds the clips it uses to its own rig.
+
+### Channels and the pose
+
+The actor's playback channels play keyframe clips exactly as they play sprite clips: the same
+`play_animation`, `stop_animation`, completion (`hold`/`release`), waiting and events
+([Animation.md](Animation.md#playback-channels)). Every contributing channel adds its clip at its
+own position, in ascending precedence (`AnimationChannels::contributions`), so per node property
+**the latest-started channel that animates it wins**, base included. With no contributing
+channel (all stopped or released) the rig shows its **rest pose**: a rigged actor never
+disappears because its animation stopped.
+
+Each actor keeps one `Pose` (`ActorInstance::pose()`), evaluated on demand and only again when a
+contribution changed (another clip, another position, a channel starting or stopping);
+drawing, picking and measuring share it. Contributions are gathered into a fixed array of at
+most 16 (the channel limit), so a frame allocates nothing once the pose's buffers are sized.
+
+### Placement in the room
+
+`ActorInstance::rigTransform()` maps rig space into the room: the rig's origin on the actor's
+ground point, scaled by its effective scale (perspective and base scale), and mirrored
+horizontally when the front channel's mapping has `flip_x` (the channel that decides what is
+shown, or base when none contributes). The room's projection and the actor's rotation, tint,
+opacity and light apply on top, as for every actor.
+
+### Drawing
+
+A rigged actor's draw item (`RoomDrawItem::parts`) holds its drawn node sprites back to front,
+each with its full quad → room transform (`rigTransform · spriteTransform`) and its node's
+inherited opacity and tint. They are drawn together, at the actor's place in the room's depth
+order. Each becomes a `Sprite` with a `transform`, which the shared sprite batcher applies to
+the quad's corners ([Graphics.md](Graphics.md#sprite-batching)): no backend change, and shear
+survives. The colour is the item's tint × light × node tint, the alpha the item's opacity × node
+opacity.
+
+Textures are prepared with the room for **every** sprite the actor can show: its rig's rest
+sprites and every sprite of every clip it names, so a sprite only a clip switches to is ready
+before it is first shown (`ActorResource::forEachSprite`).
+
+### Picking, bounds and measuring
+
+- **Picking:** without a hit area, the node sprites are tested front to back: the point goes
+  through each part's inverse transform into sprite pixels and is checked against that image's
+  alpha mask (every image the actor can show has one). A part with a singular transform (a
+  scale of 0) covers nothing and is skipped. A custom hit area replaces the artwork, as for
+  traditional actors.
+- **Bounds** (screen bounds, speech placement): `Pose::bounds(rigTransform)`, the rectangle
+  around every drawn node sprite.
+- **Measuring** (`get_size`, `get_width`, `get_height`, `get_hotspot`): the bounds of every drawn
+  node sprite in rig space, mirrored as shown but not scaled (as a traditional actor's frame size
+  ignores its scale), rounded up to whole pixels; the hotspot is the rig's origin within them.
+
+### Saving
+
+A rigged actor's channels are saved like any others: each channel's animation, playback state,
+completion and precedence ([Snapshots.md](Snapshots.md#animation-playback)). Restoring checks
+positions and statuses against the bound keyframe clip (its length and loop), and the pose
+follows from the restored channels, so a restored actor shows exactly the pose it was saved
+with. The rig, its clips, their spritesheets and every page and image they name are part of the
+content fingerprint ([Snapshots.md](Snapshots.md#the-content-manifest)).
 
 ## Limits
 
@@ -283,4 +383,20 @@ events.
   precedence per property with fallback to the rest pose, sprite switching and hiding,
   fractional interpolation of position and scale, bounds, determinism and buffer reuse, singular
   transforms;
-- loading rigs and clips from assets through the shared caches.
+- loading rigs and clips from assets through the shared caches;
+- exact quarter turns.
+
+`Tests/Room/RiggedActorTests.cpp` covers rigged actors: loading the rig and binding each clip
+once (shared by mappings), the sprites an actor can show, invalid resources (rig and
+`animation_resources` together, wrong file kinds, a missing rig, a `resource` in a rigged
+mapping, a clip that does not fit the rig); channels animating the pose by latest start,
+`release` and `hold`, the rest pose with every channel stopped; the pose cache; drawing parts
+with full transforms, mirroring and scaling about the ground point; bounds; picking through node
+transforms (alpha, turned nodes, singular transforms, custom hit areas); and channel state round
+trips with the refusal of a position past a clip's end.
+`Tests/Graphics/RoomGraphicsTests.cpp` (`RoomGraphics_PreparesAndDrawsRiggedActors`) prepares
+textures for rest and clip-only sprites and draws parts with their transforms, opacity and tint;
+`SpriteBatcherTests.cpp` checks a sprite transform with shear.
+`Tests/Adventure/RuntimeTests.cpp` (`Runtime_RiggedActorsMeasureEveryDrawnNode`) measures a rigged
+actor through the script natives, and `SnapshotTests.cpp`
+(`Manifest_RigsClipsTheirSheetsAndImagesAreListed`) checks the fingerprint.

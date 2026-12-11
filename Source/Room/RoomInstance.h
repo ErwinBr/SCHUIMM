@@ -276,6 +276,9 @@ void sortScenePlacements(std::vector<ScenePlacement>& placements);
 // Whether a text object's rectangle (RoomObject::textBounds) covers a point; never for empty text.
 [[nodiscard]] bool textCovers(const std::optional<RectF>& bounds, Vec2 point) noexcept;
 [[nodiscard]] bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 point, const AlphaMask& mask);
+// A rigged actor's drawn node sprites, back to front, each with its quad -> room transform and
+// inherited opacity and tint; empty for a traditional actor or when no node is drawn.
+[[nodiscard]] std::vector<RoomSprite> rigParts(const ActorInstance& actor);
 [[nodiscard]] bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 point,
                                      const std::map<AssetPath, std::shared_ptr<const AlphaMask>>& masks);
 

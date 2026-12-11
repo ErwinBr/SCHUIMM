@@ -62,11 +62,10 @@ bool AnimationPlayer::fits(const AnimationClipRef& clip, const State& state) noe
     if (state.hasClip != clip.isValid()) return false;
     if (state.status > PlaybackStatus::Finished) return false;
     if (!clip.isValid()) return state.status == PlaybackStatus::Stopped && state.position == 0;
-    const AnimationClip& resolved = clip.clip();
-    const std::uint64_t end = static_cast<std::uint64_t>(resolved.length) * timelineUnitsPerFrame;
+    const std::uint64_t end = static_cast<std::uint64_t>(clip.length()) * timelineUnitsPerFrame;
     switch (state.status) {
     case PlaybackStatus::Stopped: return state.position == 0;
-    case PlaybackStatus::Finished: return !resolved.loop && state.position == end;
+    case PlaybackStatus::Finished: return !clip.loop() && state.position == end;
     case PlaybackStatus::Playing:
     case PlaybackStatus::Paused: return state.position < end;
     }
@@ -86,12 +85,12 @@ bool AnimationPlayer::restoreState(AnimationClipRef clip, const State& state) no
 AdvanceResult AnimationPlayer::advance(std::uint64_t flicks) noexcept
 {
     if (status_ != PlaybackStatus::Playing || flicks == 0) return {};
-    const AnimationClip& clip = clip_.clip();
+    const AnimationClipRef& clip = clip_;
     // length <= 2^20 and timelineUnitsPerFrame < 2^30: end < 2^50. flicks <= 7.056e14 < 2^50 and
     // fps <= 240 < 2^8: delta < 2^58. position_ <= end. No sum or product below can overflow.
-    const std::uint64_t end = static_cast<std::uint64_t>(clip.length) * timelineUnitsPerFrame;
-    const std::uint64_t delta = std::min(flicks, maxAdvanceFlicks) * clip.fps;
-    if (clip.loop) {
+    const std::uint64_t end = static_cast<std::uint64_t>(clip.length()) * timelineUnitsPerFrame;
+    const std::uint64_t delta = std::min(flicks, maxAdvanceFlicks) * clip.fps();
+    if (clip.loop()) {
         position_ = (position_ + delta % end) % end;
         return {};
     }

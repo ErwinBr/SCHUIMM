@@ -129,11 +129,15 @@ minimap camera).
 Application code submits `Sprite`s (or `drawTexture`, `fillRect`, `drawTriangle`, text) to
 `Renderer2D`. A sprite has a texture (or none: a solid quad), a destination rectangle, an
 optional source rectangle in texels, an origin (pivot), a rotation (radians, clockwise on
-screen), a straight-alpha tint, horizontal/vertical flips and a `layer`.
+screen), a straight-alpha tint, horizontal/vertical flips, an optional `transform` and a
+`layer`. The transform is a full 2×3 affine matrix applied after the placement above and before
+the view, so a quad can be scaled differently along each axis and sheared (a rig node's sprite,
+[Rigs.md](Rigs.md#drawing)); it needs no flush and batches with every other sprite.
 
 **CPU side (`SpriteBatcher`, backend-independent, unit-tested).**
 1. Each submission is turned into a quad immediately: corners are rotated around the pivot,
-   transformed by the current view into target pixels, and get texture coordinates and the
+   transformed by the sprite's own transform (if any), then by the current view into target
+   pixels, and get texture coordinates and the
    premultiplied RGBA8 tint. Triangles are degenerate quads.
 2. At a flush the pending quads are ordered by `(layer, submission index)`. This is a stable
    order, made with `std::sort` and the index as tie-breaker, so it needs no temporary buffer. The
@@ -176,7 +180,10 @@ keeps their capacity); steady-state frames do not allocate (checked by a unit te
 tint with the opacity as its alpha (the batcher premultiplies it once). Entities with the
 default projection share the camera's view and batch together; one with parallax or a zoom
 factor is drawn under its own view (`setView`, which flushes), and the caller's view is restored
-afterwards. Rotated text objects are drawn under a view that turns around their anchor.
+afterwards. Rotated text objects are drawn under a view that turns around their anchor. A
+rigged actor is drawn as its node sprites, together and back to front, each with its full
+transform (turned about the actor's anchor by the actor's rotation) and its node's opacity and
+tint multiplying the actor's ([Rigs.md](Rigs.md#drawing)).
 
 **Statistics.** `Renderer2D::lastFrameStatistics()` reports the previous frame's quads, draw
 calls, flushes and render-target switches. The demo shows them on screen.

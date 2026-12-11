@@ -29,11 +29,28 @@ Result<BoundClip> bindClip(const Rig& rig, std::shared_ptr<const KeyframeClip> c
     return bound;
 }
 
+namespace {
+
+// A rotation by `degrees`, exact for whole quarter turns (sin(pi) is not 0 in floating point,
+// which would blur pixel art and make measurements off by a hair).
+Transform2D rotationByDegrees(float degrees) noexcept
+{
+    const double turns = static_cast<double>(degrees) / 90.0;
+    if (turns == std::floor(turns)) {
+        const auto quarter = static_cast<long long>(std::fmod(turns, 4.0) + 4.0) % 4;
+        constexpr float cosines[] = {1.0f, 0.0f, -1.0f, 0.0f};
+        constexpr float sines[] = {0.0f, 1.0f, 0.0f, -1.0f};
+        return {cosines[quarter], sines[quarter], -sines[quarter], cosines[quarter], 0.0f, 0.0f};
+    }
+    return Transform2D::rotation(static_cast<float>(static_cast<double>(degrees) * std::numbers::pi / 180.0));
+}
+
+} // namespace
+
 Transform2D nodeLocalTransform(const NodeValues& values) noexcept
 {
-    const float radians = static_cast<float>(static_cast<double>(values.rotation) * std::numbers::pi / 180.0);
     Transform2D local = Transform2D::translation(values.position);
-    if (values.rotation != 0.0f) local = local * Transform2D::rotation(radians);
+    if (values.rotation != 0.0f) local = local * rotationByDegrees(values.rotation);
     return local * Transform2D::scaling(values.scale.x * (values.flipX ? -1.0f : 1.0f),
                                         values.scale.y * (values.flipY ? -1.0f : 1.0f));
 }

@@ -35,6 +35,7 @@
 
 #include "Animation/AnimationPlayer.h"
 #include "Animation/AnimationTime.h"
+#include "Core/Common/Transform2D.h"
 #include "Room/AnimationChannels.h"
 #include "Room/RoomEvents.h"
 #include "Core/Common/Error.h"
@@ -50,6 +51,7 @@
 #include "Room/RoomResource.h"
 #include "Script/Runtime/Value.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -192,11 +194,7 @@ public:
     [[nodiscard]] const std::string& animation() const noexcept { return channels_.base().animation; }
     [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return channels_.base().player; }
     [[nodiscard]] animation::PlaybackStatus playbackStatus() const noexcept { return player().status(); }
-    [[nodiscard]] bool flipX() const noexcept
-    {
-        const auto shown = channels_.shown();
-        return shown && shown->flipX;
-    }
+    [[nodiscard]] bool flipX() const noexcept { return channels_.mirrored(); }
     // The logical animation request's identity on base (see the class comment).
     [[nodiscard]] std::uint64_t animationSelection() const noexcept { return animationSelection_; }
     // Plays `name` on `channel`. NotFound if the actor has no such animation or channel, or the
@@ -223,8 +221,23 @@ public:
     // fractional position, so a frozen actor, which is not advanced, resumes where it stopped.
     bool advanceAnimation(double seconds) noexcept { return update(animation::animationFlicks(seconds)); }
 
+    // --- Rigs ----------------------------------------------------------------------------------
+    // A rigged actor (ActorResource::rig) draws its rig's nodes instead of one sprite.
+    [[nodiscard]] bool isRigged() const noexcept { return resource_->isRigged(); }
+    // A rigged actor's pose now: the rig's rest pose with the contributing channels' keyframe
+    // clips applied in precedence order (Pose.h). Evaluated again only when a contribution (clip
+    // or position) changed; evaluating allocates nothing once the buffers are sized.
+    // Requires isRigged().
+    [[nodiscard]] const animation::Pose& pose() const;
+    // Rig space -> room space: the rig's origin on the ground point, the effective scale, and the
+    // mapping's mirroring (Rigs.md, "Transforms"). Defined for every actor.
+    [[nodiscard]] Transform2D rigTransform() const noexcept;
+    // A rigged actor's artwork bounds in room space (every drawn node sprite); nullopt if nothing
+    // is drawn.
+    [[nodiscard]] std::optional<RectF> rigBounds() const;
+
     // The sprite shown (AnimationChannels::shown) as it is to be drawn (also when invisible:
-    // callers skip those).
+    // callers skip those). Traditional artwork only (!isRigged()).
     [[nodiscard]] ActorRenderState renderState() const;
 
     // Session snapshots (Snapshots.md): the actor's own state, without its movement (restored
@@ -300,6 +313,11 @@ private:
     bool lightMapEnabled_;
     Perspective perspective_;
     AnimationChannels channels_;
+    // A rigged actor's pose and the contributions it was evaluated with.
+    mutable animation::Pose pose_;
+    mutable std::array<animation::PoseContribution, maxAnimationChannels> poseContributions_{};
+    mutable std::size_t poseContributionCount_ = 0;
+    mutable bool poseEvaluated_ = false;
     float walkSpeed_;
     MovementController movement_;
     // The room's event sink (set by RoomInstance; null outside a room).

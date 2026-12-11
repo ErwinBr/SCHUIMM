@@ -9641,3 +9641,44 @@ SCHUIMM_TEST(CameraDirection_BothZoomFunctionsTakeTheSameZooms)
     CHECK_EQ(camera.zoom(), 2.0f);
     CHECK_EQ(g.joined(), std::string("zoomed\n"));
 }
+
+// Milestone 4.10 Part II: a rigged actor measures as all its drawn node sprites in rig space
+// (mirrored as shown, not scaled); its channels play keyframe clips through the same natives.
+SCHUIMM_TEST(Runtime_RiggedActorsMeasureEveryDrawnNode)
+{
+    Game g(R"(
+func measure():
+	var puppet = get_actor("cook")
+	print(get_size(puppet))
+	print(get_hotspot(puppet))
+	print(get_width(puppet))
+	print(get_animation(puppet))
+	play_animation(puppet, "wave", "gesture")
+	print(get_animation(puppet, "gesture"))
+	print(get_size(puppet))
+	set_direction(puppet, Direction.WEST)
+	print(get_hotspot(puppet))
+)");
+    g.write("Art/puppet.rig.json", R"({ "version": 1, "nodes": [
+  { "name": "body", "sprite": { "image": "Art/sheet.png", "source": [0, 0, 10, 20], "pivot": [5, 20] } },
+  { "name": "arm", "parent": "body", "position": [8, -15], "sprite": { "image": "Art/sheet.png", "source": [10, 0, 4, 10], "pivot": [2, 0] } } ] })");
+    g.write("Art/stand.clip.json", R"({ "version": 1, "fps": 10, "length": 10, "loop": true, "tracks": [
+  { "node": "body", "property": "position", "keyframes": [ { "frame": 0, "value": [0, 0] } ] } ] })");
+    // The arm raised straight up: it reaches 10 pixels above its shoulder.
+    g.write("Art/wave.clip.json", R"({ "version": 1, "fps": 10, "length": 10, "loop": false, "tracks": [
+  { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": 180 } ] } ] })");
+    g.write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch", "rig": "Art/puppet.rig.json",
+  "channels": ["gesture"],
+  "animations": { "idle": { "any": { "clip": "Art/stand.clip.json" } },
+                  "walk": { "any": { "clip": "Art/stand.clip.json" } },
+                  "wave": { "south": { "clip": "Art/wave.clip.json" }, "west": { "clip": "Art/wave.clip.json", "flip_x": true } } },
+  "default_animation": "idle", "default_facing": "south", "perspective_scale": false,
+  "movement": { "speed": 100, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false } })");
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    REQUIRE(g.runtime->start("measure").has_value());
+    g.frames(1, 0.0);
+    CHECK(g.errors.empty());
+    CHECK_EQ(g.joined(), std::string("vec2(15.0, 20.0)\nvec2(5.0, 20.0)\n15\nidle\nwave\nvec2(15.0, 25.0)\n"
+                                     "vec2(10.0, 25.0)\n"));
+}

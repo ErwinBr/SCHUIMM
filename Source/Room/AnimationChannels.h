@@ -20,7 +20,9 @@
 //   Finished         contributes if its completion behaviour is Hold, not if it is Release
 //   Stopped          contributes nothing
 // When no channel contributes, sprite artwork shows the first frame of base's clip: the
-// appearance a stopped entity always had (the rest pose of a single-sprite entity).
+// appearance a stopped entity always had. A rigged actor's channels play keyframe clips: each
+// contributing one animates the node properties it has tracks for, the latest started winning
+// per property (contributions(), Pose.h); with none, the rig shows its rest pose.
 //
 // Completion: a non-looping playback finishes at its end in both cases (operations waiting for
 // it complete then); `Hold` keeps its last pose, `Release` removes its contribution.
@@ -31,6 +33,7 @@
 
 #include "Animation/AnimationPlayer.h"
 #include "Animation/AnimationResource.h"
+#include "Animation/Pose.h"
 #include "Core/Common/Error.h"
 #include "Room/AnimationEnd.h"
 #include "Room/RoomEvents.h"
@@ -125,7 +128,14 @@ public:
         const animation::SpriteDefinition* sprite = nullptr;
         bool flipX = false;
     };
+    // Sprite clips only: nullopt when the front channel (or, with none, base) plays a keyframe
+    // clip.
     [[nodiscard]] std::optional<Shown> shown() const noexcept;
+    // Whether the artwork is mirrored: the front channel's mapping, or else base's.
+    [[nodiscard]] bool mirrored() const noexcept;
+    // The contributing keyframe clips, in ascending precedence (Pose::evaluate's order), written
+    // to `out`; returns how many. Allocates nothing.
+    [[nodiscard]] std::size_t contributions(std::span<animation::PoseContribution, maxAnimationChannels> out) const noexcept;
 
     // Session snapshots: every channel in declaration order, and the precedence counter.
     struct ChannelState {

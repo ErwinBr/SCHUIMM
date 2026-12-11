@@ -208,9 +208,12 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   the latest started wins. A script can wait for a non-looping playback to finish. Completion
   (`hold` or `release`) belongs to the animation; the script language has no optional arguments,
   so `play_animation` has no per-call override.
-  [Rigs and keyframe clips](Rigs.md) load and evaluate, but nothing plays them yet (Milestone 4.10
-  Part II, Stage C). Rigs have no mesh deformation, inverse kinematics or constraints; at most
-  1024 nodes, 64 levels deep.
+  Only actors can be [rigged](Rigs.md#rigged-actors); room objects, scenery layers and items use
+  sprite clips. An actor has either a rig or sprite animations, never both, and one rig for its
+  whole life (no rig changes at run time). Rigs have no mesh deformation, inverse kinematics or
+  constraints; at most 1024 nodes, 64 levels deep. A rigged actor is picked by the alpha of its
+  node sprites or by its hit area; its measured size is its drawn nodes' bounding rectangle, not
+  a tight outline.
 * Clip frame rates are whole numbers from 1 to 240 FPS (no 23.976), and a clip is at most 2^20
   timeline frames. Animation time is rounded to the nearest flick (1/705 600 000 s) once per
   update: exact for every common update rate, at most half a flick per update otherwise (at

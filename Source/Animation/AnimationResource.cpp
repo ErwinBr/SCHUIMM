@@ -1,5 +1,7 @@
 #include "Animation/AnimationResource.h"
 
+#include "Animation/Pose.h"
+
 #include <algorithm>
 
 namespace schuimm::animation {
@@ -26,7 +28,25 @@ std::optional<AnimationClipRef> AnimationClipRef::find(std::shared_ptr<const Ani
     if (!resource) return std::nullopt;
     const auto index = resource->findClip(name);
     if (!index) return std::nullopt;
-    return AnimationClipRef(std::move(resource), *index);
+    AnimationClipRef ref;
+    const AnimationClip& clip = resource->clips[*index];
+    ref.fps_ = clip.fps;
+    ref.length_ = clip.length;
+    ref.loop_ = clip.loop;
+    ref.resource_ = std::move(resource);
+    ref.index_ = *index;
+    return ref;
+}
+
+AnimationClipRef AnimationClipRef::keyframes(std::shared_ptr<const BoundClip> clip)
+{
+    AnimationClipRef ref;
+    if (!clip || !clip->clip) return ref;
+    ref.fps_ = clip->clip->fps;
+    ref.length_ = clip->clip->length;
+    ref.loop_ = clip->clip->loop;
+    ref.keyframes_ = std::move(clip);
+    return ref;
 }
 
 } // namespace schuimm::animation

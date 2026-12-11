@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Common/Geometry.h"
+#include "Core/Common/Transform2D.h"
 #include "Graphics/Interface/Color.h"
 #include "Graphics/Interface/Texture.h"
 
@@ -35,6 +36,11 @@ struct Sprite {
     // Mirror the texture horizontally / vertically within the destination.
     bool flipX = false;
     bool flipY = false;
+
+    // An extra transform applied after the placement above (destination, origin, rotation), before
+    // the view: a full affine matrix, so a sprite can be sheared or scaled differently along each
+    // axis (a rig node's quad: Pose::spriteTransform). nullopt: none.
+    std::optional<Transform2D> transform;
 
     // Drawing order: lower layers first. Sprites on the same layer are drawn in the order they
     // were submitted. Ordering applies between flushes (see Renderer2D).

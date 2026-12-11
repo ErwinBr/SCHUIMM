@@ -279,3 +279,24 @@ SCHUIMM_TEST(SpriteBatcher_ReusesMemoryAfterWarmUp)
     }
     CHECK_EQ(batcher.capacityBytes(), warm);
 }
+
+// Milestone 4.10 Part II: a sprite's own transform (a rig node's quad) comes after its placement
+// and before the view, and keeps shear.
+SCHUIMM_TEST(SpriteBatcher_AppliesASpriteTransformBeforeTheView)
+{
+    TestTexture texture;
+    SpriteBatcher batcher;
+    batcher.setTransform(Transform2D::translation({100, 0}));
+    Sprite sprite;
+    sprite.texture = &texture;
+    sprite.destination = {0, 0, 2, 4};
+    // A shear: x' = x + y, y' = 2y, then moved by (10, 20).
+    sprite.transform = Transform2D{1, 0, 1, 2, 10, 20};
+    batcher.add(sprite, texture);
+    batcher.build();
+    const auto v = batcher.vertices();
+    checkVertex(v[0], 110, 20, 0, 0);  // (0, 0)
+    checkVertex(v[1], 112, 20, 1, 0);  // (2, 0)
+    checkVertex(v[2], 116, 28, 1, 1);  // (2, 4)
+    checkVertex(v[3], 114, 28, 0, 1);  // (0, 4)
+}

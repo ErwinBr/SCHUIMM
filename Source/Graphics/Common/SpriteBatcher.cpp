@@ -97,7 +97,7 @@ void SpriteBatcher::add(const Sprite& sprite, const Texture& texture)
     if (sprite.rotation != 0.0f) {
         model = model * Transform2D::rotation(sprite.rotation);
     }
-    const Transform2D toTarget = transform_ * model;
+    const Transform2D toTarget = sprite.transform ? transform_ * *sprite.transform * model : transform_ * model;
 
     const auto rgba = premultipliedRgba8(sprite.tint);
     const float u[4] = {u0, u1, u1, u0};

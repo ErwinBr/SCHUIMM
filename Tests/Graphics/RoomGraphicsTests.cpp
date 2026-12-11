@@ -7,6 +7,8 @@
 
 #include "Animation/AnimationResourceLoader.h"
 #include "Animation/AnimationTime.h"
+#include "Animation/KeyframeClipLoader.h"
+#include "Animation/RigLoader.h"
 #include "Animation/SpriteSheetLoader.h"
 #include "Core/Logging/Logger.h"
 #include "Resource/Image/ImageLoader.h"
@@ -18,6 +20,7 @@
 #include "Script/Runtime/ScriptHost.h"
 
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <string_view>
 
@@ -454,4 +457,90 @@ SCHUIMM_TEST(RoomGraphics_AnOversizedPageFailsWithItsPath)
     const auto prepared = RoomTextures::prepare(textures, scene.room);
     REQUIRE(!prepared.has_value());
     CHECK(prepared.error().message.contains("Images/interlaced_rgba_5x5.png"));
+}
+
+// Milestone 4.10 Part II: a rigged actor. Its rig's rest sprites and its clips' sprites are all
+// prepared with the room (a sprite only a clip switches to as well); it is drawn as its node
+// sprites, back to front, each with its full transform and its node's opacity and tint.
+SCHUIMM_TEST(RoomGraphics_PreparesAndDrawsRiggedActors)
+{
+    const AssetLocator locator = testAssetLocator();
+    const animation::ImageSizeFunction sizes = [&locator](const AssetPath& image) -> Result<Extent2D> {
+        auto info = loadImageInfo(locator, image);
+        if (!info) return std::unexpected(info.error());
+        return info->size;
+    };
+    auto rig = animation::decodeRig(bytesOf(R"({ "version": 1, "nodes": [
+        { "name": "body", "opacity": 0.5, "tint": "#808080", "draw_order": 1,
+          "sprite": { "image": "Images/rgba_4x2.png", "pivot": [2, 2] } },
+        { "name": "hat", "parent": "body", "position": [0, -2], "rotation": 90,
+          "sprite": { "image": "Images/rgb_3x1.png", "pivot": [0, 1] } } ] })"),
+                                    "blob.rig.json", sizes, {});
+    REQUIRE(rig.has_value());
+    auto clip = animation::decodeKeyframeClip(bytesOf(R"({ "version": 1, "fps": 10, "length": 10, "loop": true, "tracks": [
+        { "node": "hat", "property": "sprite", "keyframes": [
+          { "frame": 0, "value": { "image": "Images/rgb_3x1.png", "pivot": [0, 1] } },
+          { "frame": 5, "value": { "image": "Images/interlaced_rgba_5x5.png", "pivot": [0, 5] } } ] } ] })"),
+                                              "blob.clip.json", sizes, {});
+    REQUIRE(clip.has_value());
+    const auto sharedRig = std::make_shared<const animation::Rig>(std::move(*rig));
+    const auto sharedClip = std::make_shared<const animation::KeyframeClip>(std::move(*clip));
+    const RigResolvers rigs{
+        [sharedRig](const AssetPath&) -> Result<std::shared_ptr<const animation::Rig>> { return sharedRig; },
+        [sharedClip](const AssetPath&) -> Result<std::shared_ptr<const animation::KeyframeClip>> { return sharedClip; }};
+    auto actor = decodeActorResource(bytesOf(R"({ "version": 1, "id": "blob", "rig": "Anim/blob.rig.json",
+        "animations": { "idle": { "any": { "clip": "Anim/blob.clip.json" } } },
+        "default_animation": "idle", "default_facing": "south" })"),
+                                     "blob.actor.json", {}, rigs);
+    if (!actor) std::fprintf(stderr, "%s\n", actor.error().message.c_str());
+    REQUIRE(actor.has_value());
+    RoomResource resource;
+    resource.id = "rigged";
+    resource.size = {100, 100};
+    resource.actors.push_back(ActorPlacement{"blob", AssetPath::parse("Actors/blob.actor.json").value(), {40, 60},
+                                             std::nullopt, std::nullopt, 2.0f, std::nullopt, std::nullopt});
+    const LoadedRoom room{std::make_shared<const RoomResource>(std::move(resource)), nullptr,
+                          {std::make_shared<const ActorResource>(std::move(*actor))}, nullptr, {}, {}};
+
+    FakeRenderer renderer;
+    ResourceCache<Image> images(locator, loadImage);
+    TextureCache textures(renderer, images);
+    const auto prepared = RoomTextures::prepare(textures, room);
+    REQUIRE(prepared.has_value());
+    CHECK_EQ(prepared->size(), std::size_t{3});
+    CHECK(prepared->find(AssetPath::parse("Images/interlaced_rgba_5x5.png").value()) != nullptr);
+
+    Logger logger{LogLevel::Error};
+    script::ScriptHost host{logger};
+    const auto instance = RoomInstance::create(room, host).value();
+    REQUIRE(drawRoom(renderer, instance->drawList(), *prepared).has_value());
+    REQUIRE(renderer.sprites.size() == 2);
+    // The hat first (draw order 0), turned a quarter clockwise about its pivot, then the body.
+    const Sprite& hat = renderer.sprites[0];
+    const Sprite& body = renderer.sprites[1];
+    CHECK(hat.texture == prepared->find(AssetPath::parse("Images/rgb_3x1.png").value()));
+    CHECK(hat.destination == (RectF{0, 0, 3, 1}));
+    REQUIRE(hat.transform.has_value() && body.transform.has_value());
+    // Body: pivot (2, 2) on the ground point, scaled by 2.
+    const Vec2 bodyCorner = body.transform->apply({0, 0});
+    CHECK_NEAR(bodyCorner.x, 36, 1e-4);
+    CHECK_NEAR(bodyCorner.y, 56, 1e-4);
+    // Hat: its pivot (0, 1) on (0, -2) of the body, turned: (3, 1) - pivot = (3, 0) -> (0, 3).
+    const Vec2 hatPivot = hat.transform->apply({0, 1});
+    CHECK_NEAR(hatPivot.x, 40, 1e-4);
+    CHECK_NEAR(hatPivot.y, 56, 1e-4);
+    const Vec2 hatTip = hat.transform->apply({3, 1});
+    CHECK_NEAR(hatTip.x, 40, 1e-4);
+    CHECK_NEAR(hatTip.y, 62, 1e-4);
+    // Opacity and tint are inherited by the hat; tint is premultiplied later, in the batcher.
+    CHECK_NEAR(body.tint.a, 0.5, 1e-4);
+    CHECK_NEAR(hat.tint.a, 0.5, 1e-4);
+    CHECK_NEAR(hat.tint.r, 128.0 / 255.0, 1e-4);
+    // Half way through the clip the hat switches to a sprite only the clip names.
+    instance->update(0.5);
+    renderer.sprites.clear();
+    REQUIRE(drawRoom(renderer, instance->drawList(), *prepared).has_value());
+    REQUIRE(renderer.sprites.size() == 2);
+    CHECK(renderer.sprites[0].texture == prepared->find(AssetPath::parse("Images/interlaced_rgba_5x5.png").value()));
+    CHECK_EQ(renderer.texturesCreated, 3);
 }

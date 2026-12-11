@@ -99,6 +99,9 @@ Status drawRoom(Renderer2D& renderer, const RoomDrawList& list, const RoomTextur
         if (item.sprite) {
             if (auto status = check(*item.sprite); !status) return status;
         }
+        for (const RoomSprite& part : item.parts) {
+            if (auto status = check(part); !status) return status;
+        }
     }
     const Transform2D saved = renderer.view();
     Transform2D current = saved;
@@ -110,7 +113,21 @@ Status drawRoom(Renderer2D& renderer, const RoomDrawList& list, const RoomTextur
     };
     for (const RoomDrawItem& item : list.items) {
         const Transform2D base = item.projection.value_or(saved);
-        if (item.sprite) {
+        if (!item.parts.empty()) {
+            // A rigged actor's node sprites: each placed by its full transform, then the item's
+            // rotation about its anchor; the node's opacity and tint multiply the item's.
+            useView(base);
+            const Transform2D turned = rotationAbout(item.anchor, item.rotation);
+            for (const RoomSprite& part : item.parts) {
+                Sprite sprite = makeSprite(part, textures, layer, dynamic);
+                sprite.transform = part.transform ? turned * *part.transform : turned;
+                sprite.tint = tintColor(item.tint, item.opacity * part.opacity, item.light);
+                sprite.tint.r *= part.tint[0];
+                sprite.tint.g *= part.tint[1];
+                sprite.tint.b *= part.tint[2];
+                renderer.drawSprite(sprite);
+            }
+        } else if (item.sprite) {
             useView(base);
             Sprite sprite = makeSprite(*item.sprite, textures, layer, dynamic);
             applyAppearance(sprite, item.anchor, item.rotation, item.tint, item.opacity, item.light);

@@ -7,6 +7,8 @@
 #include "Room/InteractionPointLoader.h"
 #include "Room/SpeechStyleLoader.h"
 
+#include <map>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -22,9 +24,10 @@ constexpr std::uint64_t maxActorFileBytes = 16u << 20;
 
 class Decoder : public json::Decoder {
 public:
-    Decoder(std::string_view source, const AnimationResolver& animations)
+    Decoder(std::string_view source, const AnimationResolver& animations, const RigResolvers& rigs)
         : json::Decoder(source)
         , animations_(animations)
+        , rigs_(rigs)
     {
     }
 
@@ -32,7 +35,7 @@ public:
     {
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "actor resource", 1, actorResourceVersion, version));
-        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "script", "animation_resources", "animations",
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "script", "animation_resources", "rig", "animations",
                                               "default_animation", "channels", "default_facing", "default_scale",
                                               "perspective_scale", "light_map_enabled", "movement", "interactive", "hit_area", "interaction",
                                               "speech", "pauseable"}));
@@ -51,10 +54,21 @@ public:
             }
         }
 
-        SCHUIMM_JSON_TRY(required(root, "", "animation_resources", value));
-        SCHUIMM_JSON_TRY(readAnimationResources(*value, "animation_resources", actor));
+        // Traditional artwork (animation resources) or a rig, never both.
+        const Json* rig = optional(root, "rig");
+        const Json* resources = optional(root, "animation_resources");
+        if (rig != nullptr && resources != nullptr) {
+            return fail("rig", "an actor has either animation_resources (sprite animations) or a rig, not both");
+        }
+        if (rig != nullptr) {
+            SCHUIMM_JSON_TRY(readRig(*rig, "rig", actor));
+        } else {
+            SCHUIMM_JSON_TRY(required(root, "", "animation_resources", value));
+            SCHUIMM_JSON_TRY(readAnimationResources(*value, "animation_resources", actor));
+        }
         SCHUIMM_JSON_TRY(required(root, "", "animations", value));
         SCHUIMM_JSON_TRY(readAnimations(*value, "animations", actor));
+        if (actor.rig) actor.rig->clips = boundClips_;
 
         if (const Json* channels = optional(root, "channels")) {
             SCHUIMM_JSON_TRY(readChannels(*this, *channels, "channels", actor.channels));
@@ -165,6 +179,43 @@ private:
         return {};
     }
 
+    Status readRig(const Json& value, const std::string& path, ActorResource& actor) const
+    {
+        std::optional<AssetPath> asset;
+        SCHUIMM_JSON_TRY(readAssetPath(value, path, asset));
+        if (!asset->view().ends_with(".rig.json")) {
+            return fail(path, concat("must name a rig (*.rig.json), found '", asset->view(), "'"));
+        }
+        if (!rigs_.rigs || !rigs_.clips) return fail(path, "rigs cannot be loaded here");
+        auto rig = rigs_.rigs(*asset);
+        if (!rig) return makeError(rig.error().code, concat(source(), ": ", path, ": ", rig.error().message));
+        actor.rig = ActorRig{std::move(*asset), std::move(*rig), {}};
+        return {};
+    }
+
+    // A rigged actor's clip file, bound to its rig once however many mappings name it.
+    Status readRigClip(const Json& value, const std::string& path, const ActorRig& rig, ActorClipMapping& out) const
+    {
+        std::optional<AssetPath> asset;
+        SCHUIMM_JSON_TRY(readAssetPath(value, path, asset));
+        if (!asset->view().ends_with(".clip.json")) {
+            return fail(path, concat("must name a keyframe clip (*.clip.json), found '", asset->view(), "'"));
+        }
+        out.clipName = std::string(asset->view());
+        if (const auto bound = boundClips_.find(*asset); bound != boundClips_.end()) {
+            out.clip = animation::AnimationClipRef::keyframes(bound->second);
+            return {};
+        }
+        auto clip = rigs_.clips(*asset);
+        if (!clip) return makeError(clip.error().code, concat(source(), ": ", path, ": ", clip.error().message));
+        auto bound = animation::bindClip(*rig.rig, std::move(*clip), rig.path.view(), asset->view());
+        if (!bound) return makeError(bound.error().code, concat(source(), ": ", path, ": ", bound.error().message));
+        auto shared = std::make_shared<const animation::BoundClip>(std::move(*bound));
+        boundClips_.emplace(*asset, shared);
+        out.clip = animation::AnimationClipRef::keyframes(std::move(shared));
+        return {};
+    }
+
     Status readAnimations(const Json& value, const std::string& path, ActorResource& actor) const
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
@@ -230,8 +281,17 @@ private:
                        ActorClipMapping& out) const
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
-        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"resource", "clip", "flip_x"}));
         const Json* field = nullptr;
+        if (actor.rig) {
+            SCHUIMM_JSON_TRY(onlyKnown(value, path, {"clip", "flip_x"}));
+            SCHUIMM_JSON_TRY(required(value, path, "clip", field));
+            SCHUIMM_JSON_TRY(readRigClip(*field, member(path, "clip"), *actor.rig, out));
+            if (const Json* flip = optional(value, "flip_x")) {
+                SCHUIMM_JSON_TRY(readBool(*flip, member(path, "flip_x"), out.flipX));
+            }
+            return {};
+        }
+        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"resource", "clip", "flip_x"}));
         SCHUIMM_JSON_TRY(required(value, path, "resource", field));
         const std::string resourcePath = member(path, "resource");
         SCHUIMM_JSON_TRY(readString(*field, resourcePath, out.resource));
@@ -264,14 +324,16 @@ private:
     }
 
     const AnimationResolver& animations_;
+    const RigResolvers& rigs_;
+    mutable std::map<AssetPath, std::shared_ptr<const animation::BoundClip>> boundClips_;
 };
 
 } // namespace
 
 Result<ActorResource> decodeActorResource(std::span<const std::byte> data, std::string_view sourceName,
-                                          const AnimationResolver& animations)
+                                          const AnimationResolver& animations, const RigResolvers& rigs)
 {
-    const Decoder decoder(sourceName, animations);
+    const Decoder decoder(sourceName, animations, rigs);
     return json::decodeDocument<ActorResource>(decoder, data,
                                                [&decoder](const Json& root) { return decoder.decodeRoot(root); });
 }
@@ -289,11 +351,11 @@ Status checkAssetExists(const AssetLocator& locator, const AssetPath& asset, std
 }
 
 Result<ActorResource> loadActorResource(const AssetLocator& locator, const AssetPath& asset,
-                                        const AnimationResolver& animations)
+                                        const AnimationResolver& animations, const RigResolvers& rigs)
 {
     auto bytes = locator.readBytes(asset, maxActorFileBytes);
     if (!bytes) return std::unexpected(bytes.error());
-    return decodeActorResource(*bytes, asset.view(), animations);
+    return decodeActorResource(*bytes, asset.view(), animations, rigs);
 }
 
 } // namespace schuimm::room

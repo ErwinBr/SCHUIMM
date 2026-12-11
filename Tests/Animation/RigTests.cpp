@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <numbers>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -694,4 +695,21 @@ SCHUIMM_TEST(Rig_LoadsRigsAndClipsFromAssets)
     CHECK(pose.nodes()[1].local.sprite->source == (RectI{0, 0, 2, 2}));
     const auto missing = loadRig(locator, test::assetPath("Puppet/none.rig.json"), images, sheetOf);
     CHECK(!missing.has_value());
+}
+
+// Whole quarter turns are exact (no sin(pi) residue), in either direction and over many turns.
+SCHUIMM_TEST(Pose_QuarterTurnsAreExact)
+{
+    for (const float degrees : {90.0f, 180.0f, 270.0f, -90.0f, -180.0f, 720.0f, 3690.0f}) {
+        NodeValues values;
+        values.rotation = degrees;
+        const Transform2D local = nodeLocalTransform(values);
+        const Vec2 p = local.apply({1.0f, 0.0f});
+        const double radians = static_cast<double>(degrees) * std::numbers::pi / 180.0;
+        CHECK_EQ(p.x, static_cast<float>(std::lround(std::cos(radians))));
+        CHECK_EQ(p.y, static_cast<float>(std::lround(std::sin(radians))));
+    }
+    NodeValues turned;
+    turned.rotation = 45.0f;
+    CHECK(near(nodeLocalTransform(turned).apply({1.0f, 0.0f}), {std::sqrt(0.5f), std::sqrt(0.5f)}));
 }

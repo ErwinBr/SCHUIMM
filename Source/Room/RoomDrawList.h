@@ -10,7 +10,8 @@
 //
 // Layers and objects are placed with their pivot on their position (Rooms.md), scaled about it by
 // the room's perspective when they take part; actors with their current frame's pivot on their
-// ground point, at their effective scale (ActorRenderState.h).
+// ground point, at their effective scale (ActorRenderState.h); a rigged actor as its node sprites,
+// each placed by its own transform (Rigs.md).
 // Flipping is already applied to the sprite (mirrored around the anchor); rotation, projection,
 // tint, light and opacity are the item's (EntityProjection.h). Fully transparent items are left out.
 
@@ -51,10 +52,16 @@ struct RoomText {
 struct RoomSprite {
     std::optional<AssetPath> image;
     RectI source;      // Image pixels.
-    RectF destination; // Room coordinates.
+    RectF destination; // Room coordinates (with a transform: the quad's own space).
     bool flipX = false;
     std::shared_ptr<const Image> dynamic;
     bool flipY = false;
+    // A rig node's sprite: `destination` is {0, 0, source size} in sprite pixels and this maps it
+    // into room coordinates (Pose::spriteTransform, then the actor's ActorInstance::rigTransform).
+    std::optional<Transform2D> transform{};
+    // A rig node's inherited opacity and tint, multiplying the item's.
+    float opacity = 1.0f;
+    std::array<float, 3> tint{1.0f, 1.0f, 1.0f};
 };
 
 // A sprite mirrored around `anchor` (the entity's position) by the manual flips, composed with
@@ -68,7 +75,7 @@ struct RoomDrawItem {
     float depth = 0.0f;       // Effective depth: ground y unless fixed (Rooms.md, Depth).
     std::size_t sequence = 0; // Tie-breaker (see above).
     std::size_t index = 0;    // Into the room's layers, objects or actors.
-    std::optional<RoomSprite> sprite; // Every item but a text object has one.
+    std::optional<RoomSprite> sprite; // Every item but a text object or a rigged actor has one.
     std::optional<RoomText> text{};   // A text object: drawn instead of a sprite.
     // The entity's projection (room -> screen) when it differs from the room's (parallax or zoom
     // factor); nullopt: the view the caller set for the room.
@@ -80,6 +87,9 @@ struct RoomDrawItem {
     LightColor light = neutralLight;  // The light map's colour at the entity; multiplies the tint.
     // A text object's perspective scale, about the anchor (a sprite's is in its destination).
     float textScale = 1.0f;
+    // A rigged actor: its drawn node sprites, back to front (Pose::drawOrder), drawn together at
+    // the actor's place in the order.
+    std::vector<RoomSprite> parts{};
 };
 
 [[nodiscard]] inline bool sceneDepthBefore(float leftDepth, std::size_t leftSequence,

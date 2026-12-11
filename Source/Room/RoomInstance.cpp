@@ -905,10 +905,37 @@ std::optional<RoomSprite> RoomInstance::spriteFor(const ScenePlacement& item) co
                        layer.appearance());
     }
     case RoomDrawKind::Object: return objectSprite(objects_[item.index]);
-    case RoomDrawKind::Actor: return frameSprite(actors_[item.index]->renderState());
+    case RoomDrawKind::Actor: {
+        const ActorInstance& actor = *actors_[item.index];
+        if (actor.isRigged()) return std::nullopt; // Its node sprites: rigParts.
+        return frameSprite(actor.renderState());
+    }
     case RoomDrawKind::Item: return std::nullopt;
     }
     return std::nullopt;
+}
+
+std::vector<RoomSprite> rigParts(const ActorInstance& actor)
+{
+    std::vector<RoomSprite> parts;
+    if (!actor.isRigged()) return parts;
+    const animation::Pose& pose = actor.pose();
+    const Transform2D toRoom = actor.rigTransform();
+    const auto nodes = pose.nodes();
+    parts.reserve(pose.drawOrder().size());
+    for (const std::size_t index : pose.drawOrder()) {
+        const animation::EvaluatedNode& node = nodes[index];
+        const animation::SpriteDefinition& sprite = *node.local.sprite;
+        RoomSprite part;
+        part.image = sprite.image;
+        part.source = sprite.source;
+        part.destination = RectF{0.0f, 0.0f, static_cast<float>(sprite.source.width), static_cast<float>(sprite.source.height)};
+        part.transform = toRoom * pose.spriteTransform(index);
+        part.opacity = node.opacity;
+        part.tint = node.tint;
+        parts.push_back(std::move(part));
+    }
+    return parts;
 }
 
 Extent2D RoomInstance::imageSize(const AssetPath& path) const noexcept
@@ -919,6 +946,7 @@ Extent2D RoomInstance::imageSize(const AssetPath& path) const noexcept
 
 std::optional<RectF> RoomInstance::artworkBounds(const ActorInstance& actor) const
 {
+    if (actor.isRigged()) return actor.rigBounds();
     if (!actor.channels().shown()) return std::nullopt;
     return frameSprite(actor.renderState()).destination;
 }
@@ -1040,6 +1068,18 @@ RoomDrawList RoomInstance::drawList(const SceneView& view) const
             list.items.push_back(styled(std::move(drawn), item));
             continue;
         }
+        if (item.kind == RoomDrawKind::Actor && actors_[item.index]->isRigged()) {
+            auto parts = rigParts(*actors_[item.index]);
+            if (parts.empty()) continue;
+            RoomDrawItem drawn;
+            drawn.kind = item.kind;
+            drawn.depth = item.depth;
+            drawn.sequence = item.sequence;
+            drawn.index = item.index;
+            drawn.parts = std::move(parts);
+            list.items.push_back(styled(std::move(drawn), item));
+            continue;
+        }
         if (auto sprite = spriteFor(item)) {
             list.items.push_back(styled({item.kind, item.depth, item.sequence, item.index, std::move(*sprite)}, item));
         }
@@ -1116,7 +1156,18 @@ script::Value RoomInstance::entityAt(Vec2 screen, const SceneView& view) const
             const auto& placement = resource().actors[item.index];
             const auto& area = placement.hitArea ? placement.hitArea : room_.actors[item.index]->hitArea;
             if (!actor.interactive() || transparent) continue;
-            if (area ? sceneAreaCovers(*area, position, actor.position(), actor.effectiveScale()) : spriteHits()) {
+            const auto rigHits = [&] {
+                // Front to back: the point in each node sprite's pixels (a singular transform
+                // covers nothing).
+                const auto parts = rigParts(actor);
+                for (auto part = parts.rbegin(); part != parts.rend(); ++part) {
+                    const auto toSprite = part->transform->inverse();
+                    if (toSprite && sceneSpriteCovers(*part, toSprite->apply(position), room_.alphaMasks)) return true;
+                }
+                return false;
+            };
+            if (area ? sceneAreaCovers(*area, position, actor.position(), actor.effectiveScale())
+                     : actor.isRigged() ? rigHits() : spriteHits()) {
                 return script::Value::fromActor(actor.handle());
             }
         } else if (item.kind == RoomDrawKind::Object) {

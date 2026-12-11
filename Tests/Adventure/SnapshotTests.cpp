@@ -1784,3 +1784,58 @@ SCHUIMM_TEST(Session_PreferencesStayAndTheGameCanQuitAfterARestore)
     CHECK(w.session->snapshotIneligibility().has_value());
     CHECK(!w.session->captureSnapshot().has_value());
 }
+
+// Milestone 4.10 Part II: a rigged actor's rig and keyframe clips are resources, as are the
+// spritesheets they use; every page of those sheets and every image they name is media, whether a
+// sprite uses it now or not.
+SCHUIMM_TEST(Manifest_RigsClipsTheirSheetsAndImagesAreListed)
+{
+    WorldGame w(nullptr, std::nullopt, [](const WorldGame& g) {
+        g.write("Art/page_a.png", test::opaquePng(16, 16));
+        g.write("Art/page_b.png", test::opaquePng(8, 8)); // No sprite on it.
+        g.write("Art/hand.png", test::opaquePng(4, 4));   // Only a clip shows it.
+        g.write("Art/puppet.sprites.json", R"({ "version": 1, "pages": { "a": "Art/page_a.png", "b": "Art/page_b.png" },
+  "sprites": { "body": { "page": "a", "source": [0, 0, 8, 16], "pivot": [4, 16] } } })");
+        g.write("Art/puppet.rig.json", R"({ "version": 1, "spritesheets": { "p": "Art/puppet.sprites.json" }, "nodes": [
+  { "name": "body", "sprite": { "sheet": "p", "sprite": "body" } }, { "name": "hand", "parent": "body" } ] })");
+        g.write("Art/idle.clip.json", R"({ "version": 1, "fps": 10, "length": 10, "loop": true, "tracks": [
+  { "node": "body", "property": "rotation", "keyframes": [ { "frame": 0, "value": 0 } ] } ] })");
+        g.write("Art/walk.clip.json", R"({ "version": 1, "fps": 10, "length": 10, "loop": true, "tracks": [
+  { "node": "hand", "property": "sprite", "keyframes": [ { "frame": 0, "value": { "image": "Art/hand.png" } } ] } ] })");
+        g.write("Actors/Walker.actor.json", R"({ "version": 1, "id": "walker", "rig": "Art/puppet.rig.json",
+  "animations": { "idle": { "any": { "clip": "Art/idle.clip.json" } }, "walk": { "any": { "clip": "Art/walk.clip.json" } } },
+  "default_animation": "idle", "default_facing": "south",
+  "movement": { "speed": 200, "walk_animation": "walk", "idle_animation": "idle" } })");
+    });
+    const AssetPath game = AssetPath::parse("Game.game.json").value();
+    const auto manifest = [&] {
+        auto built = buildGameManifest(*w.locator, game);
+        if (!built) std::fprintf(stderr, "%s\n", describe(built.error()).c_str());
+        REQUIRE(built.has_value());
+        return std::move(*built);
+    };
+    const GameManifest before = manifest();
+    const auto role = [&](std::string_view path) -> std::optional<ManifestRole> {
+        const ManifestEntry* entry = find(before, path);
+        return entry != nullptr ? std::optional(entry->role) : std::nullopt;
+    };
+    CHECK(role("Actors/Walker.actor.json") == ManifestRole::Resource);
+    CHECK(role("Art/puppet.rig.json") == ManifestRole::Resource);
+    CHECK(role("Art/idle.clip.json") == ManifestRole::Resource);
+    CHECK(role("Art/walk.clip.json") == ManifestRole::Resource);
+    CHECK(role("Art/puppet.sprites.json") == ManifestRole::Resource);
+    CHECK(role("Art/page_a.png") == ManifestRole::Media);
+    CHECK(role("Art/page_b.png") == ManifestRole::Media);
+    CHECK(role("Art/hand.png") == ManifestRole::Media);
+
+    // A changed clip changes the resources only; a changed unused page the media only.
+    w.write("Art/walk.clip.json", R"({ "version": 1, "fps": 12, "length": 10, "loop": true, "tracks": [
+  { "node": "hand", "property": "sprite", "keyframes": [ { "frame": 0, "value": { "image": "Art/hand.png" } } ] } ] })");
+    const GameManifest clip = manifest();
+    CHECK(clip.fingerprints.resources != before.fingerprints.resources);
+    CHECK(clip.fingerprints.media == before.fingerprints.media);
+    w.write("Art/page_b.png", test::opaquePng(8, 9));
+    const GameManifest page = manifest();
+    CHECK(page.fingerprints.media != clip.fingerprints.media);
+    CHECK(page.fingerprints.resources == clip.fingerprints.resources);
+}

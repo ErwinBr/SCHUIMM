@@ -62,36 +62,48 @@ struct AnimationResource {
     friend bool operator==(const AnimationResource&, const AnimationResource&) = default;
 };
 
-// A clip of a shared resource. Holding the resource keeps the clip alive however long it is
-// played, even if the resource is unloaded from its cache meanwhile.
+struct BoundClip; // Pose.h: a keyframe clip bound to a rig.
+
+// What a player plays: a clip of a shared animation resource (sprite frames), or a keyframe clip
+// bound to a rig (Pose.h). Holding it keeps the clip alive however long it is played, even if
+// the resource is unloaded from its cache meanwhile. AnimationPlayer needs only the timing (fps,
+// length, loop), which both kinds have.
 class AnimationClipRef {
 public:
     AnimationClipRef() = default;
     // nullopt if `resource` is null or has no clip `name`.
     [[nodiscard]] static std::optional<AnimationClipRef> find(std::shared_ptr<const AnimationResource> resource,
                                                               std::string_view name);
+    // A keyframe clip bound to a rig; invalid if `clip` is null.
+    [[nodiscard]] static AnimationClipRef keyframes(std::shared_ptr<const BoundClip> clip);
 
-    [[nodiscard]] bool isValid() const noexcept { return resource_ != nullptr; }
-    // Requires isValid().
+    [[nodiscard]] bool isValid() const noexcept { return resource_ != nullptr || keyframes_ != nullptr; }
+    [[nodiscard]] bool isKeyframes() const noexcept { return keyframes_ != nullptr; }
+    // A sprite clip. Requires isValid() and !isKeyframes().
     [[nodiscard]] const AnimationClip& clip() const noexcept { return resource_->clips[index_]; }
     [[nodiscard]] const std::shared_ptr<const AnimationResource>& resource() const noexcept { return resource_; }
     [[nodiscard]] std::size_t index() const noexcept { return index_; }
+    // A keyframe clip. Requires isKeyframes().
+    [[nodiscard]] const BoundClip& bound() const noexcept { return *keyframes_; }
 
-    // The same clip of the same resource object.
+    // Timing of either kind. Require isValid().
+    [[nodiscard]] std::uint32_t fps() const noexcept { return fps_; }
+    [[nodiscard]] std::uint32_t length() const noexcept { return length_; }
+    [[nodiscard]] bool loop() const noexcept { return loop_; }
+
+    // The same clip of the same resource object, or the same bound keyframe clip.
     friend bool operator==(const AnimationClipRef& a, const AnimationClipRef& b) noexcept
     {
-        return a.resource_ == b.resource_ && a.index_ == b.index_;
+        return a.resource_ == b.resource_ && a.index_ == b.index_ && a.keyframes_ == b.keyframes_;
     }
 
 private:
-    AnimationClipRef(std::shared_ptr<const AnimationResource> resource, std::size_t index)
-        : resource_(std::move(resource))
-        , index_(index)
-    {
-    }
-
     std::shared_ptr<const AnimationResource> resource_;
     std::size_t index_ = 0;
+    std::shared_ptr<const BoundClip> keyframes_;
+    std::uint32_t fps_ = 0;
+    std::uint32_t length_ = 0;
+    bool loop_ = false;
 };
 
 } // namespace schuimm::animation

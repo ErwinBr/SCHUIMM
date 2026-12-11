@@ -247,9 +247,18 @@ Result<SceneArtwork> RoomLibrary::loadArtwork(const AssetPath& room, std::span<c
     for (std::size_t i = 0; i < actors.size(); ++i) {
         const auto& actor = *actors[i];
         if (actor.hitArea || placements[i].hitArea) continue;
-        for (const auto& [name, animation] : actor.animationResources) {
-            if (auto status = addAnimation(*animation.resource); !status) return std::unexpected(status.error());
-        }
+        // Every image the actor can show: its animation resources' frames, or its rig's and
+        // keyframe clips' sprites.
+        const auto addSprite = [&](const animation::SpriteDefinition& sprite, std::string_view) -> Status {
+            if (auto status = addMask(sprite.image); !status) return status;
+            const auto size = artwork.alphaMasks.at(sprite.image)->size();
+            if (sprite.source.x + sprite.source.width > size.width || sprite.source.y + sprite.source.height > size.height) {
+                return makeError(ErrorCode::InvalidData,
+                                 concat(room.view(), ": animation source rectangle exceeds '", sprite.image.view(), "'"));
+            }
+            return {};
+        };
+        if (auto status = actor.forEachSprite(addSprite); !status) return std::unexpected(status.error());
     }
     return artwork;
 }

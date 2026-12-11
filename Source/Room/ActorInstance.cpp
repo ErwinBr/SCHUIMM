@@ -7,6 +7,7 @@
 #include "Script/Runtime/EntityHandles.h"
 
 #include <cmath>
+#include <algorithm>
 #include <utility>
 
 namespace schuimm::room {
@@ -414,6 +415,38 @@ Status ActorInstance::playAnimation(std::string_view name, std::string_view chan
     if (!clip) return std::unexpected(clip.error());
     (void)channels_.select(*index, name, channelClip(std::move(*clip)), AnimationChannels::Selection::Play, reporter());
     return {};
+}
+
+const animation::Pose& ActorInstance::pose() const
+{
+    SCHUIMM_ASSERT(isRigged(), "only a rigged actor has a pose");
+    std::array<animation::PoseContribution, maxAnimationChannels> contributions{};
+    const std::size_t count = channels_.contributions(contributions);
+    const bool same = poseEvaluated_ && count == poseContributionCount_ &&
+                      std::equal(contributions.begin(), contributions.begin() + static_cast<std::ptrdiff_t>(count),
+                                 poseContributions_.begin(), [](const auto& a, const auto& b) {
+                                     return a.clip == b.clip && a.position == b.position;
+                                 });
+    if (!same) {
+        pose_.evaluate(*resource_->rig->rig, std::span(contributions.data(), count));
+        poseContributions_ = contributions;
+        poseContributionCount_ = count;
+        poseEvaluated_ = true;
+    }
+    return pose_;
+}
+
+Transform2D ActorInstance::rigTransform() const noexcept
+{
+    const float scale = effectiveScale();
+    return Transform2D::translation(position_) *
+           Transform2D::scaling(channels_.mirrored() ? -scale : scale, scale);
+}
+
+std::optional<RectF> ActorInstance::rigBounds() const
+{
+    if (!isRigged()) return std::nullopt;
+    return pose().bounds(rigTransform());
 }
 
 ActorRenderState ActorInstance::renderState() const

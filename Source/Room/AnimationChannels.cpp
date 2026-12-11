@@ -4,6 +4,7 @@
 #include "Core/Common/StringBuilder.h"
 
 #include <algorithm>
+#include <array>
 #include <set>
 #include <utility>
 
@@ -100,15 +101,15 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
     const animation::AnimationPlayer::State before = channel.player.state();
     // The same playback (generation) goes on at the same frame position on the new clip,
     // wrapped or clamped to its length.
-    const animation::AnimationClip& next = clip.clip.clip();
-    const std::uint64_t end = std::uint64_t{next.length} * animation::timelineUnitsPerFrame;
+    const bool nextLoops = clip.clip.loop();
+    const std::uint64_t end = std::uint64_t{clip.clip.length()} * animation::timelineUnitsPerFrame;
     animation::AnimationPlayer::State state{true, before.status, before.position, before.generation};
     bool finished = false;
     switch (before.status) {
     case animation::PlaybackStatus::Stopped: state.position = 0; break;
     case animation::PlaybackStatus::Finished:
         // Already reported. A finished playback cannot be finished on a looping clip: stopped.
-        if (next.loop) {
+        if (nextLoops) {
             state = {true, animation::PlaybackStatus::Stopped, 0, before.generation};
         } else {
             state.position = end;
@@ -116,7 +117,7 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
         break;
     case animation::PlaybackStatus::Playing:
     case animation::PlaybackStatus::Paused:
-        if (next.loop) {
+        if (nextLoops) {
             state.position %= end;
         } else if (state.position >= end) {
             state.status = animation::PlaybackStatus::Finished;
@@ -187,11 +188,39 @@ std::optional<AnimationChannels::Shown> AnimationChannels::shown() const noexcep
 {
     if (const auto index = front()) {
         const Channel& channel = channels_[*index];
+        if (channel.player.clip().isKeyframes()) return std::nullopt;
         return Shown{&channel.player.currentSprite(), channel.flipX};
     }
     const Channel& channel = base();
-    if (!channel.player.hasClip()) return std::nullopt;
+    if (!channel.player.hasClip() || channel.player.clip().isKeyframes()) return std::nullopt;
     return Shown{&channel.player.clip().clip().frames.front().sprite, channel.flipX};
+}
+
+bool AnimationChannels::mirrored() const noexcept
+{
+    const auto index = front();
+    return channels_[index.value_or(0)].flipX;
+}
+
+std::size_t AnimationChannels::contributions(std::span<animation::PoseContribution, maxAnimationChannels> out) const noexcept
+{
+    // Insertion by precedence (unique among started channels; at most 16 entries).
+    std::array<std::uint64_t, maxAnimationChannels> precedences{};
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < channels_.size() && i < maxAnimationChannels; ++i) {
+        const Channel& channel = channels_[i];
+        if (!contributes(i) || !channel.player.clip().isKeyframes()) continue;
+        std::size_t at = count;
+        while (at > 0 && precedences[at - 1] > channel.precedence) {
+            precedences[at] = precedences[at - 1];
+            out[at] = out[at - 1];
+            --at;
+        }
+        precedences[at] = channel.precedence;
+        out[at] = {&channel.player.clip().bound(), channel.player.position()};
+        ++count;
+    }
+    return count;
 }
 
 AnimationChannels::State AnimationChannels::captureState() const

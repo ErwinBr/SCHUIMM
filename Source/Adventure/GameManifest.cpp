@@ -36,13 +36,7 @@ public:
         if (!resource) return std::unexpected(resource.error());
         // Spritesheets are resources of their own; every page counts as media, used by a clip or
         // not (a page change alters what the sheet's sprites show).
-        for (const AssetPath& sheetPath : (*resource)->spriteSheets) {
-            if (roles_.contains(sheetPath)) continue;
-            add(sheetPath, ManifestRole::Resource);
-            auto sheet = actors_.loadSpriteSheet(sheetPath);
-            if (!sheet) return std::unexpected(sheet.error());
-            for (const auto& page : (*sheet)->pages) add(page.image, ManifestRole::Media);
-        }
+        if (auto status = sheets((*resource)->spriteSheets); !status) return status;
         for (const auto& clip : (*resource)->clips) {
             for (const auto& frame : clip.frames) add(frame.sprite.image, ManifestRole::Media);
         }
@@ -78,6 +72,34 @@ public:
         if (!resource) return std::unexpected(resource.error());
         for (const auto& [name, animationResource] : (*resource)->animationResources) {
             if (auto status = animation(animationResource.path); !status) return status;
+        }
+        if (const auto& rig = (*resource)->rig) {
+            // The rig and its clips are resources; their sheets too, with every page and every
+            // image a sprite names as media, used now or not.
+            add(rig->path, ManifestRole::Resource);
+            if (auto status = sheets(rig->rig->spriteSheets); !status) return status;
+            for (const auto& image : rig->rig->images) add(image, ManifestRole::Media);
+            for (const auto& [clipPath, bound] : rig->clips) {
+                add(clipPath, ManifestRole::Resource);
+                if (auto status = sheets(bound->clip->spriteSheets); !status) return status;
+                for (const auto& image : bound->clip->images) add(image, ManifestRole::Media);
+            }
+            return (*resource)->forEachSprite([this](const animation::SpriteDefinition& sprite, std::string_view) -> Status {
+                add(sprite.image, ManifestRole::Media);
+                return {};
+            });
+        }
+        return {};
+    }
+
+    Status sheets(std::span<const AssetPath> paths)
+    {
+        for (const AssetPath& sheetPath : paths) {
+            if (roles_.contains(sheetPath)) continue;
+            add(sheetPath, ManifestRole::Resource);
+            auto sheet = actors_.loadSpriteSheet(sheetPath);
+            if (!sheet) return std::unexpected(sheet.error());
+            for (const auto& page : (*sheet)->pages) add(page.image, ManifestRole::Media);
         }
         return {};
     }
