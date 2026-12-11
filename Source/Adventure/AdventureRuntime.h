@@ -50,7 +50,9 @@
 #include "Script/Runtime/ScriptHost.h"
 #include "Script/Runtime/ScriptState.h"
 
+#include <map>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -285,8 +287,12 @@ private:
     // At a room transition's swap: every loaded non-persistent interface, newest first.
     bool destroyTemporaryScenes();
     void updateNativeCursor();
-    // Session snapshots: the operations in progress (SessionSnapshotWorld.cpp).
-    [[nodiscard]] Status validateOperations(const SessionSnapshot& snapshot, const script::snapshot::ReferenceShape& shape);
+    // Session snapshots: the operations in progress (SessionSnapshotWorld.cpp). `loops` gives, for
+    // each live entity's captured channels, whether each channel's clip loops once restored
+    // (nullopt: no clip), so an animation operation's awaitability can be checked.
+    using ChannelLoops = std::map<const room::AnimationChannels::State*, std::vector<std::optional<bool>>>;
+    [[nodiscard]] Status validateOperations(const SessionSnapshot& snapshot, const script::snapshot::ReferenceShape& shape,
+                                            const ChannelLoops& loops);
 
     script::ScriptHost& host_;
     AdventureNatives& natives_;

@@ -88,7 +88,9 @@ its clips and images are in the same folder.
   The clip must exist in that animation resource.
 - A **rigged actor's mapping** is `{ "clip": <*.clip.json>, "flip_x": <boolean, default false> }`:
   a keyframe clip, bound to the actor's rig when the resource loads (a clip that does not fit the
-  rig fails the actor then).
+  rig fails the actor then). Its `flip_x` mirrors the whole rig only when the animation plays on
+  base; on another channel it is ignored, so an overlay never turns the actor round
+  ([Rigs.md](Rigs.md#placement-in-the-room)).
 - An **animation** contains either `"any"`, or one or more facing names plus an optional
   `"fallback"`. Either form may add `"on_finish": "hold"` (the default) or `"release"`: what a
   finished playback of it does ([Animation.md](Animation.md#completion-hold-or-release)).
@@ -159,7 +161,8 @@ directions they use.
    chosen silently.
 
 **Mirroring** happens only through an explicit `flip_x` on a mapping; the engine never mirrors on
-its own. The walker's `east` mapping is `idle_west` mirrored.
+its own. The walker's `east` mapping is `idle_west` mirrored. A sprite actor is mirrored by the
+mapping of the channel whose sprite is shown; a rigged actor by base's mapping only.
 
 **Changing animation and facing together** (`ActorInstance::setAnimation(name, facing)`) resolves
 the whole combination first and changes the actor only if it resolves. Movement code needs this.
@@ -208,7 +211,8 @@ south clip:
 - **Channels:** `channels()` gives every channel's animation, player and precedence; what is drawn
   is the sprite of the latest-started contributing channel
   ([Animation.md](Animation.md#playback-channels)). `animation()`, `player()` and `flipX()` are
-  base's animation and playback, and the mirroring of the sprite shown.
+  base's animation and playback, and the actor's mirroring (the shown channel's for sprite
+  artwork, base's for a rig).
 - **Two identities** (of base). `player().playbackGeneration()` names the *clip playback*: it changes
   whenever the clip starts, restarts or stops, including when a facing change selects another
   directional clip. `animationSelection()` names the *logical animation request*: it changes
@@ -607,7 +611,7 @@ The ground point therefore stays fixed across frames, sizes, pivots, mirroring a
 
 A **rigged actor** ([Rigs.md](Rigs.md#rigged-actors)) has no single frame: its draw item holds
 its node sprites (`RoomDrawItem::parts`), placed by its pose and `rigTransform()` (the rig's
-origin on the ground point, the effective scale, the mapping's mirroring).
+origin on the ground point, the effective scale, base's mirroring).
 
 **Draw list:** `RoomInstance::drawList()` (`Room/RoomDrawList.h`) describes the whole room,
 back to front in the room's one [depth order](Rooms.md#depth) (ground y unless a depth or a

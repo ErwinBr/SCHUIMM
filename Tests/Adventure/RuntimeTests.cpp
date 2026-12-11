@@ -9644,6 +9644,8 @@ SCHUIMM_TEST(CameraDirection_BothZoomFunctionsTakeTheSameZooms)
 
 // Milestone 4.10 Part II: a rigged actor measures as all its drawn node sprites in rig space
 // (mirrored as shown, not scaled); its channels play keyframe clips through the same natives.
+// Facing west mirrors it because base's idle is mirrored there; the wave overlay's own mapping
+// plays no part in that.
 SCHUIMM_TEST(Runtime_RiggedActorsMeasureEveryDrawnNode)
 {
     Game g(R"(
@@ -9669,9 +9671,10 @@ func measure():
   { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": 180 } ] } ] })");
     g.write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch", "rig": "Art/puppet.rig.json",
   "channels": ["gesture"],
-  "animations": { "idle": { "any": { "clip": "Art/stand.clip.json" } },
+  "animations": { "idle": { "south": { "clip": "Art/stand.clip.json" }, "west": { "clip": "Art/stand.clip.json", "flip_x": true },
+                            "fallback": "south" },
                   "walk": { "any": { "clip": "Art/stand.clip.json" } },
-                  "wave": { "south": { "clip": "Art/wave.clip.json" }, "west": { "clip": "Art/wave.clip.json", "flip_x": true } } },
+                  "wave": { "any": { "clip": "Art/wave.clip.json" } } },
   "default_animation": "idle", "default_facing": "south", "perspective_scale": false,
   "movement": { "speed": 100, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false } })");
     g.newSession();

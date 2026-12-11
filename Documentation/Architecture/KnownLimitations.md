@@ -213,7 +213,15 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   whole life (no rig changes at run time). Rigs have no mesh deformation, inverse kinematics or
   constraints; at most 1024 nodes, 64 levels deep. A rigged actor is picked by the alpha of its
   node sprites or by its hit area; its measured size is its drawn nodes' bounding rectangle, not
-  a tight outline.
+  a tight outline. Nodes whose composed transform leaves the
+  [numerical limits](Rigs.md#numerical-limits-of-evaluated-geometry) (a scale factor beyond 65 536
+  or a position beyond 2^20 pixels, after the hierarchy multiplies) are not drawn, picked or
+  measured until they return within them. A rig's whole-actor mirroring comes from base only; an
+  overlay cannot turn the actor round, so a gesture that should face the other way needs its own
+  artwork or a node flip.
+* Turning to a direction whose clip of the same animation loops differently (one direction
+  looping, another not) ends the playback as replaced and continues with a new one; there is no
+  normalised phase carried between directional clips of different lengths.
 * Clip frame rates are whole numbers from 1 to 240 FPS (no 23.976), and a clip is at most 2^20
   timeline frames. Animation time is rounded to the nearest flick (1/705 600 000 s) once per
   update: exact for every common update rate, at most half a flick per update otherwise (at

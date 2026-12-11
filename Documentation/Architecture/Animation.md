@@ -271,9 +271,23 @@ completion behaviour belongs to the animation, not to each `play_animation` call
 ### Turning
 
 When an actor turns, every channel other than base resolves its animation for the new facing.
-- The **same playback goes on**: its generation, status and frame position carry over to the
-  new clip. On a looping clip the position wraps; on a shorter non-looping clip a playing
-  position past the end finishes it (reported as finished). Nobody waiting for it is cancelled.
+Turning is not a request: the channel keeps its precedence, and nothing starts playing, resumes
+or is reported twice. What happens to its playback depends on its **completion contract**: a
+playback of a looping clip never completes (its operation cannot be awaited), one of a
+non-looping clip completes at its end.
+- **Compatible** (the new clip loops, or does not, like the old one): the **same playback goes
+  on**. Its generation, status and frame position carry over to the new clip. On a looping clip
+  the position wraps; on a shorter non-looping clip a playing position past the end finishes it
+  (reported as finished: its waiters complete). Nobody waiting for it is cancelled.
+- **Incompatible** (looping changes) while playing or paused: the playback **ends as
+  "replaced"** (its waiters are cancelled once, as when it is replaced by a script) and a **new
+  playback** (the next generation) goes on at the same frame position (wrapped, or clamped and
+  finished at once), with the same status (paused stays paused) and precedence. A later
+  `play_animation` of the same animation returns an operation for the new playback, awaitable
+  exactly when its clip does not loop. Designers may give the directions of one animation
+  different looping; turning simply never lets an operation outlive its contract.
+- A **finished** playback stays finished at the end of a non-looping clip; on a looping clip it
+  is stopped (it was reported already; nothing replays). A **stopped** one stays stopped.
 - An animation with **no clip for the new facing** stops on that channel (its waiters are
   cancelled, "replaced"). Turning never fails because of another channel. Turning back finds the
   clip again, stopped.

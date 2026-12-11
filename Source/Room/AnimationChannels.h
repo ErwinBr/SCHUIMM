@@ -49,6 +49,11 @@
 
 namespace schuimm::room {
 
+// The largest playback generation or precedence counter a snapshot may hold: far beyond what a
+// game reaches (a new playback every frame at 1000 frames per second for 140 million years), and
+// far below the 64-bit wraparound, so restored identities and precedences never wrap.
+inline constexpr std::uint64_t maxPlaybackCounter = std::uint64_t{1} << 62;
+
 // A logical animation resolved to what a channel plays.
 struct ChannelClip {
     animation::AnimationClipRef clip;
@@ -103,11 +108,18 @@ public:
     // without a clip).
     void restart(std::size_t index, const PlaybackReporter& reporter) noexcept;
     void stop(std::size_t index, const PlaybackReporter& reporter) noexcept;
-    // Turning: the channel's animation resolved to another clip (or none: cleared). The same
-    // playback goes on: its generation, status and frame position carry over, wrapped on a looping
-    // clip and clamped on a shorter one (which finishes it, reported as Finished). A finished
-    // playback turned onto a looping clip is stopped. The precedence is kept: turning is not a
-    // request.
+    // Turning: the channel's animation resolved to another clip (or none: cleared, and its
+    // playback ends as replaced). The precedence is always kept: turning is not a request.
+    //   * The looping does not change: the same playback goes on. Its generation, status and frame
+    //     position carry over, wrapped on a looping clip and clamped on a shorter one (which
+    //     finishes it, reported as Finished).
+    //   * A playing or paused playback whose clip changes between looping and not looping: its
+    //     completion contract changes, so it ends (reported as Replaced) and the playback on the
+    //     new clip is a new one (the next generation) with the same status and frame position,
+    //     wrapped or clamped as above (a clamped one finishes at once, reported as Finished).
+    //   * A finished playback stays finished at the end of a non-looping clip, and is stopped on a
+    //     looping one (keeping its generation: it was reported already). A stopped one stays
+    //     stopped. Nothing starts playing and nothing is reported twice.
     void retarget(std::size_t index, ChannelClip clip, const PlaybackReporter& reporter);
     // Stops the channel and drops its clip, keeping its logical animation (an actor's channel
     // whose animation has no clip for the facing it turned to).
@@ -131,7 +143,9 @@ public:
     // Sprite clips only: nullopt when the front channel (or, with none, base) plays a keyframe
     // clip.
     [[nodiscard]] std::optional<Shown> shown() const noexcept;
-    // Whether the artwork is mirrored: the front channel's mapping, or else base's.
+    // Whether sprite artwork is mirrored: the front channel's mapping, or else base's (the
+    // channel whose sprite is shown). A rigged actor uses base's mapping instead
+    // (ActorInstance::flipX).
     [[nodiscard]] bool mirrored() const noexcept;
     // The contributing keyframe clips, in ascending precedence (Pose::evaluate's order), written
     // to `out`; returns how many. Allocates nothing.
@@ -153,14 +167,23 @@ public:
         friend bool operator==(const State&, const State&) = default;
     };
     [[nodiscard]] State captureState() const;
-    // Resolves a captured channel's (non-empty) animation by the owner's rules (facing, animation
-    // set). `needClip` false: the playback has no clip (the animation need not resolve to one, but
-    // must exist).
-    using Resolve = std::function<Result<ChannelClip>(std::string_view animation, bool needClip)>;
+    // Resolves a captured channel's (non-empty) animation on channel `index` by the owner's rules
+    // (facing, animation set). An invalid clip in the result means the animation legitimately
+    // has no clip there (an actor's channel other than base, after turning to a facing the
+    // animation has no clip for); an error, that the animation cannot be on that channel.
+    using Resolve = std::function<Result<ChannelClip>(std::size_t index, std::string_view animation)>;
     // The channels `state` describes, checked against these channels' names and the animations
-    // `resolve` gives (positions and statuses against their clips, completion behaviours,
-    // precedences unique among started channels and below the counter). InvalidData naming the
-    // channel; nothing restarts and nothing is reported.
+    // `resolve` gives, and against the invariants every reachable state keeps (Snapshots.md,
+    // "Animation playback"). With g the playback generation and r the reported generation:
+    //   * the clip is present exactly when the animation resolves to one;
+    //   * a channel without an animation has never played: no clip, Stopped, g = r = 0,
+    //     precedence 0;
+    //   * Playing or Paused: a clip, g >= 1, r = g - 1 (not reported yet), a precedence;
+    //   * Finished: a clip, g >= 1, r = g (its completion was reported);
+    //   * Stopped: r = g or r = g - 1;
+    //   * precedences unique among started channels and below the counter, which is at least 1;
+    //   * g and the counter at most maxPlaybackCounter, so neither can wrap.
+    // InvalidData naming the channel; nothing restarts and nothing is reported.
     [[nodiscard]] Result<AnimationChannels> restored(const State& state, const Resolve& resolve) const;
 
 private:

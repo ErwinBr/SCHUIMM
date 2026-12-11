@@ -45,3 +45,19 @@ SCHUIMM_TEST(CheckedMath_UsableInConstantExpressions)
     static_assert(!checkedAdd(maxSize, 1).has_value());
     CHECK(true);
 }
+
+// Measurements rounded up to whole pixels: never an out-of-range float-to-int conversion.
+SCHUIMM_TEST(CheckedMath_CeilToIntRejectsWhatAnIntCannotHold)
+{
+    CHECK(checkedCeilToInt(0.0) == std::optional<int>(0));
+    CHECK(checkedCeilToInt(0.25) == std::optional<int>(1));
+    CHECK(checkedCeilToInt(15.0) == std::optional<int>(15));
+    CHECK(checkedCeilToInt(2147483647.0) == std::optional<int>(2147483647));
+    CHECK(!checkedCeilToInt(2147483647.5).has_value());
+    CHECK(!checkedCeilToInt(2147483648.0).has_value());
+    CHECK(!checkedCeilToInt(3.2e10).has_value());
+    CHECK(!checkedCeilToInt(-0.5).has_value());
+    CHECK(!checkedCeilToInt(std::numeric_limits<double>::infinity()).has_value());
+    CHECK(!checkedCeilToInt(-std::numeric_limits<double>::infinity()).has_value());
+    CHECK(!checkedCeilToInt(std::numeric_limits<double>::quiet_NaN()).has_value());
+}

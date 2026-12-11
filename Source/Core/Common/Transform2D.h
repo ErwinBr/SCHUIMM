@@ -3,6 +3,7 @@
 #include "Core/Common/Geometry.h"
 
 #include <cmath>
+#include <limits>
 #include <optional>
 
 namespace schuimm {
@@ -47,19 +48,35 @@ struct Transform2D {
 
     [[nodiscard]] constexpr float determinant() const noexcept { return a * d - b * c; }
 
-    // The inverse transformation, or nullopt if the matrix is singular (e.g. zero scale).
+    // The inverse transformation, or nullopt if there is none that can be represented: the matrix
+    // is singular (e.g. zero scale), a coefficient is not finite, or an inverse coefficient does
+    // not fit a finite float (a determinant so small that its reciprocal overflows). Computed in
+    // double, so an ordinary transformation's inverse is as exact as a float allows.
     [[nodiscard]] std::optional<Transform2D> inverse() const noexcept
     {
-        const float det = determinant();
-        if (det == 0.0f || !std::isfinite(det)) {
-            return std::nullopt;
+        const auto wide = [](float v) { return static_cast<double>(v); };
+        const double da = wide(a), db = wide(b), dc = wide(c), dd = wide(d), dtx = wide(tx), dty = wide(ty);
+        const double det = da * dd - db * dc;
+        if (det == 0.0 || !std::isfinite(det)) return std::nullopt;
+        const double ia = dd / det;
+        const double ib = -db / det;
+        const double ic = -dc / det;
+        const double id = da / det;
+        const double itx = -(ia * dtx + ic * dty);
+        const double ity = -(ib * dtx + id * dty);
+        constexpr double largest = static_cast<double>(std::numeric_limits<float>::max());
+        for (const double value : {ia, ib, ic, id, itx, ity}) {
+            if (!std::isfinite(value) || std::fabs(value) > largest) return std::nullopt;
         }
-        const float inv = 1.0f / det;
-        const float ia = d * inv;
-        const float ib = -b * inv;
-        const float ic = -c * inv;
-        const float id = a * inv;
-        return Transform2D{ia, ib, ic, id, -(ia * tx + ic * ty), -(ib * tx + id * ty)};
+        return Transform2D{static_cast<float>(ia), static_cast<float>(ib), static_cast<float>(ic),
+                           static_cast<float>(id), static_cast<float>(itx), static_cast<float>(ity)};
+    }
+
+    // Whether every coefficient is finite.
+    [[nodiscard]] bool isFinite() const noexcept
+    {
+        return std::isfinite(a) && std::isfinite(b) && std::isfinite(c) && std::isfinite(d) && std::isfinite(tx) &&
+               std::isfinite(ty);
     }
 
     friend constexpr Transform2D operator*(const Transform2D& outer, const Transform2D& inner) noexcept

@@ -308,6 +308,10 @@ The keys are in `Rooms/Hall/Hall.sch`; after each one the log prints every chann
 1. **Hierarchy and interpolation.** Standing, the head sways smoothly (idle, ease in/out) and the
    eyes and mouth turn with it; the front arm moves with the torso's breathing. No part drifts
    away from its parent or jumps at the loop point.
+   **Mirroring:** face the puppet west (**9**, on its way back) and start any overlay (**1**, **6**,
+   **3**): the whole puppet keeps facing west; the overlays are authored once (`"any"`) and never
+   turn it round, when they start, finish, are released or stopped. Only its base animation
+   (idle, walk, bow) decides which way it faces.
 2. **Sprite switching.** **9** walks the puppet right and back: the legs change drawing every
    three frames, the arms swing; walking west mirrors the whole rig about its feet. **6** cycles
    the face: surprised (open mouth, wide eyes: other sprites, from the second page), sad (frown),

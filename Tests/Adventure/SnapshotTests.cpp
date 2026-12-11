@@ -1440,11 +1440,30 @@ SCHUIMM_TEST(Audio_InconsistentAudioIsRejected)
 
 // --- the session (Snapshots.md, "The session API", "Playtime") -------------------------------------
 
+namespace {
+
+// Adds `text` to the world game's global script.
+void appendGlobal(const WorldGame& g, std::string_view text)
+{
+    auto global = fs::readFile(path::join(g.root, "Scripts/Global.sch"));
+    REQUIRE(global.has_value());
+    std::string all(reinterpret_cast<const char*>(global->data()), global->size());
+    all += text;
+    g.write("Scripts/Global.sch", all);
+}
+
+void addHalt(const WorldGame& g)
+{
+    appendGlobal(g, "\nfunc halt():\n\tstop_animation(get_actor(\"cook_2\"))\n");
+}
+
+} // namespace
+
 // Milestone 4.10 Part I: playback positions are exact integers checked against their clips.
 SCHUIMM_TEST(Animation_PlaybackStateIsCheckedAgainstItsClip)
 {
     constexpr std::uint64_t U = animation::timelineUnitsPerFrame;
-    WorldGame w;
+    WorldGame w(nullptr, std::nullopt, addHalt);
     (void)w.joined();
     w.call("wave"); // cook_2 waves: 18 timeline frames at 60 FPS, not looping, awaited.
     w.frames(3, 0.0173);
@@ -1478,12 +1497,17 @@ SCHUIMM_TEST(Animation_PlaybackStateIsCheckedAgainstItsClip)
     rejects("at the end", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).position = 18 * U; });
     rejects("past the end", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).position = 18 * U + 1; });
     rejects("huge", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).position = ~std::uint64_t{0}; });
-    rejects("finished early", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).status = animation::PlaybackStatus::Finished; });
+    // (A finished playback has reported its end: the reports are made to match, so the clip is checked.)
+    rejects("finished early", "does not fit its clip", [&](SessionSnapshot& s) {
+        actor(s).status = animation::PlaybackStatus::Finished;
+        s.world.room->actors[waver].state.channels.channels[0].reportedGeneration = actor(s).generation;
+    });
     rejects("stopped with progress", "does not fit its clip", [&](SessionSnapshot& s) { actor(s).status = animation::PlaybackStatus::Stopped; });
     rejects("looping finished", "does not fit its clip", [&](SessionSnapshot& s) {
         animation::AnimationPlayer::State& idle = s.world.room->actors[0].state.channels.channels[0].playback; // The cook idles (30 frames).
         idle.status = animation::PlaybackStatus::Finished;
         idle.position = 30 * U;
+        s.world.room->actors[0].state.channels.channels[0].reportedGeneration = idle.generation;
     });
     rejects("object past its loop", "does not fit its clip", [](SessionSnapshot& s) {
         room::RoomObject::State& fan = std::ranges::find(s.world.room->objects, std::string("fan"), &ObjectRecord::id)->state;
@@ -1501,6 +1525,29 @@ SCHUIMM_TEST(Animation_PlaybackStateIsCheckedAgainstItsClip)
         actor(s).status = animation::PlaybackStatus::Stopped;
         actor(s).position = 0;
     });
+    // Review corrections: an operation still waiting names the current, unreported playback, its
+    // awaitability matches the clip's looping, and no playback has two operations.
+    const auto channel = [&](SessionSnapshot& s) -> room::AnimationChannels::ChannelState& {
+        return s.world.room->actors[waver].state.channels.channels[0];
+    };
+    rejects("waiting for a finished playback", "names a playback that has ended", [&](SessionSnapshot& s) {
+        actor(s).status = animation::PlaybackStatus::Finished;
+        actor(s).position = 18 * U;
+        channel(s).reportedGeneration = actor(s).generation;
+    });
+    rejects("waiting for an older playback", "names a playback that has ended", [&](SessionSnapshot& s) {
+        actor(s).generation += 1;
+        channel(s).reportedGeneration += 1;
+    });
+    // (Awaited by the coroutine, so the script snapshot's own check refuses it first; the other
+    // way round, see Animation_RestoredRetargetedRigMatchesUninterruptedPlayback.)
+    rejects("an unawaitable wave", "cannot be awaited", [&](SessionSnapshot& s) {
+        s.script.tokens[s.operations.playbacks[0].token.id].awaitable = false;
+    });
+    rejects("two operations", "playback 1", [&](SessionSnapshot& s) { s.operations.playbacks.push_back(s.operations.playbacks[0]); });
+    rejects("a playing playback reported", "an active playback already reported", [&](SessionSnapshot& s) {
+        channel(s).reportedGeneration = actor(s).generation;
+    });
     // Just inside the clip is fine, fraction and all; then the game goes on from the real state.
     {
         SessionSnapshot copy = *snapshot;
@@ -1511,6 +1558,16 @@ SCHUIMM_TEST(Animation_PlaybackStateIsCheckedAgainstItsClip)
     REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
     w.frames(30, 0.0173);
     CHECK(w.joined().contains("waved"));
+    // A restored playback that is stopped reports its end: its waiter is cancelled (the operation
+    // record goes), it never completes.
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    (void)w.joined();
+    CHECK_EQ(w.runtime().context().pendingPlaybacks(), std::size_t{1});
+    w.call("halt");
+    w.frames(30, 0.0173);
+    CHECK(!w.joined().contains("waved"));
+    CHECK_EQ(w.runtime().context().pendingPlaybacks(), std::size_t{0});
+    CHECK(w.errors.empty());
 }
 
 // Restored playback continues exactly like playback that was never interrupted, through the end
@@ -1870,9 +1927,17 @@ void rigTheCook(const WorldGame& g)
     { "frame": 10, "value": 5 } ] } ] })");
     g.write("Art/blink.clip.json", R"({ "version": 1, "fps": 10, "length": 6, "loop": true, "tracks": [
   { "node": "eyes", "property": "visible", "keyframes": [ { "frame": 0, "value": true }, { "frame": 4, "value": false } ] } ] })");
+    // The body swells to 300 times its size half way through (fine), while the head is held at
+    // 300 times its own: 90000 together, beyond the limits of evaluated geometry (Pose.h).
+    g.write("Art/grow.clip.json", R"({ "version": 1, "fps": 10, "length": 10, "loop": false, "tracks": [
+  { "node": "body", "property": "scale", "keyframes": [ { "frame": 0, "value": [1, 1] }, { "frame": 5, "value": [300, 300] },
+    { "frame": 10, "value": [1, 1] } ] },
+  { "node": "head", "property": "scale", "keyframes": [ { "frame": 0, "value": [300, 300] } ] } ] })");
     g.write("Actors/Cook.actor.json", R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch", "rig": "Art/puppet.rig.json",
   "channels": ["gesture", "face", "blink"],
   "animations": { "idle": { "any": { "clip": "Art/idle.clip.json" } },
+                  "swing": { "south": { "clip": "Art/wave.clip.json" }, "west": { "clip": "Art/blink.clip.json" }, "fallback": "south" },
+                  "grow": { "any": { "clip": "Art/grow.clip.json" } },
                   "walk": { "east": { "clip": "Art/walk.clip.json" }, "west": { "clip": "Art/walk.clip.json", "flip_x": true }, "fallback": "east" },
                   "wave": { "any": { "clip": "Art/wave.clip.json" } },
                   "nod": { "any": { "clip": "Art/nod.clip.json" }, "on_finish": "release" },
@@ -1898,6 +1963,24 @@ func puppet_show():
 	resume_animation(cook, "blink")
 	wait(play_animation(cook, "nod", "face"))
 	print("nodded again")
+
+func swing_turns():
+	var cook: actor = get_actor("cook_2")
+	spawn swing_wait(play_animation(cook, "swing", "gesture"), "first")
+	play_animation(cook, "grow", "face")
+	wait(0.2)
+	set_direction(cook, Direction.WEST)
+	var second: operation = play_animation(cook, "swing", "gesture")
+	print("looping " + get_animation(cook, "gesture"))
+	wait(0.3)
+	set_direction(cook, Direction.SOUTH)
+	var third: operation = play_animation(cook, "swing", "gesture")
+	wait(third)
+	print("swung")
+
+func swing_wait(op: operation, name: string):
+	wait(op)
+	print(name + " waited")
 )";
     g.write("Scripts/Global.sch", text);
 }
@@ -1974,4 +2057,69 @@ SCHUIMM_TEST(Animation_RestoredRigChannelsMatchUninterruptedPlayback)
         cookChannels(s).channels[2].precedence = cookChannels(s).channels[1].precedence;
     });
     rejects("the nod held", [&](SessionSnapshot& s) { cookChannels(s).channels[2].end = room::AnimationEnd::Hold; });
+}
+
+// Review corrections: a rigged actor saved after turning to a looping variant of a non-looping
+// gesture and back (each a new playback), while another channel briefly takes its head beyond the
+// limits of evaluated geometry, restores and continues exactly like the uninterrupted game: the
+// replaced first wait is never resumed, the third completes, the invalid nodes are not drawn.
+SCHUIMM_TEST(Animation_RestoredRetargetedRigMatchesUninterruptedPlayback)
+{
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    const auto start = [](WorldGame& w) {
+        (void)w.joined();
+        w.call("swing_turns");
+        w.frames(1, 0.0);
+        w.frames(8, 0.0611); // Facing west (looping); the head is out of range now.
+        (void)w.joined();
+    };
+    std::vector<std::string> straight;
+    {
+        WorldGame w(nullptr, std::nullopt, rigTheCook);
+        start(w);
+        const room::ActorInstance& cook = *w.runtime().activeRoom()->actor("cook_2");
+        const auto head = *cook.resource().rig->rig->findNode("head");
+        CHECK(!cook.pose().nodes()[head].valid);
+        std::string all;
+        for (int i = 0; i < 90; ++i) {
+            w.frames(1, steps[i % 6]);
+            straight.push_back(describe(w) + w.joined());
+            all += straight.back();
+        }
+        CHECK(w.errors.empty());
+        CHECK(all.contains("swung"));
+        CHECK(!all.contains("first waited"));
+        CHECK(all.contains(" ok0 "));
+        CHECK(all.contains(" ok1 "));
+        CHECK(cook.pose().nodes()[head].valid); // Back in range once the body shrinks again.
+    }
+    WorldGame w(nullptr, std::nullopt, rigTheCook);
+    start(w);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    // The looping playback's operation (held in `second`) cannot be awaited; one claiming it can
+    // is refused.
+    {
+        const std::string before = describe(w);
+        SessionSnapshot bad = *snapshot;
+        bool found = false;
+        for (const PlaybackRecord& record : bad.operations.playbacks) {
+            if (record.channel != "gesture" || record.token.state != script::snapshot::Reference::State::Live) continue;
+            REQUIRE(!bad.script.tokens[record.token.id].awaitable);
+            bad.script.tokens[record.token.id].awaitable = true;
+            found = true;
+        }
+        REQUIRE(found);
+        const Status status = w.session->restoreSnapshot(bad);
+        REQUIRE(!status.has_value());
+        CHECK(status.error().message.contains("awaitability does not match"));
+        CHECK_EQ(describe(w), before);
+    }
+    w.frames(7, 0.05);
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    (void)w.joined();
+    for (int i = 0; i < 90; ++i) {
+        w.frames(1, steps[i % 6]);
+        CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+    }
 }

@@ -53,14 +53,16 @@ constexpr std::string_view walkerAnimation = R"({ "version": 1, "clips": {
   "north": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "hold": 30 } ] }
 } })";
 
-// Walks in every direction ("any"); "look_up" exists only facing north. A "gesture" channel.
+// Walks in every direction ("any"); "look_up" exists only facing north; "swing" does not loop
+// facing south and loops facing north. A "gesture" channel.
 constexpr std::string_view walkerActor = R"({ "version": 1, "id": "walker", "channels": ["gesture"],
   "animation_resources": { "main": "Art/walker.anim.json" },
   "animations": {
     "idle": { "any": { "resource": "main", "clip": "idle" } },
     "walk": { "any": { "resource": "main", "clip": "walk" } },
     "wave": { "any": { "resource": "main", "clip": "wave" } },
-    "look_up": { "north": { "resource": "main", "clip": "north" } } },
+    "look_up": { "north": { "resource": "main", "clip": "north" } },
+    "swing": { "south": { "resource": "main", "clip": "wave" }, "north": { "resource": "main", "clip": "north" } } },
   "default_animation": "idle", "default_facing": "south", "perspective_scale": false,
   "movement": { "speed": 100, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false } })";
 
@@ -581,6 +583,35 @@ SCHUIMM_TEST(Adventure_StoppingOrReplacingAPlaybackCancelsItsWaiters)
     CHECK(f.output.empty());
     CHECK(f.errors.empty());
     CHECK_EQ(f.cancelled, 4); // Both wave waiters, the burst waiter and main's late wait.
+}
+
+// Turning between directional clips that differ in looping changes the playback's completion
+// contract: the playback a script waits for ends as replaced (its waiter is cancelled once), and
+// a new request gets an operation that matches the clip it now plays.
+SCHUIMM_TEST(Adventure_TurningToADifferentlyLoopingClipEndsThePlayback)
+{
+    Fixture f;
+    const auto program = f.load("func waiter(op: operation, name: string):\n\twait(op)\n\tprint(name + \" completed\")\n"
+                                "func main():\n"
+                                "\tvar hero = get_actor(\"hero\")\n"
+                                "\tvar first = play_animation(hero, \"swing\", \"gesture\")\n" // South: 12 frames, not looping.
+                                "\tspawn waiter(first, \"first\")\n"
+                                "\tyield()\n"
+                                "\tset_direction(hero, Direction.NORTH)\n"                        // Looping: first is replaced.
+                                "\tvar second = play_animation(hero, \"swing\", \"gesture\")\n" // The looping playback: not awaitable.
+                                "\tspawn waiter(second, \"second\")\n"
+                                "\tyield()\n"
+                                "\tset_direction(hero, Direction.SOUTH)\n"                        // Not looping again: a new playback.
+                                "\tvar third = play_animation(hero, \"swing\", \"gesture\")\n"
+                                "\twait(third)\n"
+                                "\tprint(\"third completed \" + get_animation(hero, \"gesture\"))\n");
+    REQUIRE(f.host.start(program, "main").has_value());
+    f.frames(20, 0.05);
+    CHECK_EQ(f.joined(), std::string("third completed swing\n"));
+    CHECK_EQ(f.cancelled, 1); // The first waiter, once.
+    REQUIRE(f.errors.size() == 1); // The second waiter: a looping playback cannot be awaited.
+    CHECK(contains(f.firstError(), "animation 'swing' loops"));
+    CHECK_EQ(f.adventure.pendingPlaybacks(), std::size_t{0});
 }
 
 SCHUIMM_TEST(Adventure_PausingKeepsThePlayback)

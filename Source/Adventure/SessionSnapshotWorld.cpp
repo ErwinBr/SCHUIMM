@@ -774,6 +774,16 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         record.reference = Reference::live(domain, static_cast<SnapshotId>(id));
         return record;
     };
+    // Each restored entity's channels: whether their clips loop (for the animation operations).
+    ChannelLoops loops;
+    const auto noteLoops = [&loops](const room::AnimationChannels::State& saved, const room::AnimationChannels& restored) {
+        std::vector<std::optional<bool>> flags;
+        for (std::size_t c = 0; c < restored.size(); ++c) {
+            const animation::AnimationPlayer& player = restored.channel(c).player;
+            flags.push_back(player.hasClip() ? std::optional<bool>(player.clip().loop()) : std::nullopt);
+        }
+        loops[&saved] = std::move(flags);
+    };
     std::size_t objectId = 0;
     // An object record against an object of the same definition (a scratch instance, so the
     // session does not change).
@@ -787,6 +797,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         if (auto status = scratch.restoreState(record.state); !status) {
             return std::unexpected(worldInvalid(name, "state", status.error().message));
         }
+        noteLoops(record.state.artwork.channels, scratch.channels());
         if (auto status = reference(record.image, Domain::Image, true, name, "image"); !status) return status;
         if (!record.image.isNull()) {
             const auto size = [](float s) { return std::isfinite(s) && s > 0.0f && s <= room::maxImageDisplaySize; };
@@ -805,6 +816,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         if (auto status = scratch.restoreState(record.state); !status) {
             return std::unexpected(worldInvalid(name, "state", status.error().message));
         }
+        noteLoops(record.state.artwork.channels, scratch.channels());
         return {};
     };
     const auto checkLayers = [&](std::span<const LayerRecord> records, std::span<room::SceneryLayer> layers,
@@ -877,6 +889,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
             if (auto status = actors[i].restoreState(state); !status) {
                 return std::unexpected(worldInvalid(actorName, "state", status.error().message));
             }
+            noteLoops(actor.state.channels, actors[i].channels());
             const snap::ValueRecord expected = self(script::ScriptType::Actor, Domain::Actor, i);
             if (auto status = behaviourOf(actor.behaviour, instance.actorScript(actor.id), &expected, actorName); !status) return status;
         }
@@ -1154,7 +1167,7 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
     if (auto status = reference(lifecycle.startOutcome, Domain::Token, true, "lifecycle", "startOutcome"); !status) return status;
     if (auto status = reference(lifecycle.ready, Domain::Token, true, "lifecycle", "ready"); !status) return status;
 
-    if (auto status = validateOperations(snapshot, shape); !status) return status;
+    if (auto status = validateOperations(snapshot, shape, loops); !status) return status;
     if (snapshot.playtimeNanoseconds < 0) return std::unexpected(worldInvalid("session", "playtime", "negative"));
     if (!lifecycle.startOutcome.isNull() && !lifecycle.started) {
         return std::unexpected(worldInvalid("lifecycle", "startOutcome", "the game has not started"));
@@ -1162,7 +1175,8 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
     return {};
 }
 
-Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, const snap::ReferenceShape& shape)
+Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, const snap::ReferenceShape& shape,
+                                            const ChannelLoops& loops)
 {
     const WorldSnapshot& world = snapshot.world;
     const OperationsSnapshot& operations = snapshot.operations;
@@ -1312,6 +1326,7 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
             if (auto status = value(interaction.arguments[a], declared, name, concat("arguments[", a, "]")); !status) return status;
         }
     }
+    std::set<std::tuple<Domain, SnapshotId, std::size_t, std::uint64_t>> identities;
     for (std::size_t i = 0; i < operations.playbacks.size(); ++i) {
         const PlaybackRecord& playback = operations.playbacks[i];
         const std::string name = concat("playback ", i);
@@ -1327,17 +1342,39 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
                                                                   : world.room->actors.size();
             const bool inInterface = domain != Domain::Actor && playback.entity.id >= inRoom;
             if (playback.persistent != inInterface) return fail(name, "persistent", "does not match the entity");
-            // Generations only grow, and a playback a script started is never a stopped one: the
-            // operation's playback is the channel's current one or an earlier one.
+            // A playback's end is reported to its operation the moment it happens (and the record
+            // goes), so an operation still waiting names the channel's current playback, which
+            // is playing or paused and not reported yet; and it can be awaited exactly when that
+            // playback's clip does not loop.
             if (const room::AnimationChannels::State* channels = channelsOf(world, domain, playback.entity.id)) {
                 const auto index = channelIndex(*channels, playback.channel);
                 if (!index) return fail(name, "channel", concat("the entity has no channel '", playback.channel, "'"));
-                const animation::AnimationPlayer::State* state = &channels->channels[*index].playback;
+                const room::AnimationChannels::ChannelState& channel = channels->channels[*index];
+                const animation::AnimationPlayer::State* state = &channel.playback;
                 if (playback.generation > state->generation) {
                     return fail(name, "generation", "is newer than the entity's playback");
                 }
                 if (playback.generation == state->generation && state->status == animation::PlaybackStatus::Stopped) {
                     return fail(name, "generation", "names a stopped playback");
+                }
+                const bool pending = playback.token.state == Reference::State::Live && playback.token.id < snapshot.script.tokens.size() &&
+                                     snapshot.script.tokens[playback.token.id].state == script::CompletionToken::State::Pending;
+                if (pending) {
+                    if (playback.generation != state->generation || channel.reportedGeneration >= playback.generation ||
+                        (state->status != animation::PlaybackStatus::Playing && state->status != animation::PlaybackStatus::Paused)) {
+                        return fail(name, "generation", "names a playback that has ended");
+                    }
+                    const auto found = loops.find(channels);
+                    const std::optional<bool> loop = found != loops.end() && *index < found->second.size()
+                                                         ? found->second[*index]
+                                                         : std::nullopt;
+                    if (!loop) return fail(name, "generation", "names a playback without a clip");
+                    if (snapshot.script.tokens[playback.token.id].awaitable == *loop) {
+                        return fail(name, "token", "its awaitability does not match whether the animation loops");
+                    }
+                }
+                if (!identities.insert({domain, playback.entity.id, *index, playback.generation}).second) {
+                    return fail(name, "generation", "a second operation for the same playback");
                 }
             }
         }

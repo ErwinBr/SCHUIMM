@@ -1416,6 +1416,23 @@ SCHUIMM_TEST(ActorChannels_TurningKeepsTheirPlaybacks)
     CHECK(face.player.status() == PlaybackStatus::Finished);
 }
 
+// Sprite artwork is drawn by one channel at a time, so the channel whose sprite is shown also
+// decides its mirroring (unlike a rig, where only base does: RiggedActorTests).
+SCHUIMM_TEST(ActorChannels_TheShownChannelMirrorsSpriteArtwork)
+{
+    const auto owner = makeActor("hero", channelHero());
+    ActorInstance& actor = *owner;
+    REQUIRE(actor.setFacing(Facing::East).has_value());
+    REQUIRE(actor.playAnimation("bow").has_value()); // Base: "any", not mirrored.
+    CHECK(!actor.flipX());
+    REQUIRE(actor.playAnimation("idle", "gesture").has_value()); // East: idle_west mirrored.
+    CHECK(actor.flipX());
+    REQUIRE(actor.channels().shown().has_value());
+    CHECK(actor.channels().shown()->flipX);
+    REQUIRE(actor.stopAnimation("gesture").has_value());
+    CHECK(!actor.flipX());
+}
+
 SCHUIMM_TEST(ActorChannels_StateRoundTripsAndIsValidated)
 {
     const auto hero = channelHero();

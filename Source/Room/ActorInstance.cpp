@@ -154,14 +154,18 @@ Status ActorInstance::restoreState(const State& state)
     } else if (state.walkSpeed != walkSpeed_) {
         return fail("an actor that cannot walk has no walk speed of its own");
     }
-    const auto resolve = [&](std::string_view name, bool needClip) -> Result<ChannelClip> {
+    // The animation for the saved facing: base must have its clip; another channel has none
+    // exactly when the animation has no clip for that facing (it was cleared by turning).
+    const auto resolve = [&](std::size_t index, std::string_view name) -> Result<ChannelClip> {
         const auto found = resource_->animations.find(name);
         if (found == resource_->animations.end()) {
             return makeError(ErrorCode::InvalidData, concat("no animation '", name, "'"));
         }
-        if (!needClip) return ChannelClip{{}, false, found->second.end};
         auto clip = resource_->resolve(name, state.facing);
-        if (!clip) return std::unexpected(clip.error());
+        if (!clip) {
+            if (index == 0) return std::unexpected(clip.error());
+            return ChannelClip{{}, false, found->second.end};
+        }
         return channelClip(std::move(*clip));
     };
     auto channels = channels_.restored(state.channels, resolve);
@@ -440,7 +444,7 @@ Transform2D ActorInstance::rigTransform() const noexcept
 {
     const float scale = effectiveScale();
     return Transform2D::translation(position_) *
-           Transform2D::scaling(channels_.mirrored() ? -scale : scale, scale);
+           Transform2D::scaling(flipX() ? -scale : scale, scale);
 }
 
 std::optional<RectF> ActorInstance::rigBounds() const

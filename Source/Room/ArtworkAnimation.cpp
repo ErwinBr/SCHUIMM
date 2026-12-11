@@ -100,7 +100,8 @@ Result<ArtworkAnimation> ArtworkAnimation::restored(const State& state, std::str
         }
         return *this;
     }
-    const auto resolve = [this](std::string_view name, bool) -> Result<ChannelClip> {
+    // An object's or layer's animation always has its clip.
+    const auto resolve = [this](std::size_t, std::string_view name) -> Result<ChannelClip> {
         const ObjectAnimation* entry = animations_->find(name);
         if (entry == nullptr) return makeError(ErrorCode::InvalidData, concat("no animation '", name, "'"));
         return ChannelClip{entry->clip, false, entry->end};

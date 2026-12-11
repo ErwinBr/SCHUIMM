@@ -11,6 +11,7 @@
 #include "Resource/Image/ImageLoader.h"
 #include "TestAssets.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -712,4 +713,137 @@ SCHUIMM_TEST(Pose_QuarterTurnsAreExact)
     NodeValues turned;
     turned.rotation = 45.0f;
     CHECK(near(nodeLocalTransform(turned).apply({1.0f, 0.0f}), {std::sqrt(0.5f), std::sqrt(0.5f)}));
+}
+
+// --- Numerical limits of evaluated geometry (Pose.h, "Numerical limits") ---
+
+namespace {
+
+// `levels` nodes n0 -> n1 -> ..., each scaled by `scale` and offset by `step` in its parent, the
+// last one with the head sprite (16 x 16, pivot (8, 16)).
+std::string chainOf(int levels, double scale, double step = 0.0)
+{
+    std::string nodes;
+    for (int i = 0; i < levels; ++i) {
+        if (i > 0) nodes += ", ";
+        nodes += concat(R"({ "name": "n)", i, R"(", "scale": [)", scale, ", ", scale, R"(], "position": [)", step, R"(, 0])");
+        if (i > 0) nodes += concat(R"(, "parent": "n)", i - 1, R"(")");
+        if (i == levels - 1) nodes += R"(, "sprite": { "sheet": "p", "sprite": "head" })";
+        nodes += " }";
+    }
+    return rigWith(nodes);
+}
+
+bool drawn(const Pose& pose, std::size_t node)
+{
+    return std::ranges::find(pose.drawOrder(), node) != pose.drawOrder().end();
+}
+
+} // namespace
+
+SCHUIMM_TEST(Pose_DeepHierarchiesWithOrdinaryScalesStayValid)
+{
+    const Rig rig = rigOf(chainOf(64, 1.05, 3.0));
+    Pose pose;
+    pose.evaluate(rig, {});
+    for (const EvaluatedNode& node : pose.nodes()) CHECK(node.valid);
+    CHECK(drawn(pose, 63));
+    const float expected = static_cast<float>(std::pow(1.05, 64));
+    CHECK(std::fabs(pose.nodes()[63].world.a / expected - 1.0f) < 1e-4f);
+    const auto box = pose.bounds();
+    REQUIRE(box.has_value());
+    CHECK(std::isfinite(box->width) && std::isfinite(box->x));
+}
+
+// Each scale is allowed (1000), but they multiply: 32 x 1000^3 would be 32 billion pixels, 1000^13
+// beyond any float. Such nodes have no geometry; nothing non-finite reaches drawing or bounds.
+SCHUIMM_TEST(Pose_ComposedScalesBeyondTheLimitsHaveNoGeometry)
+{
+    for (const int levels : {3, 13, 64}) {
+        const Rig rig = rigOf(chainOf(levels, 1000.0));
+        Pose pose;
+        pose.evaluate(rig, {});
+        CHECK(pose.nodes()[0].valid);  // 1000: fine.
+        CHECK(!pose.nodes()[1].valid); // 10^6: beyond maxRigLinearFactor.
+        for (std::size_t i = 1; i < pose.nodes().size(); ++i) {
+            CHECK(!pose.nodes()[i].valid); // Invalid parents make every descendant invalid.
+            CHECK(pose.nodes()[i].world.isFinite());
+        }
+        CHECK(pose.drawOrder().empty());
+        CHECK(!pose.bounds().has_value());
+    }
+    // An origin beyond maxRigExtent: invalid, though each offset is an allowed coordinate.
+    const Rig far = rigOf(rigWith(R"({ "name": "a", "position": [1000000, 0] },
+        { "name": "b", "parent": "a", "position": [100000, 0], "sprite": { "sheet": "p", "sprite": "head" } })"));
+    Pose pose;
+    pose.evaluate(far, {});
+    CHECK(pose.nodes()[0].valid);
+    CHECK(!pose.nodes()[1].valid);
+    CHECK(pose.drawOrder().empty());
+}
+
+// A valid node whose sprite would reach beyond maxRigExtent is not drawn, but still places its
+// children; an artwork-free node does too.
+SCHUIMM_TEST(Pose_OversizedSpritesAreNotDrawnButTheirNodesStillPlaceChildren)
+{
+    // "big" sits 1000000 pixels out (a valid origin) with a scale of 10000 x 1000: its 20-pixel
+    // torso would reach 1100000, beyond maxRigExtent. "small" is placed back near the origin.
+    const Rig rig = rigOf(rigWith(R"({ "name": "frame", "scale": [1000, 1000] },
+        { "name": "big", "parent": "frame", "position": [1000, 0], "scale": [10, 1], "sprite": { "sheet": "p", "sprite": "torso" } },
+        { "name": "small", "parent": "big", "position": [-100, 0], "scale": [0.001, 0.001], "sprite": { "sheet": "p", "sprite": "head" } })"));
+    Pose pose;
+    pose.evaluate(rig, {});
+    CHECK(pose.nodes()[0].valid); // Artwork-free.
+    CHECK(pose.nodes()[1].valid);
+    CHECK(!drawn(pose, 1));
+    CHECK(pose.nodes()[2].valid);
+    CHECK(drawn(pose, 2));
+    CHECK(near(pose.nodes()[2].world.apply({0, 0}), {0, 0}, 1e-2f));
+    const auto box = pose.bounds();
+    REQUIRE(box.has_value());
+    CHECK(box->width <= 200.0f && box->height <= 200.0f);
+}
+
+// Two channels scaling different levels: each alone is fine, together they exceed the limits;
+// and an animation that passes through unsupported geometry recovers when it comes back.
+SCHUIMM_TEST(Pose_ChannelsAndInterpolationCanLeaveAndReenterTheLimits)
+{
+    const Rig rig = rigOf(rigWith(R"({ "name": "a" }, { "name": "b", "parent": "a", "sprite": { "sheet": "p", "sprite": "head" } })"));
+    const BoundClip outer = bound(rig, clipWith(trackOf("scale", R"({ "frame": 0, "value": [300, 300] })")));
+    const BoundClip inner = bound(rig, clipWith(trackOf("scale", R"({ "frame": 0, "value": [300, 300] })", "b")));
+    Pose pose;
+    const PoseContribution one[] = {{&outer, 0}};
+    pose.evaluate(rig, one);
+    CHECK(pose.nodes()[1].valid);
+    CHECK(drawn(pose, 1));
+    const PoseContribution both[] = {{&outer, 0}, {&inner, 0}};
+    pose.evaluate(rig, both); // 90000.
+    CHECK(!pose.nodes()[1].valid);
+    CHECK(!drawn(pose, 1));
+    const BoundClip grow = bound(rig, clipWith(trackOf("scale", R"({ "frame": 0, "value": [1, 1] }, { "frame": 5, "value": [1000, 1000] },
+                                                                      { "frame": 10, "value": [1, 1] })")));
+    const BoundClip child = bound(rig, clipWith(trackOf("scale", R"({ "frame": 0, "value": [200, 200] })", "b")));
+    for (const auto& [frame, valid] : {std::pair{0u, true}, std::pair{5u, false}, std::pair{10u, true}, std::pair{1u, true}}) {
+        const PoseContribution moment[] = {{&grow, std::uint64_t{frame} * U}, {&child, 0}};
+        pose.evaluate(rig, moment);
+        CHECK_EQ(pose.nodes()[1].valid, valid);
+        CHECK_EQ(drawn(pose, 1), valid);
+    }
+}
+
+// Zero and negative scales are valid: a zero scale is singular (drawn as nothing, never picked),
+// a negative one mirrors.
+SCHUIMM_TEST(Pose_ZeroAndNegativeScalesAreValid)
+{
+    const Rig rig = rigOf(rigWith(R"({ "name": "a", "scale": [0, 1], "sprite": { "sheet": "p", "sprite": "head" } },
+        { "name": "b", "scale": [-2, 3], "sprite": { "sheet": "p", "sprite": "head" } },
+        { "name": "c", "parent": "a", "position": [5, 0], "sprite": { "sheet": "p", "sprite": "head" } })"));
+    Pose pose;
+    pose.evaluate(rig, {});
+    for (const EvaluatedNode& node : pose.nodes()) CHECK(node.valid);
+    CHECK(drawn(pose, 0));
+    CHECK(!pose.spriteTransform(0).inverse().has_value());
+    CHECK(pose.spriteTransform(1).inverse().has_value());
+    CHECK(near(pose.spriteTransform(1).apply({0, 0}), {16, -48}));
+    CHECK(!pose.spriteTransform(2).inverse().has_value()); // Under a singular parent.
 }

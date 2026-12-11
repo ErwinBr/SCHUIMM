@@ -13,6 +13,7 @@
 #include "Room/RoomLibrary.h"
 
 #include <cmath>
+#include <functional>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -468,4 +469,353 @@ SCHUIMM_TEST(RiggedActor_HiddenNodesDepthAndPerspective)
     REQUIRE(farther.playAnimation("tilt", "gesture").has_value());
     CHECK(room->entityAt({107.5f, 98.5f}).asObject().isNull());
     CHECK(room->entityAt({104.5f, 94.5f}).asObject() == farther.handle()); // Its turned arm, beside the near body.
+}
+
+// --- Review corrections: mirroring, retargeting, restoring (Rigs.md, Animation.md) ---
+
+namespace {
+
+// A five-frame non-looping clip turning the arm by 45 degrees.
+constexpr std::string_view shortClip = R"({ "version": 1, "fps": 10, "length": 5, "loop": false, "tracks": [
+    { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": 45 } ] } ] })";
+constexpr std::string_view flipXClip = R"({ "version": 1, "fps": 10, "length": 10, "loop": true, "tracks": [
+    { "node": "arm", "property": "flip_x", "keyframes": [ { "frame": 0, "value": true } ] } ] })";
+constexpr std::string_view flipYClip = R"({ "version": 1, "fps": 10, "length": 10, "loop": true, "tracks": [
+    { "node": "arm", "property": "flip_y", "keyframes": [ { "frame": 0, "value": true } ] } ] })";
+
+// The puppet rig with a base idle mirrored for west, and overlays of every kind: unmirrored
+// ("smile", "smile_r"), mirrored only for east ("point"), and directional variants whose looping
+// differs (swing), agrees (nod: both not looping; sway: both looping), whose length differs
+// (reach), or that are missing for west (east_only).
+constexpr std::string_view mirrorActor = R"({ "version": 1, "id": "mirror", "rig": "puppet.rig.json",
+    "channels": ["gesture", "face"],
+    "animations": {
+      "idle": { "east": { "clip": "bob.clip.json" }, "west": { "clip": "bob.clip.json", "flip_x": true } },
+      "smile": { "any": { "clip": "tilt.clip.json" } },
+      "smile_r": { "any": { "clip": "tilt.clip.json" }, "on_finish": "release" },
+      "point": { "east": { "clip": "tilt.clip.json", "flip_x": true }, "west": { "clip": "tilt.clip.json" } },
+      "swing": { "east": { "clip": "raise.clip.json" }, "west": { "clip": "bob.clip.json" } },
+      "swing_back": { "east": { "clip": "bob.clip.json" }, "west": { "clip": "raise.clip.json" } },
+      "nod": { "east": { "clip": "raise.clip.json" }, "west": { "clip": "tilt.clip.json" } },
+      "sway": { "east": { "clip": "bob.clip.json" }, "west": { "clip": "hide.clip.json" } },
+      "reach": { "east": { "clip": "raise.clip.json" }, "west": { "clip": "short.clip.json" } },
+      "east_only": { "east": { "clip": "raise.clip.json" } },
+      "flipx": { "any": { "clip": "flipx.clip.json" } },
+      "flipy": { "any": { "clip": "flipy.clip.json" } } },
+    "default_animation": "idle", "default_facing": "east" })";
+
+struct MirrorScene : RigScene {
+    MirrorScene()
+    {
+        write("short.clip.json", shortClip);
+        write("flipx.clip.json", flipXClip);
+        write("flipy.clip.json", flipYClip);
+        write("mirror.actor.json", mirrorActor);
+        write("test.room.json", R"({ "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
+            "actors": [ { "id": "m", "actor": "mirror.actor.json", "position": [100, 100] } ] })");
+    }
+};
+
+const AnimationChannels::Channel& channelOf(const ActorInstance& actor, std::string_view name)
+{
+    return actor.channels().channel(*actor.channels().find(name));
+}
+
+} // namespace
+
+// An overlay never mirrors a rigged actor: only base's directional mapping does, for drawing,
+// picking, bounds and saving alike.
+SCHUIMM_TEST(RiggedActor_OnlyBaseMirrorsTheRig)
+{
+    MirrorScene scene;
+    auto room = scene.create();
+    ActorInstance& m = actorOf(*room, "m");
+    const auto front = [&](Vec2 point) { return room->entityAt(point).asObject(); };
+    const auto bodyLeft = [&] {
+        const RoomDrawList list = room->drawList();
+        REQUIRE(list.items.size() == 1 && list.items[0].parts.size() == 2);
+        return corner(list.items[0].parts[0], {0, 0}).x; // 98 unmirrored, 102 mirrored.
+    };
+    CHECK(!m.flipX());
+    CHECK(near(bodyLeft(), 98));
+
+    // Mirrored base (west), unmirrored overlay: still mirrored; the arm points right.
+    REQUIRE(m.setFacing(Facing::West).has_value());
+    CHECK(m.flipX());
+    REQUIRE(m.playAnimation("smile", "gesture").has_value());
+    CHECK(m.flipX());
+    CHECK(near(bodyLeft(), 102));
+    CHECK(sameRect(room->artworkBounds(m), {94, 92, 8, 8}));
+    CHECK(front({96.5f, 94.5f}) == m.handle()); // The tilted arm, mirrored.
+    CHECK(front({103.5f, 94.5f}).isNull());
+
+    // Replacing the overlay, finishing it (held, released) and stopping it change nothing.
+    REQUIRE(m.playAnimation("point", "gesture").has_value());
+    CHECK(m.flipX());
+    REQUIRE(m.playAnimation("smile", "gesture").has_value());
+    room->update(1.0); // Whole seconds: base's bob is back at its rest.
+    CHECK(channelOf(m, "gesture").player.status() == animation::PlaybackStatus::Finished);
+    CHECK(m.channels().contributes(1));
+    CHECK(m.flipX());
+    REQUIRE(m.playAnimation("smile_r", "gesture").has_value());
+    room->update(1.0);
+    CHECK(!m.channels().contributes(1));
+    CHECK(m.flipX());
+    REQUIRE(m.playAnimation("smile", "gesture").has_value());
+    REQUIRE(m.stopAnimation("gesture").has_value());
+    CHECK(m.flipX());
+    CHECK(near(bodyLeft(), 102));
+
+    // Turning base while an overlay plays: the whole rig follows base; the overlay goes on.
+    REQUIRE(m.playAnimation("smile", "gesture").has_value());
+    REQUIRE(m.setFacing(Facing::East).has_value());
+    CHECK(!m.flipX());
+    CHECK(near(bodyLeft(), 98));
+    CHECK(channelOf(m, "gesture").player.status() == animation::PlaybackStatus::Playing);
+    CHECK(front({103.5f, 94.5f}) == m.handle());
+
+    // An unmirrored base with an overlay mapped as mirrored: unmirrored.
+    REQUIRE(m.playAnimation("point", "gesture").has_value());
+    CHECK(channelOf(m, "gesture").flipX);
+    CHECK(!m.flipX());
+    CHECK(sameRect(room->artworkBounds(m), {98, 92, 8, 8}));
+
+    // Restored mirrored with overlays: mirrored the same.
+    REQUIRE(m.setFacing(Facing::West).has_value());
+    REQUIRE(m.playAnimation("smile", "face").has_value());
+    const ActorInstance::State state = m.captureState();
+    auto other = scene.create();
+    ActorInstance& restored = actorOf(*other, "m");
+    REQUIRE(restored.restoreState(state).has_value());
+    CHECK(restored.flipX());
+    CHECK(sameRect(other->artworkBounds(restored), *room->artworkBounds(m)));
+    CHECK(other->entityAt({96.5f, 94.5f}).asObject() == restored.handle());
+}
+
+// Node flips still mirror their nodes, inside the actor's mirroring.
+SCHUIMM_TEST(RiggedActor_NodeFlipsWorkInsideTheActorMirror)
+{
+    MirrorScene scene;
+    auto room = scene.create();
+    ActorInstance& m = actorOf(*room, "m");
+    const auto front = [&](Vec2 point) { return room->entityAt(point).asObject(); };
+    // The arm's transparent pixel, (0, 5) of the sprite, is at room (105.5, 99.5).
+    CHECK(front({105.5f, 99.5f}).isNull());
+    CHECK(front({106.5f, 99.5f}) == m.handle());
+    REQUIRE(m.playAnimation("flipx", "gesture").has_value());
+    CHECK(front({105.5f, 99.5f}) == m.handle());
+    CHECK(front({106.5f, 99.5f}).isNull());
+    // Mirrored by base too: the two mirrorings compose.
+    REQUIRE(m.setFacing(Facing::West).has_value());
+    CHECK(m.flipX());
+    CHECK(front({94.5f, 99.5f}) == m.handle());
+    CHECK(front({93.5f, 99.5f}).isNull());
+    REQUIRE(m.stopAnimation("gesture").has_value());
+    CHECK(front({94.5f, 99.5f}).isNull());
+    // flip_y: the arm points up from its shoulder instead of hanging down.
+    REQUIRE(m.setFacing(Facing::East).has_value());
+    CHECK(front({106, 91}).isNull());
+    REQUIRE(m.playAnimation("flipy", "gesture").has_value());
+    CHECK(front({106, 91}) == m.handle());
+    CHECK(sameRect(room->artworkBounds(m), {98, 88, 9, 12}));
+}
+
+// Turning re-resolves an overlay; the completion contract of a playback (looping or not) never
+// changes under it.
+SCHUIMM_TEST(RiggedActor_RetargetingKeepsOrRenewsThePlaybackByItsLooping)
+{
+    using animation::PlaybackStatus;
+    MirrorScene scene;
+    auto room = scene.create();
+    ActorInstance& m = actorOf(*room, "m");
+    const auto& gesture = channelOf(m, "gesture");
+    const auto& face = channelOf(m, "face");
+    const auto turn = [&](Facing facing) { REQUIRE(m.setFacing(facing).has_value()); };
+    const auto start = [&](std::string_view name) {
+        turn(Facing::East);
+        REQUIRE(m.stopAnimation("gesture").has_value()); // A fresh playback from the start.
+        REQUIRE(m.playAnimation(name, "gesture").has_value());
+        room->update(0.35);
+    };
+
+    // Compatible, not looping: the same playback (generation), status, position and precedence.
+    REQUIRE(m.playAnimation("sway", "face").has_value()); // An unrelated channel.
+    const std::uint64_t faceGeneration = face.player.playbackGeneration();
+    start("nod");
+    std::uint64_t generation = gesture.player.playbackGeneration();
+    std::uint64_t precedence = gesture.precedence;
+    std::uint64_t position = gesture.player.position();
+    turn(Facing::West);
+    CHECK_EQ(gesture.player.playbackGeneration(), generation);
+    CHECK_EQ(gesture.player.position(), position);
+    CHECK_EQ(gesture.precedence, precedence);
+    CHECK(gesture.player.status() == PlaybackStatus::Playing);
+    CHECK(!gesture.player.clip().loop());
+    // Compatible, looping (the face): the same.
+    CHECK_EQ(face.player.playbackGeneration(), faceGeneration);
+    CHECK(face.player.clip().loop());
+
+    // Incompatible, not looping -> looping: the playback ends (reported) and a new one goes on at
+    // the same position, with the same precedence and status.
+    start("swing");
+    generation = gesture.player.playbackGeneration();
+    precedence = gesture.precedence;
+    position = gesture.player.position();
+    turn(Facing::West);
+    CHECK_EQ(gesture.player.playbackGeneration(), generation + 1);
+    CHECK_EQ(gesture.reportedGeneration, generation);
+    CHECK_EQ(gesture.player.position(), position);
+    CHECK_EQ(gesture.precedence, precedence);
+    CHECK(gesture.player.status() == PlaybackStatus::Playing);
+    CHECK(gesture.player.clip().loop());
+    // ...and back, looping -> not looping: again a new playback.
+    turn(Facing::East);
+    CHECK_EQ(gesture.player.playbackGeneration(), generation + 2);
+    CHECK_EQ(gesture.reportedGeneration, generation + 1);
+    CHECK(!gesture.player.clip().loop());
+    CHECK_EQ(gesture.precedence, precedence);
+    CHECK_EQ(face.player.playbackGeneration(), faceGeneration); // Untouched throughout.
+
+    // Paused stays paused, also across an incompatible change.
+    start("swing");
+    REQUIRE(m.pauseAnimation("gesture").has_value());
+    generation = gesture.player.playbackGeneration();
+    turn(Facing::West);
+    CHECK(gesture.player.status() == PlaybackStatus::Paused);
+    CHECK_EQ(gesture.player.playbackGeneration(), generation + 1);
+    room->update(0.5);
+    CHECK(gesture.player.status() == PlaybackStatus::Paused);
+
+    // Finished and held: stays finished on a non-looping clip; stopped (not replayed) on a
+    // looping one, with its generation (already reported).
+    start("nod");
+    room->update(1.0);
+    REQUIRE(gesture.player.status() == PlaybackStatus::Finished);
+    generation = gesture.player.playbackGeneration();
+    turn(Facing::West);
+    CHECK(gesture.player.status() == PlaybackStatus::Finished);
+    CHECK_EQ(gesture.player.playbackGeneration(), generation);
+    CHECK(m.channels().contributes(1));
+    start("swing");
+    room->update(1.0);
+    REQUIRE(gesture.player.status() == PlaybackStatus::Finished);
+    generation = gesture.player.playbackGeneration();
+    turn(Facing::West);
+    CHECK(gesture.player.status() == PlaybackStatus::Stopped);
+    CHECK_EQ(gesture.player.playbackGeneration(), generation);
+    CHECK_EQ(gesture.reportedGeneration, generation);
+
+    // Stopped: stays stopped.
+    start("swing");
+    REQUIRE(m.stopAnimation("gesture").has_value());
+    generation = gesture.player.playbackGeneration();
+    turn(Facing::West);
+    CHECK(gesture.player.status() == PlaybackStatus::Stopped);
+    CHECK_EQ(gesture.player.playbackGeneration(), generation);
+
+    // A shorter non-looping clip, past its end: finished at once, the same playback.
+    start("reach");
+    room->update(0.3); // 6.5 of 10 frames; the west clip has 5.
+    generation = gesture.player.playbackGeneration();
+    turn(Facing::West);
+    CHECK(gesture.player.status() == PlaybackStatus::Finished);
+    CHECK_EQ(gesture.player.playbackGeneration(), generation);
+    CHECK_EQ(gesture.reportedGeneration, generation);
+
+    // Missing for the new facing: cleared (stopped, no clip); turning back does not replay it.
+    start("east_only");
+    generation = gesture.player.playbackGeneration();
+    turn(Facing::West);
+    CHECK(!gesture.player.hasClip());
+    CHECK(gesture.player.status() == PlaybackStatus::Stopped);
+    CHECK_EQ(gesture.reportedGeneration, generation);
+    CHECK(m.flipX()); // Base still turned.
+    turn(Facing::East);
+    CHECK(gesture.player.hasClip());
+    CHECK(gesture.player.status() == PlaybackStatus::Stopped);
+
+    // Every state above restores as captured.
+    turn(Facing::West);
+    auto other = scene.create();
+    ActorInstance& restored = actorOf(*other, "m");
+    REQUIRE(restored.restoreState(m.captureState()).has_value());
+    CHECK(restored.captureState().channels == m.captureState().channels);
+}
+
+// The invariants of saved channel states (AnimationChannels::restored): what no reachable state
+// looks like is refused, and nothing changes.
+SCHUIMM_TEST(RiggedActor_ImpossibleChannelStatesAreRefused)
+{
+    using animation::PlaybackStatus;
+    MirrorScene scene;
+    auto room = scene.create();
+    ActorInstance& m = actorOf(*room, "m");
+    REQUIRE(m.playAnimation("nod", "gesture").has_value());
+    room->update(0.25);
+    const ActorInstance::State state = m.captureState();
+    REQUIRE(state.channels.channels[1].playback.status == PlaybackStatus::Playing);
+    const auto refuses = [&](const char* what, std::string_view message, const std::function<void(ActorInstance::State&)>& change) {
+        ActorInstance::State bad = state;
+        change(bad);
+        auto other = scene.create();
+        ActorInstance& target = actorOf(*other, "m");
+        const auto before = target.captureState();
+        const Status status = target.restoreState(bad);
+        if (status) std::fprintf(stderr, "    accepted: %s\n", what);
+        CHECK(!status.has_value());
+        if (!status) CHECK(contains(status.error().message, message));
+        CHECK(target.captureState().channels == before.channels);
+    };
+    const auto gesture = [](ActorInstance::State& s) -> AnimationChannels::ChannelState& { return s.channels.channels[1]; };
+    refuses("playing, reported", "an active playback already reported", [&](auto& s) {
+        gesture(s).reportedGeneration = gesture(s).playback.generation;
+    });
+    refuses("paused, reported", "an active playback already reported", [&](auto& s) {
+        gesture(s).playback.status = PlaybackStatus::Paused;
+        gesture(s).reportedGeneration = gesture(s).playback.generation;
+    });
+    refuses("reported ahead", "reported before it started", [&](auto& s) {
+        gesture(s).reportedGeneration = gesture(s).playback.generation + 1;
+    });
+    refuses("generation zero", "an active playback without a generation", [&](auto& s) {
+        gesture(s).playback.generation = 0;
+        gesture(s).reportedGeneration = 0;
+    });
+    refuses("finished, unreported", "a finished playback not reported", [&](auto& s) {
+        gesture(s).playback.status = PlaybackStatus::Finished;
+        gesture(s).playback.position = std::uint64_t{10} * animation::timelineUnitsPerFrame;
+    });
+    refuses("stopped far behind", "impossible report", [&](auto& s) {
+        gesture(s).playback = {true, PlaybackStatus::Stopped, 0, gesture(s).playback.generation + 2};
+    });
+    refuses("unselected with a history", "a playback without an animation", [&](auto& s) {
+        s.channels.channels[2].playback.generation = 3;
+        s.channels.channels[2].reportedGeneration = 3;
+    });
+    refuses("clip dropped", "the animation's clip is missing", [&](auto& s) {
+        gesture(s).playback = {false, PlaybackStatus::Stopped, 0, gesture(s).playback.generation};
+    });
+    refuses("base clip dropped", "", [&](auto& s) {
+        s.channels.channels[0].playback = {false, PlaybackStatus::Stopped, 0, s.channels.channels[0].playback.generation};
+    });
+    refuses("duplicate precedence", "the same precedence", [&](auto& s) {
+        gesture(s).precedence = s.channels.channels[0].precedence;
+    });
+    refuses("counter overflow", "counter out of range", [&](auto& s) { s.channels.nextPrecedence = ~std::uint64_t{0}; });
+    refuses("counter zero", "counter out of range", [&](auto& s) { s.channels.nextPrecedence = 0; });
+    refuses("generation overflow", "generation out of range", [&](auto& s) {
+        gesture(s).playback.generation = ~std::uint64_t{0};
+        gesture(s).reportedGeneration = ~std::uint64_t{0} - 1;
+    });
+    // A channel cleared by turning (no clip for the facing) is a valid state; with a clip there
+    // it is not.
+    REQUIRE(m.playAnimation("east_only", "face").has_value());
+    REQUIRE(m.setFacing(Facing::West).has_value());
+    const ActorInstance::State cleared = m.captureState();
+    REQUIRE(!cleared.channels.channels[2].playback.hasClip);
+    auto other = scene.create();
+    REQUIRE(actorOf(*other, "m").restoreState(cleared).has_value());
+    ActorInstance::State claimed = cleared;
+    claimed.channels.channels[2].playback.hasClip = true;
+    CHECK(!actorOf(*other, "m").restoreState(claimed).has_value());
 }

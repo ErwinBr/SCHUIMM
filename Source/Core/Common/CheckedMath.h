@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <optional>
@@ -24,6 +25,17 @@ namespace schuimm {
         return std::nullopt;
     }
     return a * b;
+}
+
+// A non-negative measurement (a width, a height) rounded up to whole pixels: nullopt unless
+// `value` is finite, not negative and its ceiling fits an int. Never performs an out-of-range
+// floating-point-to-integer conversion.
+[[nodiscard]] inline std::optional<int> checkedCeilToInt(double value) noexcept
+{
+    if (!std::isfinite(value) || value < 0.0) return std::nullopt;
+    const double rounded = std::ceil(value);
+    if (rounded > static_cast<double>(std::numeric_limits<int>::max())) return std::nullopt;
+    return static_cast<int>(rounded);
 }
 
 } // namespace schuimm

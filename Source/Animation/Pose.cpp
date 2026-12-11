@@ -4,6 +4,8 @@
 #include "Core/Common/StringBuilder.h"
 
 #include <algorithm>
+#include <array>
+#include <utility>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -45,6 +47,50 @@ Transform2D rotationByDegrees(float degrees) noexcept
     return Transform2D::rotation(static_cast<float>(static_cast<double>(degrees) * std::numbers::pi / 180.0));
 }
 
+using Exact = std::array<double, 6>;
+
+Exact exactOf(const Transform2D& t) noexcept
+{
+    const auto wide = [](float v) { return static_cast<double>(v); };
+    return {wide(t.a), wide(t.b), wide(t.c), wide(t.d), wide(t.tx), wide(t.ty)};
+}
+
+// outer * inner, in double.
+Exact compose(const Exact& o, const Exact& i) noexcept
+{
+    return {o[0] * i[0] + o[2] * i[1], o[1] * i[0] + o[3] * i[1], o[0] * i[2] + o[2] * i[3],
+            o[1] * i[2] + o[3] * i[3], o[0] * i[4] + o[2] * i[5] + o[4], o[1] * i[4] + o[3] * i[5] + o[5]};
+}
+
+bool withinExtent(double x, double y) noexcept
+{
+    // NaN fails both comparisons.
+    return std::fabs(x) <= maxRigExtent && std::fabs(y) <= maxRigExtent;
+}
+
+bool validWorld(const Exact& m) noexcept
+{
+    for (std::size_t k = 0; k < 4; ++k) {
+        if (!(std::fabs(m[k]) <= maxRigLinearFactor)) return false;
+    }
+    return withinExtent(m[4], m[5]);
+}
+
+// Whether the node's sprite quad, placed by `world`, lies within the limits.
+bool spriteWithinLimits(const Exact& world, const SpriteDefinition& sprite) noexcept
+{
+    const double w = sprite.source.width;
+    const double h = sprite.source.height;
+    const double px = static_cast<double>(sprite.pivot.x);
+    const double py = static_cast<double>(sprite.pivot.y);
+    for (const auto& [x, y] : {std::pair{0.0, 0.0}, std::pair{w, 0.0}, std::pair{w, h}, std::pair{0.0, h}}) {
+        const double u = x - px;
+        const double v = y - py;
+        if (!withinExtent(world[0] * u + world[2] * v + world[4], world[1] * u + world[3] * v + world[5])) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 Transform2D nodeLocalTransform(const NodeValues& values) noexcept
@@ -75,17 +121,23 @@ void Pose::evaluate(const Rig& rig, std::span<const PoseContribution> contributi
         }
     }
 
+    exact_.resize(rig.nodes.size());
     for (const std::size_t index : rig.evaluationOrder) {
         EvaluatedNode& node = nodes_[index];
-        const Transform2D local = nodeLocalTransform(node.local);
-        if (const auto parent = rig.nodes[index].parent) {
+        const Exact local = exactOf(nodeLocalTransform(node.local));
+        const auto parent = rig.nodes[index].parent;
+        exact_[index] = parent ? compose(exact_[*parent], local) : local;
+        node.valid = (!parent || nodes_[*parent].valid) && validWorld(exact_[index]);
+        const Exact& m = exact_[index];
+        node.world = node.valid ? Transform2D{static_cast<float>(m[0]), static_cast<float>(m[1]), static_cast<float>(m[2]),
+                                              static_cast<float>(m[3]), static_cast<float>(m[4]), static_cast<float>(m[5])}
+                                : Transform2D::identity();
+        if (parent) {
             const EvaluatedNode& above = nodes_[*parent];
-            node.world = above.world * local;
             node.visible = above.visible && node.local.visible;
             node.opacity = above.opacity * node.local.opacity;
             for (std::size_t c = 0; c < node.tint.size(); ++c) node.tint[c] = above.tint[c] * node.local.tint[c];
         } else {
-            node.world = local;
             node.visible = node.local.visible;
             node.opacity = node.local.opacity;
             node.tint = node.local.tint;
@@ -95,7 +147,10 @@ void Pose::evaluate(const Rig& rig, std::span<const PoseContribution> contributi
     drawOrder_.clear();
     for (std::size_t i = 0; i < nodes_.size(); ++i) {
         const EvaluatedNode& node = nodes_[i];
-        if (node.visible && node.local.sprite != nullptr && node.opacity > 0.0f) drawOrder_.push_back(i);
+        if (node.visible && node.valid && node.local.sprite != nullptr && node.opacity > 0.0f &&
+            spriteWithinLimits(exact_[i], *node.local.sprite)) {
+            drawOrder_.push_back(i);
+        }
     }
     std::sort(drawOrder_.begin(), drawOrder_.end(), [this](std::size_t a, std::size_t b) {
         const int left = nodes_[a].local.drawOrder;

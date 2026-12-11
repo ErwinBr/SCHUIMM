@@ -6,6 +6,7 @@
 #include "Adventure/Inventory.h"
 #include "Adventure/AdventureInterface.h"
 #include "Core/Common/GeometryPredicates.h"
+#include "Core/Common/CheckedMath.h"
 #include "Core/Common/StringBuilder.h"
 #include "RoomGraphics/RoomRenderer.h"
 #include "Script/Bytecode/Disassembler.h"
@@ -951,16 +952,27 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
                 // the object's position within it.
                 auto* fonts = entity->scene != nullptr ? entity->scene->textMetrics() : room_->textMetrics();
                 if (const auto bounds = entity->object->textBounds(fonts, entity->object->position())) {
-                    size = {static_cast<int>(std::ceil(bounds->width)), static_cast<int>(std::ceil(bounds->height))};
-                    hotspot = entity->object->position() - Vec2{bounds->x, bounds->y};
+                    // Too large to be measured in whole pixels: measured as nothing.
+                    const auto width = checkedCeilToInt(static_cast<double>(bounds->width));
+                    const auto height = checkedCeilToInt(static_cast<double>(bounds->height));
+                    if (width && height) {
+                        size = {*width, *height};
+                        hotspot = entity->object->position() - Vec2{bounds->x, bounds->y};
+                    }
                 }
             } else if (entity->actor != nullptr && entity->actor->isRigged()) {
                 // Every drawn node sprite in rig space, mirrored as shown (not scaled); the hotspot
                 // is the rig's origin within them.
                 const float mirror = entity->actor->flipX() ? -1.0f : 1.0f;
+                // The pose's limits (Pose.h) keep these well within an int; a size that still
+                // could not be represented is measured as nothing, never converted.
                 if (const auto bounds = entity->actor->pose().bounds(Transform2D::scaling(mirror, 1.0f))) {
-                    size = {static_cast<int>(std::ceil(bounds->width)), static_cast<int>(std::ceil(bounds->height))};
-                    hotspot = {-bounds->x, -bounds->y};
+                    const auto width = checkedCeilToInt(static_cast<double>(bounds->width));
+                    const auto height = checkedCeilToInt(static_cast<double>(bounds->height));
+                    if (width && height && std::isfinite(bounds->x) && std::isfinite(bounds->y)) {
+                        size = {*width, *height};
+                        hotspot = {-bounds->x, -bounds->y};
+                    }
                 }
             } else if (const auto shown = channelsOf(*entity).shown()) {
                 const auto& frame = *shown->sprite;

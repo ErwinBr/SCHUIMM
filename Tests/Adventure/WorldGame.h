@@ -850,7 +850,7 @@ inline std::string describePose(const room::ActorInstance& actor)
     for (const animation::EvaluatedNode& node : pose.nodes()) {
         const animation::NodeValues& v = node.local;
         text += concat(" (", v.position.x, ",", v.position.y, " r", v.rotation, " s", v.scale.x, ",", v.scale.y, " o", node.opacity,
-                       " v", node.visible, " d", v.drawOrder, " ",
+                       " v", node.visible, " ok", node.valid, " d", v.drawOrder, " ",
                        v.sprite != nullptr ? concat(v.sprite->image.view(), "@", v.sprite->source.x, ",", v.sprite->source.y) : "-", ")");
     }
     text += " order";

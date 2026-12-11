@@ -379,11 +379,30 @@ A rigged actor's channels play keyframe clips; they are checked the same way, ag
 clip's length and loop, and the pose follows from the restored channels ([Rigs.md](Rigs.md#saving)).
 
 The channels are checked too: the same names in the same order as the resource declares; an
-existing animation for each channel that has one (a channel without one has no playback, no
-precedence and `hold`); the animation's own completion behaviour; precedences unique among the
-channels that have one and below the counter; a playing, paused or finished playback has a
-precedence. Which channels contribute, and so what is drawn, follows from the statuses,
-completion behaviours and precedences.
+existing animation for each channel that has one; the animation's own completion behaviour;
+precedences unique among the channels that have one and below the counter; a playing, paused or
+finished playback has a precedence. Which channels contribute, and so what is drawn, follows from
+the statuses, completion behaviours and precedences.
+
+Every saved channel must also be a state the engine can reach. With *g* the playback generation
+and *r* the generation last reported as ended (a playback's end is reported once: finished,
+replaced or stopped):
+
+| Channel | Must have |
+|---|---|
+| no animation selected | no clip, `Stopped` at 0, *g* = *r* = 0, precedence 0, `hold` |
+| `Playing`, `Paused` | a clip, *g* ≥ 1, *r* = *g* − 1 (not reported yet), a precedence |
+| `Finished` | a clip, *g* ≥ 1, *r* = *g* (its completion was reported) |
+| `Stopped` | *r* = *g* or *r* = *g* − 1 (stopped, replaced or cleared playbacks keep their history) |
+| any | *r* ≤ *g* ≤ 2^62 |
+
+The clip is present exactly when the animation resolves to one: an object's or layer's always,
+an actor's base always, and an actor's other channel only when its animation has a clip for the
+saved facing (one cleared by turning to a facing without one has none). The precedence counter is
+1 to 2^62 (`maxPlaybackCounter`), so neither the counter nor a generation can wrap around in a
+restored game (at a new playback every frame, 2^62 is never reached), and precedences are never
+renumbered. A state that breaks any of these, such as a playing playback already marked as
+reported (which would make stopping it report nothing to its waiters), is rejected.
 
 Anything else is rejected and changes nothing. Sprites, sheets and texture pages are never
 stored: they belong to the resources and media the compatibility check covers, and the current
@@ -424,7 +443,10 @@ are finite and inside the coordinate range, the waypoint and progress are in ran
 moving actor can walk; every token is pending and used by one operation only; the arguments
 match the handler's parameters; a playback's persistence matches its entity, its
 channel is one the entity has, and its generation is not newer than that channel's restored
-playback and does not name a stopped one; speech line ids
+playback and does not name a stopped one; while its token is pending it names the channel's
+current playback, which is playing or paused and not yet reported (an ended playback is reported
+to its operation the moment it ends, which removes the record), and its token can be awaited
+exactly when that playback's clip does not loop; no playback has two operations; speech line ids
 are unique and below the next id, with one narration line and one line per speaker, a known
 font and colours in range; recorded tokens are completed and not yet delivered; a save error
 belongs to a live coroutine with no other one and is 1 to 1024 bytes of UTF-8.

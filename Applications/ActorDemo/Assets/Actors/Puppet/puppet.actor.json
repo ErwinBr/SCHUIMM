@@ -22,42 +22,28 @@
       "fallback": "east"
     },
     "wave": {
-      "east": { "clip": "Actors/Puppet/wave.clip.json" },
-      "west": { "clip": "Actors/Puppet/wave.clip.json", "flip_x": true },
-      "fallback": "east",
+      "any": { "clip": "Actors/Puppet/wave.clip.json" },
       "on_finish": "release"
     },
     "squash": {
-      "east": { "clip": "Actors/Puppet/squash.clip.json" },
-      "west": { "clip": "Actors/Puppet/squash.clip.json", "flip_x": true },
-      "fallback": "east",
+      "any": { "clip": "Actors/Puppet/squash.clip.json" },
       "on_finish": "release"
     },
     "swap": {
-      "east": { "clip": "Actors/Puppet/swap.clip.json" },
-      "west": { "clip": "Actors/Puppet/swap.clip.json", "flip_x": true },
-      "fallback": "east"
+      "any": { "clip": "Actors/Puppet/swap.clip.json" }
     },
     "spin": {
-      "east": { "clip": "Actors/Puppet/spin.clip.json" },
-      "west": { "clip": "Actors/Puppet/spin.clip.json", "flip_x": true },
-      "fallback": "east",
+      "any": { "clip": "Actors/Puppet/spin.clip.json" },
       "on_finish": "release"
     },
     "surprised": {
-      "east": { "clip": "Actors/Puppet/surprised.clip.json" },
-      "west": { "clip": "Actors/Puppet/surprised.clip.json", "flip_x": true },
-      "fallback": "east"
+      "any": { "clip": "Actors/Puppet/surprised.clip.json" }
     },
     "sad": {
-      "east": { "clip": "Actors/Puppet/sad.clip.json" },
-      "west": { "clip": "Actors/Puppet/sad.clip.json", "flip_x": true },
-      "fallback": "east"
+      "any": { "clip": "Actors/Puppet/sad.clip.json" }
     },
     "blink": {
-      "east": { "clip": "Actors/Puppet/blink.clip.json" },
-      "west": { "clip": "Actors/Puppet/blink.clip.json", "flip_x": true },
-      "fallback": "east"
+      "any": { "clip": "Actors/Puppet/blink.clip.json" }
     }
   },
   "default_animation": "idle",

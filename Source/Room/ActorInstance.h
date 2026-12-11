@@ -190,11 +190,16 @@ public:
     // the actor's facing; turning re-resolves every channel (an animation that has no clip for
     // the new facing stops on a channel other than base, whose clip is required).
     [[nodiscard]] const AnimationChannels& channels() const noexcept { return channels_; }
-    // base's logical animation, its playback, and the mirroring of the sprite shown.
+    // base's logical animation and its playback.
     [[nodiscard]] const std::string& animation() const noexcept { return channels_.base().animation; }
     [[nodiscard]] const animation::AnimationPlayer& player() const noexcept { return channels_.base().player; }
     [[nodiscard]] animation::PlaybackStatus playbackStatus() const noexcept { return player().status(); }
-    [[nodiscard]] bool flipX() const noexcept { return channels_.mirrored(); }
+    // Whether the actor's artwork is mirrored. Sprite artwork: the mapping of the channel whose
+    // sprite is shown (AnimationChannels::mirrored), since that channel draws the whole actor. A
+    // rig: base's directional mapping only. Every channel animates node properties within the
+    // same rig coordinate system, so an overlay on another channel never mirrors the whole actor,
+    // whatever its own mapping's flip_x (node flip_x/flip_y tracks still mirror their nodes).
+    [[nodiscard]] bool flipX() const noexcept { return isRigged() ? channels_.base().flipX : channels_.mirrored(); }
     // The logical animation request's identity on base (see the class comment).
     [[nodiscard]] std::uint64_t animationSelection() const noexcept { return animationSelection_; }
     // Plays `name` on `channel`. NotFound if the actor has no such animation or channel, or the

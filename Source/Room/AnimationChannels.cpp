@@ -99,16 +99,29 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
     channel.end = clip.end;
     if (clip.clip == channel.player.clip()) return;
     const animation::AnimationPlayer::State before = channel.player.state();
-    // The same playback (generation) goes on at the same frame position on the new clip,
-    // wrapped or clamped to its length.
     const bool nextLoops = clip.clip.loop();
     const std::uint64_t end = std::uint64_t{clip.clip.length()} * animation::timelineUnitsPerFrame;
     animation::AnimationPlayer::State state{true, before.status, before.position, before.generation};
+    const bool active = before.status == animation::PlaybackStatus::Playing || before.status == animation::PlaybackStatus::Paused;
+    // Whether the playback's completion contract changes: a looping playback never completes, a
+    // non-looping one does. An active playback (playing or paused) whose looping changes ends as
+    // "replaced", and the playback on the new clip is a new one (a new generation) with the same
+    // status, position and precedence. (Without a clip before, nothing is active.)
+    const bool newPlayback = active && before.hasClip && channel.player.clip().loop() != nextLoops;
+    if (newPlayback) {
+        channel.reportedGeneration = before.generation;
+        if (reporter.events != nullptr) {
+            reporter.events->playbackEnded(reporter.handle, reporter.isActor, index, before.generation,
+                                           PlaybackOutcome::Replaced);
+        }
+        state.generation = before.generation + 1;
+    }
     bool finished = false;
     switch (before.status) {
     case animation::PlaybackStatus::Stopped: state.position = 0; break;
     case animation::PlaybackStatus::Finished:
-        // Already reported. A finished playback cannot be finished on a looping clip: stopped.
+        // Already reported. A finished playback cannot be finished on a looping clip: stopped
+        // (nothing starts playing because the actor turned).
         if (nextLoops) {
             state = {true, animation::PlaybackStatus::Stopped, 0, before.generation};
         } else {
@@ -117,6 +130,8 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
         break;
     case animation::PlaybackStatus::Playing:
     case animation::PlaybackStatus::Paused:
+        // The same frame position, wrapped on a looping clip, clamped on a shorter one, which
+        // finishes the playback at once.
         if (nextLoops) {
             state.position %= end;
         } else if (state.position >= end) {
@@ -130,9 +145,9 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
     SCHUIMM_ASSERT(restored, "a retargeted playback fits its clip");
     if (!restored) return;
     if (finished) {
-        channel.reportedGeneration = before.generation;
+        channel.reportedGeneration = state.generation;
         if (reporter.events != nullptr) {
-            reporter.events->playbackEnded(reporter.handle, reporter.isActor, index, before.generation,
+            reporter.events->playbackEnded(reporter.handle, reporter.isActor, index, state.generation,
                                            PlaybackOutcome::Finished);
         }
     }
@@ -237,6 +252,7 @@ AnimationChannels::State AnimationChannels::captureState() const
 
 Result<AnimationChannels> AnimationChannels::restored(const State& state, const Resolve& resolve) const
 {
+    using animation::PlaybackStatus;
     const auto fail = [](std::string_view channel, std::string_view message) {
         return makeError(ErrorCode::InvalidData, concat("channel '", channel, "': ", message));
     };
@@ -244,40 +260,67 @@ Result<AnimationChannels> AnimationChannels::restored(const State& state, const 
         return makeError(ErrorCode::InvalidData,
                          concat(state.channels.size(), " animation channels saved, ", channels_.size(), " declared"));
     }
+    if (state.nextPrecedence == 0 || state.nextPrecedence > maxPlaybackCounter) {
+        return makeError(ErrorCode::InvalidData, "animation precedence counter out of range");
+    }
     std::set<std::uint64_t> precedences;
     AnimationChannels result = *this;
     result.nextPrecedence_ = state.nextPrecedence;
     for (std::size_t i = 0; i < channels_.size(); ++i) {
         const ChannelState& saved = state.channels[i];
+        const animation::AnimationPlayer::State& playback = saved.playback;
         const std::string& name = channels_[i].name;
+        const std::uint64_t g = playback.generation;
+        const std::uint64_t r = saved.reportedGeneration;
         if (saved.name != name) return fail(name, concat("saved as '", saved.name, "'"));
         if (saved.end != AnimationEnd::Hold && saved.end != AnimationEnd::Release) return fail(name, "unknown completion");
+        if (g > maxPlaybackCounter) return fail(name, "playback generation out of range");
+        if (r > g) return fail(name, "a playback reported before it started");
         ChannelClip clip;
-        if (!saved.animation.empty()) {
-            auto resolved = resolve(saved.animation, saved.playback.hasClip);
+        if (saved.animation.empty()) {
+            if (playback.hasClip || playback.status != PlaybackStatus::Stopped || g != 0 || r != 0 || saved.precedence != 0 ||
+                saved.end != AnimationEnd::Hold) {
+                return fail(name, "a playback without an animation");
+            }
+        } else {
+            auto resolved = resolve(i, saved.animation);
             if (!resolved) return fail(name, resolved.error().message);
             clip = std::move(*resolved);
             if (clip.end != saved.end) return fail(name, "the completion behaviour does not match the animation");
-        } else if (saved.playback.hasClip || saved.precedence != 0 || saved.end != AnimationEnd::Hold) {
-            return fail(name, "a playback without an animation");
+            if (playback.hasClip != clip.clip.isValid()) {
+                return fail(name, playback.hasClip ? "a clip the animation does not have here" : "the animation's clip is missing");
+            }
         }
-        if (!saved.playback.hasClip) clip.clip = {};
+        switch (playback.status) {
+        case PlaybackStatus::Playing:
+        case PlaybackStatus::Paused:
+            if (g == 0) return fail(name, "an active playback without a generation");
+            if (r != g - 1) return fail(name, "an active playback already reported");
+            break;
+        case PlaybackStatus::Finished:
+            if (g == 0) return fail(name, "a finished playback without a generation");
+            if (r != g) return fail(name, "a finished playback not reported");
+            break;
+        case PlaybackStatus::Stopped:
+            if (r != g && r + 1 != g) return fail(name, "a stopped playback with an impossible report");
+            break;
+        }
         Channel& channel = result.channels_[i];
-        if (!channel.player.restoreState(clip.clip, saved.playback)) {
+        if (!channel.player.restoreState(clip.clip, playback)) {
             return fail(name, "the animation state does not fit its clip");
         }
         if (saved.precedence >= state.nextPrecedence) return fail(name, "precedence beyond the counter");
         if (saved.precedence != 0 && !precedences.insert(saved.precedence).second) {
             return fail(name, "two channels have the same precedence");
         }
-        if (saved.precedence == 0 && saved.playback.hasClip && saved.playback.status != animation::PlaybackStatus::Stopped) {
+        if (saved.precedence == 0 && playback.hasClip && playback.status != PlaybackStatus::Stopped) {
             return fail(name, "a playback that never started");
         }
         channel.animation = saved.animation;
         channel.flipX = clip.flipX;
         channel.end = saved.end;
         channel.precedence = saved.precedence;
-        channel.reportedGeneration = saved.reportedGeneration;
+        channel.reportedGeneration = r;
     }
     return result;
 }

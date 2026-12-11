@@ -301,9 +301,21 @@ most 16 (the channel limit), so a frame allocates nothing once the pose's buffer
 
 `ActorInstance::rigTransform()` maps rig space into the room: the rig's origin on the actor's
 ground point, scaled by its effective scale (perspective and base scale), and mirrored
-horizontally when the front channel's mapping has `flip_x` (the channel that decides what is
-shown, or base when none contributes). The room's projection and the actor's rotation, tint,
-opacity and light apply on top, as for every actor.
+horizontally when **base's** directional mapping has `flip_x`. The room's projection and the
+actor's rotation, tint, opacity and light apply on top, as for every actor.
+
+**Actor-wide mirroring versus node mirroring.** All channels animate node properties within one
+rig coordinate system, so which way the whole actor faces is decided by base alone: an overlay
+(a gesture, a face, a blink) on another channel never mirrors the actor, whatever the `flip_x`
+of its own mapping, and starting, replacing, pausing, finishing (hold or release) or stopping it
+never turns the actor round. An unmirrored `"any"` overlay on a mirrored walk is the normal case:
+a smile authored once works facing either way. Played on base, the same animation's mapping does
+decide the mirroring. This is not an exception to latest-started precedence: base gains no
+priority over node properties; the actor's orientation is simply not a node property. A node's
+own `flip_x`/`flip_y` (rest pose or tracks) still mirror that node and its children, inside the
+actor's mirroring. Drawing, picking, bounds and measuring all use this one mirroring
+(`ActorInstance::flipX()`). Traditional sprite actors are unchanged: the channel whose sprite is
+shown draws the whole actor, so its mapping mirrors it.
 
 ### Drawing
 
@@ -321,10 +333,11 @@ before it is first shown (`ActorResource::forEachSprite`).
 
 ### Picking, bounds and measuring
 
-- **Picking:** without a hit area, the node sprites are tested front to back: the point goes
-  through each part's inverse transform into sprite pixels and is checked against that image's
-  alpha mask (every image the actor can show has one). A part with a singular transform (a
-  scale of 0) covers nothing and is skipped. A custom hit area replaces the artwork, as for
+- **Picking:** without a hit area, the drawn node sprites are tested front to back: the point
+  goes through each part's inverse transform into sprite pixels and is checked against that
+  image's alpha mask (every image the actor can show has one). A part with a singular transform
+  (a scale of 0) covers nothing and is skipped; nodes outside the numerical limits are not drawn,
+  so not picked either. A custom hit area replaces the artwork, as for
   traditional actors.
 - **Bounds** (screen bounds, speech placement): `Pose::bounds(rigTransform)`, the rectangle
   around every drawn node sprite.
@@ -354,6 +367,33 @@ content fingerprint ([Snapshots.md](Snapshots.md#the-content-manifest)).
 | Rotation | ±10^6 degrees |
 | Scale | ±1000 per axis |
 | Draw order | ±10^6 |
+| Evaluated node origin or drawn sprite corner | ±2^20 rig pixels per axis (`maxRigExtent`) |
+| Composed linear factor (a, b, c, d) | ±65 536 (`maxRigLinearFactor`) |
+
+### Numerical limits of evaluated geometry
+
+Each value is limited on its own, but scales multiply down the hierarchy: three nodes scaled by
+1000 make a 32-pixel sprite 32 billion pixels wide, and 13 overflow a float. So every evaluation
+checks what the hierarchy composes, whatever the resources were accepted with (several channels
+can animate different levels, interpolation passes through intermediate values, and the actor
+adds its own scale):
+- World transforms are composed in double. A node is **valid** when every coefficient is finite,
+  its linear part is within `maxRigLinearFactor`, its origin within `maxRigExtent` and its parent
+  is valid. An invalid node and all its descendants have no geometry: they are not drawn, picked,
+  included in bounds or measured. Nothing is clamped (that would distort rotation and shear),
+  and nothing is disabled for good: the next evaluation that brings it back in range shows it
+  again.
+- A valid node's sprite is drawn only if its four corners lie within `maxRigExtent`; a node
+  whose sprite is too large, or that has none, still places its children.
+- A singular transform (a scale of 0) is valid and supported: its sprite is drawn with no area,
+  and it is never picked (it has no inverse, and none is invented).
+- `Transform2D::inverse()` is computed in double and returns nothing unless every inverse
+  coefficient is a finite float (a tiny determinant whose reciprocal overflows has no inverse).
+- In the room, the rig's extent times the actor's scales (at most 1000 each) stays far inside the
+  float range, so rendering, picking, bounds and speech placement only see finite values.
+- Measurements (`get_size`, `get_width`, `get_height`, `get_hotspot`) round up through a checked
+  conversion; a size that could not be represented as an int is measured as nothing drawn (0 × 0,
+  hotspot 0), consistently for all four. With the limits above this cannot happen for a rig.
 
 ## Not included
 
@@ -384,7 +424,16 @@ events.
   fractional interpolation of position and scale, bounds, determinism and buffer reuse, singular
   transforms;
 - loading rigs and clips from assets through the shared caches;
-- exact quarter turns.
+- exact quarter turns;
+- the numerical limits: deep hierarchies with ordinary scales, composed scales beyond the limits
+  (3, 13 and 64 levels of 1000) leaving every descendant without geometry and with finite
+  transforms, origins beyond `maxRigExtent`, oversized sprites on valid nodes that still place
+  their children, two channels scaling different levels, interpolation leaving the limits and
+  coming back, zero and negative scales.
+
+`Tests/Core/Transform2DTests.cpp` checks that inverses are only returned when representable
+(non-finite input, a determinant whose float reciprocal overflows, coefficients beyond the float
+range) and unchanged otherwise; `CheckedMathTests.cpp` checks `checkedCeilToInt`.
 
 `Tests/Room/RiggedActorTests.cpp` covers rigged actors: loading the rig and binding each clip
 once (shared by mappings), the sprites an actor can show, invalid resources (rig and
@@ -396,7 +445,13 @@ transforms (alpha, turned nodes, singular transforms, custom hit areas); and cha
 trips with the refusal of a position past a clip's end; hidden nodes (neither drawn nor
 picked), rigged actors as single entities in the room's depth order (overlapping, picked front
 first, through a hidden part to the one behind) and the room's perspective scaling the whole rig
-about its ground point.
+about its ground point; only base mirroring the rig (overlays started, replaced, held, released,
+stopped; base turned under them; restored), node flips inside the actor's mirroring;
+retargeting by looping contract (compatible and incompatible, paused, finished held, stopped,
+shorter clips, missing clips, precedence and unrelated channels kept); and the refusal of
+impossible channel states (reported active playbacks, reports ahead, generation 0, unreported
+finishes, impossible stopped histories, unselected channels with a history, dropped or invented
+clips, duplicate precedences, overflowing counters), with a cleared channel accepted.
 `Tests/Graphics/RoomGraphicsTests.cpp` (`RoomGraphics_PreparesAndDrawsRiggedActors`) prepares
 textures for rest and clip-only sprites and draws parts with their transforms, opacity and tint;
 `SpriteBatcherTests.cpp` checks a sprite transform with shear.
@@ -409,6 +464,13 @@ by frame (every node's evaluated values and the drawing order, channel statuses,
 precedences, the held and released completions, the coroutine's output) with an uninterrupted
 session at an uneven frame rate, then refuses inconsistent channel states (a position past the
 end, a finished loop, equal precedences, a changed completion).
+`Animation_RestoredRetargetedRigMatchesUninterruptedPlayback` saves a rig after an incompatible
+turn, with a looping operation held and a channel briefly beyond the numerical limits, refuses an
+operation claiming to be awaitable on a looping playback, and continues exactly like the
+uninterrupted game; `Animation_PlaybackStateIsCheckedAgainstItsClip` refuses operations waiting
+for ended or older playbacks and duplicate operations, and checks that a restored playback, when
+stopped, still reports its end. `Adventure_TurningToADifferentlyLoopingClipEndsThePlayback`
+checks the waiters: cancelled once, the looping playback not awaitable, the next one completing.
 `AdventureTests.cpp` (`Adventure_TheDemoPuppetIsDrawnAndPickedAsItsPartsMove`) checks the
 ActorDemo puppet: one rig on two texture pages, and its raised hand picked only while the wave
 holds it up. The demo itself is described in [ManualTesting.md](ManualTesting.md#the-hall-a-rigged-puppet-milestone-410-part-ii).

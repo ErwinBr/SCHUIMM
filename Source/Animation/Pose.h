@@ -29,8 +29,21 @@
 // tint are inherited: a node is shown only if it and all its ancestors are visible; its opacity
 // and tint are its own times its parent's (effective) ones.
 //
-// Drawing order. drawOrder() lists the nodes that are drawn (shown, with a sprite, opacity above
-// 0), back to front: by draw_order, then by declaration order.
+// Numerical limits. Every property is limited on its own (Rig.h), but scales multiply down the
+// hierarchy (64 levels of 1000 would overflow a float many times over). So the composition is
+// done in double and every node's world transform is checked: it is *valid* when all its
+// coefficients are finite, its linear part (a, b, c, d) is within maxRigLinearFactor, its origin
+// within maxRigExtent of the rig's, and its parent is valid. An invalid node and all its
+// descendants have no geometry: they are not drawn, picked or measured, until a later
+// evaluation (another moment of the animation) brings them back in range. Nothing is clamped,
+// which would distort rotations and shear. A node's sprite is drawn only if its four corners
+// also lie within maxRigExtent; a valid node whose sprite is too large, or that has no sprite,
+// still places its children. A singular transform (a scale of 0) is valid: its sprite has no
+// area, covers nothing and is never given an artificial inverse.
+//
+// Drawing order. drawOrder() lists the nodes that are drawn (shown, valid, with a sprite whose
+// geometry is within the limits, opacity above 0), back to front: by draw_order, then by
+// declaration order.
 //
 // Memory: the buffers are sized for the rig on the first evaluation and reused; evaluating the
 // same rig again allocates nothing.
@@ -40,6 +53,7 @@
 #include "Core/Common/Error.h"
 #include "Core/Common/Transform2D.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -49,6 +63,14 @@
 #include <vector>
 
 namespace schuimm::animation {
+
+// The largest distance along either axis from the rig's origin, in rig pixels, of any evaluated
+// node origin or drawn sprite corner: the engine's coordinate range (maxCoordinate, the limit of
+// every authored position and of actor positions).
+inline constexpr double maxRigExtent = 1048576.0;
+// The largest magnitude of a composed node transform's linear coefficients: how many rig pixels
+// one pixel of a node's own space may become (the width of the largest room).
+inline constexpr double maxRigLinearFactor = 65536.0;
 
 // A clip bound to a rig: the clip and, per track, the index of the node it animates.
 struct BoundClip {
@@ -69,7 +91,8 @@ struct PoseContribution {
 
 struct EvaluatedNode {
     NodeValues local;        // The node's own values: rest pose with the contributions applied.
-    Transform2D world;       // Node space -> rig space.
+    Transform2D world;       // Node space -> rig space (identity when not valid).
+    bool valid = true;       // The world transform is within the numerical limits (see above).
     bool visible = true;     // Inherited: the node and every ancestor are visible.
     float opacity = 1.0f;    // Inherited (multiplied).
     TintColor tint = whiteTintColor; // Inherited (multiplied).
@@ -84,7 +107,8 @@ public:
     [[nodiscard]] std::span<const EvaluatedNode> nodes() const noexcept { return nodes_; }
     // Node indices drawn, back to front.
     [[nodiscard]] std::span<const std::size_t> drawOrder() const noexcept { return drawOrder_; }
-    // Sprite pixels (pivot on the node's origin) -> rig space. Requires a sprite on the node.
+    // Sprite pixels (pivot on the node's origin) -> rig space. Requires a valid node with a
+    // sprite.
     [[nodiscard]] Transform2D spriteTransform(std::size_t node) const noexcept;
     // The smallest rectangle around every drawn sprite's quad, transformed by `outer`; nullopt
     // if nothing is drawn.
@@ -92,6 +116,8 @@ public:
 
 private:
     std::vector<EvaluatedNode> nodes_;
+    // The world transforms as composed, in double (a, b, c, d, tx, ty).
+    std::vector<std::array<double, 6>> exact_;
     std::vector<std::size_t> drawOrder_;
 };
 
