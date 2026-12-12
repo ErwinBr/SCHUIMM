@@ -4,7 +4,7 @@
   "name": "Puppet",
   "script": "Actors/Puppet/puppet.sch",
   "rig": "Actors/Puppet/puppet.rig.json",
-  "channels": ["gesture", "face", "blink"],
+  "channels": ["gesture", "face", "blink", "speech"],
   "animations": {
     "idle": {
       "east": { "clip": "Actors/Puppet/idle.clip.json" },
@@ -44,8 +44,12 @@
     },
     "blink": {
       "any": { "clip": "Actors/Puppet/blink.clip.json" }
+    },
+    "talk": {
+      "any": { "clip": "Actors/Puppet/talk.clip.json" }
     }
   },
+  "speech": { "color": "#F0C8A0", "animation": "talk", "channel": "speech" },
   "default_animation": "idle",
   "default_facing": "east",
   "default_scale": 2.0,

@@ -3,6 +3,26 @@
 
 var touring: bool = False    # The graphical smoke run (auto_tour): rooms run their smoke().
 
+# Animation events counted by their handlers (the puppet's wave, the courtyard door, the orb).
+var wave_peaks: int = 0
+var waves_done: int = 0
+var doors_unlatched: int = 0
+var orb_flashes: int = 0
+
+
+# The smoke run's assertions: a failed one prints "CHECK FAILED", which fails the ctest run
+# (Tests/Platform/CMakeLists.txt) while the tour goes on.
+func check(ok: bool, what: string):
+	if ok:
+		print("tour: ok, " + what)
+	else:
+		print("tour: CHECK FAILED, " + what)
+
+
+# The orb (Items/Orb): its animation, whether it is held and shown.
+func describe_orb() -> string:
+	return get_animation(orb) + ", held " + str(has_inventory(orb)) + ", visible " + str(is_visible(orb))
+
 
 # The engine calls this once when the game starts: no room is entered yet.
 func start_game():
@@ -136,6 +156,8 @@ func tour_steps():
 	wait(2.0)
 	spawn trigger_event(courtyard_kitchen_door, "use")
 	wait(3.0)
+	# The door's "unlatch" event (frame 4 of its opening) clicked before the room faded out.
+	check(doors_unlatched == 1, "the courtyard door unlatched once")
 	toggle_inventory()
 	wait(1.0)
 	toggle_inventory()
@@ -152,16 +174,22 @@ func tour_steps():
 	# and of the camera cinematic: following the courier while zooming in (both continue).
 	street_key(Key.DIGIT_3)
 	street_key(Key.DIGIT_9)
+	# The busy cursor (an animated cursor) is saved turning; the orb comes along from the hall.
+	toggle_busy_cursor()
 	wait(0.8)
 	print("tour: before saving, " + describe_street())
 	print("tour: before saving, " + camera_text())
 	save_and_load_tour()
 	print("tour: after loading, " + describe_street())
 	print("tour: after loading, " + camera_text())
+	check(get_cursor() == "busy", "the busy cursor is selected after loading")
+	check(has_inventory(orb) and get_animation(orb) == "glow", "the orb glows in the street: " + describe_orb())
+	check(orb_flashes == 1, "the orb flashed once in the hall")
 	# The loaded cinematic finishes (about 3.7 s are left): it zooms out while it moves, then
 	# follows the visitor.
 	wait(4.5)
 	toggle_pause_menu()
+	# The busy cursor turns on behind the menu while the game is paused.
 	wait(0.5)
 	show_preview(0, 0)
 	wait(0.5)
@@ -169,5 +197,7 @@ func tour_steps():
 	wait(0.5)
 	close_preview()
 	toggle_pause_menu()
+	toggle_busy_cursor()
+	check(get_cursor() != "busy", "the busy cursor is put away")
 	print("tour: done")
 	quit_game()

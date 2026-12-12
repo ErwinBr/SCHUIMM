@@ -10,5 +10,6 @@
       { "frame": 40, "value": -150 } ] },
     { "node": "head", "property": "rotation", "keyframes": [
       { "frame": 0, "value": 0, "interpolation": "ease_out" }, { "frame": 8, "value": -6 } ] }
-  ]
+  ],
+  "events": [ { "frame": 8, "event": "wave_peak" }, { "frame": 48, "event": "wave_done" } ]
 }

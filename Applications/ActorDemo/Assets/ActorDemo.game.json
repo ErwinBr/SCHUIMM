@@ -21,7 +21,8 @@
     "Items/Key.item.json",
     "Items/Cord.item.json",
     "Items/TetheredKey.item.json",
-    "Items/Coins.item.json"
+    "Items/Coins.item.json",
+    "Items/Orb/Orb.item.json"
   ],
   "interfaces": [
     "Interface/VerbBar.interface.json",
@@ -38,7 +39,8 @@
   "transition": { "effect": "fade", "duration": 0.4, "color": "#000000" },
   "cursors": [
     { "id": "default", "image": "Interface/cursor-default.png", "hotspot": [1, 1] },
-    { "id": "interact", "image": "Interface/cursor-interact.png", "hotspot": [7, 7] }
+    { "id": "interact", "image": "Interface/cursor-interact.png", "hotspot": [7, 7] },
+    { "id": "busy", "animation": "Interface/busy.anim.json", "clip": "spin" }
   ],
   "default_cursor": "default",
   "fonts": [
@@ -58,6 +60,9 @@
     { "id": "radio_soup", "file": "Audio/Voices/radio_soup.ogg" },
     { "id": "clang", "file": "Audio/Effects/clang.wav" },
     { "id": "radio_hum", "file": "Audio/Effects/radio_hum.wav" },
+    { "id": "step", "file": "Audio/Effects/step.wav" },
+    { "id": "click", "file": "Audio/Effects/click.wav" },
+    { "id": "chime", "file": "Audio/Effects/chime.wav" },
     { "id": "courtyard_theme", "file": "Audio/Music/courtyard_theme.ogg" },
     { "id": "kitchen_theme", "file": "Audio/Music/kitchen_theme.ogg" }
   ]

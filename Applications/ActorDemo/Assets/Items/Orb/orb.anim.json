@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "clips": {
+    "glow": { "fps": 8, "loop": true, "frames": [
+      { "image": "Items/Orb/orb_glow.png", "source": [0, 0, 24, 24], "pivot": [12, 12] },
+      { "image": "Items/Orb/orb_glow.png", "source": [24, 0, 24, 24], "pivot": [12, 12] },
+      { "image": "Items/Orb/orb_glow.png", "source": [48, 0, 24, 24], "pivot": [12, 12] },
+      { "image": "Items/Orb/orb_glow.png", "source": [72, 0, 24, 24], "pivot": [12, 12] }
+    ] },
+    "activate": { "fps": 12, "loop": false, "frames": [
+      { "image": "Items/Orb/orb_flash.png", "source": [0, 0, 24, 24], "pivot": [12, 12], "hold": 2 },
+      { "image": "Items/Orb/orb_flash.png", "source": [24, 0, 28, 28], "pivot": [14, 14], "hold": 2 },
+      { "image": "Items/Orb/orb_flash.png", "source": [52, 0, 34, 34], "pivot": [17, 17], "hold": 2 },
+      { "image": "Items/Orb/orb_flash.png", "source": [86, 0, 40, 40], "pivot": [20, 20], "hold": 3 }
+    ],
+      "events": [ { "frame": 9, "event": "flash" } ] }
+  }
+}

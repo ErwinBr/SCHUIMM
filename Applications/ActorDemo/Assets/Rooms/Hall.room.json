@@ -13,6 +13,8 @@
     { "id": "guard_02", "actor": "Actors/Walker/walker.actor.json", "position": [470, 230], "facing": "west",
       "scale": 1.5 },
     { "id": "puppet", "actor": "Actors/Puppet/puppet.actor.json", "position": [220, 300] },
+    { "id": "strider", "actor": "Actors/Strider/strider.actor.json", "position": [380, 345], "facing": "east" },
+    { "id": "strider_plain", "actor": "Actors/Strider/strider_plain.actor.json", "position": [500, 345], "facing": "east" },
     { "id": "lamp_left", "actor": "Actors/Lamp/lamp.actor.json", "position": [90, 200], "scale": 2.0 },
     { "id": "lamp_right", "actor": "Actors/Lamp/lamp.actor.json", "position": [560, 200], "scale": 2.0 }
   ]

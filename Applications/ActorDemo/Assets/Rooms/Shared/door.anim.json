@@ -16,7 +16,8 @@
         { "image": "Rooms/Shared/door.png", "source": [40, 0, 40, 64], "pivot": [20, 64], "hold": 5 },
         { "image": "Rooms/Shared/door.png", "source": [80, 0, 40, 64], "pivot": [20, 64], "hold": 5 },
         { "image": "Rooms/Shared/door.png", "source": [120, 0, 40, 64], "pivot": [20, 64], "hold": 30 }
-      ]
+      ],
+      "events": [ { "frame": 4, "event": "unlatch" } ]
     }
   }
 }

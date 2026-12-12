@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "clips": {
+    "spin": { "fps": 8, "loop": true, "frames": [
+      { "image": "Interface/busy.png", "source": [0, 0, 16, 16], "pivot": [8, 8] },
+      { "image": "Interface/busy.png", "source": [18, 0, 18, 18], "pivot": [9, 9] },
+      { "image": "Interface/busy.png", "source": [36, 0, 16, 16], "pivot": [8, 8] },
+      { "image": "Interface/busy.png", "source": [54, 0, 18, 18], "pivot": [9, 9] }
+    ] }
+  }
+}

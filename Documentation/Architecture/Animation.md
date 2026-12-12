@@ -24,6 +24,11 @@ resource needs no graphics context. The GPU textures are made separately, one pe
 page) ([Actors.md](Actors.md#rendering)). There is no per-entity clock: an entity's player holds
 all of its animation time.
 
+The players are owned by what they animate: actors (`AnimationChannels`, also rigged), room and
+interface objects and scenery layers, animated inventory items (`ArtworkAnimation`, like objects;
+[Adventure.md](Adventure.md#animated-items)) and the selected animated cursor (one bare
+`AnimationPlayer` in `AdventureContext`).
+
 ## Terms
 
 | Term | Meaning |
@@ -172,8 +177,10 @@ one decoder reads both (`Animation/ClipEventDecoder`).
 
 **Reports.** Each channel's events are reported as it advances (`RoomEventListener::animationEvent`)
 with the entity, channel and playback generation: the room's actors, objects and layers in their
-order, then interfaces, each entity's channels in declaration order (base first), each channel in
-timeline order. Precedence plays no part: a base channel hidden by an overlay still reports its
+order, then interfaces, then the inventory items in their declaration order, each entity's
+channels in declaration order (base first), each channel in timeline order. An animated cursor
+([Adventure.md](Adventure.md#animated-cursors)) reports nothing: its player is advanced alone,
+with no events, operations or speed. Precedence plays no part: a base channel hidden by an overlay still reports its
 events. The adventure layer starts the handlers ([Adventure.md](Adventure.md#animation-events)).
 
 **Limits.** One channel reports at most 1024 events per update (`maxEventsPerAdvance`); the

@@ -355,6 +355,52 @@ folder>` starts from that save. `Adventure_TheDemoPuppetIsDrawnAndPickedAsItsPar
 the two pages and the picking of the raised hand; `Animation_RestoredRigChannelsMatchUninterruptedPlayback`
 compares a restored rigged session with an uninterrupted one frame by frame.
 
+### The hall: speech channels, speed, phase, events, an animated item and cursor (Milestone 4.10 Part III)
+
+Part III's additions, mostly in the hall (`Rooms/Hall/Hall.sch`; the help line lists the keys).
+Play it **with sound**: several checks are footsteps, a latch and a chime. The art and sounds
+come from `Tools/generate_actor_demo_assets.py` and `generate_actor_demo_audio.py`.
+
+1. **Speech on its own channel.** **L**: the puppet says a line; its mouth opens and closes
+   (`talk`, on the `speech` channel, only the mouth) whatever else it does. Try it during **U**:
+   it walks, waves, looks surprised and talks at once. A second into the line the script plays
+   `surprised` on the speech channel: the mouth stays open, and when the line ends the log's
+   `speech` column still shows `surprised` (a line stops only the playback it started). **0**
+   clears it. Lines in a row (**L** twice quickly) keep talking without a restart of the mouth.
+2. **Speed.** **H** cycles the puppet's base speed (normal, half, double: `x0.5` in the log),
+   **J** its gesture channel's, independently: walk (**9**) at half speed while waving (**1**) at
+   double; the stroll's distance is unchanged, only its animation is slower. Pause the gesture
+   (**8**) during a spin (**5**), press **J**, resume (**8**): it goes on from where it was at the
+   new speed. The wave's waiting coroutine prints `the wave ended` when it really ends, half as
+   soon at double speed.
+3. **Keeping the step (preserve_phase).** **W** starts the two striders on squares (east, north,
+   west, south). Their walk clips differ per direction (12, 16 and 10 frames per second; 12, 8
+   and 4 frames long). The left strider keeps its stride at every corner: the leg forward before
+   the turn is forward after it. The right one starts each new clip over, so its legs snap to the
+   first drawing at each corner. **D** changes their speed (both).
+4. **Animation events.** The striders' footfalls are `step` events: a footstep sounds on each,
+   in time with the legs at every speed (**D**). The puppet's wave logs `the arm is up` when the
+   arm is highest, and counts its last frame (an endpoint event). In the courtyard the kitchen
+   door clicks (`unlatch`, frame 4 of its opening) as it starts to swing, before the fade.
+5. **The orb (an animated item).** **O** puts the orb in the inventory (**B** shows it pulsing);
+   **O** again plays `activate`: it flares up over four frames of different sizes without moving,
+   chimes on its last frame (`orb: flash`), and the coroutine waiting for it then logs
+   `orb: activated`. Select it in the inventory: it disappears from the panel (hidden) and pulses
+   on the cursor, centred on the pointer. Change rooms (**Tab**) with it on the cursor: it keeps
+   pulsing without a restart.
+6. **The busy cursor (an animated cursor).** **Y** swaps the pointer for a spinner whose frames
+   alternate in size; the lit dot turns around the pointer, centred, without wobbling. It keeps
+   turning while the game is paused (**Esc**) and on hovering; **Y** again gives the usual cursor.
+7. **Saving all of it.** With the striders walking (**W**), the puppet talking (**U**, **L**), the
+   orb activating and the busy cursor shown, F5 and then F9: every animation goes on where it
+   was, at its speed, with no repeated or missing footsteps or chime; the line still owns its
+   talking. Quit and load the quicksave in a new process: the same.
+
+`ActorDemo --auto` runs most of this in `hall_tour()` and the street part of `tour_steps()`,
+saving and loading in the middle, and checks the results with `check()` (`Scripts/Game.sch`):
+each prints `tour: ok, ...`, and a failed one prints `tour: CHECK FAILED, ...`, which fails
+the `ActorDemoSmoke` and `ActorDemoRelaunch` tests.
+
 ### Saving and loading
 
 Everything here except Shift+F5/Shift+F9 is ActorDemo's own policy, written in

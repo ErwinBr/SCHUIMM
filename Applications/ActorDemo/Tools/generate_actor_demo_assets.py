@@ -62,6 +62,18 @@ torso (20 x 26), the head (18 x 18, a blank face), an arm (6 x 18, the hand at i
 three leg drawings (18 x 16: standing and two strides). The face page holds the eyes (open and
 wide), and three mouths (a smile, open, a frown). The rig (puppet.rig.json) places them; nothing
 in the images is positioned for a particular pose.
+
+Strider (Actors/Strider/strider.png, 160 x 192): the mover's drawing again, for the two striders
+of the hall, whose walk clips differ in length and frame rate per direction (one keeps the walk's
+phase when it turns, preserve_phase). A copy of its own, so a local replacement of mover.png
+leaves it alone.
+
+Orb (Items/Orb/orb_glow.png 96 x 24 and orb_flash.png 128 x 40): an animated inventory item. The
+glow is four 24 x 24 frames of a pulsing halo; the flash four frames growing from 24 to 40 pixels
+(their pivots at their centres keep the orb in place).
+
+Busy cursor (Interface/busy.png, 72 x 18): a spinner of eight dots with one lit, turning by 90
+degrees per frame; the frames alternate between 16 x 16 and 18 x 18 (the pivot is the centre).
 """
 
 import math
@@ -935,6 +947,57 @@ def puppet_face():
     return canvas
 
 
+def disc(canvas, cx, cy, radius, colour, ring=None):
+    """A filled disc around the pixel centre (cx, cy); with `ring`, only that many pixels of its rim."""
+    for y in range(int(cy - radius) - 1, int(cy + radius) + 2):
+        for x in range(int(cx - radius) - 1, int(cx + radius) + 2):
+            if not (0 <= x < canvas.width and 0 <= y < canvas.height):
+                continue
+            d = math.hypot(x + 0.5 - cx, y + 0.5 - cy)
+            if d <= radius and (ring is None or d > radius - ring):
+                canvas.pixels[y][x] = colour
+
+
+ORB_CORE = (120, 200, 255, 255)
+ORB_LIGHT = (225, 245, 255, 255)
+
+
+def orb_glow():
+    canvas = Canvas(96, 24)
+    for i, halo in enumerate([8, 9, 11, 9]):
+        cx = 12 + 24 * i
+        disc(canvas, cx, 12, halo, (120, 200, 255, 90))
+        disc(canvas, cx, 12, 6.5, OUTLINE)
+        disc(canvas, cx, 12, 5.5, ORB_CORE)
+        disc(canvas, cx - 2, 10, 2, ORB_LIGHT)
+    return canvas
+
+
+def orb_flash():
+    canvas = Canvas(128, 40)
+    x = 0
+    for size in (24, 28, 34, 40):
+        c = size / 2
+        disc(canvas, x + c, c, c - 0.5, (255, 240, 170, 110))
+        disc(canvas, x + c, c, c - 0.5, (255, 250, 220, 255), ring=1.5)
+        disc(canvas, x + c, c, 6.5, OUTLINE)
+        disc(canvas, x + c, c, 5.5, (250, 250, 255, 255))
+        x += size
+    return canvas
+
+
+def busy_cursor():
+    canvas = Canvas(72, 18)
+    for frame in range(4):
+        size = 16 if frame % 2 == 0 else 18
+        c = size / 2
+        for dot in range(8):
+            angle = dot * math.pi / 4
+            colour = (250, 232, 170, 255) if dot == frame * 2 else (110, 110, 130, 255)
+            disc(canvas, frame * 18 + c + math.cos(angle) * (c - 2.5), c + math.sin(angle) * (c - 2.5), 1.6, colour)
+    return canvas
+
+
 def write(relative, canvas):
     path = os.path.join(ROOT, relative)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -997,3 +1060,7 @@ if __name__ == "__main__":
     write("../Rooms/Street/plank.png", plank())
     write("Puppet/puppet_body.png", puppet_body())
     write("Puppet/puppet_face.png", puppet_face())
+    write("Strider/strider.png", mover())
+    write("../Items/Orb/orb_glow.png", orb_glow())
+    write("../Items/Orb/orb_flash.png", orb_flash())
+    write("../Interface/busy.png", busy_cursor())

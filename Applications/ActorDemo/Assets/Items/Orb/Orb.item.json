@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "orb",
+  "name": "Glowing orb",
+  "animation_resources": { "main": "Items/Orb/orb.anim.json" },
+  "animations": {
+    "glow": { "resource": "main", "clip": "glow" },
+    "activate": { "resource": "main", "clip": "activate" }
+  },
+  "default_animation": "glow",
+  "script": "Items/Orb/Orb.sch"
+}

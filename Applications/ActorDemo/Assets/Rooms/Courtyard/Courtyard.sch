@@ -206,3 +206,10 @@ object courtyard_kitchen_door:
 
 	func use():
 		go_through(self, kitchen, "kitchen_courtyard_door", "Let's see what's cooking.")
+
+	# An animation event of the door's "open" clip (Rooms/Shared/door.anim.json, frame 4): the
+	# latch clicks as the door starts to swing. Other doors have no handler: theirs is ignored.
+	func unlatch():
+		doors_unlatched += 1
+		play_sound("click")
+		print("door: unlatched")

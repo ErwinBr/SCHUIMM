@@ -51,10 +51,26 @@ func update_status_line(target: entity):
 	set_text(status_line, text)
 
 
+# Y: the busy cursor, an animated cursor (Interface/busy.anim.json) that turns on its own clock,
+# also while the game is paused. While it is shown, hovering keeps it.
+var busy: bool = False
+
+
+func toggle_busy_cursor():
+	busy = not busy
+	if busy:
+		set_cursor("busy")
+	else:
+		mouse_over_changed(get_mouse_over())
+	print("cursor: " + get_cursor())
+
+
 func mouse_over_changed(target: entity):
 	highlight_reply(target)
 	update_status_line(target)
-	if is_valid(selected_item):
+	if busy:
+		set_cursor("busy")
+	elif is_valid(selected_item):
 		set_cursor(selected_item)
 	elif selected_verb != Verb.WALK and is_valid(target) and target != player():
 		set_cursor("interact")
@@ -253,6 +269,10 @@ func key_pressed(key: Key):
 				spawn show_preview(96, 96)
 			else:
 				spawn show_preview(0, 0)
+		return
+	# Y: the busy cursor, also while a menu holds the game.
+	if key == Key.Y:
+		toggle_busy_cursor()
 		return
 	if is_valid(main_menu) or is_valid(pause_menu) or is_valid(saves_menu):
 		return

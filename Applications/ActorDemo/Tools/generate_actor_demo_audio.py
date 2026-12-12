@@ -17,8 +17,10 @@ which Ogg files it skipped.
   Voices (Audio/Voices): babble, not words. Each line is a run of syllables at the speaker's
     pitch, about as long as the line takes to read, so a voiced line visibly lasts as long as its
     recording. The hero's lines are mono WAV; the cook's and the radio's are Ogg Vorbis.
-  Effects (Audio/Effects): clang.wav (a struck pot, 0.7 s) and radio_hum.wav (a 2 s loop of mains
-    hum and static, seamless when looped).
+  Effects (Audio/Effects): clang.wav (a struck pot, 0.7 s), radio_hum.wav (a 2 s loop of mains
+    hum and static, seamless when looped), and three short sounds that animation events play:
+    step.wav (a soft footstep, 0.12 s), click.wav (a door latch, 0.08 s) and chime.wav (a glassy
+    chime, 0.9 s).
   Music (Audio/Music): courtyard_theme.ogg (8 bars at 96 bpm, 20 s) and kitchen_theme.ogg (8 bars
     of 3/4 at 132 bpm, about 11 s), both seamless loops: notes that ring past the end wrap
     around to the beginning.
@@ -131,6 +133,32 @@ def clang():
             value += (noise.uniform() - 0.5) * (1.0 - t / 0.01)
         out.append(value)
     return out
+
+
+def step():
+    length = int(RATE * 0.12)
+    noise = Random(7)
+    out = []
+    low = 0.0
+    for i in range(length):
+        t = i / RATE
+        low += 0.15 * ((noise.uniform() - 0.5) - low)  # Low-passed noise: a scuff.
+        out.append(0.9 * math.exp(-30 * t) * (low * 3.0 + 0.4 * math.sin(2 * math.pi * 90 * t)))
+    return out
+
+
+def click():
+    length = int(RATE * 0.08)
+    noise = Random(11)
+    return [math.exp(-80 * (i / RATE)) * (0.6 * (noise.uniform() - 0.5) + 0.5 * math.sin(2 * math.pi * 1800 * i / RATE))
+            for i in range(length)]
+
+
+def chime():
+    length = int(RATE * 0.9)
+    partials = [(1046.5, 0.5, 4.0), (1568.0, 0.35, 5.0), (2637.0, 0.2, 7.0)]
+    return [sum(a * math.exp(-d * i / RATE) * math.sin(2 * math.pi * f * i / RATE) for f, a, d in partials)
+            for i in range(length)]
 
 
 def radio_hum():
@@ -255,6 +283,9 @@ def main():
                 ogg(f"Voices/{identifier}.ogg", [samples])
         wav("Effects/clang.wav", [clang()])
         wav("Effects/radio_hum.wav", [radio_hum()])
+        wav("Effects/step.wav", [step()])
+        wav("Effects/click.wav", [click()])
+        wav("Effects/chime.wav", [chime()])
         ogg("Music/courtyard_theme.ogg", courtyard_theme())
         ogg("Music/kitchen_theme.ogg", kitchen_theme())
     if skipped:

@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "strider_plain",
+  "name": "Strider",
+  "script": "Actors/Strider/strider.sch",
+  "animation_resources": { "main": "Actors/Strider/strider.anim.json" },
+  "animations": {
+    "idle": {
+      "north": { "resource": "main", "clip": "idle_north" },
+      "south": { "resource": "main", "clip": "idle_south" },
+      "east": { "resource": "main", "clip": "idle_east" },
+      "west": { "resource": "main", "clip": "idle_east", "flip_x": true },
+      "north_east": { "resource": "main", "clip": "idle_north" },
+      "north_west": { "resource": "main", "clip": "idle_north" },
+      "south_east": { "resource": "main", "clip": "idle_south" },
+      "south_west": { "resource": "main", "clip": "idle_south" }
+    },
+    "walk": {
+      "north": { "resource": "main", "clip": "walk_north" },
+      "south": { "resource": "main", "clip": "walk_south" },
+      "east": { "resource": "main", "clip": "walk_east" },
+      "west": { "resource": "main", "clip": "walk_east", "flip_x": true },
+      "north_east": { "resource": "main", "clip": "walk_north" },
+      "north_west": { "resource": "main", "clip": "walk_north" },
+      "south_east": { "resource": "main", "clip": "walk_south" },
+      "south_west": { "resource": "main", "clip": "walk_south" }
+    }
+  },
+  "default_animation": "idle",
+  "default_facing": "south",
+  "movement": { "speed": 60, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false }
+}

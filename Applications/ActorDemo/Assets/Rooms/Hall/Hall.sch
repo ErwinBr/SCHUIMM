@@ -14,19 +14,50 @@
 #   7 pause or resume the blinking (blink)     8 pause or resume the gesture (gesture)
 #   9 stroll: walk across and back (base) while the other channels go on
 #   U walk, wave and look surprised at once    0 everything back to idle
+#   L the puppet says a line: "talk" plays on its speech channel (the mouth) while it walks,
+#     waves and pulls faces; a second into the line "surprised" replaces the talking there,
+#     and the line's end then leaves that alone
+#   H the puppet's speed (base): normal, half, double    J the same for its gesture channel
+#     (also while the gesture is paused: 8)
+# The two striders walk squares (W starts and stops them; D: their speed). Their walk clips
+# differ per direction in length and frame rate and mark each footfall with a "step" event
+# (a sound). The left one keeps its step when it turns (preserve_phase); the right one starts
+# each direction's clip over.
+#   O the orb: into the inventory, then "activate" (waited for; its last frame flashes)
 # Click the puppet with Look: only its painted pixels count, wherever its arms are.
 
 var gesture_paused: bool = False
 var blink_paused: bool = False
 var puppet_face: int = 0
 var puppet_stroll_task: coroutine
+var strider_task: coroutine
+var strider_plain_task: coroutine
+var striders_walking: bool = False
+var strider_steps: int = 0
+var strider_plain_steps: int = 0
+
+
+# Normal, half, double, normal again.
+func next_speed(speed: float) -> float:
+	if speed == 1.0:
+		return 0.5
+	if speed == 0.5:
+		return 2.0
+	return 1.0
+
+
+func speed_text(speed: float) -> string:
+	if speed == 1.0:
+		return ""
+	return " x" + str(speed)
 
 
 func describe_puppet() -> string:
-	var text = "base " + get_animation(puppet)
-	text += ", gesture " + get_animation(puppet, "gesture")
+	var text = "base " + get_animation(puppet) + speed_text(get_animation_speed(puppet))
+	text += ", gesture " + get_animation(puppet, "gesture") + speed_text(get_animation_speed(puppet, "gesture"))
 	if gesture_paused:
 		text += " (paused)"
+	text += ", speech " + get_animation(puppet, "speech")
 	text += ", face " + get_animation(puppet, "face")
 	text += ", blink " + get_animation(puppet, "blink")
 	if blink_paused:
@@ -50,6 +81,68 @@ func puppet_stroll():
 func start_puppet_stroll():
 	cancel(puppet_stroll_task)
 	puppet_stroll_task = spawn puppet_stroll()
+
+
+# L: the line plays "talk" on the speech channel only; a second in, the designer's "surprised"
+# replaces it there. The line owned only the playback it started, so its end leaves "surprised".
+func puppet_line():
+	spawn say(puppet, "I talk while I walk and wave.")
+	wait(1.0)
+	play_animation(puppet, "surprised", "speech")
+	print("hall: surprised mid-line, " + describe_puppet())
+
+
+func describe_striders() -> string:
+	var text = "striders: " + get_animation(strider) + speed_text(get_animation_speed(strider))
+	text += " " + str(strider_steps) + " steps, plain " + get_animation(strider_plain)
+	return text + " " + str(strider_plain_steps) + " steps"
+
+
+# The handler of both striders' "step" events (strider.sch).
+func strider_step(walker: actor):
+	if walker == strider:
+		strider_steps += 1
+	else:
+		strider_plain_steps += 1
+	play_sound("step")
+
+
+# A square, again and again: east, north, west (the east clip mirrored), south. Each leg is a
+# new walk, so a stride kept across a turn shows on the left strider only.
+func strider_square(walker: actor, left: float):
+	while True:
+		force_walk_to(walker, vec2(left + 70, 345))
+		force_walk_to(walker, vec2(left + 70, 300))
+		force_walk_to(walker, vec2(left, 300))
+		force_walk_to(walker, vec2(left, 345))
+
+
+func toggle_striders():
+	striders_walking = not striders_walking
+	if not striders_walking:
+		cancel(strider_task)
+		cancel(strider_plain_task)
+		stop_walking(strider)
+		stop_walking(strider_plain)
+	else:
+		strider_task = spawn strider_square(strider, 380)
+		strider_plain_task = spawn strider_square(strider_plain, 500)
+
+
+# O: the orb comes into the inventory; once held, "activate" plays to its end (the coroutine
+# waits for it, and the "flash" event on its last frame chimes), then the glow again.
+func orb_key():
+	if not has_inventory(orb):
+		add_inventory(orb)
+		print("hall: the orb, " + describe_orb())
+		return
+	spawn orb_activate()
+
+
+func orb_activate():
+	wait(play_animation(orb, "activate"))
+	print("orb: activated, " + describe_orb())
+	play_animation(orb, "glow")
 
 
 # The hall's keys. Returns whether the key was one of them (only while in the hall).
@@ -99,11 +192,30 @@ func hall_key(key: Key) -> bool:
 		spawn puppet_wave()
 		puppet_face = 1
 		play_animation(puppet, "surprised", "face")
+	elif key == Key.L:
+		spawn puppet_line()
+	elif key == Key.H:
+		set_animation_speed(puppet, next_speed(get_animation_speed(puppet)))
+	elif key == Key.J:
+		set_animation_speed(puppet, next_speed(get_animation_speed(puppet, "gesture")), "gesture")
+	elif key == Key.W:
+		toggle_striders()
+		print("hall: " + describe_striders())
+	elif key == Key.D:
+		var speed = next_speed(get_animation_speed(strider))
+		set_animation_speed(strider, speed)
+		set_animation_speed(strider_plain, speed)
+		print("hall: " + describe_striders())
+	elif key == Key.O:
+		orb_key()
 	elif key == Key.DIGIT_0:
 		cancel(puppet_stroll_task)
 		stop_walking(puppet)
 		stop_animation(puppet, "gesture")
 		stop_animation(puppet, "face")
+		stop_animation(puppet, "speech")
+		set_animation_speed(puppet, 1.0)
+		set_animation_speed(puppet, 1.0, "gesture")
 		puppet_face = 0
 		gesture_paused = False
 		blink_paused = False
@@ -115,21 +227,47 @@ func hall_key(key: Key) -> bool:
 	return True
 
 
-# The graphical smoke run (auto_tour): every demonstration once, then the puppet strolls, waves
-# and looks surprised with its blinking paused while the tour saves and loads.
+# The graphical smoke run (auto_tour): every demonstration once (the gesture's speed changes
+# while it is paused), then the striders walk at half speed, the puppet strolls at half speed,
+# waves at double speed, looks surprised and talks with its blinking paused, and the orb is
+# taken, selected (hidden in the inventory, shown on the cursor) and put back while the tour
+# saves and loads. Then the orb flashes and the checks run.
 func hall_tour():
-	for key in [Key.DIGIT_2, Key.DIGIT_3, Key.DIGIT_4, Key.DIGIT_5, Key.DIGIT_6, Key.DIGIT_6, Key.DIGIT_8, Key.DIGIT_8]:
+	for key in [Key.DIGIT_2, Key.DIGIT_3, Key.DIGIT_4, Key.DIGIT_5, Key.DIGIT_6, Key.DIGIT_6, Key.DIGIT_8, Key.J, Key.DIGIT_8]:
 		hall_key(key)
 		wait(0.3)
+	check(get_animation_speed(puppet, "gesture") == 0.5, "the gesture's speed changed while it was paused")
 	hall_key(Key.DIGIT_0)
+	hall_key(Key.W)
+	hall_key(Key.D)
+	hall_key(Key.H)
+	hall_key(Key.J)
+	hall_key(Key.J)
+	hall_key(Key.O)
+	select_item(orb)
 	hall_key(Key.U)
 	hall_key(Key.DIGIT_7)
+	hall_key(Key.L)
 	wait(0.6)
 	print("tour: before saving, " + describe_puppet())
 	save_and_load("tour_hall", "Tour: the hall")
 	print("tour: after loading, " + describe_puppet())
+	print("tour: after loading, " + describe_striders() + ", orb " + describe_orb())
+	check(get_animation(puppet, "speech") == "talk", "the puppet talks on its speech channel after loading")
+	var speeds_kept: bool = get_animation_speed(puppet) == 0.5 and get_animation_speed(puppet, "gesture") == 2.0
+	check(speeds_kept, "the puppet's channel speeds are kept")
+	check(get_animation_speed(strider) == 0.5 and get_animation(strider) == "walk", "the striders walk at half speed")
+	check(not is_visible(orb), "the selected orb is hidden in the inventory")
+	deselect_item()
+	hall_key(Key.O)
 	wait(2.5)
 	print("tour: hall, " + describe_puppet())
+	print("tour: hall, " + describe_striders() + ", orb " + describe_orb())
+	check(get_animation(puppet, "speech") == "surprised", "the line's end left the designer's speech animation")
+	check(wave_peaks >= 1 and waves_done >= 1, "the wave's events arrived (peak and endpoint)")
+	check(strider_steps > 0 and strider_plain_steps > 0, "both striders stepped")
+	check(orb_flashes == 1 and is_visible(orb), "the orb flashed once and is shown again")
+	hall_key(Key.W)
 
 
 room:
@@ -137,8 +275,9 @@ room:
 		gesture_paused = False
 		blink_paused = False
 		puppet_face = 0
+		striders_walking = False
 		play_animation(puppet, "blink", "blink")
 
 	func ready():
 		rooms_entered += 1
-		print("hall: 1 wave, 2 bow, 3 squash, 4 swap arms, 5 spin, 6 face, 7 pause blink, 8 pause gesture, 9 stroll, U all at once, 0 reset")
+		print("hall: 1 wave, 2 bow, 3 squash, 4 swap arms, 5 spin, 6 face, 7 pause blink, 8 pause gesture, 9 stroll, U all at once, 0 reset, L line, H/J speed, W striders, D their speed, O orb")
