@@ -6840,6 +6840,232 @@ func skip_all():
     CHECK(g->errors.empty());
 }
 
+namespace {
+
+// addVoices' cook with an animation channel "speech" for its talking animation: "talk" loops
+// facing south (2 frames) and, unless northLoops, does not loop facing north (one long frame).
+void addTalkingChannel(SpeechGame& speech, bool northLoops = true)
+{
+    addVoices(speech);
+    Game& g = *speech;
+    g.write("Art/cook.anim.json", concat(R"({ "version": 1, "clips": {
+      "idle": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+      "walk": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+      "talk_south": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "hold": 6 },
+                                                          { "image": "Art/sheet.png", "source": [48, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+      "talk_north": { "fps": 60, "loop": )", northLoops ? "true" : "false", R"(, "frames": [ { "image": "Art/sheet.png", "source": [48, 0, 16, 32], "pivot": [8, 32], "hold": 600 } ] },
+      "wave": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 32, 16, 32], "pivot": [8, 32], "hold": 6 } ] }
+    } })"));
+    auto actor = fs::readFile(path::join(g.root, "Actors/Cook.actor.json"));
+    REQUIRE(actor.has_value());
+    std::string text(reinterpret_cast<const char*>(actor->data()), actor->size());
+    const std::string_view from = R"("speech": { "color": "#FFFF80", "animation": "talk" })";
+    REQUIRE(text.find(from) != std::string::npos);
+    text.replace(text.find(from), from.size(), R"("speech": { "color": "#FFFF80", "animation": "talk", "channel": "speech" })");
+    text.replace(text.find(R"("animation_resources")"), 0, R"("channels": ["speech"], )");
+    g.write("Actors/Cook.actor.json", text);
+    g.build();
+    g.newSession(&speech.camera);
+    g.runtime->configureInput({640, 360}, {640, 360}, {.virtualResolution = {640, 360}}, true, false);
+    g.enter("Rooms/Kitchen.room.json");
+    speech.camera.setBounds(std::nullopt);
+    speech.camera.setPosition({320, 180});
+}
+
+const room::AnimationChannels::Channel& speechChannel(Game& g)
+{
+    return g.runtime->activeRoom()->actor("cook")->channels().channel(1);
+}
+
+} // namespace
+
+SCHUIMM_TEST(Voice_TalkingOnAChannelOfItsOwn)
+{
+    SpeechGame g(R"(
+var task: coroutine
+
+func talk():
+	task = spawn say(cook, "Hello there.")
+
+func two_lines():
+	say(cook, "First line.")
+	say(cook, "Second line.")
+	print("both said")
+
+func talk_while_walking():
+	spawn walk_to(cook, vec2(150, 150))
+	say(cook, "I keep walking.")
+
+func gesture_then_talk():
+	play_animation(cook, "wave")
+	say(cook, "Waving and talking.")
+
+func stop_talk():
+	cancel(task)
+
+func skip_all():
+	skip_speech()
+)");
+    addTalkingChannel(g);
+    room::ActorInstance* cook = g->runtime->activeRoom()->actor("cook");
+    REQUIRE(speechChannel(*g).name == "speech");
+    // The line plays its talking animation on its channel; base stays idle. When it ends (after
+    // the frame's scripts) the channel stops, and base was never touched.
+    g.start("talk");
+    CHECK_EQ(speechChannel(*g).animation, std::string("talk"));
+    CHECK(speechChannel(*g).player.status() == animation::PlaybackStatus::Playing);
+    CHECK_EQ(cook->animation(), std::string("idle"));
+    const std::uint64_t selection = cook->animationSelection();
+    g.start("skip_all");
+    g->frames(1, 0.0);
+    CHECK(speechChannel(*g).player.status() == animation::PlaybackStatus::Stopped);
+    CHECK_EQ(cook->animation(), std::string("idle"));
+    CHECK_EQ(cook->animationSelection(), selection);
+    // Cancelled: the same.
+    g.start("talk");
+    g.start("stop_talk");
+    g->frames(1, 0.0);
+    CHECK(speechChannel(*g).player.status() == animation::PlaybackStatus::Stopped);
+    // Consecutive lines: the second takes the first one's playback over (no restart), and the
+    // channel stops after the last.
+    g.start("two_lines");
+    const std::uint64_t generation = speechChannel(*g).player.playbackGeneration();
+    g->frames(16, 0.1); // The first line's 1.6 s.
+    CHECK_EQ(g.views().size(), std::size_t{1});
+    CHECK(speechChannel(*g).player.status() == animation::PlaybackStatus::Playing);
+    CHECK_EQ(speechChannel(*g).player.playbackGeneration(), generation);
+    g->frames(20, 0.1);
+    CHECK_EQ(g->joined(), std::string("both said\n"));
+    CHECK(speechChannel(*g).player.status() == animation::PlaybackStatus::Stopped);
+    // While walking: the walk goes on on base and the talking plays on its channel.
+    g.start("talk_while_walking");
+    CHECK(cook->isWalking());
+    CHECK_EQ(cook->animation(), std::string("walk"));
+    CHECK(speechChannel(*g).player.status() == animation::PlaybackStatus::Playing);
+    g->frames(40, 0.1);
+    CHECK(speechChannel(*g).player.status() == animation::PlaybackStatus::Stopped);
+    CHECK_EQ(cook->animation(), std::string("idle"));
+    // While a gesture plays on base: both play, and the line's end leaves the gesture alone.
+    g.start("gesture_then_talk");
+    CHECK_EQ(cook->animation(), std::string("wave"));
+    CHECK(speechChannel(*g).player.status() == animation::PlaybackStatus::Playing);
+    g->frames(30, 0.1);
+    CHECK_EQ(cook->animation(), std::string("wave"));
+    CHECK(speechChannel(*g).player.status() == animation::PlaybackStatus::Stopped);
+    CHECK(g->errors.empty());
+}
+
+SCHUIMM_TEST(Voice_ALineOwnsOnlyThePlaybackItStartedOnItsChannel)
+{
+    SpeechGame g(R"(
+var task: coroutine
+
+func talk():
+	task = spawn say(cook, "A long line to do things in, really quite long.")
+
+func wave_there():
+	play_animation(cook, "wave", "speech")
+
+func talk_there():
+	play_animation(cook, "talk", "speech")
+
+func replay_there():
+	stop_animation(cook, "speech")
+	play_animation(cook, "talk", "speech")
+
+func stop_there():
+	stop_animation(cook, "speech")
+
+func turn_north():
+	set_direction(cook, Direction.NORTH)
+
+func turn_south():
+	set_direction(cook, Direction.SOUTH)
+
+func end_line():
+	skip_speech()
+)");
+    addTalkingChannel(g, false);
+    const auto endLine = [&] {
+        g.start("end_line");
+        g->frames(1, 0.0);
+    };
+    const auto status = [&] { return speechChannel(*g).player.status(); };
+    // A script replaces the talking on the channel: the line's end leaves the channel alone.
+    g.start("talk");
+    g.start("wave_there");
+    endLine();
+    CHECK_EQ(speechChannel(*g).animation, std::string("wave"));
+    CHECK(status() == animation::PlaybackStatus::Playing);
+    g.start("stop_there");
+    // A script stops and plays the talking again (a new playback, the script's): the same.
+    g.start("talk");
+    g.start("replay_there");
+    endLine();
+    CHECK(status() == animation::PlaybackStatus::Playing);
+    g.start("stop_there");
+    // A script plays the talking animation while the line's plays: a no-op, the line still owns it.
+    g.start("talk");
+    g.start("talk_there");
+    endLine();
+    CHECK(status() == animation::PlaybackStatus::Stopped);
+    // The talking animation playing before the line: the line's request is a no-op and it owns
+    // nothing; the talking goes on after the line.
+    g.start("talk_there");
+    g.start("talk");
+    endLine();
+    CHECK(status() == animation::PlaybackStatus::Playing);
+    g.start("stop_there");
+    // A script stops the talking: stopped it stays (the line's end does not restart anything).
+    g.start("talk");
+    g.start("stop_there");
+    endLine();
+    CHECK(status() == animation::PlaybackStatus::Stopped);
+    // Turning to a clip that does not loop ends the playback ("replaced") and a new one goes on:
+    // the line owns that instead and stops it at its end.
+    g.start("talk");
+    const std::uint64_t before = speechChannel(*g).player.playbackGeneration();
+    g.start("turn_north");
+    CHECK_EQ(speechChannel(*g).player.playbackGeneration(), before + 1);
+    CHECK(status() == animation::PlaybackStatus::Playing);
+    endLine();
+    CHECK(status() == animation::PlaybackStatus::Stopped);
+    // Turning back and forth while talking: compatible clips keep the playback, incompatible ones
+    // hand it on; the line follows.
+    g.start("turn_south");
+    g.start("talk");
+    g.start("turn_north");
+    g.start("turn_south");
+    CHECK(status() == animation::PlaybackStatus::Playing);
+    endLine();
+    CHECK(status() == animation::PlaybackStatus::Stopped);
+    CHECK(g->errors.empty());
+}
+
+SCHUIMM_TEST(Voice_PausingFreezesTheTalkingChannelWithTheLine)
+{
+    SpeechGame g(R"(
+func talk():
+	say(cook, "Hello there, a pause is coming.")
+	print("said")
+
+func pause_now():
+	pause_game()
+)");
+    addTalkingChannel(g);
+    g.start("talk");
+    g.start("pause_now");
+    const std::uint64_t position = speechChannel(*g).player.position();
+    // Long past the line's 3.6 s: its timer and its talking (a pauseable actor's) are frozen
+    // together, and nothing is released.
+    g->frames(60, 0.1);
+    CHECK_EQ(g->joined(), std::string());
+    CHECK_EQ(g.views().size(), std::size_t{1});
+    CHECK_EQ(speechChannel(*g).player.position(), position);
+    CHECK(speechChannel(*g).player.status() == animation::PlaybackStatus::Playing);
+}
+
+
 SCHUIMM_TEST(Voice_TheBuildChecksLiteralRecordings)
 {
     SpeechGame g("");

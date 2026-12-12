@@ -45,6 +45,14 @@ public:
                                 std::uint64_t /*generation*/, std::string_view /*event*/)
     {
     }
+    // Turning moved a playing or paused playback of that channel to a clip whose looping differs:
+    // the playback `previous` ended (reported as Replaced just before) and `next` goes on in
+    // its place, at the same (or mapped) position (AnimationChannels::retarget). Whoever owned
+    // `previous` may take `next` over. By default ignored.
+    virtual void playbackRetargeted(script::ObjectRef /*entity*/, bool /*isActor*/, std::size_t /*channel*/,
+                                    std::uint64_t /*previous*/, std::uint64_t /*next*/)
+    {
+    }
     // `count` more events of one advance of that channel were passed but not reported: beyond
     // animation::maxEventsPerAdvance.
     virtual void animationEventsDropped(script::ObjectRef /*entity*/, bool /*isActor*/, std::size_t /*channel*/,
@@ -76,6 +84,11 @@ struct RoomEventSink {
                         std::string_view event) const
     {
         if (listener != nullptr) listener->animationEvent(entity, isActor, channel, generation, event);
+    }
+    void playbackRetargeted(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t previous,
+                            std::uint64_t next) const
+    {
+        if (listener != nullptr) listener->playbackRetargeted(entity, isActor, channel, previous, next);
     }
     void animationEventsDropped(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t count) const
     {

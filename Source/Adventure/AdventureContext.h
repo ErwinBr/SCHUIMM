@@ -409,15 +409,36 @@ private:
         script::ObjectRef voice;   // The recorded voice's playback (null: no voice).
         // Freezes the timer and the voice: the speaker's key, or the caller's context.
         script::PauseContext pause;
-        // The actor's animation selection when the line selected its talking animation. The line
-        // still owns the animation at its end if nothing has been selected since (a facing change
-        // is not a selection) and the actor is not walking.
+        // The talking animation the line owns, on channel `talkingChannel` of its actor (Speech.md,
+        // "Talking animations"). On base: the actor's animation selection when the line selected
+        // it; the line still owns it if nothing has been selected since (a facing change is not
+        // a selection) and the actor is not walking. On another channel: the generation of the
+        // playback the line started there; it owns it while that playback goes on (turning to a
+        // clip that loops differently hands it on, playbackRetargeted).
         std::optional<std::uint64_t> talking;
+        std::size_t talkingChannel = 0;
     };
+    // A talking animation whose line has ended, released when the frame's scripts have run
+    // (settleTalking) unless a new line of the same speaker takes it over first: consecutive lines
+    // do not restart the talking. Empty between frames.
+    struct TalkingRelease {
+        script::ObjectRef speaker;
+        std::size_t channel = 0;
+        std::uint64_t mark = 0; // SpeechLine::talking.
+    };
+    // Whether `release`'s talking animation is still the line's to hand on or release: base still
+    // has its selection and the actor is not walking; another channel still plays (or pauses, or
+    // holds) its playback.
+    [[nodiscard]] bool stillTalking(const room::ActorInstance& actor, std::size_t channel, std::uint64_t mark) const;
     [[nodiscard]] script::NativeResult say(const script::NativeContext& context, const script::Value* speaker, std::string text,
                                            std::optional<double> duration, std::optional<std::string> voice);
-    // Back to idle if the line still owns its actor's animation (no walk, no other animation since).
+    // Queues the release of the talking animation the line owns (settleTalking).
     void endTalking(const SpeechLine& line);
+public:
+    // Releases the talking animations of the lines that ended, if they are still theirs: base
+    // returns to idle, another channel stops. Called after each frame's scripts (AdventureRuntime).
+    void settleTalking();
+private:
     [[nodiscard]] room::SpeechStyle resourceSpeechStyle(const Entity& entity) const;
     // The effective look of an entity's speech: its override, its resource, the game.
     [[nodiscard]] std::string speechFont(script::ObjectRef speaker, const room::SpeechStyle& resource) const;
@@ -544,6 +565,8 @@ private:
     void animationEvent(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
                         std::string_view event) override;
     void animationEventsDropped(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t count) override;
+    void playbackRetargeted(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t previous,
+                            std::uint64_t next) override;
     void roomDestroyed() override;
     // Starts the handlers of the animation events recorded in this update (publish()).
     void publishAnimationEvents();
@@ -573,6 +596,7 @@ private:
     };
     static constexpr std::size_t maxPendingAnimationEvents = 4096; // Per update; beyond: dropped.
     std::vector<AnimationEventRecord> animationEvents_;
+    std::vector<TalkingRelease> talkingReleases_;
     std::uint64_t droppedAnimationEvents_ = 0; // Beyond the limits, since the last publish().
     struct CaptureRequest {
         script::CompletionRef token;

@@ -605,6 +605,11 @@ void AdventureRuntime::update(double deltaSeconds)
             if (const auto runtime = self.lock(); runtime && (*runtime)->room_) (*runtime)->room_->settlePendingIdles();
         });
     }
+    // Likewise, the talking animations of lines that ended (Speech.md, "Talking animations") are
+    // released once the scripts had their turn to start the next line.
+    host_.scheduler().afterUpdate([self = std::weak_ptr<AdventureRuntime*>(self_)] {
+        if (const auto runtime = self.lock()) (*runtime)->context().settleTalking();
+    });
     // Once the actors have moved: the scripted zoom, then the scripted movement or else the
     // following of the camera's target. Their completions are delivered by publish() below.
     if (room_ && !roomFrozen) context().updateCamera(deltaSeconds);

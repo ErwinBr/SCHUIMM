@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace schuimm::adventure {
 
@@ -82,16 +83,58 @@ std::string AdventureContext::speechFont(script::ObjectRef speaker, const room::
     return {};
 }
 
+bool AdventureContext::stillTalking(const room::ActorInstance& actor, std::size_t channel, std::uint64_t mark) const
+{
+    // Base: a walk or any later animation request took over (even one of the talking animation
+    // itself). A facing change is not a request, so the line still owns its talking animation
+    // in the new facing.
+    if (channel == 0) return !actor.isWalking() && actor.animationSelection() == mark;
+    // Another channel: the line's playback is still the channel's, and has not been stopped. A
+    // play, restart or stop by a script makes a new generation or a stopped one.
+    if (channel >= actor.channels().size()) return false;
+    const animation::AnimationPlayer& player = actor.channels().channel(channel).player;
+    return player.playbackGeneration() == mark && player.status() != animation::PlaybackStatus::Stopped;
+}
+
 void AdventureContext::endTalking(const SpeechLine& line)
 {
+    // Without a room (it is being destroyed) its actors are gone with it.
     if (!line.talking || line.speaker.isNull() || room_ == nullptr) return;
-    room::ActorInstance* actor = room_->actor(line.speaker);
-    // A walk or any later animation request took over (even one of the talking animation itself):
-    // leave it alone. No animation is restored. A facing change is not a request, so the line
-    // still ends its talking animation in the new facing.
-    if (actor == nullptr || actor->isWalking() || actor->animationSelection() != *line.talking) return;
-    const auto& resource = actor->resource();
-    (void)actor->playAnimation(resource.movement ? resource.movement->idleAnimation : resource.defaultAnimation);
+    // Released once the frame's scripts have run, so the next line of a conversation can take it
+    // over without restarting it (say).
+    talkingReleases_.push_back({line.speaker, line.talkingChannel, *line.talking});
+}
+
+void AdventureContext::settleTalking()
+{
+    for (const TalkingRelease& release : std::exchange(talkingReleases_, {})) {
+        room::ActorInstance* actor = room_ != nullptr ? room_->actor(release.speaker) : nullptr;
+        if (actor == nullptr || !stillTalking(*actor, release.channel, release.mark)) continue;
+        if (release.channel == 0) {
+            // Back to idle. No other animation is restored.
+            const auto& resource = actor->resource();
+            (void)actor->playAnimation(resource.movement ? resource.movement->idleAnimation : resource.defaultAnimation);
+        } else {
+            // The channel contributes nothing again: the actor's other channels and its rest
+            // pose show.
+            (void)actor->stopAnimation(actor->channels().channel(release.channel).name);
+        }
+    }
+}
+
+void AdventureContext::playbackRetargeted(script::ObjectRef entity, bool isActor, std::size_t channel,
+                                          std::uint64_t previous, std::uint64_t next)
+{
+    // Turning to a clip that loops differently ended the playback a line owned and went on with
+    // a new one: the line owns that instead (base is owned through its selection, which turning
+    // does not change).
+    if (!isActor || channel == 0) return;
+    for (SpeechLine& line : speech_) {
+        if (line.speaker == entity && line.talking == previous && line.talkingChannel == channel) line.talking = next;
+    }
+    for (TalkingRelease& release : talkingReleases_) {
+        if (release.speaker == entity && release.mark == previous && release.channel == channel) release.mark = next;
+    }
 }
 
 void AdventureContext::endSpeech(std::size_t index, bool completed, std::string_view reason)
@@ -178,15 +221,38 @@ NativeResult AdventureContext::say(const NativeContext& context, const Value* sp
     endSpeechWhere([&](const SpeechLine& other) { return other.speaker == line.speaker; }, false, "replaced");
     // The caller was cancelled: its line goes, and only its line.
     line.token->setAbandonHandler([this, id = line.id] { abandonSpeech(id); });
-    // An actor that is not walking plays its talking animation while it speaks. A walking actor
-    // keeps walking (speech never stops a walk).
+    // An actor plays its talking animation while it speaks (Speech.md, "Talking animations"):
+    // on base only when it is not walking (speech never stops a walk); on a channel of its own
+    // whatever base does.
     if (speaker != nullptr) {
-        if (auto entity = resolve(*speaker); entity && entity->actor != nullptr && style.animation && !entity->actor->isWalking()) {
-            // The line owns the animation only if its request selected it: if the talking animation
-            // was already the actor's (a designer's request), the request is a no-op.
-            const std::uint64_t before = entity->actor->animationSelection();
-            if (entity->actor->playAnimation(*style.animation) && entity->actor->animationSelection() != before) {
-                line.talking = entity->actor->animationSelection();
+        if (auto entity = resolve(*speaker); entity && entity->actor != nullptr && style.animation) {
+            room::ActorInstance& actor = *entity->actor;
+            const std::size_t channel = style.channel ? actor.channels().find(*style.channel).value_or(0) : 0;
+            line.talkingChannel = channel;
+            // A line of the speaker that ended in this frame hands its talking animation on, if
+            // it is still the line's and the same animation: consecutive lines do not restart it.
+            const auto adopted = std::ranges::find_if(talkingReleases_, [&](const TalkingRelease& release) {
+                return release.speaker == line.speaker && release.channel == channel && stillTalking(actor, channel, release.mark) &&
+                       actor.channels().channel(channel).animation == *style.animation;
+            });
+            if (adopted != talkingReleases_.end()) {
+                line.talking = adopted->mark;
+                talkingReleases_.erase(adopted);
+            } else if (channel == 0) {
+                // The line owns the animation only if its request selected it: if the talking
+                // animation was already the actor's (a designer's request), the request is a no-op.
+                const std::uint64_t before = actor.animationSelection();
+                if (!actor.isWalking() && actor.playAnimation(*style.animation) && actor.animationSelection() != before) {
+                    line.talking = actor.animationSelection();
+                }
+            } else {
+                // Likewise, the line owns only a playback its request started: an active playback
+                // of the talking animation that a script started goes on and stays the script's.
+                const animation::AnimationPlayer& player = actor.channels().channel(channel).player;
+                const std::uint64_t before = player.playbackGeneration();
+                if (actor.playAnimation(*style.animation, *style.channel) && player.playbackGeneration() != before) {
+                    line.talking = player.playbackGeneration();
+                }
             }
         }
     }

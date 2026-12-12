@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion` (8 since Milestone 4.10 Part III: 7 added playback speed, 8 animation events): the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (9 since Milestone 4.10 Part III: 7 added playback speed, 8 animation events, 9 the channel of a line's talking animation): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -212,7 +212,9 @@ the next `GameSession::update`. The game must be at rest there:
 * no room transition, interface unload or thumbnail capture is pending, and no restart or quit
   is requested; the session has not failed;
 * no actor's idle animation is pending ([continuous walking](Adventure.md#continuous-walking)):
-  it settles after the scripts of the frame of an arrival, so it never reaches a boundary;
+  it settles after the scripts of the frame of an arrival, so it never reaches a boundary; nor
+  is a talking animation waiting to be released ([Speech.md](Speech.md#consecutive-lines)), for
+  the same reason;
 * no `save_game()` or `load_game()` is waiting: a waiting request has no record of its own. The
   save itself is captured through its own controlled path ([SaveFiles.md](SaveFiles.md),
   "Save continuation").
@@ -429,7 +431,9 @@ them exactly where they were; nothing is restarted, re-pathed or replayed.
   token.
 * **Speech lines:** the id, the speaker (an entity or the narrator), the text, the time left,
   whether it is timed, the style (font, colours, outline, `show_text`), the voice sound, the
-  pause context, the talking animation's generation, and the token. The text is laid out
+  pause context, the talking animation the line owns (on base the actor's animation selection,
+  on another channel that channel's index and its playback generation; a generation older than
+  the channel's current one means a script took the channel over), and the token. The text is laid out
   again.
 * **Recorded outcomes:** tokens that natives completed during the last script update and that
   the next update delivers, in their publish order; they are delivered exactly once after a

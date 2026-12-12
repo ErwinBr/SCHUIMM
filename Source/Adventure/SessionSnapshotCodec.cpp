@@ -569,6 +569,7 @@ void encodeOperations(ByteWriter& out, const OperationsSnapshot& operations)
         encodeReference(o, line.voice);
         snap::encodePause(o, line.pause);
         encodeOptional(o, line.talking, [](ByteWriter& w, std::uint64_t v) { w.u64(v); });
+        o.u64(line.talkingChannel);
     });
     out.u64(operations.nextSpeechLine);
     encodeVector(out, operations.recorded, encodeReference);
@@ -622,7 +623,8 @@ bool decodeOperations(SnapshotDecoder& in, OperationsSnapshot& operations)
                                             d.i32(outline, "a line outline width") && d.boolean(line.showText, "a show-text flag") &&
                                             decodeReference(d, line.voice) && snap::decodePause(d, line.pause) &&
                                             decodeOptional(d, line.talking, "a talking flag",
-                                                           [](SnapshotDecoder& e, std::uint64_t& v) { return e.u64(v, "a talking selection"); });
+                                                           [](SnapshotDecoder& e, std::uint64_t& v) { return e.u64(v, "a talking selection"); }) &&
+                                            d.u64(line.talkingChannel, "a talking channel");
                             line.outlineWidth = outline;
                             return ok;
                         }) &&

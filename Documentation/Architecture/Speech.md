@@ -130,6 +130,57 @@ request** and the actor is not walking. The line remembers the actor's animation
 There is no animation stack and no priority: the latest request wins, and the end of a line only
 undoes its own talking animation.
 
+### On a channel of its own
+
+```json
+"channels": ["speech"],
+"speech": { "animation": "talk", "channel": "speech" }
+```
+
+`channel` (with `animation`; checked when the actor loads: `"base"` or one of its declared
+`channels`) plays the talking animation on that channel instead of base, typically a mouth or a
+face over whatever the body does. Base and every other channel are left alone, so:
+
+* the actor talks **while it walks**, gestures or plays anything else on base; a walk does not
+  end the talking, and the line's end does not touch base (no return to idle);
+* the channel shows above or below the others by the usual [precedence](Animation.md#playback-channels)
+  (the latest started playback is on top).
+
+The line owns the **playback its request started** on that channel (not the animation name):
+
+* if the talking animation is already playing there when the line starts (a script's), the
+  request is a no-op and the line owns nothing: the talking stays after the line;
+* a script's `play_animation` of another animation there, or `stop_animation` of it (and then
+  perhaps a `play_animation` of the talking animation again), takes the channel over: the line's
+  end leaves it alone. A `play_animation` of the talking animation while the line's plays is a
+  no-op, so the line still owns it;
+* turning keeps the playback when the new direction's clip loops like the old one; when it does
+  not, the old playback ends as "replaced" and a new one goes on ([Animation.md](Animation.md#turning)),
+  and the line owns that one instead.
+
+When the line ends, by any means, the channel is **stopped** if it still plays (or pauses, or
+holds the end of) the line's playback: it contributes nothing again, and what is beneath shows.
+
+### Consecutive lines
+
+The talking animation of a line that ends is released only **once the frame's scripts have
+run**, like the idle after an arrival ([Adventure.md](Adventure.md)). A new line of the same
+speaker started in that frame (the next `say` of a conversation) with the same talking animation
+on the same channel **takes the playback over** instead of restarting it: the mouth goes on
+moving from line to line, and only the last line's end releases it. On base this keeps the
+talking animation selected (no idle frame between the lines). A line whose talking animation is
+no longer its own hands nothing on; the new line then plays the talking animation as usual.
+
+A paused game freezes the line's timer and its actor's channels together (a pauseable actor);
+a channel paused by `pause_animation` stays paused. Objects, interface objects and items speak
+without a talking animation.
+
+Tests: `ActorLoader_ReadsSpeechStyles` (the format), `Voice_TalkingOnAChannelOfItsOwn` (base
+untouched, walking, a gesture on base, cancel, consecutive lines),
+`Voice_ALineOwnsOnlyThePlaybackItStartedOnItsChannel` (scripts taking the channel over, a
+no-op request, turning across looping), `Voice_PausingFreezesTheTalkingChannelWithTheLine` and
+`Speech_RestoredLinesOwnTheirTalkingChannel` (snapshots, invalid records, a room change).
+
 ## Ownership
 
 A line belongs to its speaker and to the call that said it:

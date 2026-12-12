@@ -1241,6 +1241,18 @@ SCHUIMM_TEST(ActorLoader_ReadsSpeechStyles)
     CHECK(fails(R"("speech": {"outline_width": 99})", "speech.outline_width:"));
     CHECK(fails(R"("speech": {"offset": [0]})", "speech.offset"));
     CHECK(fails(R"("speech": {"size": 3})", "speech.size: unknown property"));
+    // The channel of the talking animation: base by default, "base" or a declared channel.
+    CHECK(decoded->speech.channel == std::nullopt);
+    const auto onChannel = decodeActor(actorWith(R"("channels": ["face"], "speech": {"animation": "wave", "channel": "face"})"));
+    REQUIRE(onChannel.has_value());
+    CHECK(onChannel->speech.channel == std::optional<std::string>("face"));
+    const auto onBase = decodeActor(actorWith(R"("speech": {"animation": "wave", "channel": "base"})"));
+    REQUIRE(onBase.has_value());
+    CHECK(onBase->speech.channel == std::optional<std::string>("base"));
+    CHECK(fails(R"("speech": {"animation": "wave", "channel": "face"})",
+                "speech.channel: no animation channel 'face' (declare it in \"channels\", or use \"base\")"));
+    CHECK(fails(R"("speech": {"channel": "base"})", "speech.channel: a speech channel needs a speech animation"));
+    CHECK(fails(R"("speech": {"animation": "wave", "channel": 3})", "speech.channel"));
 }
 
 // --- Playback channels (AnimationChannels.h) ---

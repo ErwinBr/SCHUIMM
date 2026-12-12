@@ -308,6 +308,8 @@ std::optional<std::string> AdventureRuntime::snapshotIneligibility(bool forSave)
     if (!context.animationEvents_.empty()) return "animation events are waiting to be delivered";
     // Settled after the scripts of the frame of an arrival (never at a boundary).
     if (room_ && room_->hasPendingIdles()) return "an actor's idle animation is pending";
+    // Settled after the scripts of the frame a line ended in (never at a boundary).
+    if (!context.talkingReleases_.empty()) return "a talking animation is waiting to be released";
     for (const auto& interaction : context.interactions_) {
         // Queued dispatches run after the script update that queued them (never at a boundary).
         if (interaction.dispatchQueued && interaction.completion->isPending()) return "an interaction is being dispatched";
@@ -641,6 +643,7 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         if (!pause) return std::unexpected(pause.error());
         record.pause = *pause;
         record.talking = line.talking;
+        record.talkingChannel = line.talkingChannel;
         operations.speech.push_back(std::move(record));
     }
     operations.nextSpeechLine = context.nextSpeechLine_;
@@ -1397,12 +1400,31 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         if (line.speaker.type == script::ScriptType::None) {
             if (std::exchange(narration, true)) return fail(name, "speaker", "two lines without a speaker");
             if (line.talking) return fail(name, "talking", "a line without a speaker");
+            if (line.talkingChannel != 0) return fail(name, "talkingChannel", "a line without a speaker");
         } else {
             if (auto status = value(line.speaker, script::TypeRef(script::ScriptType::Entity), name, "speaker"); !status) return status;
             if (line.speaker.reference.isNull()) return fail(name, "speaker", "a null speaker");
             const Reference& who = line.speaker.reference;
             if (!speakers.insert({who.domain, who.state, who.id}).second) return fail(name, "speaker", "says two lines");
             if (line.talking && line.speaker.type != script::ScriptType::Actor) return fail(name, "talking", "not an actor");
+            if (line.talkingChannel != 0 && line.speaker.type != script::ScriptType::Actor) {
+                return fail(name, "talkingChannel", "not an actor");
+            }
+            // On another channel the line names a playback of that channel: the current one, or
+            // an earlier one that a script replaced or stopped (the line then owns nothing any
+            // more, AdventureContext::stillTalking, and its end leaves the channel alone).
+            if (line.speaker.type == script::ScriptType::Actor && who.state == Reference::State::Live) {
+                if (const room::AnimationChannels::State* channels = channelsOf(snapshot.world, Domain::Actor, who.id)) {
+                    if (line.talkingChannel >= channels->channels.size()) {
+                        return fail(name, "talkingChannel", "the speaker has no such channel");
+                    }
+                    const animation::AnimationPlayer::State& playback = channels->channels[line.talkingChannel].playback;
+                    if (line.talking && line.talkingChannel != 0 &&
+                        (*line.talking == 0 || *line.talking > playback.generation)) {
+                        return fail(name, "talking", "is not a playback of the channel");
+                    }
+                }
+            }
         }
         if (!std::isfinite(line.remaining) || line.remaining < 0.0) return fail(name, "remaining", "out of range");
         if (line.text.size() > settings.limits.maxStringLength) return fail(name, "text", "too long");
@@ -1948,6 +1970,7 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         if (!pause) return std::unexpected(pause.error());
         line.pause = *pause;
         line.talking = record.talking;
+        line.talkingChannel = static_cast<std::size_t>(record.talkingChannel);
         context.speech_.push_back(std::move(line));
     }
     context.nextSpeechLine_ = operations.nextSpeechLine;

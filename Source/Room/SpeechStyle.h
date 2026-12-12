@@ -21,6 +21,7 @@ struct SpeechStyle {
     std::optional<int> outlineWidth;
     std::optional<Vec2> offset;                // From the entity's origin (actors: scaled by their effective scale).
     std::optional<std::string> animation;      // Actors only: played while the actor speaks.
+    std::optional<std::string> channel;        // Actors only, with animation: the channel it plays on (base by default).
 
     friend bool operator==(const SpeechStyle&, const SpeechStyle&) = default;
 };

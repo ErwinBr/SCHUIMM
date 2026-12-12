@@ -1198,4 +1198,6 @@ SCHUIMM_TEST(RoomLoader_ReadsObjectSpeechStyles)
     // Only actors have a talking animation.
     CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["speech"] = {{"animation", "talk"}}; }),
                 "objects[0].speech.animation: unknown property");
+    CHECK_ERROR(mutated([](Json& j) { j["objects"][0]["speech"] = {{"channel", "base"}}; }),
+                "objects[0].speech.channel: unknown property");
 }

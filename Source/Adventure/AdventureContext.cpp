@@ -219,6 +219,7 @@ void AdventureContext::roomDestroyed()
 {
     // The room calls this first thing in its destructor (it already forgot this listener).
     std::erase_if(animationEvents_, [](const AnimationEventRecord& record) { return record.scene == nullptr; });
+    talkingReleases_.clear(); // Only actors talk; the lines cancelled below queue none (no room).
     room_ = nullptr;
     input_.roomChanged();
     refreshExternals();

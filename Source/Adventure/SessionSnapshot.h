@@ -32,8 +32,9 @@ namespace schuimm::adventure {
 // 2: Milestone 4.9 Part I (scenery layers, depth, appearance); 3: Part II (light maps, perspective
 // participation of objects and layers, forced walks); 4: Part III (camera operations); 5:
 // Milestone 4.10 Part I (animation positions in flicks of timeline frames, no animation clocks);
-// 6: Part II (animation playback channels, operations per channel).
-inline constexpr std::uint32_t snapshotSchemaVersion = 8;
+// 6: Part II (animation playback channels, operations per channel); 7, 8, 9: Part III (playback
+// speed; pending start events; the channel of a line's talking animation).
+inline constexpr std::uint32_t snapshotSchemaVersion = 9;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
 inline constexpr std::uint32_t engineCompatibilityVersion = 1;
@@ -291,7 +292,10 @@ struct SpeechLineRecord {
     bool showText = true;
     SnapshotReference voice = SnapshotReference::null(script::snapshot::Domain::Sound);
     script::snapshot::PauseRecord pause;
-    std::optional<std::uint64_t> talking; // The actor's animation selection its talking animation has.
+    // The talking animation the line owns: on base the actor's animation selection, on another
+    // channel (an index of the actor's channels) the generation of that channel's playback.
+    std::optional<std::uint64_t> talking;
+    std::uint64_t talkingChannel = 0;
 };
 
 // get_save_error() of a live coroutine (SaveFiles.md, "Errors"): the reason its last save,

@@ -155,6 +155,9 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
     const bool restored = channel.player.restoreState(std::move(clip.clip), state);
     SCHUIMM_ASSERT(restored, "a retargeted playback fits its clip");
     if (!restored) return;
+    if (newPlayback && reporter.events != nullptr) {
+        reporter.events->playbackRetargeted(reporter.handle, reporter.isActor, index, before.generation, state.generation);
+    }
     if (finished) {
         channel.reportedGeneration = state.generation;
         if (reporter.events != nullptr) {

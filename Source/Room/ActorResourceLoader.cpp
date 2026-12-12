@@ -2,11 +2,13 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Resource/Json/JsonDecoder.h"
+#include "Room/AnimationEnd.h"
 #include "Room/AnimationEndLoader.h"
 #include "Room/HitAreaLoader.h"
 #include "Room/InteractionPointLoader.h"
 #include "Room/SpeechStyleLoader.h"
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <string>
@@ -116,6 +118,11 @@ public:
             SCHUIMM_JSON_TRY(readSpeechStyle(*this, *speech, "speech", true, actor.speech));
             if (actor.speech.animation && !actor.hasAnimation(*actor.speech.animation)) {
                 return fail("speech.animation", concat("no animation '", *actor.speech.animation, "'"));
+            }
+            if (actor.speech.channel && *actor.speech.channel != baseChannel &&
+                std::ranges::find(actor.channels, *actor.speech.channel) == actor.channels.end()) {
+                return fail("speech.channel", concat("no animation channel '", *actor.speech.channel,
+                                                     "' (declare it in \"channels\", or use \"base\")"));
             }
         }
         if (auto resolved = actor.resolve(actor.defaultAnimation, actor.defaultFacing); !resolved) {

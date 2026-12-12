@@ -298,12 +298,12 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     // (light maps, perspective participation, forced walks), Part III (the camera's requested
     // position, smoothing, dead zone, movement and zoom) and Milestone 4.10 Part I (animation
     // positions in flicks, no animation clocks), Part II (animation playback channels) and
-    // Part III (playback speed, then animation events).
-    static_assert(snapshotSchemaVersion == 8u);
-    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u}) {
+    // Part III (playback speed, then animation events, then talking channels).
+    static_assert(snapshotSchemaVersion == 9u);
+    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 8)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 9)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -2297,6 +2297,109 @@ func event_show():
         REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
         (void)w.joined();
         for (int i = at; i < 60; ++i) {
+            w.frames(1, steps[i % 6]);
+            CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+        }
+    }
+}
+
+SCHUIMM_TEST(Speech_RestoredLinesOwnTheirTalkingChannel)
+{
+    // The cooks talk on their "gesture" channel with a looping "talk" clip.
+    const auto withTalking = [](const WorldGame& g) {
+        auto art = fs::readFile(path::join(g.root, "Art/cook.anim.json"));
+        REQUIRE(art.has_value());
+        std::string clips(reinterpret_cast<const char*>(art->data()), art->size());
+        clips.replace(clips.find(R"("wave":)"), 0, R"("talk": { "fps": 60, "loop": true, "frames": [
+    { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "hold": 5 },
+    { "image": "Art/sheet.png", "source": [48, 0, 16, 32], "pivot": [8, 32], "hold": 7 } ] },
+  )");
+        g.write("Art/cook.anim.json", clips);
+        auto actor = fs::readFile(path::join(g.root, "Actors/Cook.actor.json"));
+        REQUIRE(actor.has_value());
+        std::string text(reinterpret_cast<const char*>(actor->data()), actor->size());
+        text.replace(text.find(R"("wave": { "any")"), 0, R"("talk": { "any": { "resource": "main", "clip": "talk" } }, )");
+        text.replace(text.rfind('}'), 0, R"(, "speech": { "animation": "talk", "channel": "gesture" } )");
+        g.write("Actors/Cook.actor.json", text);
+        auto global = fs::readFile(path::join(g.root, "Scripts/Global.sch"));
+        REQUIRE(global.has_value());
+        std::string script(reinterpret_cast<const char*>(global->data()), global->size());
+        script += R"(
+func chat():
+	spawn walk_to(get_actor("cook"), vec2(300, 120))
+	say(get_actor("cook"), "First line, while walking.", 0.4)
+	say(get_actor("cook"), "Second line.", 0.3)
+	print("chat done")
+
+func wave_at_it():
+	play_animation(get_actor("cook_2"), "wave", "gesture")
+
+func cook_2_chats():
+	say(get_actor("cook_2"), "My line.", 0.5)
+	print("cook_2 done")
+)";
+        g.write("Scripts/Global.sch", script);
+    };
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    const auto start = [](WorldGame& w) {
+        (void)w.joined();
+        w.call("chat");
+        w.call("cook_2_chats");
+        w.frames(1, 0.0);
+        (void)w.joined();
+    };
+    // cook_2's line loses its playback to a script at step 10; the cook's lines follow each other.
+    std::vector<std::string> straight;
+    std::string all;
+    {
+        WorldGame w(nullptr, std::nullopt, withTalking);
+        start(w);
+        for (int i = 0; i < 90; ++i) {
+            if (i == 10) w.call("wave_at_it");
+            w.frames(1, steps[i % 6]);
+            straight.push_back(describe(w) + w.joined());
+            all += straight.back();
+        }
+        CHECK(w.errors.empty());
+        const room::RoomInstance& room = *w.runtime().activeRoom();
+        CHECK(room.actor("cook")->channels().channel(1).player.status() == animation::PlaybackStatus::Stopped);
+        CHECK_EQ(room.actor("cook_2")->channels().channel(1).animation, std::string("wave"));
+        // Leaving the room while a cook talks: the line goes with its speaker and nothing is
+        // left to release.
+        w.call("cook_2_chats");
+        w.frames(1, 0.0);
+        w.call("leave");
+        w.frames(4, 0.0);
+        CHECK(w.errors.empty());
+        CHECK(w.session->captureSnapshot().has_value());
+    }
+    CHECK(all.contains("chat done\n"));
+    CHECK(all.contains("cook_2 done\n"));
+    for (const int at : {3, 12, 34}) { // Both lines talking; cook_2's lost; the cook's second line.
+        WorldGame w(nullptr, std::nullopt, withTalking);
+        start(w);
+        for (int i = 0; i < at; ++i) {
+            if (i == 10) w.call("wave_at_it");
+            w.frames(1, steps[i % 6]);
+            (void)w.joined();
+        }
+        auto snapshot = w.session->captureSnapshot();
+        REQUIRE(snapshot.has_value());
+        const auto& lines = snapshot->operations.speech;
+        CHECK(!lines.empty());
+        CHECK(std::ranges::all_of(lines, [](const SpeechLineRecord& line) { return line.talkingChannel == 1; }));
+        if (at == 3) {
+            const SessionSnapshot& s0 = *snapshot;
+            expectRejected(w, s0, "no such channel", "the speaker has no such channel",
+                           [](SessionSnapshot& s) { s.operations.speech[0].talkingChannel = 7; });
+            expectRejected(w, s0, "a later playback", "is not a playback of the channel",
+                           [](SessionSnapshot& s) { *s.operations.speech[0].talking += 1; });
+        }
+        w.frames(5, 0.05); // Diverge, then go back.
+        REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+        (void)w.joined();
+        for (int i = at; i < 90; ++i) {
+            if (i == 10) w.call("wave_at_it");
             w.frames(1, steps[i % 6]);
             CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
         }

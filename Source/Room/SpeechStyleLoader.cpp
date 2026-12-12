@@ -22,7 +22,7 @@ Status readSpeechStyle(const json::Decoder& decoder, const json::Json& value, st
     using json::member;
     SCHUIMM_JSON_TRY(decoder.readJsonObject(value, path));
     if (actor) {
-        SCHUIMM_JSON_TRY(decoder.onlyKnown(value, path, {"font", "color", "outline_color", "outline_width", "offset", "animation"}));
+        SCHUIMM_JSON_TRY(decoder.onlyKnown(value, path, {"font", "color", "outline_color", "outline_width", "offset", "animation", "channel"}));
     } else {
         SCHUIMM_JSON_TRY(decoder.onlyKnown(value, path, {"font", "color", "outline_color", "outline_width", "offset"}));
     }
@@ -43,6 +43,10 @@ Status readSpeechStyle(const json::Decoder& decoder, const json::Json& value, st
     }
     if (const auto* animation = decoder.optional(value, "animation")) {
         SCHUIMM_JSON_TRY(decoder.readIdentifier(*animation, member(path, "animation"), style.animation.emplace()));
+    }
+    if (const auto* channel = decoder.optional(value, "channel")) {
+        if (!style.animation) return decoder.fail(member(path, "channel"), "a speech channel needs a speech animation");
+        SCHUIMM_JSON_TRY(decoder.readIdentifier(*channel, member(path, "channel"), style.channel.emplace()));
     }
     return {};
 }
