@@ -8,7 +8,8 @@ engine class rather than to what a game sees, the class is named.
 * One window per application is assumed by the `Application` (backends can create more).
 * No text input (characters, IME, dead keys): only physical key state. Keypad keys and some rare
   keys (Pause, PrintScreen, media keys) map to `Key::Unknown`.
-* No gamepads, touch, animated cursors or cursor-capture (relative mouse) APIs.
+* No gamepads, touch or cursor-capture (relative mouse) APIs. Animated cursors play one sprite
+  clip each (no channels, speed or events), and the operating-system cursor is not animated.
 * Fixed framebuffer format: RGBA8 with 24-bit depth and 8-bit stencil, no MSAA, no sRGB.
 * Single-threaded except for the audio mixer thread; the Logger is the only thread-safe
   component. `ResourceCache`, `TextureCache`, `Font` and `AudioDevice` must be used from the main

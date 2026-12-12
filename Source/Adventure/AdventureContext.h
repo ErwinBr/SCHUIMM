@@ -269,6 +269,11 @@ public:
     [[nodiscard]] script::ObjectRef entryObject() const noexcept { return entryObject_; }
     // The item selected as the cursor (set_cursor(item)), or none.
     [[nodiscard]] script::ObjectRef cursorItem() const noexcept { return cursorItem_; }
+    // Animated cursors (Adventure.md, "Animated cursors"): the selected cursor's playback,
+    // advanced once per update whether the game is paused or not, never by drawing; null unless
+    // the selected cursor is an animated named cursor.
+    void advanceCursor(std::uint64_t flicks) noexcept;
+    [[nodiscard]] const animation::AnimationPlayer* cursorPlayback() const noexcept;
 
     // The room fade (Adventure.md, "Room fades"): one state, shared by fade_in()/fade_out() and
     // automatic transitions. amount 0 shows the room, 1 covers it with the colour.
@@ -580,6 +585,10 @@ private:
     const GameResource* cursorGame_ = nullptr;
     std::optional<std::size_t> cursor_;
     script::ObjectRef cursorItem_{};
+    animation::AnimationPlayer cursorPlayer_; // The selected animated cursor's (no clip otherwise).
+    // Selects a named cursor (or none) or an item cursor. A different selection plays a newly
+    // selected animated cursor from its start; selecting the selected cursor again changes nothing.
+    void selectCursor(std::optional<std::size_t> cursor, script::ObjectRef item) noexcept;
     TextureCache* cursorTextureCache_ = nullptr;
     bool cursorVisible_ = true;
     std::vector<Walk> walks_;

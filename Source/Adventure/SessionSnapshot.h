@@ -33,8 +33,9 @@ namespace schuimm::adventure {
 // participation of objects and layers, forced walks); 4: Part III (camera operations); 5:
 // Milestone 4.10 Part I (animation positions in flicks of timeline frames, no animation clocks);
 // 6: Part II (animation playback channels, operations per channel); 7, 8, 9: Part III (playback
-// speed; pending start events; the channel of a line's talking animation); 10: animated items.
-inline constexpr std::uint32_t snapshotSchemaVersion = 10;
+// speed; pending start events; the channel of a line's talking animation); 10: animated items;
+// 11: animated cursors.
+inline constexpr std::uint32_t snapshotSchemaVersion = 11;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
 inline constexpr std::uint32_t engineCompatibilityVersion = 1;
@@ -229,6 +230,8 @@ struct WorldSnapshot {
     SnapshotReference cameraTarget = SnapshotReference::null(script::snapshot::Domain::Actor);
     CameraDirectionRecord cameraDirection;
     std::optional<std::uint32_t> cursor;      // Index into the game's cursors.
+    // The selected animated cursor's playback (exactly when `cursor` names an animated cursor).
+    std::optional<animation::AnimationPlayer::State> cursorPlayback;
     SnapshotReference cursorItem = SnapshotReference::null(script::snapshot::Domain::Item);
     bool cursorVisible = true;
     RoomFadeRecord roomFade;

@@ -331,7 +331,8 @@ private:
     std::unique_ptr<RenderTarget> fadeTarget_; // For fading interfaces (drawFadingScene).
     Renderer2D* fadeTargetRenderer_ = nullptr;
     std::unique_ptr<DynamicTextureCache> dynamicTextures_; // For images objects show.
-    std::vector<TextureCache::Handle> cursorTextures_;
+    std::vector<TextureCache::Handle> cursorTextures_; // Per cursor: a static cursor's image.
+    std::map<AssetPath, TextureCache::Handle> cursorPages_; // Every image of animated cursors' frames.
     // Process-unique identity of the last unified hover notification.
     script::ObjectRef lastMouseOver_;
 };

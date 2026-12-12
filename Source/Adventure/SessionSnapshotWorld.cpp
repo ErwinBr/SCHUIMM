@@ -525,6 +525,7 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
                                                       static_cast<std::uint8_t>(zoom.easing), *zoomToken};
     }
     if (context.cursor_) world.cursor = static_cast<std::uint32_t>(*context.cursor_);
+    if (const animation::AnimationPlayer* cursor = context.cursorPlayback()) world.cursorPlayback = cursor->state();
     world.cursorItem = mapper.entity(Domain::Item, context.cursorItem_);
     world.cursorVisible = context.cursorVisible_;
 
@@ -1127,6 +1128,18 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
     if (world.cursor && *world.cursor >= game_.cursors.size()) return std::unexpected(worldInvalid("cursor", "cursor", "unknown cursor"));
     if (auto status = reference(world.cursorItem, Domain::Item, true, "cursor", "item"); !status) return status;
     if (world.cursor && !world.cursorItem.isNull()) return std::unexpected(worldInvalid("cursor", {}, "both a cursor and an item"));
+    // An animated cursor's playback, exactly for one; a scratch player checks it against the clip.
+    const CursorDefinition* animatedCursor =
+        world.cursor && game_.cursors[*world.cursor].isAnimated() ? &game_.cursors[*world.cursor] : nullptr;
+    if (world.cursorPlayback.has_value() != (animatedCursor != nullptr)) {
+        return std::unexpected(worldInvalid("cursor", "playback", animatedCursor != nullptr ? "missing" : "the cursor is not animated"));
+    }
+    if (animatedCursor != nullptr) {
+        animation::AnimationPlayer scratch;
+        if (!world.cursorPlayback->hasClip || !scratch.restoreState(animatedCursor->resolved, *world.cursorPlayback)) {
+            return std::unexpected(worldInvalid("cursor", "playback", concat("does not fit the clip of cursor '", animatedCursor->id, "'")));
+        }
+    }
     if (!world.cursorItem.isNull() && world.cursorItem.state != Reference::State::Live) {
         return std::unexpected(worldInvalid("cursor", "item", "must refer to a live item"));
     }
@@ -2056,6 +2069,13 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
     context.cursor_.reset();
     if (world.cursor) context.cursor_ = *world.cursor;
     context.cursorItem_ = *cursorItem;
+    // As it was: restoring never restarts the animated cursor.
+    context.cursorPlayer_ = {};
+    if (world.cursorPlayback) {
+        const bool restored = context.cursorPlayer_.restoreState(game_.cursors[*world.cursor].resolved, *world.cursorPlayback);
+        SCHUIMM_ASSERT(restored, "the cursor's playback was validated");
+        (void)restored;
+    }
     context.cursorVisible_ = world.cursorVisible;
     if (ItemInstance* item = inventory_.find(context.cursorItem_); item != nullptr && context.cursorTextureCache_ != nullptr) {
         if (auto status = item->prepareTexture(*context.cursorTextureCache_); !status) return status;

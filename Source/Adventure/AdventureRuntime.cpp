@@ -411,8 +411,27 @@ Status AdventureRuntime::attachCursorDisplay(Window& window, TextureCache& textu
     if (cursorWindow_ != nullptr) return makeError(ErrorCode::InvalidState, "a cursor display is already attached");
     std::vector<TextureCache::Handle> loaded;
     loaded.reserve(game_.cursors.size());
+    std::map<AssetPath, TextureCache::Handle> pages;
     for (const auto& cursor : game_.cursors) {
-        auto texture = textures.load(ResourceId<Image>(cursor.image));
+        if (cursor.isAnimated()) {
+            // Every image the clip's frames use, each once; each frame lies inside its image.
+            for (const auto& frame : cursor.resolved.clip().frames) {
+                const animation::SpriteDefinition& sprite = frame.sprite;
+                if (!pages.contains(sprite.image)) {
+                    auto texture = textures.load(ResourceId<Image>(sprite.image));
+                    if (!texture) return std::unexpected(texture.error());
+                    pages.emplace(sprite.image, std::move(*texture));
+                }
+                const Extent2D size = pages.at(sprite.image)->size();
+                if (sprite.source.x + sprite.source.width > size.width || sprite.source.y + sprite.source.height > size.height) {
+                    return makeError(ErrorCode::InvalidData, concat("cursor '", cursor.id, "': a frame exceeds '",
+                                                                    sprite.image.view(), "'"));
+                }
+            }
+            loaded.emplace_back();
+            continue;
+        }
+        auto texture = textures.load(ResourceId<Image>(*cursor.image));
         if (!texture) return std::unexpected(texture.error());
         loaded.push_back(std::move(*texture));
     }
@@ -420,6 +439,7 @@ Status AdventureRuntime::attachCursorDisplay(Window& window, TextureCache& textu
         if (auto status = item->prepareTexture(textures); !status) return status;
     }
     cursorTextures_ = std::move(loaded);
+    cursorPages_ = std::move(pages);
     context().cursorTextureCache_ = &textures;
     cursorWindow_ = &window;
     configureInput(window.size(), window.framebufferSize(), presentation, window.isFocused(), window.isMinimized());
@@ -538,6 +558,23 @@ void AdventureRuntime::drawCursor(Renderer2D& renderer)
     const Texture* texture = nullptr;
     Vec2 hotspot;
     if (game_.pixelPerfect) *position = {std::round(position->x), std::round(position->y)};
+    if (const animation::AnimationPlayer* playback = context().cursorPlayback()) {
+        // The current frame of the animated cursor, its pivot on the pointer (screen space).
+        const animation::SpriteDefinition& frame = playback->currentSprite();
+        const auto page = cursorPages_.find(frame.image);
+        if (page == cursorPages_.end()) return;
+        const Vec2 topLeft = *position - frame.pivot;
+        Sprite drawn;
+        drawn.texture = page->second.get();
+        drawn.destination = {topLeft.x, topLeft.y, static_cast<float>(frame.source.width), static_cast<float>(frame.source.height)};
+        drawn.source = RectF{static_cast<float>(frame.source.x), static_cast<float>(frame.source.y),
+                             static_cast<float>(frame.source.width), static_cast<float>(frame.source.height)};
+        const Transform2D previousView = renderer.view();
+        renderer.resetView();
+        renderer.drawSprite(drawn);
+        renderer.setView(previousView);
+        return;
+    }
     if (const auto selected = context().cursor_) {
         texture = cursorTextures_[*selected].get();
         hotspot = game_.cursors[*selected].hotspot;
@@ -633,6 +670,8 @@ void AdventureRuntime::update(double deltaSeconds)
     inventory_.updateAnimations(animation::animationFlicks(deltaSeconds), [this](const ItemInstance& item) {
         return context().frozen(item.handle.id);
     });
+    // The animated cursor turns while the game is paused too (Adventure.md, "Animated cursors").
+    context().advanceCursor(animation::animationFlicks(deltaSeconds));
     // Speech timers run on the same clock as the room: their outcomes are delivered just below.
     // Audio first: a voiced line ends in the same update as its recording. Music fades first
     // of all, so a faded-out voice is released in the same update.

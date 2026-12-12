@@ -717,9 +717,35 @@ Status AdventureContext::bind(script::NativeRegistry& registry)
 void AdventureContext::setCursorGame(const GameResource* game) noexcept
 {
     cursorGame_ = game;
-    cursor_ = game != nullptr ? game->defaultCursor : std::nullopt;
+    cursor_.reset();
     cursorItem_ = {};
+    cursorPlayer_ = {};
+    selectCursor(game != nullptr ? game->defaultCursor : std::nullopt, {});
     cursorVisible_ = true;
+}
+
+void AdventureContext::selectCursor(std::optional<std::size_t> cursor, script::ObjectRef item) noexcept
+{
+    const bool same = cursor == cursor_ && item == cursorItem_ && (cursor || !item.isNull());
+    cursor_ = cursor;
+    cursorItem_ = item;
+    if (same) return;
+    const CursorDefinition* definition = cursor && cursorGame_ != nullptr ? &cursorGame_->cursors[*cursor] : nullptr;
+    // From its start: a stopped player plays its clip from the beginning; no clip clears it.
+    cursorPlayer_.stop();
+    (void)cursorPlayer_.play(definition != nullptr && definition->isAnimated() ? definition->resolved
+                                                                             : animation::AnimationClipRef{});
+}
+
+void AdventureContext::advanceCursor(std::uint64_t flicks) noexcept
+{
+    // A cursor has no behaviour: nothing is reported (no events, no operations).
+    if (cursorPlayer_.hasClip()) (void)cursorPlayer_.advance(flicks);
+}
+
+const animation::AnimationPlayer* AdventureContext::cursorPlayback() const noexcept
+{
+    return cursor_ && cursorPlayer_.hasClip() ? &cursorPlayer_ : nullptr;
 }
 
 std::unordered_map<std::string, script::NativeImplementation> AdventureContext::implementations()
@@ -852,19 +878,16 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
             if (cursorTextureCache_ != nullptr) {
                 if (auto status = (*item)->prepareTexture(*cursorTextureCache_); !status) return failure(status.error());
             }
-            cursorItem_ = (*item)->handle;
-            cursor_.reset();
+            selectCursor(std::nullopt, (*item)->handle);
             return NativeResult::returnValue();
         }
         const auto id = a[0].asString();
-        if (id.empty()) {
-            cursor_.reset();
-        } else {
-            const auto found = cursorGame_ != nullptr ? cursorGame_->findCursor(id) : std::nullopt;
+        std::optional<std::size_t> found;
+        if (!id.empty()) {
+            found = cursorGame_ != nullptr ? cursorGame_->findCursor(id) : std::nullopt;
             if (!found) return NativeResult::error(concat("unknown cursor '", id, "'"));
-            cursor_ = found;
         }
-        cursorItem_ = {};
+        selectCursor(found, {});
         return NativeResult::returnValue();
     };
     natives["get_cursor_item"] = [this](NativeContext&, Arguments) {

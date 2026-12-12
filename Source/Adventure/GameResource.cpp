@@ -2,6 +2,7 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Resource/Font/FontFace.h"
+#include "Room/ActorLibrary.h"
 #include "Room/SpeechStyleLoader.h"
 #include "Room/TextAppearance.h"
 #include "Resource/Image/ImageLoader.h"
@@ -220,10 +221,28 @@ private:
         for (std::size_t i = 0; i < value.size(); ++i) {
             const auto& cursor = value[i];
             const auto at = element("cursors", i);
-            SCHUIMM_JSON_TRY(onlyKnown(cursor, at, {"id", "image", "hotspot"}));
+            SCHUIMM_JSON_TRY(onlyKnown(cursor, at, {"id", "image", "hotspot", "animation", "clip"}));
             std::string id;
             SCHUIMM_JSON_TRY(readUniqueIdentifier(cursor, at, ids, id));
             const Json* field = nullptr;
+            if (const Json* animation = optional(cursor, "animation")) {
+                // An animated cursor: its frames' pivots are the hotspot.
+                if (optional(cursor, "image") != nullptr) {
+                    return fail(concat(at, ".image"), "a cursor has either an image or an animation, not both");
+                }
+                if (optional(cursor, "hotspot") != nullptr) {
+                    return fail(concat(at, ".hotspot"), "an animated cursor takes its hotspot from the pivot of each frame");
+                }
+                CursorDefinition definition;
+                definition.id = std::move(id);
+                SCHUIMM_JSON_TRY(readAssetPath(*animation, concat(at, ".animation"), definition.animation));
+                if (!definition.animation) return fail(concat(at, ".animation"), "expected an animation asset path");
+                SCHUIMM_JSON_TRY(required(cursor, at, "clip", field));
+                SCHUIMM_JSON_TRY(readIdentifier(*field, concat(at, ".clip"), definition.clip));
+                cursors.push_back(std::move(definition));
+                continue;
+            }
+            if (optional(cursor, "clip") != nullptr) return fail(concat(at, ".clip"), "a clip needs an \"animation\"");
             std::optional<AssetPath> image;
             SCHUIMM_JSON_TRY(required(cursor, at, "image", field));
             SCHUIMM_JSON_TRY(readAssetPath(*field, concat(at, ".image"), image));
@@ -236,7 +255,11 @@ private:
             int y = 0;
             SCHUIMM_JSON_TRY(readInteger((*field)[0], element(hotspotPath, 0), 0, Image::maxDimension - 1, x));
             SCHUIMM_JSON_TRY(readInteger((*field)[1], element(hotspotPath, 1), 0, Image::maxDimension - 1, y));
-            cursors.push_back({std::move(id), std::move(*image), {static_cast<float>(x), static_cast<float>(y)}});
+            CursorDefinition definition;
+            definition.id = std::move(id);
+            definition.image = std::move(*image);
+            definition.hotspot = {static_cast<float>(x), static_cast<float>(y)};
+            cursors.push_back(std::move(definition));
         }
         return {};
     }
@@ -328,10 +351,25 @@ Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPa
     if (game->cursors.empty()) return game;
     ResourceCache<Image> localImages(locator, loadImage);
     auto& cache = images != nullptr ? *images : localImages;
+    std::optional<room::ActorLibrary> animations;
     for (std::size_t i = 0; i < game->cursors.size(); ++i) {
-        const auto& cursor = game->cursors[i];
+        auto& cursor = game->cursors[i];
         const auto at = element("cursors", i);
-        auto image = cache.load(ResourceId<Image>(cursor.image));
+        if (cursor.isAnimated()) {
+            if (!animations) animations.emplace(locator);
+            auto resource = animations->loadAnimation(*cursor.animation);
+            if (!resource) {
+                return makeError(resource.error().code, concat(asset.view(), ": ", at, ".animation: ", resource.error().message));
+            }
+            auto clip = animation::AnimationClipRef::find(*resource, cursor.clip);
+            if (!clip) {
+                return makeError(ErrorCode::InvalidData, concat(asset.view(), ": ", at, ".clip: no clip '", cursor.clip, "' in '",
+                                                                cursor.animation->view(), "'"));
+            }
+            cursor.resolved = std::move(*clip);
+            continue;
+        }
+        auto image = cache.load(ResourceId<Image>(*cursor.image));
         if (!image) {
             return makeError(image.error().code, concat(asset.view(), ": ", at, ".image: ", image.error().message));
         }

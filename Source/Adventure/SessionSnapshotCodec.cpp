@@ -451,6 +451,7 @@ void encodeWorld(ByteWriter& out, const WorldSnapshot& world)
         encodeReference(o, zoom.token);
     });
     encodeOptional(out, world.cursor, [](ByteWriter& o, std::uint32_t v) { o.u32(v); });
+    encodeOptional(out, world.cursorPlayback, encodePlayback);
     encodeReference(out, world.cursorItem);
     out.boolean(world.cursorVisible);
     out.f32(world.roomFade.amount);
@@ -506,6 +507,7 @@ bool decodeWorld(SnapshotDecoder& in, WorldSnapshot& world)
                                   d.u8(zoom.easing, "the camera zoom easing") && decodeReference(d, zoom.token);
                        }) &&
         decodeOptional(in, world.cursor, "the cursor flag", [](SnapshotDecoder& d, std::uint32_t& v) { return d.u32(v, "the cursor"); }) &&
+        decodeOptional(in, world.cursorPlayback, "the cursor animation flag", decodePlayback) &&
         decodeReference(in, world.cursorItem) && in.boolean(world.cursorVisible, "the cursor visibility") &&
         in.f32(world.roomFade.amount, "the room fade") && in.f32(world.roomFade.target, "the room fade target") &&
         in.f64(world.roomFade.rate, "the room fade rate") && in.u32(world.roomFade.color, "the room fade colour") &&

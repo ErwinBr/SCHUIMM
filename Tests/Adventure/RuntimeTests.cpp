@@ -672,6 +672,16 @@ SCHUIMM_TEST(Runtime_CursorResourcesValidateIdentifiersImagesHotspotsAndDefault)
     REQUIRE(noDefault.has_value());
     CHECK(!noDefault->defaultCursor.has_value());
 
+    // An animated cursor: its clip resolved, no image or hotspot.
+    g.write("Art/busy.anim.json", R"({ "version": 1, "clips": { "spin": { "fps": 12, "loop": true, "frames": [
+      { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 8], "hold": 1 } ] } } })");
+    auto animated = load(R"("cursors": [{"id":"busy","animation":"Art/busy.anim.json","clip":"spin"}], "default_cursor":"busy")");
+    REQUIRE(animated.has_value());
+    CHECK(animated->cursors[0].isAnimated());
+    CHECK(!animated->cursors[0].image.has_value());
+    CHECK(animated->cursors[0].resolved.isValid());
+    CHECK_EQ(animated->cursors[0].resolved.length(), 1u);
+
     g.write("Art/broken.png", "invalid image");
     struct InvalidCursor {
         std::string_view fields;
@@ -686,12 +696,128 @@ SCHUIMM_TEST(Runtime_CursorResourcesValidateIdentifiersImagesHotspotsAndDefault)
              InvalidCursor{R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[0,-1]}])", "cursors[0].hotspot[1]"},
              InvalidCursor{R"("cursors": [{"id":"look","image":"Art/sheet.png","hotspot":[0.5,1]}])", "cursors[0].hotspot[0]"},
              InvalidCursor{R"("cursors": [], "default_cursor":"missing")", "default_cursor"},
+             InvalidCursor{R"("cursors": [{"id":"busy","image":"Art/sheet.png","animation":"Art/busy.anim.json","clip":"spin"}])",
+                           "cursors[0].image: a cursor has either an image or an animation"},
+             InvalidCursor{R"("cursors": [{"id":"busy","hotspot":[0,0],"animation":"Art/busy.anim.json","clip":"spin"}])",
+                           "cursors[0].hotspot: an animated cursor takes its hotspot from the pivot of each frame"},
+             InvalidCursor{R"("cursors": [{"id":"busy","animation":"Art/busy.anim.json"}])", "cursors[0]"},
+             InvalidCursor{R"("cursors": [{"id":"busy","image":"Art/sheet.png","hotspot":[0,0],"clip":"spin"}])",
+                           "cursors[0].clip: a clip needs an \"animation\""},
+             InvalidCursor{R"("cursors": [{"id":"busy","animation":"Art/busy.anim.json","clip":"whirl"}])",
+                           "cursors[0].clip: no clip 'whirl' in 'Art/busy.anim.json'"},
+             InvalidCursor{R"("cursors": [{"id":"busy","animation":"Art/missing.anim.json","clip":"spin"}])", "cursors[0].animation"},
              InvalidCursor{R"("pixel_perfect": "true")", "pixel_perfect"},
          }) {
         const auto invalid = load(fields);
         REQUIRE(!invalid.has_value());
         CHECK(invalid.error().message.contains(property));
     }
+}
+
+SCHUIMM_TEST(Runtime_AnimatedCursorsPlayOnTheirOwnClock)
+{
+    test::MockWindow window;
+    test::FakeRenderer renderer;
+    // Names in variables: the first build (in the constructor) knows none of these cursors.
+    Game g(R"(func busy():
+	var id: string = "busy"
+	set_cursor(id)
+
+func look():
+	var id: string = "look"
+	set_cursor(id)
+
+func settle():
+	var id: string = "settle"
+	set_cursor(id)
+
+func key_cursor():
+	add_inventory(get_item("key"))
+	set_cursor(get_item("key"))
+
+func pause_now():
+	pause_game()
+)");
+    // "spin" turns through frames of different sizes and pivots on two images; "settle" plays once.
+    g.write("Art/spin_a.png", test::opaquePng(32, 16));
+    g.write("Art/spin_b.png", test::opaquePng(16, 32));
+    g.write("Art/busy.anim.json", R"({ "version": 1, "clips": {
+      "spin": { "fps": 12, "loop": true, "frames": [
+        { "image": "Art/spin_a.png", "source": [0, 0, 16, 16], "pivot": [8, 8], "hold": 1 },
+        { "image": "Art/spin_b.png", "source": [0, 0, 16, 32], "pivot": [8, 16], "hold": 1 },
+        { "image": "Art/spin_a.png", "source": [16, 0, 16, 16], "pivot": [2, 3], "hold": 1 } ] },
+      "settle": { "fps": 12, "loop": false, "frames": [
+        { "image": "Art/spin_a.png", "source": [0, 0, 16, 16], "pivot": [8, 8], "hold": 1 },
+        { "image": "Art/spin_b.png", "source": [0, 0, 16, 32], "pivot": [0, 0], "hold": 1 } ] } } })");
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png","hotspot":[1,1]})");
+    g.write("Game.game.json", gameWithSettings(R"("items": ["Items/Key.item.json"],
+        "cursors": [{"id":"busy","animation":"Art/busy.anim.json","clip":"spin"},
+                    {"id":"settle","animation":"Art/busy.anim.json","clip":"settle"},
+                    {"id":"look","image":"Art/sheet.png","hotspot":[5,7]}], "default_cursor":"busy")"));
+    g.build();
+    g.newSession();
+    auto& runtime = *g.runtime;
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    window.windowSize = {640, 360};
+    window.pixelSize = {640, 360};
+    window.pointer = Vec2{100, 200};
+    REQUIRE(runtime.attachCursorDisplay(window, textures, {.virtualResolution = {640, 360}}).has_value());
+    CHECK(window.nativeCursorHidden);
+    CHECK_EQ(renderer.texturesCreated, 3); // Both images of the clips, and the static cursor's.
+    const auto drawn = [&] {
+        renderer.sprites.clear();
+        runtime.drawCursor(renderer);
+        REQUIRE(renderer.sprites.size() == 1);
+        return renderer.sprites.back();
+    };
+    // The default cursor plays from the start: each frame's pivot on the pointer, its rectangle
+    // of its own image.
+    Sprite sprite = drawn();
+    CHECK(sprite.destination == (RectF{92, 192, 16, 16}));
+    CHECK(sprite.source == std::optional<RectF>(RectF{0, 0, 16, 16}));
+    const Texture* first = sprite.texture;
+    g.frames(1, 1.0 / 12.0);
+    sprite = drawn();
+    CHECK(sprite.destination == (RectF{92, 184, 16, 32}));
+    CHECK(sprite.texture != first);
+    CHECK(drawn().destination == sprite.destination); // Drawing advances nothing.
+    g.frames(1, 1.0 / 12.0);
+    sprite = drawn();
+    CHECK(sprite.destination == (RectF{98, 197, 16, 16}));
+    CHECK(sprite.source == std::optional<RectF>(RectF{16, 0, 16, 16}));
+    // Selecting it again changes nothing; another cursor and back plays it from the start.
+    REQUIRE(runtime.start("busy").has_value());
+    g.frames(1, 0.0);
+    CHECK(drawn().destination == (RectF{98, 197, 16, 16}));
+    REQUIRE(runtime.start("look").has_value());
+    g.frames(1, 0.0);
+    CHECK(drawn().destination == (RectF{95, 193, 64, 64}));
+    REQUIRE(runtime.start("busy").has_value());
+    g.frames(1, 0.0);
+    CHECK(drawn().destination == (RectF{92, 192, 16, 16}));
+    // After an item cursor too.
+    g.frames(1, 1.0 / 12.0);
+    REQUIRE(runtime.start("key_cursor").has_value());
+    g.frames(1, 0.0);
+    CHECK(drawn().destination == (RectF{99, 199, 64, 64}));
+    REQUIRE(runtime.start("busy").has_value());
+    g.frames(1, 0.0);
+    CHECK(drawn().destination == (RectF{92, 192, 16, 16}));
+    // A clip that does not loop holds its last frame.
+    REQUIRE(runtime.start("settle").has_value());
+    g.frames(1, 0.0);
+    g.frames(5, 1.0);
+    CHECK(drawn().destination == (RectF{100, 200, 16, 32}));
+    // The game's pause does not stop an animated cursor.
+    REQUIRE(runtime.start("busy").has_value());
+    g.frames(1, 0.0);
+    REQUIRE(runtime.start("pause_now").has_value());
+    g.frames(1, 0.0);
+    CHECK(drawn().destination == (RectF{92, 192, 16, 16}));
+    g.frames(1, 1.0 / 12.0);
+    CHECK(drawn().destination == (RectF{92, 184, 16, 32}));
+    CHECK(g.errors.empty());
 }
 
 SCHUIMM_TEST(Runtime_GameBuildValidatesLiteralCursorSelections)

@@ -23,6 +23,7 @@
 // `program`, `rooms` and the optional settings, and never compiles anything.
 // Unknown properties and other versions are errors ("<source>: <path>: <reason>", InvalidData).
 
+#include "Animation/AnimationResource.h"
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
 #include "Resource/AssetLocator.h"
@@ -45,10 +46,17 @@ namespace schuimm::adventure {
 
 inline constexpr int gameResourceVersion = 1;
 
+// A software cursor: an image with its hotspot, or a clip of an animation resource whose
+// frames' pivots are the hotspot (Adventure.md, "Animated cursors").
 struct CursorDefinition {
     std::string id;
-    AssetPath image;
-    Vec2 hotspot;
+    std::optional<AssetPath> image; // A static cursor's.
+    Vec2 hotspot;                   // A static cursor's.
+    std::optional<AssetPath> animation; // An animated cursor's .anim.json,
+    std::string clip;                   // and its clip,
+    animation::AnimationClipRef resolved; // resolved by loadGameResource (invalid until then).
+
+    [[nodiscard]] bool isAnimated() const noexcept { return animation.has_value(); }
 };
 
 // A named font: a font file at one pixel size. Text objects and speech refer to it by id.
@@ -132,7 +140,8 @@ struct GameResource {
 };
 
 [[nodiscard]] Result<GameResource> decodeGameResource(std::span<const std::byte> data, std::string_view sourceName);
-// Reads and decodes `asset` (at most 1 MiB), validates cursor image data and hotspot bounds, and
+// Reads and decodes `asset` (at most 1 MiB), validates cursor image data and hotspot bounds,
+// resolves animated cursors' clips (CursorDefinition::resolved), and
 // loads every font file once to check that it is a supported font (TrueType or OpenType).
 // A supplied image cache shares the decoded assets with the caller.
 [[nodiscard]] Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset,

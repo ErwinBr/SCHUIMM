@@ -47,7 +47,7 @@ Script sources (`.sch`) are text; the compiled game program is a generated binar
 | `rooms` | array of asset paths, **required** | the game's room resources (`.json`), at least one, no duplicates; the runtime enters only these |
 | `items` | array of asset paths | item resources (`.item.json`) in declaration order, with unique paths and IDs |
 | `interfaces` | array of asset paths | persistent scene resources (`.interface.json`) in declaration order, with unique paths and scene IDs |
-| `cursors` | array of objects | each static cursor has a unique `id`, an `image` asset path and a `hotspot` |
+| `cursors` | array of objects | each cursor has a unique `id`; a static cursor an `image` asset path and a `hotspot` inside it, an [animated cursor](Adventure.md#animated-cursors) an `animation` (a `.anim.json`) and the name of one of its sprite `clip`s instead (no `hotspot`: each frame's pivot), checked when the game is loaded |
 | `default_cursor` | identifier | starts the session with this declared cursor; omission starts with the native cursor |
 | `fonts` | array of objects | named fonts: a unique `id`, a font `file` (TrueType or OpenType: `.ttf`, `.otf`, `.ttc`) and a pixel `size` from 1 to 256. Text objects name them by id |
 | `transition` | object | how rooms change and fade by default: `effect` (`"immediate"`, the default, or `"fade"`), `duration` (seconds per fade phase, 0 to 3600, default 0.5) and `color` (an opaque colour code, `"#RRGGBB"` or alpha `FF`, default black). See [Adventure.md](Adventure.md#room-fades) |

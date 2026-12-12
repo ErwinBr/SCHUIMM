@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion` (10 since Milestone 4.10 Part III: 7 added playback speed, 8 animation events, 9 the channel of a line's talking animation, 10 animated items): the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (11 since Milestone 4.10 Part III: 7 added playback speed, 8 animation events, 9 the channel of a line's talking animation, 10 animated items, 11 animated cursors): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -354,7 +354,9 @@ What is recorded:
   refuses a snapshot with a camera, and one with a camera refuses a snapshot without. A
   camera-less snapshot must have no follow target and no camera operations: nothing could
   finish them.
-* **Cursor:** the cursor or the item shown as cursor, and whether it is visible.
+* **Cursor:** the cursor or the item shown as cursor, whether it is visible, and an animated
+  cursor's playback (present exactly when the selected cursor is animated; checked against its
+  clip; restoring never restarts it).
 * **Speech settings:** `set_speech_*()` overrides of entities that still exist (overrides of
   destroyed entities can never apply again and are left out) and the narration position.
 * **Room fade:** amount, target, rate, colour and token.

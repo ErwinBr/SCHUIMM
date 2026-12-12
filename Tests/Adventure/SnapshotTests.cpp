@@ -298,12 +298,13 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     // (light maps, perspective participation, forced walks), Part III (the camera's requested
     // position, smoothing, dead zone, movement and zoom) and Milestone 4.10 Part I (animation
     // positions in flicks, no animation clocks), Part II (animation playback channels) and
-    // Part III (playback speed, then animation events, talking channels, animated items).
-    static_assert(snapshotSchemaVersion == 10u);
-    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u}) {
+    // Part III (playback speed, then animation events, talking channels, animated items and
+    // cursors).
+    static_assert(snapshotSchemaVersion == 11u);
+    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 10)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 11)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -2501,5 +2502,80 @@ func flip_coin():
             w.frames(1, steps[i % 6]);
             CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
         }
+    }
+}
+
+SCHUIMM_TEST(Cursor_RestoredAnimatedCursorsGoOnWhereTheyWere)
+{
+    const auto withBusyCursor = [](const WorldGame& g) {
+        g.write("Art/busy.anim.json", R"({ "version": 1, "clips": { "spin": { "fps": 12, "loop": true, "frames": [
+  { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 8], "hold": 2 },
+  { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [16, 8], "hold": 3 } ] } } })");
+        auto manifest = fs::readFile(path::join(g.root, "Game.game.json"));
+        REQUIRE(manifest.has_value());
+        std::string text(reinterpret_cast<const char*>(manifest->data()), manifest->size());
+        const std::string_view from = R"("cursors": [{"id": "look", "image": "Art/sheet.png", "hotspot": [0, 0]}])";
+        REQUIRE(text.find(from) != std::string::npos);
+        text.replace(text.find(from), from.size(), R"("cursors": [{"id": "look", "image": "Art/sheet.png", "hotspot": [0, 0]},
+                {"id": "busy", "animation": "Art/busy.anim.json", "clip": "spin"}])");
+        g.write("Game.game.json", text);
+        auto global = fs::readFile(path::join(g.root, "Scripts/Global.sch"));
+        REQUIRE(global.has_value());
+        std::string script(reinterpret_cast<const char*>(global->data()), global->size());
+        script += R"(
+func look_busy():
+	set_cursor("busy")
+)";
+        g.write("Scripts/Global.sch", script);
+    };
+    const auto frame = [](WorldGame& w) {
+        const animation::AnimationPlayer* playback = w.runtime().context().cursorPlayback();
+        REQUIRE(playback != nullptr);
+        return concat(playback->frameIndex(), " ", playback->position(), " ", playback->playbackGeneration());
+    };
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    std::vector<std::string> straight;
+    {
+        WorldGame w(nullptr, std::nullopt, withBusyCursor);
+        w.call("look_busy");
+        w.frames(1, 0.0);
+        for (int i = 0; i < 40; ++i) {
+            w.frames(1, steps[i % 6]);
+            straight.push_back(frame(w));
+        }
+    }
+    for (const int at : {0, 13}) {
+        WorldGame w(nullptr, std::nullopt, withBusyCursor);
+        w.call("look_busy");
+        w.frames(1, 0.0);
+        for (int i = 0; i < at; ++i) w.frames(1, steps[i % 6]);
+        auto snapshot = w.session->captureSnapshot();
+        REQUIRE(snapshot.has_value());
+        REQUIRE(snapshot->world.cursorPlayback.has_value());
+        if (at == 13) {
+            const SessionSnapshot& s0 = *snapshot;
+            expectRejected(w, s0, "no playback", "missing", [](SessionSnapshot& s) { s.world.cursorPlayback.reset(); });
+            expectRejected(w, s0, "a static cursor's playback", "the cursor is not animated",
+                           [](SessionSnapshot& s) { s.world.cursor = 0; });
+            expectRejected(w, s0, "past the clip", "does not fit the clip of cursor 'busy'", [](SessionSnapshot& s) {
+                s.world.cursorPlayback->position = 1'000'000'000'000'000ull;
+            });
+        }
+        // Diverge (another cursor and back restarts it), then go back: it goes on, not restarted.
+        w.frames(5, 0.05);
+        REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+        for (int i = at; i < 40; ++i) {
+            w.frames(1, steps[i % 6]);
+            CHECK_EQ(frame(w), straight[static_cast<std::size_t>(i)]);
+        }
+    }
+    {
+        // The manifest lists the cursor's animation resource.
+        WorldGame w(nullptr, std::nullopt, withBusyCursor);
+        auto manifest = buildGameManifest(*w.locator, asset("Game.game.json"));
+        REQUIRE(manifest.has_value());
+        const ManifestEntry* animation = find(*manifest, "Art/busy.anim.json");
+        REQUIRE(animation != nullptr);
+        CHECK(animation->role == ManifestRole::Resource);
     }
 }

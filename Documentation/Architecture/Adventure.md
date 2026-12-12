@@ -1320,6 +1320,35 @@ and the pointer coordinates used for input and picking retain their precision.
 | `set_cursor_visible(visible: bool)` | shows or hides whichever cursor is selected in the focused viewport |
 | `is_cursor_visible() -> bool` | returns the designer's visibility setting, initially `True` |
 
+### Animated cursors
+
+A cursor declared with `"animation"` and `"clip"` instead of `"image"` and `"hotspot"`
+([ResourceFormats.md](ResourceFormats.md#the-game-resource)) plays that clip of a sprite
+animation resource:
+
+```json
+{"id": "busy", "animation": "Interface/Cursors/busy.anim.json", "clip": "spin"}
+```
+
+* **Its hotspot is each frame's pivot**, so frames of different sizes stay anchored on the
+  pointer; frames may come from several images (spritesheet pages). The renderer draws the
+  current frame at the pointer minus its pivot, in screen space, rounded like a static cursor
+  with `pixel_perfect`. Picking and pointer positions are unaffected.
+* **It plays from its start when it is selected** after another cursor, the system cursor or an
+  item cursor (`set_cursor`, or as the game's `default_cursor`); selecting the selected cursor
+  again changes nothing.
+* **It runs on its own clock:** advanced once per update, also while the game is paused (a busy
+  cursor turns while a menu holds the game), never by drawing. A clip that does not loop holds
+  its last frame. A cursor has no behaviour: it has no animation events, operations, channels
+  or speed, and the animation natives do not reach it.
+* Textures of every image of its frames are loaded when the cursor display is attached, with the
+  static cursors' images. A save keeps the playback, and loading goes on from there.
+
+Tests: `Runtime_CursorResourcesValidateIdentifiersImagesHotspotsAndDefault` (the format),
+`Runtime_AnimatedCursorsPlayOnTheirOwnClock` (frames of different sizes and images, selection
+rules, item cursors, a clip that does not loop, the pause) and
+`Cursor_RestoredAnimatedCursorsGoOnWhereTheyWere` (snapshots, invalid records, the manifest).
+
 The game build checks literal IDs in `set_cursor` calls against the cursor declarations.
 An unknown ID computed by a script raises an error when passed to `set_cursor`.
 Scripts can hide the pointer even in a game with no custom cursor resources. A selection

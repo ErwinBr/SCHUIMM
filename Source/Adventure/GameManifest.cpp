@@ -156,7 +156,13 @@ Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetP
     Collector collector(locator);
     collector.add(game, ManifestRole::Resource);
     collector.add(resource->program, ManifestRole::Program);
-    for (const auto& cursor : resource->cursors) collector.add(cursor.image, ManifestRole::Media);
+    for (const auto& cursor : resource->cursors) {
+        if (cursor.image) collector.add(*cursor.image, ManifestRole::Media);
+        // An animated cursor's resource, with its sheets, pages and images.
+        if (cursor.animation) {
+            if (auto status = collector.animation(*cursor.animation); !status) return std::unexpected(status.error());
+        }
+    }
     for (const auto& font : resource->fonts) collector.add(font.file, ManifestRole::Media);
     for (const auto& audio : resource->audio) collector.add(audio.file, ManifestRole::Media);
     for (const AssetPath& roomPath : resource->rooms) {
