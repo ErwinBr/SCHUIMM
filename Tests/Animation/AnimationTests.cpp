@@ -10,6 +10,7 @@
 #include "Resource/Image/ImageLoader.h"
 #include "TestAssets.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -309,6 +310,61 @@ SCHUIMM_TEST(Animation_InvalidClips)
         REQUIRE(resource.has_value());
         CHECK_EQ(resource->clips[0].fps, static_cast<std::uint32_t>(fps));
     }
+}
+
+// A clip "c" ten timeline frames long (one frame held ten), looping or not, with `events`.
+std::string withEvents(std::string_view events, bool loop = false)
+{
+    return concat(R"({ "version": 1, "clips": { "c": { "fps": 10, "loop": )", loop ? "true" : "false",
+                  R"(, "frames": [ { "image": "Images/single.png", "hold": 10 } ], "events": [ )", events, " ] } } }");
+}
+
+SCHUIMM_TEST(Animation_DecodesClipEventsInTimelineOrder)
+{
+    const auto resource = decode(withEvents(R"({ "frame": 7, "event": "late" }, { "frame": 0, "event": "start" },
+        { "frame": 7, "event": "late_too" }, { "frame": 10, "event": "done" }, { "frame": 3, "event": "step" },
+        { "frame": 7, "event": "late" })"));
+    REQUIRE(resource.has_value());
+    const std::vector<ClipEvent> expected = {{0, "start"}, {3, "step"}, {7, "late"}, {7, "late_too"}, {7, "late"}, {10, "done"}};
+    CHECK(resource->clips[0].events == expected); // Same frames keep the file order; repeats are kept.
+    const auto ref = AnimationClipRef::find(std::make_shared<const AnimationResource>(*resource), "c");
+    REQUIRE(ref.has_value());
+    CHECK_EQ(ref->events().size(), expected.size());
+    CHECK(AnimationClipRef().events().empty());
+    // Without events, or with none.
+    CHECK(decode(withClip(R"("fps": 24, "loop": true)"))->clips[0].events.empty());
+    CHECK(decode(withEvents(""))->clips[0].events.empty());
+    // The longest name, and the most events.
+    const std::string longest(maxClipEventNameBytes, 'e');
+    CHECK(decode(withEvents(concat(R"({ "frame": 1, "event": ")", longest, R"(" })"))).has_value());
+    std::string most;
+    for (std::size_t i = 0; i < maxClipEvents; ++i) most += concat(i == 0 ? "" : ", ", R"({ "frame": 2, "event": "e" })");
+    CHECK_EQ(decode(withEvents(most))->clips[0].events.size(), maxClipEvents);
+}
+
+SCHUIMM_TEST(Animation_InvalidClipEvents)
+{
+    CHECK_ERROR(withEvents(R"({ "frame": 11, "event": "e" })"), "clips.c.events[0].frame: must be an integer from 0 to 10, found 11");
+    CHECK_ERROR(withEvents(R"({ "frame": -1, "event": "e" })"), "clips.c.events[0].frame: must be an integer from 0 to 10");
+    CHECK_ERROR(withEvents(R"({ "frame": 1.5, "event": "e" })"), "clips.c.events[0].frame: expected an integer");
+    CHECK_ERROR(withEvents(R"({ "frame": 10, "event": "e" })", true),
+                "clips.c.events[0].frame: frame 10 is the end of a looping clip, the same moment as frame 0");
+    CHECK(decode(withEvents(R"({ "frame": 9, "event": "e" }, { "frame": 0, "event": "e" })", true)).has_value());
+    CHECK_ERROR(withEvents(R"({ "event": "e" })"), "clips.c.events[0].frame: missing required property");
+    CHECK_ERROR(withEvents(R"({ "frame": 1 })"), "clips.c.events[0].event: missing required property");
+    CHECK_ERROR(withEvents(R"({ "frame": 1, "event": "e", "sound": "x" })"), "clips.c.events[0].sound: unknown property");
+    CHECK_ERROR(withEvents(R"({ "frame": 1, "event": "" })"), "clips.c.events[0].event: invalid event name ''");
+    CHECK_ERROR(withEvents(R"({ "frame": 1, "event": "foot step" })"), "invalid event name 'foot step'");
+    CHECK_ERROR(withEvents(R"({ "frame": 1, "event": "2nd" })"), "invalid event name '2nd'");
+    CHECK_ERROR(withEvents(R"({ "frame": 1, "event": 3 })"), "clips.c.events[0].event: expected a string");
+    CHECK_ERROR(withEvents(concat(R"({ "frame": 1, "event": ")", std::string(maxClipEventNameBytes + 1, 'e'), R"(" })")),
+                "clips.c.events[0].event: an event name has at most 64 characters");
+    CHECK_ERROR(withEvents(R"({ "frame": 1, "event": "a" }, "b")"), "clips.c.events[1]: expected an object");
+    CHECK_ERROR(R"({ "version": 1, "clips": { "c": { "fps": 10, "loop": true, "frames": [ { "image": "Images/single.png" } ],
+                     "events": {} } } })", "clips.c.events: expected an array");
+    std::string many;
+    for (std::size_t i = 0; i <= maxClipEvents; ++i) many += concat(i == 0 ? "" : ", ", R"({ "frame": 2, "event": "e" })");
+    CHECK_ERROR(withEvents(many), "clips.c.events: a clip has at most 1024 events, found 1025");
 }
 
 SCHUIMM_TEST(Animation_InvalidHolds)
@@ -1077,6 +1133,161 @@ SCHUIMM_TEST(AnimationPlayer_RestoresSpeedAndRemainder)
         restored.advance(animationFlicks(seconds));
         CHECK(restored.state() == original.state());
     }
+}
+
+// --- Animation events (Milestone 4.10 Part III) ---
+
+namespace {
+
+// A clip "c" of `length` timeline frames at `fps` with `events` ("frame:name" pairs).
+AnimationClipRef eventClip(int fps, int length, bool loop, std::initializer_list<std::pair<int, const char*>> events)
+{
+    std::string list;
+    for (const auto& [frame, name] : events) {
+        list += concat(list.empty() ? "" : ", ", R"({ "frame": )", frame, R"(, "event": ")", name, R"(" })");
+    }
+    auto resource = decode(concat(R"({ "version": 1, "clips": { "c": { "fps": )", fps, R"(, "loop": )", loop ? "true" : "false",
+                                  R"(, "frames": [ { "image": "Images/single.png", "hold": )", length, R"( } ], "events": [ )",
+                                  list, " ] } } }"));
+    REQUIRE(resource.has_value());
+    return *AnimationClipRef::find(std::make_shared<const AnimationResource>(std::move(*resource)), "c");
+}
+
+// The events an advance of `player` passes, space-separated ("" for none), then "|finished".
+std::string crossed(AnimationPlayer& player, std::uint64_t flicks, std::uint64_t* dropped = nullptr)
+{
+    const AdvanceResult result = player.advance(flicks);
+    std::string names;
+    const EventTraversal traversal = forEachCrossedEvent(player.clip(), result, maxEventsPerAdvance, [&](const ClipEvent& e) {
+        names += concat(names.empty() ? "" : " ", e.name);
+    });
+    CHECK_EQ(traversal.visited, static_cast<std::size_t>(std::ranges::count(names, ' ') + (names.empty() ? 0 : 1)));
+    if (dropped != nullptr) *dropped = traversal.dropped;
+    if (result.finished) names += "|finished";
+    return names;
+}
+
+} // namespace
+
+SCHUIMM_TEST(AnimationEvents_ReachedEventsComeInTimelineOrderOnce)
+{
+    // 10 FPS, ten frames: frame f is reached at f / 10 s.
+    const AnimationClipRef clip = eventClip(10, 10, false, {{0, "start"}, {3, "three"}, {7, "seven"}, {7, "also_seven"},
+                                                            {10, "end"}});
+    AnimationPlayer player;
+    player.play(clip);
+    CHECK(player.startPending());
+    CHECK_EQ(crossed(player, animationFlicks(0.25)), std::string("start"));   // 0 .. 2.5
+    CHECK(!player.startPending());
+    CHECK_EQ(crossed(player, animationFlicks(0.05)), std::string("three"));   // .. exactly 3: reached
+    CHECK_EQ(crossed(player, animationFlicks(0.01)), std::string(""));        // Not again.
+    CHECK_EQ(crossed(player, animationFlicks(0.5)), std::string("seven also_seven")); // Skipping frames 4 to 6.
+    CHECK_EQ(crossed(player, animationFlicks(5.0)), std::string("end|finished")); // The end before the finish.
+    CHECK_EQ(crossed(player, animationFlicks(5.0)), std::string(""));         // Finished: nothing more.
+    // Everything in one advance.
+    player.play(clip);
+    CHECK_EQ(crossed(player, animationFlicks(100.0)), std::string("start three seven also_seven end|finished"));
+}
+
+SCHUIMM_TEST(AnimationEvents_LoopsReachFrameZeroAtEveryWrap)
+{
+    const AnimationClipRef clip = eventClip(10, 10, true, {{0, "zero"}, {5, "five"}});
+    AnimationPlayer player;
+    player.play(clip);
+    CHECK_EQ(crossed(player, animationFlicks(2.5)), std::string("zero five zero five zero five")); // 0 .. 25 frames
+    CHECK_EQ(crossed(player, animationFlicks(0.5)), std::string("zero"));  // .. 30: the wrap is frame 0
+    CHECK_EQ(crossed(player, animationFlicks(0.49)), std::string(""));
+    CHECK_EQ(crossed(player, animationFlicks(0.01)), std::string("five"));
+    // Any split of the same time reaches the same events in the same order.
+    AnimationPlayer whole;
+    AnimationPlayer split;
+    whole.setSpeed(*playbackSpeedUnits(1.37));
+    split.setSpeed(*playbackSpeedUnits(1.37));
+    whole.play(clip);
+    split.play(clip);
+    const std::string all = crossed(whole, animationFlicks(7.0));
+    std::string parts;
+    std::uint64_t left = animationFlicks(7.0);
+    for (std::uint64_t i = 1; left > 0; ++i) {
+        const std::uint64_t step = std::min(left, (i * 7919u % 40) * flicksPerSecond / 97 + 1);
+        const std::string names = crossed(split, step);
+        if (!names.empty()) parts += concat(parts.empty() ? "" : " ", names);
+        left -= step;
+    }
+    CHECK_EQ(parts, all);
+    CHECK(split.state() == whole.state());
+}
+
+SCHUIMM_TEST(AnimationEvents_StartsArePendingUntilTimePasses)
+{
+    const AnimationClipRef clip = eventClip(10, 10, true, {{0, "zero"}});
+    const AnimationClipRef other = eventClip(10, 10, true, {{0, "other_zero"}});
+    AnimationPlayer player;
+    player.play(clip);
+    CHECK_EQ(crossed(player, 0), std::string("")); // No time: still pending.
+    CHECK(player.startPending());
+    player.pause();
+    CHECK_EQ(crossed(player, animationFlicks(1.0)), std::string("")); // Paused: still pending.
+    player.resume();
+    CHECK_EQ(crossed(player, 1), std::string("zero")); // One flick: the start, though the clip barely moves.
+    CHECK(!player.play(clip));                          // Redundant: no new start.
+    CHECK(!player.startPending());
+    CHECK_EQ(crossed(player, animationFlicks(0.5)), std::string(""));
+    player.restart();
+    CHECK_EQ(crossed(player, animationFlicks(0.5)), std::string("zero"));
+    player.play(clip);
+    player.stop(); // Stopping drops the start.
+    CHECK(!player.startPending());
+    CHECK_EQ(crossed(player, animationFlicks(0.5)), std::string(""));
+    player.play(other); // Another clip: its start.
+    CHECK_EQ(crossed(player, animationFlicks(0.5)), std::string("other_zero"));
+    // Restoring keeps whether the start was still pending, and only a playback that has not moved
+    // can have one.
+    using S = AnimationPlayer::State;
+    CHECK(AnimationPlayer::fits(clip, S{true, PlaybackStatus::Playing, 0, 3, playbackSpeedOne, 0, true}));
+    CHECK(AnimationPlayer::fits(clip, S{true, PlaybackStatus::Paused, 0, 3, playbackSpeedOne, 0, true}));
+    CHECK(!AnimationPlayer::fits(clip, S{true, PlaybackStatus::Playing, 1, 3, playbackSpeedOne, 0, true}));
+    CHECK(!AnimationPlayer::fits(clip, S{true, PlaybackStatus::Playing, 0, 3, playbackSpeedOne, 1, true}));
+    CHECK(!AnimationPlayer::fits(clip, S{true, PlaybackStatus::Stopped, 0, 3, playbackSpeedOne, 0, true}));
+    AnimationPlayer restored;
+    REQUIRE(restored.restoreState(clip, S{true, PlaybackStatus::Playing, 0, 3, playbackSpeedOne, 0, true}));
+    CHECK_EQ(crossed(restored, 1), std::string("zero"));
+    REQUIRE(restored.restoreState(clip, S{true, PlaybackStatus::Playing, 0, 3, playbackSpeedOne, 0, false}));
+    CHECK_EQ(crossed(restored, 1), std::string(""));
+}
+
+SCHUIMM_TEST(AnimationEvents_SpeedChangesWhenEventsAreReached)
+{
+    const AnimationClipRef clip = eventClip(10, 10, false, {{4, "four"}, {8, "eight"}});
+    AnimationPlayer player;
+    player.setSpeed(*playbackSpeedUnits(2.0));
+    player.play(clip);
+    CHECK_EQ(crossed(player, animationFlicks(0.2)), std::string("four")); // Frame 4 at 0.2 s.
+    player.setSpeed(*playbackSpeedUnits(0.5));
+    CHECK_EQ(crossed(player, animationFlicks(0.79)), std::string(""));
+    CHECK_EQ(crossed(player, animationFlicks(0.01)), std::string("eight")); // 0.8 s more at half speed.
+}
+
+SCHUIMM_TEST(AnimationEvents_HugeAdvancesReportABoundedNumber)
+{
+    // One timeline frame at 240 FPS and 1000x: a second passes frame 0 240 000 times.
+    const AnimationClipRef clip = eventClip(240, 1, true, {{0, "tick"}});
+    AnimationPlayer player;
+    player.setSpeed(maxPlaybackSpeedUnits);
+    player.play(clip);
+    std::uint64_t dropped = 0;
+    const std::string names = crossed(player, flicksPerSecond, &dropped);
+    CHECK_EQ(static_cast<std::size_t>(std::ranges::count(names, ' ') + 1), maxEventsPerAdvance);
+    CHECK_EQ(dropped, std::uint64_t{240'001} - maxEventsPerAdvance); // Its start and 240 000 wraps.
+    CHECK_EQ(player.position(), std::uint64_t{0});                    // The timeline advanced fully.
+    // The longest update at the highest speed stays fast and exact.
+    const auto many = eventClip(240, 1, true, {{0, "a"}, {0, "b"}});
+    AnimationPlayer far;
+    far.setSpeed(maxPlaybackSpeedUnits);
+    far.play(many);
+    (void)crossed(far, std::numeric_limits<std::uint64_t>::max(), &dropped);
+    // 10^6 s of clip time (the cap) at 240 FPS: 2.4e8 wraps plus the start, two events each.
+    CHECK_EQ(dropped, std::uint64_t{2} * 240'000'001 - maxEventsPerAdvance);
 }
 
 SCHUIMM_TEST(AnimationPlayer_StatusNames)

@@ -11,6 +11,7 @@
 // sprites written directly in a frame are the same type, so playback and rendering never tell
 // them apart.
 
+#include "Animation/ClipEvent.h"
 #include "Animation/Sprite.h"
 #include "Resource/AssetPath.h"
 
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,6 +48,7 @@ struct AnimationClip {
     std::vector<AnimationFrame> frames; // At least one.
     std::uint32_t length = 0;           // Timeline frames: the sum of the holds.
     std::vector<std::uint32_t> frameStarts; // frameStarts[i]: timeline frame at which frame i begins.
+    std::vector<ClipEvent> events;          // By frame (ClipEvent.h); same frames in file order.
 
     // The frame shown at timeline frame `frame` (the last frame from `length` on).
     [[nodiscard]] std::size_t frameAt(std::uint64_t frame) const noexcept;
@@ -90,6 +93,11 @@ public:
     [[nodiscard]] std::uint32_t fps() const noexcept { return fps_; }
     [[nodiscard]] std::uint32_t length() const noexcept { return length_; }
     [[nodiscard]] bool loop() const noexcept { return loop_; }
+    // The clip's events (ClipEvent.h), by frame; empty for an invalid reference.
+    [[nodiscard]] std::span<const ClipEvent> events() const noexcept
+    {
+        return events_ != nullptr ? std::span<const ClipEvent>(*events_) : std::span<const ClipEvent>();
+    }
 
     // The same clip of the same resource object, or the same bound keyframe clip.
     friend bool operator==(const AnimationClipRef& a, const AnimationClipRef& b) noexcept
@@ -104,6 +112,7 @@ private:
     std::uint32_t fps_ = 0;
     std::uint32_t length_ = 0;
     bool loop_ = false;
+    const std::vector<ClipEvent>* events_ = nullptr; // Owned by the clip the members above keep alive.
 };
 
 } // namespace schuimm::animation

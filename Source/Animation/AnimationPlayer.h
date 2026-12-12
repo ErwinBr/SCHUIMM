@@ -36,6 +36,13 @@
 // keep it: a finished playback is still the same playback. So "the playback I started has
 // finished" is: same generation, status Finished; "it was stopped or replaced" is: a different
 // generation. (Completion tokens of animation operations use this; see Adventure.md.)
+//
+// Events (ClipEvent.h): each advance reports the stretch of timeline it covered (AdvanceResult),
+// and forEachCrossedEvent lists the events in it. A playback's start is reached once, by the first
+// advance after play() returned true or restart(): that advance also covers frame 0 itself
+// (startPending). Nothing else reaches frame 0 except wrapping: not a redundant play(), not a
+// restored state (which keeps whether its start was still pending), not moving the playback to
+// another clip (a retarget), and not time that passes while paused or stopped.
 
 #include "Animation/AnimationResource.h"
 #include "Animation/AnimationTime.h"
@@ -57,7 +64,28 @@ enum class PlaybackStatus {
 struct AdvanceResult {
     // True only for the advance() in which a non-looping clip reached its end.
     bool finished = false;
+    // True if this advance reached the playback's start (frame 0 is part of the stretch).
+    bool started = false;
+    // The stretch of timeline covered: from `from` (excluded unless `started`) to
+    // from + travelled (included), in position units, not wrapped: a looping clip's later
+    // passes count on from its end. travelled < 2^58.
+    std::uint64_t from = 0;
+    std::uint64_t travelled = 0;
 };
+
+// How many events forEachCrossedEvent visited, and how many more it did not (beyond its budget).
+struct EventTraversal {
+    std::size_t visited = 0;
+    std::uint64_t dropped = 0;
+};
+
+// Calls visit(const ClipEvent&) for each event of `clip` that `result` (an advance of a player
+// playing `clip`) passed, in timeline order (events of one frame in file order; on a looping
+// clip, every pass in turn), at most `budget` times. Takes time proportional to the budget and
+// the number of events, however many loops the advance covered; allocates nothing.
+template <class Visit>
+EventTraversal forEachCrossedEvent(const AnimationClipRef& clip, const AdvanceResult& result, std::size_t budget,
+                                   Visit&& visit);
 
 class AnimationPlayer {
 public:
@@ -97,6 +125,8 @@ public:
     [[nodiscard]] const AnimationFrame& currentFrame() const noexcept { return clip_.clip().frames[frameIndex()]; }
     [[nodiscard]] const SpriteDefinition& currentSprite() const noexcept { return currentFrame().sprite; }
     [[nodiscard]] std::uint64_t playbackGeneration() const noexcept { return generation_; }
+    // Whether the playback's start (frame 0 and its events) is still to be reached by an advance.
+    [[nodiscard]] bool startPending() const noexcept { return startPending_; }
     // Fixed-point speed units (AnimationTime.h); setSpeed requires isPlaybackSpeed(units).
     [[nodiscard]] std::uint32_t speed() const noexcept { return speed_; }
     void setSpeed(std::uint32_t units) noexcept { speed_ = units; }
@@ -111,11 +141,12 @@ public:
         std::uint64_t generation = 0;
         std::uint32_t speed = playbackSpeedOne;
         std::uint32_t remainder = 0;
+        bool startPending = false; // Only playing or paused, at position 0 with no remainder.
         friend bool operator==(const State&, const State&) = default;
     };
     [[nodiscard]] State state() const noexcept
     {
-        return {clip_.isValid(), status_, position_, generation_, speed_, remainder_};
+        return {clip_.isValid(), status_, position_, generation_, speed_, remainder_, startPending_};
     }
     // Whether `state` is one this player can be in with `clip` (an invalid clip: no clip).
     [[nodiscard]] static bool fits(const AnimationClipRef& clip, const State& state) noexcept;
@@ -130,6 +161,58 @@ private:
     std::uint64_t generation_ = 0;
     std::uint32_t speed_ = playbackSpeedOne;
     std::uint32_t remainder_ = 0;
+    bool startPending_ = false;
 };
+
+template <class Visit>
+EventTraversal forEachCrossedEvent(const AnimationClipRef& clip, const AdvanceResult& result, std::size_t budget,
+                                   Visit&& visit)
+{
+    EventTraversal traversal;
+    const std::span<const ClipEvent> events = clip.events();
+    if (events.empty() || (result.travelled == 0 && !result.started)) return traversal;
+    // Positions are below 2^50 and travelled below 2^58: no sum below overflows.
+    const std::uint64_t first = result.from;
+    const std::uint64_t last = result.from + result.travelled;
+    // Whether an event at `at` (unwrapped) is in the stretch: (first, last], or [first, last]
+    // when the start was reached (first is then 0).
+    const auto inside = [&](std::uint64_t at) { return (at > first || (result.started && at == first)) && at <= last; };
+    if (!clip.loop()) {
+        for (const ClipEvent& event : events) {
+            if (!inside(std::uint64_t{event.frame} * timelineUnitsPerFrame)) continue;
+            if (traversal.visited == budget) {
+                ++traversal.dropped;
+                continue;
+            }
+            ++traversal.visited;
+            visit(event);
+        }
+        return traversal;
+    }
+    // A looping clip: an event at `at` happens at at + k * end for every pass k >= 0 (at < end).
+    const std::uint64_t end = std::uint64_t{clip.length()} * timelineUnitsPerFrame;
+    // How many passes of an event at `at` happen at or before `limit`.
+    const auto passes = [end](std::uint64_t at, std::uint64_t limit) -> std::uint64_t {
+        return limit < at ? 0 : (limit - at) / end + 1;
+    };
+    std::uint64_t total = 0;
+    for (const ClipEvent& event : events) {
+        const std::uint64_t at = std::uint64_t{event.frame} * timelineUnitsPerFrame;
+        // The passes up to `first`, which is excluded unless the start was reached there.
+        const std::uint64_t before = !result.started ? passes(at, first) : first == 0 ? 0 : passes(at, first - 1);
+        total += passes(at, last) - before; // At most 2^29 passes per event: no overflow.
+    }
+    for (std::uint64_t base = (first / end) * end; traversal.visited < budget && base <= last; base += end) {
+        for (const ClipEvent& event : events) {
+            const std::uint64_t at = base + std::uint64_t{event.frame} * timelineUnitsPerFrame;
+            if (at > last || traversal.visited == budget) break;
+            if (!inside(at)) continue;
+            ++traversal.visited;
+            visit(event);
+        }
+    }
+    traversal.dropped = total - traversal.visited;
+    return traversal;
+}
 
 } // namespace schuimm::animation

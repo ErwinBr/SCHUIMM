@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace schuimm::room {
 
@@ -37,6 +38,19 @@ public:
     // `generation`: that channel's playbackGeneration() of the playback that ended.
     virtual void playbackEnded(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
                                PlaybackOutcome outcome) = 0;
+    // Playback of that channel reached an event of its clip (ClipEvent.h), in timeline order and
+    // before the playback's end is reported. `event` lives only during the call. By default
+    // ignored.
+    virtual void animationEvent(script::ObjectRef /*entity*/, bool /*isActor*/, std::size_t /*channel*/,
+                                std::uint64_t /*generation*/, std::string_view /*event*/)
+    {
+    }
+    // `count` more events of one advance of that channel were passed but not reported: beyond
+    // animation::maxEventsPerAdvance.
+    virtual void animationEventsDropped(script::ObjectRef /*entity*/, bool /*isActor*/, std::size_t /*channel*/,
+                                        std::uint64_t /*count*/)
+    {
+    }
     // First thing the room's destructor does: the room and its entities still exist.
     virtual void roomDestroyed() = 0;
 
@@ -57,6 +71,15 @@ struct RoomEventSink {
                        PlaybackOutcome outcome) const
     {
         if (listener != nullptr) listener->playbackEnded(entity, isActor, channel, generation, outcome);
+    }
+    void animationEvent(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
+                        std::string_view event) const
+    {
+        if (listener != nullptr) listener->animationEvent(entity, isActor, channel, generation, event);
+    }
+    void animationEventsDropped(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t count) const
+    {
+        if (listener != nullptr) listener->animationEventsDropped(entity, isActor, channel, count);
     }
 };
 

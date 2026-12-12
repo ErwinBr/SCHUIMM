@@ -291,6 +291,35 @@ SCHUIMM_TEST(Clip_DecodesTracksKeyframesAndSprites)
     CHECK(clip->images == std::vector<AssetPath>{test::assetPath("Images/face.png")});
 }
 
+SCHUIMM_TEST(Clip_DecodesAndValidatesEvents)
+{
+    const auto withEvents = [](std::string_view events, std::string_view loop) {
+        return decodeClipText(concat(R"({ "version": 1, "fps": 10, "length": 10, "loop": )", loop,
+                                     R"(, "tracks": [ )", trackOf("opacity", R"({ "frame": 0, "value": 1 })"),
+                                     R"( ], "events": [ )", events, " ] }"));
+    };
+    const auto clip = withEvents(R"({ "frame": 10, "event": "done" }, { "frame": 4, "event": "clap" }, { "frame": 4, "event": "clap" })",
+                                 "false");
+    REQUIRE(clip.has_value());
+    const std::vector<ClipEvent> expected = {{4, "clap"}, {4, "clap"}, {10, "done"}};
+    CHECK(clip->events == expected);
+    CHECK(withEvents("", "true")->events.empty());
+    // The same rules as sprite clips (one decoder): the path names the clip file's property.
+    CHECK(failsWith(withEvents(R"({ "frame": 10, "event": "done" })", "true"),
+                    "wave.clip.json: events[0].frame: frame 10 is the end of a looping clip"));
+    CHECK(failsWith(withEvents(R"({ "frame": 11, "event": "late" })", "false"), "events[0].frame: must be an integer from 0 to 10"));
+    CHECK(failsWith(withEvents(R"({ "frame": 1, "event": "no-dash" })", "false"), "events[0].event: invalid event name 'no-dash'"));
+    CHECK(failsWith(withEvents(R"({ "frame": 1, "event": "e", "x": 1 })", "false"), "events[0].x: unknown property"));
+    // Bound to a rig, a reference exposes them.
+    const auto rig = decodeRigText(R"({ "version": 1, "nodes": [ { "name": "a" } ] })");
+    REQUIRE(rig.has_value());
+    auto bound = bindClip(*rig, std::make_shared<const KeyframeClip>(*clip), "puppet", "wave");
+    REQUIRE(bound.has_value());
+    const AnimationClipRef ref = AnimationClipRef::keyframes(std::make_shared<const BoundClip>(std::move(*bound)));
+    const std::span<const ClipEvent> fromRef = ref.events();
+    CHECK(std::vector<ClipEvent>(fromRef.begin(), fromRef.end()) == expected);
+}
+
 SCHUIMM_TEST(Clip_RejectsBadDocuments)
 {
     const auto key = [](std::string_view property, std::string_view keys) { return decodeClipText(clipWith(trackOf(property, keys))); };

@@ -541,7 +541,12 @@ private:
     void movementEnded(script::ObjectRef actor, room::MovementRequestId request, room::MovementOutcome outcome) override;
     void playbackEnded(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
                        room::PlaybackOutcome outcome) override;
+    void animationEvent(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
+                        std::string_view event) override;
+    void animationEventsDropped(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t count) override;
     void roomDestroyed() override;
+    // Starts the handlers of the animation events recorded in this update (publish()).
+    void publishAnimationEvents();
 
     room::RoomInstance* room_ = nullptr;
     bool gamePaused_ = false; // Transient session control: every session starts unpaused.
@@ -558,6 +563,17 @@ private:
     std::vector<Interaction> interactions_;
     std::vector<Playback> playbacks_;
     std::vector<script::CompletionRef> recorded_; // Ended, waiting for publish() to deliver.
+    // Animation events (Adventure.md, "Animation events") reached in this update, in the order
+    // they happened, waiting for publish() to start their handlers: empty between frames.
+    struct AnimationEventRecord {
+        script::ObjectRef entity;
+        bool actor = false;
+        InterfaceScene* scene = nullptr; // An interface object's interface; null in the room.
+        std::string event;
+    };
+    static constexpr std::size_t maxPendingAnimationEvents = 4096; // Per update; beyond: dropped.
+    std::vector<AnimationEventRecord> animationEvents_;
+    std::uint64_t droppedAnimationEvents_ = 0; // Beyond the limits, since the last publish().
     struct CaptureRequest {
         script::CompletionRef token;
         Extent2D size;

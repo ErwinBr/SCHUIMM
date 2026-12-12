@@ -33,6 +33,7 @@ std::optional<AnimationClipRef> AnimationClipRef::find(std::shared_ptr<const Ani
     ref.fps_ = clip.fps;
     ref.length_ = clip.length;
     ref.loop_ = clip.loop;
+    ref.events_ = &clip.events;
     ref.resource_ = std::move(resource);
     ref.index_ = *index;
     return ref;
@@ -45,6 +46,7 @@ AnimationClipRef AnimationClipRef::keyframes(std::shared_ptr<const BoundClip> cl
     ref.fps_ = clip->clip->fps;
     ref.length_ = clip->clip->length;
     ref.loop_ = clip->clip->loop;
+    ref.events_ = &clip->clip->events;
     ref.keyframes_ = std::move(clip);
     return ref;
 }

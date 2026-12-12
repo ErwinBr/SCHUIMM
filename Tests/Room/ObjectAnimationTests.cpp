@@ -433,6 +433,15 @@ struct PlaybackListener final : RoomEventListener {
         events.push_back(concat(isActor ? "actor" : "object", " #", entity.id, channel == 0 ? "" : concat(" c", channel), " g",
                                 generation, " ", toString(outcome)));
     }
+    void animationEvent(script::ObjectRef entity, bool isActor, std::size_t channel, std::uint64_t generation,
+                        std::string_view event) override
+    {
+        events.push_back(concat(isActor ? "actor" : "object", " #", entity.id, " c", channel, " g", generation, " event ", event));
+    }
+    void animationEventsDropped(script::ObjectRef, bool, std::size_t channel, std::uint64_t count) override
+    {
+        events.push_back(concat("dropped c", channel, " ", count));
+    }
     void roomDestroyed() override {}
 };
 
@@ -591,6 +600,75 @@ SCHUIMM_TEST(ObjectChannels_PrecedenceCompletionAndReports)
     REQUIRE(sign.stopAnimation("overlay").has_value());
     CHECK(shownSource(sign.channels()) == idle);
     room->setEventListener(nullptr);
+}
+
+// Milestone 4.10 Part III: events are reported as each channel advances (base first), in timeline
+// order and before the end of their playback; a channel hidden by a later one still reports, a
+// paused one does not.
+SCHUIMM_TEST(ObjectChannels_ReportTheirEventsInOrder)
+{
+    Fixture fixture;
+    std::string animation(fanAnimation);
+    animation.replace(animation.find(R"("burst": { "fps": 60, "loop": false, "frames": [)"), 48,
+                      R"("burst": { "fps": 60, "loop": false, "events": [ { "frame": 8, "event": "burst_end" },
+                         { "frame": 0, "event": "burst_start" }, { "frame": 4, "event": "burst_mid" } ], "frames": [)");
+    animation.replace(animation.find(R"("idle": { "fps": 60, "loop": true, "frames": [)"), 46,
+                      R"("idle": { "fps": 60, "loop": true, "events": [ { "frame": 0, "event": "idle_tick" } ], "frames": [)");
+    fixture.writeText("Objects/Fan/fan.anim.json", animation);
+    const AssetLocator locator = fixture.locator();
+    RoomLibrary library(locator);
+    auto room = channelWorkshop(fixture, library);
+    PlaybackListener listener;
+    room->setEventListener(&listener);
+    RoomObject& fan = *room->object("fan");
+    const std::string id = concat("object #", fan.handle().id);
+    const std::uint64_t idle = fan.player().playbackGeneration();
+    // The fan's reports (the layer "sign" plays idle too, and reports after the objects).
+    const auto fanEvents = [&] {
+        std::vector<std::string> mine;
+        for (const std::string& event : listener.events) {
+            if (event.starts_with(id + " ")) mine.push_back(event);
+        }
+        return mine;
+    };
+    CHECK(fan.player().startPending()); // The default animation starts with the room's first update.
+    room->update(0.0);
+    CHECK(listener.events.empty()); // No time passed.
+    room->update(5.0 / 60.0);
+    CHECK(fanEvents() == (std::vector<std::string>{concat(id, " c0 g", idle, " event idle_tick")}));
+    listener.events.clear();
+    REQUIRE(fan.playAnimation("burst", "light").has_value()); // Shown over base, which goes on.
+    const std::uint64_t burst = fan.channels().channel(1).player.playbackGeneration();
+    room->update(10.0 / 60.0);
+    CHECK(fanEvents() == (std::vector<std::string>{
+                                 concat(id, " c0 g", idle, " event idle_tick"), // Base, at frame 10: hidden, still reported.
+                                 concat(id, " c1 g", burst, " event burst_start"),
+                                 concat(id, " c1 g", burst, " event burst_mid"),
+                                 concat(id, " c1 g", burst, " event burst_end"), // The end, before
+                                 concat(id, " c1 g", burst, " finished"),        // the finish.
+                             }));
+    listener.events.clear();
+    REQUIRE(fan.pauseAnimation().has_value());
+    room->update(1.0);
+    CHECK(fanEvents().empty()); // Paused base: no events; released light: nothing playing.
+    REQUIRE(fan.resumeAnimation().has_value());
+    room->update(5.0 / 60.0); // Base from frame 5 to 10.
+    CHECK(fanEvents() == (std::vector<std::string>{concat(id, " c0 g", idle, " event idle_tick")}));
+    // A redundant request does not start again; a restart does.
+    listener.events.clear();
+    REQUIRE(fan.playAnimation("idle").has_value());
+    room->update(1.0 / 60.0);
+    CHECK(fanEvents().empty());
+    REQUIRE(fan.restartAnimation().has_value());
+    room->update(1.0 / 60.0);
+    CHECK(fanEvents() == (std::vector<std::string>{concat(id, " g", idle, " replaced"), // The restart: a new playback,
+                                                   concat(id, " c0 g", idle + 1, " event idle_tick")})); // and its start.
+    // Snapshots of objects report nothing.
+    RoomObject copy = *room->object("fan");
+    listener.events.clear();
+    REQUIRE(copy.restartAnimation().has_value());
+    copy.advanceAnimation(1.0);
+    CHECK(listener.events.empty());    room->setEventListener(nullptr); // The listener goes before the room.
 }
 
 SCHUIMM_TEST(ObjectChannels_StateRoundTripsAndIsValidated)

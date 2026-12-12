@@ -1553,6 +1553,44 @@ How the playback ended, as the room reports it:
 - **No history.** A record nobody can observe any more (no script value, no waiter) is dropped at
   the next publish.
 
+## Animation events
+
+A clip's [animation events](Animation.md#animation-events) start handlers of the entity that
+plays it: an event named `footstep` calls `footstep()` in the entity's behaviour.
+
+```python
+actor:
+	func footstep():
+		play_sound("Audio/step.wav")
+
+	func reach_handle():
+		play_animation(get_object("door"), "open")
+```
+
+- **Who handles them.** Actors and objects, in the room or in an interface, through their
+  behaviour scripts (as `trigger_event` reaches them). Scenery layers have no behaviour: their
+  events are ignored. A missing handler is ignored, like any event nobody handles.
+- **No parameters.** Handlers take none. One that declares parameters cannot be started: the
+  script host logs it, and the game goes on.
+- **When.** Events are recorded while the room and the interfaces update, in the order they
+  happen ([Animation.md](Animation.md#animation-events)), and `publish()` starts their handlers
+  in that order, before delivering the outcomes of that update: an event on the last frame of a
+  clip is started before the waiters of the playback's finish are resumed. All of them then run
+  in the frame's script update in start order (ScriptScheduler.h), so a coroutine that was
+  already waiting for the playback runs before handlers started in that update.
+- **Ordinary coroutines.** A handler may wait, play or stop animations (also the one that
+  reached it: the events it had already passed are still delivered), walk, speak or change
+  rooms. Its events are delivered even if the playback was replaced or finished after passing
+  them, as long as the entity still exists. An entity destroyed meanwhile (the room was left)
+  receives none: its pending events are dropped.
+- **Limits.** At most 1024 events per channel and update, and 4096 in all per update; the rest
+  are dropped with one logged warning per update. Only extreme speeds on very short clips get
+  there.
+- **Saving.** Events are recorded and delivered within one update, so none are pending between
+  frames. Started handlers are ordinary coroutines in the snapshot, and a playback whose start
+  has not been reached yet keeps that ([Snapshots.md](Snapshots.md)), so a restored game reaches
+  the same events as the uninterrupted one.
+
 ## How movement and animation interact
 
 | Call | Walk | Playback operations |

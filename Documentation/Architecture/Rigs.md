@@ -123,6 +123,7 @@ Checks (every error names the file and the property path, e.g.
 | `loop` | boolean | whether playback wraps from the end to the start |
 | `spritesheets` | object | optional aliases, for sprite keyframes |
 | `tracks` | array | 1 to 4096 tracks, at most one per node and property |
+| `events` | array | optional [animation events](Animation.md#animation-events), `{ "frame", "event" }`: frames 0 to `length` (not looping) or `length − 1` (looping) |
 
 A track has a `node` (a name, resolved when the clip is bound to a rig), a `property` and
 `keyframes`: at least one, with strictly increasing `frame`s from 0 to `length`, and at most
@@ -405,8 +406,7 @@ adds its own scale):
 ## Not included
 
 No skeletal mesh deformation, inverse kinematics, constraints, blending or cross-fading between
-clips, animation state machines, rig changes at run time, node scripting, seeking or animation
-events.
+clips, animation state machines, rig changes at run time, node scripting or seeking.
 
 ## Tests
 

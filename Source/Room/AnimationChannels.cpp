@@ -142,6 +142,7 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
             state.status = animation::PlaybackStatus::Finished;
             state.position = end;
             state.remainder = 0;
+            state.startPending = false;
             finished = true;
         }
         break;
@@ -170,7 +171,19 @@ bool AnimationChannels::advance(std::uint64_t flicks, const PlaybackReporter& re
     bool finished = false;
     for (std::size_t i = 0; i < channels_.size(); ++i) {
         Channel& channel = channels_[i];
-        if (!channel.player.advance(flicks).finished) continue;
+        const animation::AdvanceResult result = channel.player.advance(flicks);
+        // Events first (in timeline order), then the end of the playback they belong to.
+        if (reporter.events != nullptr && reporter.events->listener != nullptr) {
+            const std::uint64_t generation = channel.player.playbackGeneration();
+            const animation::EventTraversal traversal = animation::forEachCrossedEvent(
+                channel.player.clip(), result, animation::maxEventsPerAdvance, [&](const animation::ClipEvent& event) {
+                    reporter.events->animationEvent(reporter.handle, reporter.isActor, i, generation, event.name);
+                });
+            if (traversal.dropped != 0) {
+                reporter.events->animationEventsDropped(reporter.handle, reporter.isActor, i, traversal.dropped);
+            }
+        }
+        if (!result.finished) continue;
         finished = true;
         channel.reportedGeneration = channel.player.playbackGeneration();
         if (reporter.events != nullptr) {

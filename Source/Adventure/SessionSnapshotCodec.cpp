@@ -75,6 +75,7 @@ void encodePlayback(ByteWriter& out, const animation::AnimationPlayer::State& st
     out.u64(state.generation);
     out.u32(state.speed);
     out.u32(state.remainder);
+    out.boolean(state.startPending);
 }
 
 bool decodePlayback(SnapshotDecoder& in, animation::AnimationPlayer::State& state)
@@ -82,7 +83,8 @@ bool decodePlayback(SnapshotDecoder& in, animation::AnimationPlayer::State& stat
     return in.boolean(state.hasClip, "an animation clip flag") &&
            in.enumeration(state.status, animation::PlaybackStatus::Finished, "an animation status") &&
            in.u64(state.position, "an animation position") && in.u64(state.generation, "an animation generation") &&
-           in.u32(state.speed, "an animation speed") && in.u32(state.remainder, "an animation speed remainder");
+           in.u32(state.speed, "an animation speed") && in.u32(state.remainder, "an animation speed remainder") &&
+           in.boolean(state.startPending, "an animation start flag");
 }
 
 // An entity's playback channels (AnimationChannels.h): every channel in declaration order, then

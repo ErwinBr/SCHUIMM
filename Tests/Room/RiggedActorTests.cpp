@@ -922,3 +922,61 @@ SCHUIMM_TEST(RiggedActor_ChannelSpeedSurvivesChangesAndTurning)
     CHECK(!m.animationSpeed("nope").has_value());
     CHECK(!m.setAnimationSpeed("nope", half).has_value());
 }
+
+namespace {
+
+struct EventNames final : RoomEventListener {
+    std::vector<std::string> names;
+    void movementEnded(script::ObjectRef, MovementRequestId, MovementOutcome) override {}
+    void playbackEnded(script::ObjectRef, bool, std::size_t, std::uint64_t, PlaybackOutcome outcome) override
+    {
+        names.emplace_back(toString(outcome));
+    }
+    void animationEvent(script::ObjectRef, bool, std::size_t, std::uint64_t, std::string_view event) override
+    {
+        names.emplace_back(event);
+    }
+    void roomDestroyed() override {}
+};
+
+} // namespace
+
+// Milestone 4.10 Part III: turning moves a playback to another clip without reaching anything:
+// the new clip's events are reached as the playback goes on from the mapped position, and its
+// frame 0 only at its next wrap.
+SCHUIMM_TEST(RiggedActor_TurningReachesNoEventsOfItsOwn)
+{
+    MirrorScene scene;
+    scene.write("march_e.clip.json", R"({ "version": 1, "fps": 10, "length": 10, "loop": true,
+        "events": [ { "frame": 0, "event": "east_zero" }, { "frame": 5, "event": "east_five" } ],
+        "tracks": [ { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": 5 } ] } ] })");
+    scene.write("march_w.clip.json", R"({ "version": 1, "fps": 10, "length": 10, "loop": true,
+        "events": [ { "frame": 0, "event": "west_zero" }, { "frame": 5, "event": "west_five" } ],
+        "tracks": [ { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": -5 } ] } ] })");
+    std::string actor(mirrorActor);
+    actor.replace(actor.find(R"("flipx": {)"), 10,
+                  R"("march": { "east": { "clip": "march_e.clip.json" }, "west": { "clip": "march_w.clip.json" } }, "flipx": {)");
+    scene.write("mirror.actor.json", actor);
+    auto room = scene.create();
+    EventNames events;
+    room->setEventListener(&events);
+    ActorInstance& m = actorOf(*room, "m");
+    room->update(0.1);
+    events.names.clear();
+    REQUIRE(m.playAnimation("march", "gesture").has_value());
+    room->update(0.3); // Frames 0 to 3.
+    CHECK(events.names == (std::vector<std::string>{"east_zero"}));
+    events.names.clear();
+    REQUIRE(m.setFacing(Facing::West).has_value()); // The same playback on the west clip, at frame 3.
+    CHECK(events.names.empty());
+    room->update(0.3); // 3 to 6.
+    CHECK(events.names == (std::vector<std::string>{"west_five"}));
+    room->update(0.5); // 6 to 11: the wrap.
+    CHECK(events.names == (std::vector<std::string>{"west_five", "west_zero"}));
+    // Turning before the first advance keeps the start still to be reached, on the new clip.
+    events.names.clear();
+    REQUIRE(m.restartAnimation("gesture").has_value());
+    REQUIRE(m.setFacing(Facing::East).has_value());
+    room->update(0.1);
+    CHECK(events.names == (std::vector<std::string>{"replaced", "east_zero"}));    room->setEventListener(nullptr); // The listener goes before the room.
+}

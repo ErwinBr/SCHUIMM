@@ -95,6 +95,7 @@ sprites reused within a clip, 15 FPS ending on a longer hold) and
 | `source` | `[x, y, width, height]` | with `image` only. Integers, in image pixels from the top-left corner, inside the image. If omitted, the whole image. |
 | `pivot` | `[x, y]` | with `image` only. Default `[0, 0]`. Finite, at most 2^20 from the origin. It may lie outside the frame. |
 | `hold` | integer | timeline frames this drawing is shown, 1 to 1 048 576; default 1 |
+| `clips.<name>.events` | array | optional [animation events](#animation-events): `{ "frame", "event" }` |
 
 **Validation rules:**
 - A frame has exactly one artwork source: `sheet` and `sprite`, or `image`. Both, or neither, is
@@ -122,6 +123,64 @@ A pivot is in pixels relative to the frame's source rectangle and is placed on p
 of the bottom-right pixel. Mirroring a frame mirrors its pivot to `width − pivot.x`. For a
 character standing on the floor, put the pivot at the bottom-centre between its feet. See
 [Sprites.md](Sprites.md) for pivots on trimmed and packed sprites.
+
+## Animation events
+
+A designer marks moments of a clip's timeline by name, and the entity's script handles them:
+a footstep sound on the frames where a foot lands, a door that opens when a hand reaches the
+handle.
+
+```json
+"walk_east": {
+    "fps": 12, "loop": true,
+    "frames": [ ... ],
+    "events": [ { "frame": 2, "event": "footstep" }, { "frame": 8, "event": "footstep" } ]
+}
+```
+
+The same `events` array is part of keyframe clips ([Rigs.md](Rigs.md#the-keyframe-clip-format-version-1));
+one decoder reads both (`Animation/ClipEventDecoder`).
+
+| Property | Rules |
+|---|---|
+| `frame` | integer timeline frame: 0 to `length − 1` in a looping clip, 0 to `length` in a non-looping one (its end) |
+| `event` | the handler's name: an identifier (letters, digits and `_`, not starting with a digit), at most 64 bytes |
+
+- At most 1024 events per clip. Several may share a frame, and a name may repeat: events on the
+  same frame happen in file order. Unknown properties are errors.
+- A looping clip's end is the same moment as its frame 0, so marking frame `length` is an error
+  ("mark frame 0 instead"). A non-looping clip may mark its end: that event happens when the clip
+  finishes, before the playback's end is reported.
+
+**When an event happens.** An event at frame *f* happens when playback reaches the position
+*f* × 705 600 000: when an advance moves the position from before it to it or past it. So:
+- events are never missed by large or irregular updates, or by high speeds: every event passed in
+  one update happens, in timeline order, and on a looping clip every pass happens (a frame-0 event
+  at every wrap);
+- an update that ends exactly on a marked frame reaches it, and the next does not again;
+- **frame 0 of a new playback** happens at the first update in which time passes for it after
+  `play` started it or `restart` restarted it, even when the clip moves less than a frame then
+  (`AnimationPlayer::startPending`). The default animation of an entity starts this way with the
+  room's (or interface's) first update;
+- nothing happens for a redundant `play` (the same clip still playing or paused), for a playback
+  that is paused, stopped or finished, for a frozen entity during a game pause, or for the
+  stretch of timeline a playback is moved over by **turning** (a retarget, [above](#turning)):
+  the new clip's events happen as playback goes on from the mapped position, and its frame 0 at
+  its next wrap. A turn before the playback's first update keeps its start still to come, on the
+  new clip. Restoring a saved game keeps whether a start was still to come.
+- Speed changes only when events happen, never which.
+
+**Reports.** Each channel's events are reported as it advances (`RoomEventListener::animationEvent`)
+with the entity, channel and playback generation: the room's actors, objects and layers in their
+order, then interfaces, each entity's channels in declaration order (base first), each channel in
+timeline order. Precedence plays no part: a base channel hidden by an overlay still reports its
+events. The adventure layer starts the handlers ([Adventure.md](Adventure.md#animation-events)).
+
+**Limits.** One channel reports at most 1024 events per update (`maxEventsPerAdvance`); the
+timeline still advances fully, and the rest are counted, not reported. Only extreme cases reach
+this, such as a one-frame looping clip with an event at speed 1000. `forEachCrossedEvent` counts
+the passes of every event arithmetically, so the work per update is bounded by the limit and the
+clip's events, however many loops an update covers.
 
 ## Animation time
 
@@ -357,7 +416,7 @@ unique among started channels and below the counter ([Snapshots.md](Snapshots.md
 ## Not included
 
 Keyframe tracks belong to rig clips ([Rigs.md](Rigs.md)), not to sprite animations. There are
-no animation events, blending, cross-fading, state machines,
+no blending, cross-fading, state machines,
 skeletal animation, fractional FPS (23.976), runtime atlas packing or automatic page splitting.
 On base, changing direction does not keep the phase of the previous clip: see
 [Actors.md](Actors.md#facing-and-directional-animation). Channels have no priorities, weights,
@@ -388,6 +447,19 @@ blending or layers within a channel; there is no per-call completion override.
   of irregular ones ending on the same position and remainder, a change while paused moving
   nothing, completion at the speed-adjusted end, speed kept across stop, restart and another
   clip, the 10^6 s cap at 1000x, and restoring speed and remainder.
+
+Animation events: `Animation_DecodesClipEventsInTimelineOrder`, `Animation_InvalidClipEvents` and
+`Clip_DecodesAndValidatesEvents` (the format in both clip kinds: order, repeats, the endpoint
+rule, names, limits); `AnimationEvents_*` (exactly-once timeline order, boundaries, skipped
+frames, every wrap of a loop, any split of an interval, pending starts and what does not reach
+them, speed changes, the bounded count of a 10^6 s update at 1000x); `ObjectChannels_ReportTheirEventsInOrder`
+(channel order, events before the finish, a hidden base reporting, pause, restart);
+`RiggedActor_TurningReachesNoEventsOfItsOwn`; and in `Tests/Adventure`:
+`Runtime_AnimationEventsRunTheirHandlersOnceInOrder`, `Runtime_AnimationEventHandlersAreOrdinaryCoroutines`
+(waiting, replacing, leaving the room, missing handlers and handlers with parameters),
+`Runtime_ChainedWalksDoNotRepeatTheWalkClipsStart` (`walk_to` and `force_walk_to` chains),
+`Runtime_InterfaceObjectsReachTheirEvents` and `Animation_RestoredGamesReachTheSameEvents` (saved
+with starts pending and a handler waiting).
 
 `Tests/Core/WideMathTests.cpp` checks the portable 128-bit multiply, add and divide against known
 values and, where the compiler has `__int128`, against it for 20 000 spread operands.

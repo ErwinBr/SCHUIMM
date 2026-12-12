@@ -298,12 +298,12 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     // (light maps, perspective participation, forced walks), Part III (the camera's requested
     // position, smoothing, dead zone, movement and zoom) and Milestone 4.10 Part I (animation
     // positions in flicks, no animation clocks), Part II (animation playback channels) and
-    // Part III (playback speed).
-    static_assert(snapshotSchemaVersion == 7u);
-    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u}) {
+    // Part III (playback speed, then animation events).
+    static_assert(snapshotSchemaVersion == 8u);
+    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 7)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 8)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -2200,4 +2200,105 @@ SCHUIMM_TEST(Animation_RestoredFractionalSpeedsMatchUninterruptedPlayback)
         p.position = 0;
         p.remainder = 5;
     });
+    rejects("a pending start after moving", [](auto& p) { p.startPending = true; }); // At a fractional position.
+    rejects("a pending start while stopped", [](auto& p) {
+        p.status = animation::PlaybackStatus::Stopped;
+        p.position = 0;
+        p.remainder = 0;
+        p.startPending = true;
+    });
+}
+
+// Milestone 4.10 Part III: a game saved with animation events about to be reached, a start still
+// pending and an event handler suspended in wait() reaches the same events, in the same order,
+// as the uninterrupted one.
+SCHUIMM_TEST(Animation_RestoredGamesReachTheSameEvents)
+{
+    const auto withEvents = [](const WorldGame& g) {
+        g.write("Art/cook.anim.json", R"({ "version": 1, "clips": {
+  "idle": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+  "walk": { "fps": 60, "loop": true, "events": [ { "frame": 0, "event": "step" }, { "frame": 3, "event": "step" } ],
+            "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+  "wave": { "fps": 60, "loop": false, "events": [ { "frame": 0, "event": "wave_start" }, { "frame": 9, "event": "wave_mid" },
+                                                    { "frame": 18, "event": "wave_end" } ],
+            "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 9 },
+                        { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 9 } ] } } })");
+        auto cook = fs::readFile(path::join(g.root, "Actors/Cook.sch"));
+        REQUIRE(cook.has_value());
+        std::string text(reinterpret_cast<const char*>(cook->data()), cook->size());
+        text += R"(
+	var steps: int = 0
+
+	func step():
+		steps += 1
+		print(get_name(self) + " step " + str(steps))
+
+	func wave_start():
+		print(get_name(self) + " wave start")
+
+	func wave_mid():
+		print(get_name(self) + " wave mid")
+		wait(0.2)
+		print(get_name(self) + " wave mid waited")
+
+	func wave_end():
+		print(get_name(self) + " wave end")
+)";
+        g.write("Actors/Cook.sch", text);
+        auto global = fs::readFile(path::join(g.root, "Scripts/Global.sch"));
+        REQUIRE(global.has_value());
+        std::string script(reinterpret_cast<const char*>(global->data()), global->size());
+        script += R"(
+func event_show():
+	play_animation(get_actor("cook_2"), "wave", "gesture")
+	walk_to(get_actor("cook"), vec2(400, 100))
+	set_animation_speed(get_actor("cook"), 1.3)
+)";
+        g.write("Scripts/Global.sch", script);
+    };
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    // Saved when the scripts have just started the playbacks: both starts are still pending.
+    const auto start = [](WorldGame& w) {
+        (void)w.joined();
+        w.call("event_show");
+        w.frames(1, 0.0);
+        (void)w.joined();
+    };
+    std::vector<std::string> straight;
+    std::string all;
+    {
+        WorldGame w(nullptr, std::nullopt, withEvents);
+        start(w);
+        for (int i = 0; i < 60; ++i) {
+            w.frames(1, steps[i % 6]);
+            straight.push_back(describe(w) + w.joined());
+            all += straight.back();
+        }
+        CHECK(w.errors.empty());
+    }
+    CHECK(all.contains("wave start\n"));
+    CHECK(all.contains("wave mid waited\n"));
+    CHECK(all.contains("wave end\n"));
+    CHECK(all.contains("step 12\n"));
+    for (const int at : {0, 7, 19}) { // Pending starts; a handler waiting; mid-walk.
+        WorldGame w(nullptr, std::nullopt, withEvents);
+        start(w);
+        for (int i = 0; i < at; ++i) {
+            w.frames(1, steps[i % 6]);
+            (void)w.joined();
+        }
+        if (at == 0) {
+            const auto& cook2 = *w.runtime().activeRoom()->actor("cook_2");
+            CHECK(cook2.channels().channel(1).player.startPending());
+        }
+        auto snapshot = w.session->captureSnapshot();
+        REQUIRE(snapshot.has_value());
+        w.frames(5, 0.05); // Diverge (reaching events), then go back.
+        REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+        (void)w.joined();
+        for (int i = at; i < 60; ++i) {
+            w.frames(1, steps[i % 6]);
+            CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+        }
+    }
 }

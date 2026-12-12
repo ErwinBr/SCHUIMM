@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion` (7 since Milestone 4.10 Part III, stage A: playback speed): the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (8 since Milestone 4.10 Part III: 7 added playback speed, 8 animation events): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -368,7 +368,10 @@ animation, completion behaviour (`hold` or `release`), precedence, the generatio
 playback it reported as ended, and the player's state ([Animation.md](Animation.md#playback)):
 whether a clip is selected, the status, the **position**, the generation, the
 [playback speed](Animation.md#playback-speed) and its carried **remainder** (a fraction of a flick
-of clip time, below 2^20 and 0 unless playing or paused). The position is the exact integer timeline position, in
+of clip time, below 2^20 and 0 unless playing or paused), and whether its **start is pending**
+(a playback started or restarted that has not advanced yet, so the events of its frame 0 are
+still to come: only playing or paused, at position 0 with no remainder;
+[Animation.md](Animation.md#animation-events)). The position is the exact integer timeline position, in
 1/705 600 000 of a timeline frame, so the fraction of the current frame survives a save and a
 restored game continues bit for bit like one that was never interrupted. There is no clock
 remainder: animation time is converted statelessly from each update's delta. The clip is derived

@@ -8,6 +8,7 @@ add_library(schuimm_animation STATIC
     AnimationResource.cpp
     AnimationResourceLoader.cpp
     AnimationTime.cpp
+    ClipEventDecoder.cpp
     KeyframeClip.cpp
     KeyframeClipLoader.cpp
     NodeValueDecoder.cpp

@@ -9688,3 +9688,225 @@ func measure():
     CHECK_EQ(g.joined(), std::string("vec2(15.0, 20.0)\nvec2(5.0, 20.0)\n15\nidle\nwave\nvec2(15.0, 25.0)\n"
                                      "vec2(10.0, 25.0)\n"));
 }
+
+// --- Animation events (Milestone 4.10 Part III) ---
+
+namespace {
+
+// The kitchen with a "wave" clip (12 frames at 60 FPS, 0.2 s) marked at its start, middle and end,
+// played by the cook and by the mug (now animated), whose scripts handle some of its events.
+struct EventKitchen : Game {
+    explicit EventKitchen(std::string_view cookHandlers, std::string_view mugHandlers = {}, std::string_view extra = {})
+        : Game(extra)
+    {
+        write("Art/cook.anim.json", R"({ "version": 1, "clips": {
+  "idle": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+  "walk": { "fps": 60, "loop": true, "events": [ { "frame": 0, "event": "footstep" }, { "frame": 3, "event": "footstep" } ],
+            "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] },
+  "wave": { "fps": 60, "loop": false, "events": [ { "frame": 12, "event": "wave_end" }, { "frame": 0, "event": "wave_start" },
+                                                    { "frame": 6, "event": "wave_peak" } ],
+            "frames": [ { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "hold": 12 } ] }
+} })");
+        std::string actor(cookActor);
+        actor.replace(actor.find(R"("walk": { "any")"), 15, R"("wave": { "any": { "resource": "main", "clip": "wave" } }, "walk": { "any")");
+        write("Actors/Cook.actor.json", actor);
+        write("Actors/Cook.sch", concat(cookScript, cookHandlers));
+        std::string room(kitchenRoom);
+        room.replace(room.find(R"({ "id": "mug", "position": [50, 50] })"), 37,
+                     R"({ "id": "mug", "position": [50, 50], "animation_resources": { "main": "Art/cook.anim.json" },
+                          "animations": { "idle": { "resource": "main", "clip": "idle" }, "wave": { "resource": "main", "clip": "wave" } },
+                          "default_animation": "idle" })");
+        write("Rooms/Kitchen.room.json", room);
+        std::string kitchen(kitchenScript);
+        kitchen.replace(kitchen.find("object mug:\n"), 12, concat("object mug:\n", mugHandlers));
+        write("Rooms/Kitchen.sch", kitchen);
+        build();
+        newSession();
+        enter("Rooms/Kitchen.room.json");
+        frames(1, 0.0);
+        (void)joined();
+    }
+};
+
+} // namespace
+
+SCHUIMM_TEST(Runtime_AnimationEventsRunTheirHandlersOnceInOrder)
+{
+    EventKitchen g(R"(
+	func wave_start():
+		print("cook wave_start")
+
+	func wave_peak():
+		print("cook wave_peak")
+
+	func wave_end():
+		print("cook wave_end")
+)",
+                   R"(	func wave_start():
+		print("mug wave_start")
+
+	func wave_end():
+		print("mug wave_end")
+
+)",
+                   R"(
+func wave_both():
+	var waving: operation = play_animation(get_actor("cook"), "wave")
+	play_animation(get_object("mug"), "wave")
+	wait(waving)
+	print("waited")
+)");
+    auto& runtime = *g.runtime;
+    REQUIRE(runtime.start("wave_both").has_value());
+    g.frames(1, 0.0); // The script starts the waves: nothing has played yet.
+    CHECK_EQ(g.joined(), std::string(""));
+    g.frames(1, 0.1); // Frames 0 to 6: the starts and the cook's peak (the mug has no handler for it).
+    CHECK_EQ(g.joined(), std::string("cook wave_start\ncook wave_peak\nmug wave_start\n"));
+    // The end: reported before the finish, so its handlers start before the waiter is resumed;
+    // both run in this frame's script update, in start order (ScriptScheduler.h): the waiting
+    // coroutine is older than the handlers.
+    g.frames(1, 0.1);
+    CHECK_EQ(g.joined(), std::string("waited\ncook wave_end\nmug wave_end\n"));
+    g.frames(3, 0.1);
+    CHECK_EQ(g.joined(), std::string("")); // Finished: nothing again.
+    CHECK(g.errors.empty());
+}
+
+// Handlers are ordinary coroutines: they may wait, replace the animation that reached them and
+// leave the room. Missing handlers are ignored; a handler with parameters cannot be started
+// (logged) and changes nothing else. Only a new playback reaches its start again.
+SCHUIMM_TEST(Runtime_AnimationEventHandlersAreOrdinaryCoroutines)
+{
+    EventKitchen g(R"(
+	func wave_start():
+		print("start")
+
+	func wave_peak():
+		print("peak")
+		play_animation(self, "idle")
+		print(get_animation(self))
+		wait(0.25)
+		print("peak waited")
+
+	func wave_end():
+		print("end, never reached: the wave was replaced")
+
+	func footstep(foot: int):
+		print("a handler with parameters never starts")
+)",
+                   R"(	func wave_end():
+		print("mug wave_end")
+		change_room(get_room("garden"))
+		print("never: the kitchen was left")
+
+)",
+                   R"(
+func cook_waves():
+	var waver: actor = get_actor("cook")
+	var waving: operation = play_animation(waver, "wave")
+	play_animation(waver, "wave")
+	wait(waving)
+	print("never: the wave was replaced, which cancels its waiter")
+
+func mug_waves():
+	play_animation(get_object("mug"), "wave")
+
+func walk_cook():
+	walk_to(get_actor("cook"), vec2(380, 100))
+)");
+    auto& runtime = *g.runtime;
+    REQUIRE(runtime.start("cook_waves").has_value());
+    g.frames(1, 0.0);
+    g.frames(1, 0.1); // One start only, though the wave was requested twice.
+    CHECK_EQ(g.joined(), std::string("start\npeak\nidle\n"));
+    g.frames(1, 0.1); // The peak replaced the wave: its waiter is cancelled, its end never comes.
+    const std::string replaced = g.joined();
+    CHECK(replaced.find("end, never reached") == std::string::npos);
+    CHECK(replaced.find("never: the wave") == std::string::npos);
+    g.frames(2, 0.1);
+    CHECK_EQ(g.joined(), std::string("peak waited\n"));
+    // Walking reaches the walk clip's footsteps; the cook's handler takes a parameter, so none runs.
+    REQUIRE(runtime.start("walk_cook").has_value());
+    g.frames(5, 0.1);
+    CHECK_EQ(g.joined(), std::string(""));
+    CHECK(runtime.activeRoom() != nullptr);
+    // A handler that changes the room: the kitchen goes, the garden comes.
+    REQUIRE(runtime.start("mug_waves").has_value());
+    g.frames(1, 0.0);
+    g.frames(4, 0.1);
+    const std::string text = g.joined();
+    CHECK(text.starts_with("mug wave_end\n"));
+    CHECK(text.find("never: the kitchen was left") == std::string::npos);
+    REQUIRE(runtime.activeRoom() != nullptr);
+    CHECK_EQ(runtime.activeRoom()->resource().id, std::string("garden"));
+}
+
+// Continuous walking keeps the walk clip's playback across arrivals (Adventure.md): chained walks
+// reach the same footsteps as one long walk, never the clip's start again.
+SCHUIMM_TEST(Runtime_ChainedWalksDoNotRepeatTheWalkClipsStart)
+{
+    const auto footsteps = [](std::string_view walk) {
+        EventKitchen g(R"(
+	func footstep():
+		steps += 1
+)",
+                       {}, concat(R"(
+var steps: int = 0
+
+func walk():
+)", walk));
+        REQUIRE(g.runtime->start("walk").has_value());
+        g.frames(1, 0.0);
+        for (int i = 0; i < 10; ++i) g.frames(1, 0.05); // Half a second of walking: 30 frames at 60 FPS.
+        CHECK(g.errors.empty());
+        return g.global("steps");
+    };
+    const std::int64_t once = footsteps("\twalk_to(get_actor(\"cook\"), vec2(200, 100))\n");
+    // The start, then every third frame: 3, 6, ... 30.
+    CHECK_EQ(once, std::int64_t{11});
+    CHECK_EQ(footsteps("\tfor x in [110.0, 120.0, 130.0, 140.0, 150.0, 200.0]:\n"
+                       "\t\twalk_to(get_actor(\"cook\"), vec2(x, 100))\n"),
+             once);
+    CHECK_EQ(footsteps("\tfor x in [110.0, 120.0, 130.0, 140.0, 150.0, 200.0]:\n"
+                       "\t\tforce_walk_to(get_actor(\"cook\"), vec2(x, 100))\n"),
+             once);
+}
+
+// Interface objects reach their events like room objects (after the room's entities); their
+// handlers run in the interface's behaviour. Scenery layers have no handlers: their events are
+// ignored.
+SCHUIMM_TEST(Runtime_InterfaceObjectsReachTheirEvents)
+{
+    Game g;
+    g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json"])"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","script":"UI/Panel.sch",
+       "layers":[{"id":"glow","position":[0,0],"animation_resources":{"main":"Art/button.anim.json"},
+                  "animations":{"blink":{"resource":"main","clip":"blink"}},"default_animation":"blink"}],
+       "objects":[{"id":"button","position":[1,2],"animation_resources":{"main":"Art/button.anim.json"},
+                   "animations":{"blink":{"resource":"main","clip":"blink"}},"default_animation":"blink"}]})");
+    g.write("Art/button.anim.json", R"({"version":1,"clips":{
+       "blink":{"fps":10,"loop":true,"events":[{"frame":0,"event":"lit"}],
+                "frames":[{"image":"Art/sheet.png","source":[0,0,8,8],"hold":5}]}}})");
+    g.write("UI/Panel.sch", R"(interface:
+	func init():
+		print("panel init")
+
+object button:
+	var lit_count = 0
+
+	func lit():
+		lit_count += 1
+		print("button lit " + str(lit_count))
+)");
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("panel init\n"));
+    g.frames(1, 0.1); // The default animation's start.
+    CHECK_EQ(g.joined(), std::string("button lit 1\n"));
+    g.frames(1, 0.3); // Frame 4 of 5.
+    CHECK_EQ(g.joined(), std::string(""));
+    g.frames(1, 1.0); // Frames 4 to 14: two wraps (5 and 10).
+    CHECK_EQ(g.joined(), std::string("button lit 2\nbutton lit 3\n"));
+}

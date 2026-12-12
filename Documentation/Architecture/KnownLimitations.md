@@ -203,7 +203,13 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   drawn and picked: an entity's logical position, interaction position, navigation and depth stay
   in room space, and the camera follows logical positions. Actors and items cannot be rotated or
   flipped; text objects cannot be flipped. Items have no authored opacity or tint (scripts only).
-* Animation has no animation events, blending, cross-fading, state machines or priorities: of
+* [Animation events](Animation.md#animation-events) start handlers without arguments, on actors
+  and objects only (scenery layers have no behaviour; inventory items and cursors are not
+  animated yet). At most 1024 events per channel and 4096 in all are delivered per update; the
+  rest are dropped with a logged warning. Handlers started by an update run after the coroutines
+  that were already running, in start order, also a waiter of the playback whose last-frame
+  event started them.
+* Animation has no blending, cross-fading, state machines or priorities: of
   an entity's [playback channels](Animation.md#playback-channels) (at most 16, base included)
   the latest started wins. A script can wait for a non-looping playback to finish. Completion
   (`hold` or `release`) belongs to the animation; the script language has no optional arguments,

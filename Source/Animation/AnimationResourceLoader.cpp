@@ -1,5 +1,6 @@
 #include "Animation/AnimationResourceLoader.h"
 
+#include "Animation/ClipEventDecoder.h"
 #include "Animation/SpriteReferenceDecoder.h"
 
 #include "Core/Common/StringBuilder.h"
@@ -65,7 +66,7 @@ private:
     Status readClip(const Json& value, const std::string& path, AnimationClip& clip)
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
-        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"fps", "loop", "frames"}));
+        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"fps", "loop", "frames", "events"}));
         const Json* field = nullptr;
         SCHUIMM_JSON_TRY(required(value, path, "fps", field));
         int fps = 0;
@@ -92,6 +93,9 @@ private:
             clip.frameStarts.push_back(clip.length);
             clip.length = end;
             clip.frames.push_back(std::move(*frame));
+        }
+        if (const Json* events = optional(value, "events")) {
+            SCHUIMM_JSON_TRY(readClipEvents(*this, *events, member(path, "events"), clip.length, clip.loop, clip.events));
         }
         return {};
     }

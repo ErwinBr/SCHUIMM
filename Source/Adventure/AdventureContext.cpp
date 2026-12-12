@@ -6,6 +6,7 @@
 #include "Adventure/Inventory.h"
 #include "Adventure/AdventureInterface.h"
 #include "Animation/AnimationTime.h"
+#include "Animation/ClipEvent.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Core/Common/CheckedMath.h"
 #include "Core/Common/StringBuilder.h"
@@ -217,6 +218,7 @@ void AdventureContext::setActiveRoom(room::RoomInstance* room)
 void AdventureContext::roomDestroyed()
 {
     // The room calls this first thing in its destructor (it already forgot this listener).
+    std::erase_if(animationEvents_, [](const AnimationEventRecord& record) { return record.scene == nullptr; });
     room_ = nullptr;
     input_.roomChanged();
     refreshExternals();
@@ -252,6 +254,62 @@ void AdventureContext::playbackEnded(script::ObjectRef entity, bool isActor, std
     }
     recorded_.push_back(std::move(playback->token));
     playbacks_.erase(playback);
+}
+
+void AdventureContext::animationEvent(script::ObjectRef entity, bool isActor, std::size_t /*channel*/,
+                                      std::uint64_t /*generation*/, std::string_view event)
+{
+    // Only entities with behaviour have handlers: actors and objects, in the room or an
+    // interface. Scenery layers (and anything unknown) have none.
+    InterfaceScene* scene = nullptr;
+    if (!isActor && (room_ == nullptr || room_->object(entity) == nullptr)) {
+        if (interfaces_ != nullptr) {
+            for (const auto& candidate : *interfaces_) {
+                if (candidate->object(entity) != nullptr) scene = candidate.get();
+            }
+        }
+        if (scene == nullptr) return;
+    }
+    if (animationEvents_.size() >= maxPendingAnimationEvents) {
+        ++droppedAnimationEvents_;
+        return;
+    }
+    animationEvents_.push_back({entity, isActor, scene, std::string(event)});
+}
+
+void AdventureContext::animationEventsDropped(script::ObjectRef /*entity*/, bool /*isActor*/, std::size_t /*channel*/,
+                                              std::uint64_t count)
+{
+    droppedAnimationEvents_ += count;
+}
+
+void AdventureContext::publishAnimationEvents()
+{
+    if (droppedAnimationEvents_ != 0 && logger_ != nullptr) {
+        logger_->warning("Animation", concat(droppedAnimationEvents_, " animation events in one update were not "
+                                             "delivered: beyond the limits of ", animation::maxEventsPerAdvance,
+                                             " per channel and ", maxPendingAnimationEvents, " in all"));
+    }
+    droppedAnimationEvents_ = 0;
+    // Handlers are only started here (they run in the script update): nothing below changes
+    // the entities, so each record resolves as it was recorded.
+    std::vector<AnimationEventRecord> events = std::move(animationEvents_);
+    animationEvents_.clear();
+    for (const AnimationEventRecord& record : events) {
+        Entity target;
+        if (record.scene != nullptr) {
+            target = {.object = record.scene->object(record.entity), .scene = record.scene};
+        } else if (room_ != nullptr && record.actor) {
+            target.actor = room_->actor(record.entity);
+        } else if (room_ != nullptr) {
+            target.object = room_->object(record.entity);
+        }
+        if (target.actor == nullptr && target.object == nullptr) continue;
+        // Handlers take no arguments; one that declares parameters fails to start (logged by
+        // the script host), like any event dispatched without its arguments.
+        script::CompletionRef completion;
+        (void)dispatchEvent(target, record.event, {}, completion);
+    }
 }
 
 Result<ItemInstance*> AdventureContext::resolveItem(const Value& reference) const
@@ -619,6 +677,9 @@ void AdventureContext::publish()
 {
     refreshApproaches(true);
     publishInteractions();
+    // Animation events before the outcomes: an event at the end of a clip comes before the end
+    // of its playback (Animation.md, "Animation events").
+    publishAnimationEvents();
     // Outcomes were recorded when they happened; this only tells the waiters. Delivering may
     // cancel coroutines, whose abandon handlers can report new events: take the list first.
     std::vector<script::CompletionRef> recorded = std::move(recorded_);

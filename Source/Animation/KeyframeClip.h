@@ -19,6 +19,7 @@
 // A clip names nodes; binding it to a rig (Pose.h) resolves the names to node indices once and
 // rejects a clip that names a node the rig does not have. Documentation/Architecture/Rigs.md.
 
+#include "Animation/ClipEvent.h"
 #include "Animation/Rig.h"
 #include "Animation/Sprite.h"
 #include "Resource/AssetPath.h"
@@ -83,6 +84,7 @@ struct KeyframeClip {
     std::vector<SpriteDefinition> sprites;
     std::vector<AssetPath> spriteSheets; // The sheets it references, sorted, without repeats.
     std::vector<AssetPath> images;       // Images it names directly, sorted, without repeats.
+    std::vector<ClipEvent> events;       // By frame (ClipEvent.h); same frames in file order.
 
     friend bool operator==(const KeyframeClip&, const KeyframeClip&) = default;
 };

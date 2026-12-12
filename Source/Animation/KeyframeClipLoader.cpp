@@ -1,6 +1,7 @@
 #include "Animation/KeyframeClipLoader.h"
 
 #include "Animation/AnimationResource.h"
+#include "Animation/ClipEventDecoder.h"
 #include "Animation/NodeValueDecoder.h"
 #include "Animation/SpriteReferenceDecoder.h"
 #include "Core/Common/StringBuilder.h"
@@ -43,7 +44,7 @@ public:
     {
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "clip", 1, keyframeClipVersion, version));
-        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "fps", "length", "loop", "spritesheets", "tracks"}));
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "fps", "length", "loop", "spritesheets", "tracks", "events"}));
         KeyframeClip clip;
         const Json* field = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "fps", field));
@@ -55,6 +56,9 @@ public:
         clip.length = static_cast<std::uint32_t>(number);
         SCHUIMM_JSON_TRY(required(root, "", "loop", field));
         SCHUIMM_JSON_TRY(readBool(*field, "loop", clip.loop));
+        if (const Json* events = optional(root, "events")) {
+            SCHUIMM_JSON_TRY(readClipEvents(*this, *events, "events", clip.length, clip.loop, clip.events));
+        }
         if (const Json* sheets = optional(root, "spritesheets")) {
             SCHUIMM_JSON_TRY(sprites_.readSpriteSheets(*sheets, "spritesheets"));
         }

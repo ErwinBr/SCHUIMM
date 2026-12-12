@@ -917,6 +917,9 @@ the room, an actor or an object, with the arguments the event provides.
   handler is reported like any other (§10), with the handler named `object.handler`
   (`room.ready`, `actor.talk_to`).
 * The arguments must match the handler's parameters, as for any call.
+* Animation clips can name events on their timeline (`footstep`); playing the clip calls the
+  handler of that name, without arguments, on the actor or object that plays it
+  ([Adventure.md](../Architecture/Adventure.md#animation-events)): `func footstep():`.
 * There is no fallback: no default handler, and no automatic dispatch to the other object of a
   "use A with B" interaction. The engine decides which handler to invoke.
 
