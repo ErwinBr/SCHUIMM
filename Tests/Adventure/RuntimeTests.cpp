@@ -3091,6 +3091,9 @@ func place_item():
 	pause_animation(tool)
 	resume_animation(tool)
 	stop_animation(tool)
+	set_animation_speed(tool, 2.0)
+	set_animation_speed(tool, 0.5, "any")
+	print(get_animation_speed(tool, "any"))
 	wait(play_animation(tool, "any"))
 	print("wait finished")
 
@@ -3154,7 +3157,7 @@ func mouse_pressed(button: MouseButton, position: vec2, target: entity):
     const auto run = [&](std::string_view name) { REQUIRE(runtime.start(name).has_value()); g.frames(); };
     run("place_item");
     CHECK_EQ(g.joined(), std::string("True\nvec2(200.0, 150.0)\n200\n150\n4\n2\nvec2(1.0, 1.0)\n"
-                                     "vec2(16.0, 32.0)\nvec2(8.0, 32.0)\nvec2(0.0, 0.0)\nTrue\nwait finished\n"));
+                                     "vec2(16.0, 32.0)\nvec2(8.0, 32.0)\nvec2(0.0, 0.0)\nTrue\n1.0\nwait finished\n"));
     REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
     CHECK(renderer.sprites.empty());
     CHECK_EQ(renderer.texturesCreated, 1);

@@ -521,7 +521,9 @@ SCHUIMM_TEST(Container_HeaderDamageIsRefused)
     CHECK(failsWith(headerOf(edited([](auto& b) { b[atVersion] = std::byte{2}; resealHeader(b); })), ErrorCode::Incompatible,
                     "container version 2"));
     // Another encoding or schema: the metadata still reads (a catalogue lists it), the snapshot not.
-    for (const auto& [at, value, reason] : {std::tuple{atEncoding, 9u, "encoding 9"}, std::tuple{atSchema, 7u, "schema 7"},
+    const std::uint32_t future = snapshotSchemaVersion + 1; // A schema of a later engine.
+    const std::string futureSchema = concat("schema ", future);
+    for (const auto& [at, value, reason] : {std::tuple{atEncoding, 9u, "encoding 9"}, std::tuple{atSchema, future, futureSchema.c_str()},
                                                std::tuple{atSchema, 1u, "schema 1"},  // 1: before Milestone 4.9
                                                std::tuple{atSchema, 2u, "schema 2"}}) { // 2: before 4.9 Part II
         const auto file = edited([&](auto& b) { putU32(b, at, value); resealHeader(b); });

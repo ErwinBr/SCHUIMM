@@ -614,6 +614,53 @@ SCHUIMM_TEST(Adventure_TurningToADifferentlyLoopingClipEndsThePlayback)
     CHECK_EQ(f.adventure.pendingPlaybacks(), std::size_t{0});
 }
 
+// Milestone 4.10 Part III: playback speed per channel. A waiting script sees the playback end
+// when its speed-adjusted timeline does; the speed stays with the channel for later animations.
+SCHUIMM_TEST(Adventure_AnimationSpeedIsPerChannelAndKeptAcrossAnimations)
+{
+    Fixture f;
+    f.start("func main():\n"
+            "\tvar fan = get_object(\"fan\")\n"
+            "\tvar hero = get_actor(\"hero\")\n"
+            "\tprint(str(get_animation_speed(fan)) + \" \" + str(get_animation_speed(hero, \"gesture\")))\n"
+            "\tset_animation_speed(fan, 4.0)\n"            // burst: 12 frames at 60 FPS, 0.05 s at 4x.
+            "\tset_animation_speed(fan, 0.25, \"light\")\n"
+            "\tset_animation_speed(hero, 1.5, \"gesture\")\n"
+            "\tprint(str(get_animation_speed(fan)) + \" \" + str(get_animation_speed(fan, \"light\")) + \" \" + "
+            "str(get_animation_speed(hero)) + \" \" + str(get_animation_speed(hero, \"gesture\")))\n"
+            "\tvar burst = play_animation(fan, \"burst\")\n"
+            "\twait(burst)\n"
+            "\tprint(\"burst done\")\n"
+            "\tplay_animation(fan, \"spin\")\n"
+            "\tprint(get_animation_speed(fan))\n");
+    f.frames(1, 0.0);
+    CHECK_EQ(f.joined(), std::string("1.0 1.0\n4.0 0.25 1.0 1.5\n"));
+    f.frames(1, 0.04); // 0.16 s of clip time: not yet.
+    CHECK(f.joined().find("burst done") == std::string::npos);
+    f.frames(1, 0.02);
+    CHECK_EQ(f.joined(), std::string("1.0 1.0\n4.0 0.25 1.0 1.5\nburst done\n4.0\n"));
+    CHECK(f.errors.empty());
+}
+
+SCHUIMM_TEST(Adventure_InvalidAnimationSpeedsAreErrors)
+{
+    const auto failure = [](std::string_view statement) {
+        Fixture f;
+        f.start(concat("func main():\n\t", statement, "\n"));
+        f.frames(1);
+        return f.firstError();
+    };
+    for (const char* speed : {"0.0", "-1.0", "0.0009", "1000.5"}) {
+        CHECK(contains(failure(concat("set_animation_speed(get_object(\"fan\"), ", speed, ")")),
+                       "the animation speed must be a finite number from 0.001 to 1000"));
+    }
+    CHECK(contains(failure("set_animation_speed(get_object(\"fan\"), 2.0, \"nope\")"), "nope"));
+    CHECK(contains(failure("print(get_animation_speed(get_actor(\"hero\"), \"nope\"))"), "nope"));
+    CHECK(contains(failure("set_animation_speed(get_object(\"lamp\"), 2.0)"), "lamp"));
+    CHECK(failure("set_animation_speed(get_object(\"fan\"), 1000.0)").empty());
+    CHECK(failure("set_animation_speed(get_object(\"fan\"), 0.001)").empty());
+}
+
 SCHUIMM_TEST(Adventure_PausingKeepsThePlayback)
 {
     Fixture f;

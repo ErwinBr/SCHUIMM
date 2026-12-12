@@ -13,3 +13,16 @@ std::uint64_t animationFlicks(double seconds) noexcept
 }
 
 } // namespace schuimm::animation
+
+namespace schuimm::animation {
+
+std::optional<std::uint32_t> playbackSpeedUnits(double speed) noexcept
+{
+    if (!std::isfinite(speed) || speed < minPlaybackSpeed || speed > maxPlaybackSpeed) return std::nullopt;
+    // speed * 2^20 <= 1.048576e9: exact enough in a double, and llround cannot overflow.
+    const auto units = static_cast<std::uint32_t>(std::llround(speed * static_cast<double>(playbackSpeedOne)));
+    if (!isPlaybackSpeed(units)) return std::nullopt;
+    return units;
+}
+
+} // namespace schuimm::animation

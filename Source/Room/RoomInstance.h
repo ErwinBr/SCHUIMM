@@ -210,6 +210,12 @@ public:
     [[nodiscard]] Status pauseAnimation(std::string_view channel = baseChannel);
     [[nodiscard]] Status resumeAnimation(std::string_view channel = baseChannel);
     [[nodiscard]] Status stopAnimation(std::string_view channel = baseChannel);
+    // A channel's playback speed (fixed-point units, AnimationTime.h); InvalidState for a static object.
+    [[nodiscard]] Result<std::uint32_t> animationSpeed(std::string_view channel) const { return artwork_.speed(channel, what()); }
+    [[nodiscard]] Status setAnimationSpeed(std::string_view channel, std::uint32_t units)
+    {
+        return artwork_.setSpeed(channel, units, what());
+    }
     // Advances every channel by flicks of animation time (RoomInstance::update; nothing else does).
     void update(std::uint64_t flicks) noexcept { artwork_.update(flicks, reporter()); }
     // Advances playback by engine time (see ActorInstance::advanceAnimation).

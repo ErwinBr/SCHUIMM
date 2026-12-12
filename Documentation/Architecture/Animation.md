@@ -195,12 +195,51 @@ Script controls (`play_animation`, `pause_animation`, …) and their waits
 ([Adventure.md](Adventure.md#animation-operations)) observe the same statuses and generations,
 per playback channel (below).
 
-**Saving state:** `AnimationPlayer::State` is four plain values: whether a clip is selected, the
-status, the position and the generation. The clip is saved separately by name. `fits(clip, state)`
-says whether a state is one the clip can be in, and `restoreState` refuses any other:
+**Saving state:** `AnimationPlayer::State` is six plain values: whether a clip is selected, the
+status, the position, the generation, the speed and the speed remainder (below). The clip is saved
+separately by name. `fits(clip, state)` says whether a state is one the clip can be in, and
+`restoreState` refuses any other:
 - `Stopped`: position 0;
 - `Playing` or `Paused`: position below `length × 705 600 000`;
-- `Finished`: a non-looping clip, at exactly its end.
+- `Finished`: a non-looping clip, at exactly its end;
+- every status: a speed in the valid range, a remainder below 2^20, and a remainder of 0 unless
+  playing or paused.
+
+### Playback speed
+
+A player plays its clip at a **speed**: a multiplier of the clip's authored rate. A 24 FPS clip at
+speed 2 moves through its timeline at the rate of 48 FPS; the resource's `fps` never changes, and
+nothing is copied. Scripts set it per channel with `set_animation_speed`
+([Adventure.md](Adventure.md#animation-operations)).
+
+| | |
+|---|---|
+| Range | 0.001 to 1000. Zero, negatives, NaN and infinities are refused: pausing is `pause_animation`, and there is no reverse playback |
+| Representation | unsigned fixed point with 20 fraction bits (1.0 = 2^20): a script's speed is rounded once to the nearest 2^-20 (about 9.5 × 10^-7) and reads back as that value |
+| Default | 1.0, for every new player (a new actor, object, layer, item or cursor) |
+| Lifetime | the player's (a channel's), not a playback's: it stays when another animation plays on the channel, on restart, stop, turning and saving, until the designer changes it |
+
+**Advancing.** An update of *d* flicks moves the clip by *c* flicks of clip time:
+
+    c = floor((d × s + r) / 2^20),   then   r = (d × s + r) mod 2^20
+
+where *s* is the speed in units and *r* the **remainder**: the fraction of a flick of clip time
+not yet used, carried to the next update. The product is formed in 128 bits
+(`Core/Common/WideMath.h`, portable to every compiler), so it never overflows; *c* is then capped
+at `maxAdvanceFlicks` (10^6 s), like engine time, and the position advances by *c* × fps units as
+before. So:
+- at speed 1.0, *c* = *d* and *r* stays 0: playback is exactly what it was without speeds;
+- any split of the same flicks into updates gives the same position and remainder, so update
+  rates and irregular frames do not change the result (within the half-flick rounding of each
+  update's seconds, as before);
+- the remainder starts at 0 with every new playback (`play` of a new clip, `restart`), is 0 while
+  stopped or finished, and stays across pause, resume, speed changes, turning and restoring;
+- changing the speed changes nothing else: not the position, the status, the generation, the
+  precedence or the operation; it takes effect at the next advance. A paused, finished or stopped
+  playback stays as it is.
+
+A script waiting for a playback sees it end when the speed-adjusted timeline reaches the end: no
+timer estimates it.
 
 ## Playback channels
 
@@ -342,7 +381,16 @@ blending or layers within a channel; there is no per-call completion override.
   multiple loops in one update, 10^6 s and `uint64` maximum updates, no drift over 1000 loops,
   completion firing once, pause and resume keeping the fraction, stop, restart, the same-clip
   rules, switching clips, texture pages not affecting playback, independent players, a clip
-  outliving its cache entry, and `fits` / `restoreState`.
+  outliving its cache entry, and `fits` / `restoreState`;
+- playback speed: the fixed-point conversion and its range (0.001 to 1000, NaN, infinities, zero
+  and negatives refused), 0.25, 0.5, 2 and 1000 times the rate, speed 1.0 bit-identical to
+  unscaled playback for every update size, a minute at speed 1/3 in one update and in thousands
+  of irregular ones ending on the same position and remainder, a change while paused moving
+  nothing, completion at the speed-adjusted end, speed kept across stop, restart and another
+  clip, the 10^6 s cap at 1000x, and restoring speed and remainder.
+
+`Tests/Core/WideMathTests.cpp` checks the portable 128-bit multiply, add and divide against known
+values and, where the compiler has `__int128`, against it for 20 000 spread operands.
 
 `Tests/Animation/SpriteSheetTests.cpp` covers the spritesheet format ([Sprites.md](Sprites.md)).
 
@@ -359,4 +407,13 @@ Playback channels are covered by:
   errors;
 - `Tests/Adventure/SnapshotTests.cpp` (`Animation_RestoredChannelsMatchUninterruptedPlayback`):
   a game saved during a gesture on another channel while walking continues exactly like the
-  uninterrupted one, and an operation naming an unknown channel is rejected.
+  uninterrupted one, and an operation naming an unknown channel is rejected;
+  `Animation_RestoredFractionalSpeedsMatchUninterruptedPlayback`: a rig with three channels at
+  speeds 0.37, 1.73 and 0.61, saved with a carried remainder, continues bit for bit, and invalid
+  speeds and remainders are refused without changing the game.
+
+Playback speed in scripts: `Adventure_AnimationSpeedIsPerChannelAndKeptAcrossAnimations` (a
+waiting script resumes at the speed-adjusted end; channels independent; the speed stays for the
+next animation), `Adventure_InvalidAnimationSpeedsAreErrors`, and
+`RiggedActor_ChannelSpeedSurvivesChangesAndTurning` (generation, precedence and position kept;
+speed kept across an incompatible turn and another animation).

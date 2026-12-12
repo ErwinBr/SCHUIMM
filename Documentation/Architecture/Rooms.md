@@ -453,8 +453,8 @@ It replaces the earlier `background` and `props`, which had no run-time instance
 - **What scripts can do.** `get_position`/`set_position`, `is_visible`/`set_visible`,
   `is_pauseable`/`set_pauseable`, `get_width`/`get_height`/`get_size`/`get_hotspot` (the
   unscaled artwork of the sprite shown), the animation natives (`play_animation`, `get_animation`,
-  `stop_animation`, `pause_animation`, `resume_animation`, with or without a channel; a static
-  layer has no animations),
+  `stop_animation`, `pause_animation`, `resume_animation`, `get_animation_speed`,
+  `set_animation_speed`, with or without a channel; a static layer has no animations),
   `blocks_picking`/`set_blocks_picking`, `is_valid` and `as_layer`.
 - **What they cannot.** Everything interactive: names, `set_interactive`, speech, interaction
   positions, approach (`walk_to_entity`), handlers and events. Those natives take an `entity`

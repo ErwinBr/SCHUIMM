@@ -262,6 +262,21 @@ Status ActorInstance::control(std::string_view channel, Control control)
     return {};
 }
 
+Result<std::uint32_t> ActorInstance::animationSpeed(std::string_view channel) const
+{
+    const auto index = channels_.require(channel, concat("actor '", id_, "'"));
+    if (!index) return std::unexpected(index.error());
+    return channels_.channel(*index).player.speed();
+}
+
+Status ActorInstance::setAnimationSpeed(std::string_view channel, std::uint32_t units)
+{
+    const auto index = channels_.require(channel, concat("actor '", id_, "'"));
+    if (!index) return std::unexpected(index.error());
+    channels_.setSpeed(*index, units);
+    return {};
+}
+
 Status ActorInstance::restartAnimation(std::string_view channel)
 {
     return control(channel, Control::Restart);

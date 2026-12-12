@@ -891,3 +891,34 @@ SCHUIMM_TEST(RiggedActor_PickingANearlySingularNodeStaysDefined)
     CHECK(room->entityAt({99.5f, 107.5f}).asObject() == thin.handle()); // The body.
     CHECK(room->entityAt({112.0f, 110.0f}).asObject().isNull());
 }
+
+// Milestone 4.10 Part III: speed is the channel's. Changing it keeps the playback (generation,
+// precedence, position); turning keeps it, also across an incompatible retarget (a new playback).
+SCHUIMM_TEST(RiggedActor_ChannelSpeedSurvivesChangesAndTurning)
+{
+    MirrorScene scene;
+    auto room = scene.create();
+    ActorInstance& m = actorOf(*room, "m");
+    const auto& gesture = channelOf(m, "gesture");
+    REQUIRE(m.playAnimation("swing", "gesture").has_value()); // East: not looping; west: looping.
+    room->update(0.2);
+    const std::uint64_t generation = gesture.player.playbackGeneration();
+    const std::uint64_t precedence = gesture.precedence;
+    const std::uint64_t position = gesture.player.position();
+    const std::uint32_t half = animation::playbackSpeedUnits(0.5).value_or(0);
+    REQUIRE(m.setAnimationSpeed("gesture", half).has_value());
+    CHECK_EQ(gesture.player.playbackGeneration(), generation);
+    CHECK_EQ(gesture.precedence, precedence);
+    CHECK_EQ(gesture.player.position(), position);
+    CHECK_EQ(m.animationSpeed("gesture").value_or(0), half);
+    CHECK_EQ(m.animationSpeed("base").value_or(0), animation::playbackSpeedOne); // Other channels: untouched.
+    room->update(0.2); // 0.1 s of clip time at 10 FPS: one frame.
+    CHECK_EQ(gesture.player.position(), position + animation::timelineUnitsPerFrame);
+    REQUIRE(m.setFacing(Facing::West).has_value()); // Incompatible: a new playback.
+    CHECK_EQ(gesture.player.playbackGeneration(), generation + 1);
+    CHECK_EQ(gesture.player.speed(), half);
+    REQUIRE(m.playAnimation("smile", "gesture").has_value()); // Another animation: still half speed.
+    CHECK_EQ(gesture.player.speed(), half);
+    CHECK(!m.animationSpeed("nope").has_value());
+    CHECK(!m.setAnimationSpeed("nope", half).has_value());
+}

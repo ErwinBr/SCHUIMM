@@ -5,6 +5,7 @@
 #include "Adventure/InterfaceScene.h"
 #include "Adventure/Inventory.h"
 #include "Adventure/AdventureInterface.h"
+#include "Animation/AnimationTime.h"
 #include "Core/Common/GeometryPredicates.h"
 #include "Core/Common/CheckedMath.h"
 #include "Core/Common/StringBuilder.h"
@@ -1069,6 +1070,37 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
              : e.layer != nullptr ? e.layer->resumeAnimation(channel)
                                   : e.object->resumeAnimation(channel);
     });
+
+    // Playback speed: like the controls, on base or a named channel; a static item keeps its
+    // documented no-op (Adventure.md, "Item presentation and layout").
+    natives["get_animation_speed"] = [this, channelArgument](NativeContext&, Arguments a) {
+        auto e = resolve(a[0], true);
+        if (!e) return failure(e.error());
+        if (e->item != nullptr) return NativeResult::returnValue(Value::fromFloat(1.0));
+        const std::string_view channel = channelArgument(a, 1);
+        const Result<std::uint32_t> units = e->actor != nullptr ? e->actor->animationSpeed(channel)
+                                          : e->layer != nullptr ? e->layer->animationSpeed(channel)
+                                                                : e->object->animationSpeed(channel);
+        if (!units) return failure(units.error());
+        return NativeResult::returnValue(Value::fromFloat(animation::playbackSpeedValue(*units)));
+    };
+    natives["set_animation_speed"] = [this, channelArgument](NativeContext&, Arguments a) {
+        auto e = resolve(a[0], true);
+        if (!e) return failure(e.error());
+        const double speed = a[1].asFloat();
+        const auto units = animation::playbackSpeedUnits(speed);
+        if (!units) {
+            return NativeResult::error(concat("the animation speed must be a finite number from ", animation::minPlaybackSpeed,
+                                              " to ", animation::maxPlaybackSpeed, ", not ", speed,
+                                              " (pause_animation pauses)"));
+        }
+        if (e->item != nullptr) return NativeResult::returnValue();
+        const std::string_view channel = channelArgument(a, 2);
+        const Status status = e->actor != nullptr ? e->actor->setAnimationSpeed(channel, *units)
+                            : e->layer != nullptr ? e->layer->setAnimationSpeed(channel, *units)
+                                                  : e->object->setAnimationSpeed(channel, *units);
+        return status ? NativeResult::returnValue() : failure(status.error());
+    };
 
     // --- Movement ---
     natives["walk_to"] = [this](NativeContext&, Arguments a) { return walkTo(a[0], a[1]); };

@@ -19,6 +19,17 @@
 // the same clip every frame. Requesting the current clip when it is stopped or finished starts it
 // again from the beginning. restart() always starts from the beginning.
 //
+// Speed: a fixed-point multiplier of the clip's rate (AnimationTime.h), 1.0 by default. It belongs
+// to the player, not to a playback: it stays when another clip plays, on restart and stop, and
+// changing it changes nothing else (position, status, generation). Advancing by d flicks at speed
+// s (in 1/2^20 units) moves the clip's timeline by floor((d * s + r) / 2^20) flicks of clip time,
+// where r is the remainder of the previous advances: the fraction of a flick of clip time carried
+// forward exactly, so splitting an interval into any updates gives the same position. The
+// remainder starts at 0 with every new playback (play, restart), is 0 while stopped or finished,
+// and stays across pause, resume, speed changes and restoring. At speed 1.0 it is always 0 and
+// playback is exactly what it would be without speeds. Clip time per advance is capped at
+// maxAdvanceFlicks, as engine time is.
+//
 // Playback identity: playbackGeneration() names the current playback, independently of the clip.
 // It changes whenever a playback starts (play() returning true, restart()) or is stopped (stop()
 // from any other status, play() of an invalid clip). Pausing, resuming, advancing and finishing
@@ -86,6 +97,11 @@ public:
     [[nodiscard]] const AnimationFrame& currentFrame() const noexcept { return clip_.clip().frames[frameIndex()]; }
     [[nodiscard]] const SpriteDefinition& currentSprite() const noexcept { return currentFrame().sprite; }
     [[nodiscard]] std::uint64_t playbackGeneration() const noexcept { return generation_; }
+    // Fixed-point speed units (AnimationTime.h); setSpeed requires isPlaybackSpeed(units).
+    [[nodiscard]] std::uint32_t speed() const noexcept { return speed_; }
+    void setSpeed(std::uint32_t units) noexcept { speed_ = units; }
+    // The fraction of a flick of clip time carried to the next advance, in 1/2^20 flick.
+    [[nodiscard]] std::uint32_t remainder() const noexcept { return remainder_; }
 
     // Session snapshots: the playback state besides the clip (which its owner identifies).
     struct State {
@@ -93,9 +109,14 @@ public:
         PlaybackStatus status = PlaybackStatus::Stopped;
         std::uint64_t position = 0;
         std::uint64_t generation = 0;
+        std::uint32_t speed = playbackSpeedOne;
+        std::uint32_t remainder = 0;
         friend bool operator==(const State&, const State&) = default;
     };
-    [[nodiscard]] State state() const noexcept { return {clip_.isValid(), status_, position_, generation_}; }
+    [[nodiscard]] State state() const noexcept
+    {
+        return {clip_.isValid(), status_, position_, generation_, speed_, remainder_};
+    }
     // Whether `state` is one this player can be in with `clip` (an invalid clip: no clip).
     [[nodiscard]] static bool fits(const AnimationClipRef& clip, const State& state) noexcept;
     // Puts the player into `state` with `clip` as it was captured: no new playback starts and the
@@ -107,6 +128,8 @@ private:
     std::uint64_t position_ = 0;
     PlaybackStatus status_ = PlaybackStatus::Stopped;
     std::uint64_t generation_ = 0;
+    std::uint32_t speed_ = playbackSpeedOne;
+    std::uint32_t remainder_ = 0;
 };
 
 } // namespace schuimm::animation

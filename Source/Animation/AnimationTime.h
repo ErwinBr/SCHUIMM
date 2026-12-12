@@ -22,6 +22,7 @@
 // position arithmetic says. Documentation/Architecture/Animation.md.
 
 #include <cstdint>
+#include <optional>
 
 namespace schuimm::animation {
 
@@ -33,6 +34,31 @@ inline constexpr std::uint64_t timelineUnitsPerFrame = flicksPerSecond;
 // already clamps frame deltas to 0.25 s). 7.056e14 flicks.
 inline constexpr double maxAdvanceSeconds = 1e6;
 inline constexpr std::uint64_t maxAdvanceFlicks = 1'000'000 * flicksPerSecond;
+
+// Playback speed (AnimationPlayer::setSpeed): a multiplier of a clip's authored rate, held as an
+// unsigned fixed-point number with 20 fraction bits (1.0 is 2^20), so a script's speed is exact to
+// 2^-20 (about 9.5e-7) and every advance is integer arithmetic. Valid speeds are 0.001 to 1000
+// (2^20 / 1000 rounded, to 1000 * 2^20 < 2^31); zero, negatives and non-finite values are not
+// speeds (pausing is pause()). Documentation/Architecture/Animation.md, "Playback speed".
+inline constexpr unsigned playbackSpeedFractionBits = 20;
+inline constexpr std::uint32_t playbackSpeedOne = std::uint32_t{1} << playbackSpeedFractionBits;
+inline constexpr double minPlaybackSpeed = 0.001;
+inline constexpr double maxPlaybackSpeed = 1000.0;
+inline constexpr std::uint32_t minPlaybackSpeedUnits = 1049;          // round(0.001 * 2^20)
+inline constexpr std::uint32_t maxPlaybackSpeedUnits = 1'048'576'000; // 1000 * 2^20
+
+// A script speed in fixed-point units, rounded to the nearest; nullopt unless finite and within
+// [minPlaybackSpeed, maxPlaybackSpeed].
+[[nodiscard]] std::optional<std::uint32_t> playbackSpeedUnits(double speed) noexcept;
+// Fixed-point units as a number (exact: every unit count is a double).
+[[nodiscard]] constexpr double playbackSpeedValue(std::uint32_t units) noexcept
+{
+    return static_cast<double>(units) / static_cast<double>(playbackSpeedOne);
+}
+[[nodiscard]] constexpr bool isPlaybackSpeed(std::uint32_t units) noexcept
+{
+    return units >= minPlaybackSpeedUnits && units <= maxPlaybackSpeedUnits;
+}
 
 // `seconds` in whole flicks, rounded to the nearest. Negative and non-finite values count as 0,
 // values over maxAdvanceSeconds as maxAdvanceSeconds.

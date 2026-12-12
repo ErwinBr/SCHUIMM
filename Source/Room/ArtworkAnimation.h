@@ -55,6 +55,10 @@ public:
     [[nodiscard]] Status pause(std::string_view channel, std::string_view what);
     [[nodiscard]] Status resume(std::string_view channel, std::string_view what);
     [[nodiscard]] Status stop(std::string_view channel, const PlaybackReporter& reporter, std::string_view what);
+    // The channel's playback speed in fixed-point units (AnimationTime.h); set requires
+    // animation::isPlaybackSpeed(units).
+    [[nodiscard]] Result<std::uint32_t> speed(std::string_view channel, std::string_view what) const;
+    [[nodiscard]] Status setSpeed(std::string_view channel, std::uint32_t units, std::string_view what);
 
     // Advances every channel by flicks of animation time, or by engine time in seconds
     // (AnimationTime.h).

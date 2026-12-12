@@ -304,6 +304,14 @@ const script::NativeInterface& adventureInterface()
         add("pause_animation", {Entity, String}, None, immediate, "Pauses the playback on a channel; it keeps its pose.");
         add("resume_animation", {Entity}, None, immediate, "Resumes a paused playback.");
         add("resume_animation", {Entity, String}, None, immediate, "Resumes a paused playback on a channel.");
+        // Playback speed (Animation.md, "Playback speed"): a multiplier of the clip's authored
+        // rate, 0.001 to 1000, kept by the channel across animations.
+        add("get_animation_speed", {Entity}, Float, immediate, "The playback speed of the base channel (1.0: as authored).");
+        add("get_animation_speed", {Entity, String}, Float, immediate, "The playback speed of a channel.");
+        add("set_animation_speed", {Entity, Float}, None, immediate,
+            "Sets the base channel's playback speed (0.001 to 1000); nothing restarts or pauses.");
+        add("set_animation_speed", {Entity, Float, String}, None, immediate,
+            "Sets a channel's playback speed (0.001 to 1000); the channel keeps it for later animations.");
         // Movement.
         add("walk_to", {Actor, Vec2}, None, NativeCategory::Suspending,
             "Walks to the nearest reachable point of the destination and waits until the actor arrives.");

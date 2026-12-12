@@ -33,7 +33,7 @@ namespace schuimm::adventure {
 // participation of objects and layers, forced walks); 4: Part III (camera operations); 5:
 // Milestone 4.10 Part I (animation positions in flicks of timeline frames, no animation clocks);
 // 6: Part II (animation playback channels, operations per channel).
-inline constexpr std::uint32_t snapshotSchemaVersion = 6;
+inline constexpr std::uint32_t snapshotSchemaVersion = 7;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
 inline constexpr std::uint32_t engineCompatibilityVersion = 1;

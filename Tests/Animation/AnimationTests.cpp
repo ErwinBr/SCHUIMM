@@ -923,6 +923,162 @@ SCHUIMM_TEST(AnimationPlayer_RestoresOnlyStatesThatFitTheClip)
     CHECK(restored.state() == before);
 }
 
+// --- Playback speed (Milestone 4.10 Part III) ---
+
+SCHUIMM_TEST(AnimationTime_PlaybackSpeedsAreFixedPointInARange)
+{
+    CHECK_EQ(playbackSpeedUnits(1.0).value_or(0), playbackSpeedOne);
+    CHECK_EQ(playbackSpeedUnits(0.5).value_or(0), playbackSpeedOne / 2);
+    CHECK_EQ(playbackSpeedUnits(minPlaybackSpeed).value_or(0), minPlaybackSpeedUnits);
+    CHECK_EQ(playbackSpeedUnits(maxPlaybackSpeed).value_or(0), maxPlaybackSpeedUnits);
+    CHECK_EQ(playbackSpeedUnits(1.0 / 3.0).value_or(0), std::uint32_t{349525}); // Nearest 1/2^20.
+    CHECK(playbackSpeedValue(playbackSpeedOne / 4) == 0.25);
+    for (const double bad : {0.0, -1.0, 0.000999, 1000.001, std::numeric_limits<double>::quiet_NaN(),
+                             std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()}) {
+        CHECK(!playbackSpeedUnits(bad).has_value());
+    }
+    CHECK(!isPlaybackSpeed(0));
+    CHECK(!isPlaybackSpeed(maxPlaybackSpeedUnits + 1));
+}
+
+SCHUIMM_TEST(AnimationPlayer_SpeedScalesTheAuthoredRate)
+{
+    const auto resource = uniformClip(24, 1, 100'000);
+    const auto speeded = [&](double speed, double seconds) {
+        AnimationPlayer player;
+        player.setSpeed(*playbackSpeedUnits(speed));
+        player.play(clipOf(resource, "c"));
+        player.advance(animationFlicks(seconds));
+        return player.position();
+    };
+    CHECK_EQ(speeded(1.0, 1.0), 24 * U);
+    CHECK_EQ(speeded(2.0, 1.0), 48 * U); // 24 FPS at speed 2: 48 timeline frames a second.
+    CHECK_EQ(speeded(0.5, 1.0), 12 * U);
+    CHECK_EQ(speeded(0.25, 2.0), 12 * U);
+    CHECK_EQ(speeded(1000.0, 0.5), 12'000 * U);
+    // The slowest speed: a thousandth (2^-20 exact) of the rate.
+    const std::uint64_t slow = speeded(minPlaybackSpeed, 1000.0);
+    CHECK_EQ(slow, ((1000 * flicksPerSecond * minPlaybackSpeedUnits) >> playbackSpeedFractionBits) * 24);
+}
+
+SCHUIMM_TEST(AnimationPlayer_SpeedOneIsExactlyTheUnscaledPlayback)
+{
+    const auto resource = heroResource();
+    AnimationPlayer plain;
+    AnimationPlayer one;
+    plain.play(clipOf(resource, "idle"));
+    one.play(clipOf(resource, "idle"));
+    one.setSpeed(playbackSpeedOne);
+    for (const std::uint64_t flicks : {std::uint64_t{1}, std::uint64_t{7}, std::uint64_t{123'456'789}, maxAdvanceFlicks,
+                                       std::numeric_limits<std::uint64_t>::max()}) {
+        plain.advance(flicks);
+        one.advance(flicks);
+        CHECK(plain.state() == one.state());
+        CHECK_EQ(one.remainder(), std::uint32_t{0});
+    }
+}
+
+SCHUIMM_TEST(AnimationPlayer_FractionalSpeedsCarryTheirRemainder)
+{
+    // A minute at speed 1/3 in one update and in 3600 irregular ones (any split of the same flicks)
+    // ends on exactly the same position and remainder.
+    const auto resource = uniformClip(24, 1, 1'000'000);
+    const std::uint32_t third = *playbackSpeedUnits(1.0 / 3.0);
+    AnimationPlayer once;
+    AnimationPlayer split;
+    for (AnimationPlayer* player : {&once, &split}) {
+        player->setSpeed(third);
+        player->play(clipOf(resource, "c"));
+    }
+    const std::uint64_t minute = 60 * flicksPerSecond;
+    once.advance(minute);
+    std::uint64_t left = minute;
+    std::uint64_t step = 7;
+    for (int i = 0; left > 0; ++i) {
+        const std::uint64_t part = std::min(left, (step * 2654435761u) % 23'000'000 + 1);
+        split.advance(part);
+        left -= part;
+        step += static_cast<std::uint64_t>(i);
+    }
+    CHECK(split.state() == once.state());
+    // The exact clip time: floor(minute * third / 2^20) flicks.
+    const std::uint64_t clipFlicks = (minute * third) >> playbackSpeedFractionBits;
+    CHECK_EQ(once.position(), clipFlicks * 24);
+    CHECK_EQ(once.remainder(), static_cast<std::uint32_t>((minute * third) & (playbackSpeedOne - 1)));
+}
+
+SCHUIMM_TEST(AnimationPlayer_SpeedChangesKeepThePlayback)
+{
+    const auto resource = heroResource();
+    AnimationPlayer player;
+    player.play(clipOf(resource, "wave")); // 10 frames at 12 FPS, not looping.
+    player.setSpeed(*playbackSpeedUnits(0.3));
+    player.advance(animationFlicks(0.1));
+    const AnimationPlayer::State before = player.state();
+    // Changing the speed, also while paused, moves nothing and keeps the playback.
+    player.pause();
+    player.setSpeed(*playbackSpeedUnits(4.0));
+    player.advance(animationFlicks(1.0));
+    CHECK_EQ(player.position(), before.position);
+    CHECK_EQ(player.remainder(), before.remainder);
+    CHECK_EQ(player.playbackGeneration(), before.generation);
+    player.resume();
+    // The rest of the wave at speed 4: it finishes when the timeline reaches its end.
+    const std::uint64_t rest = 10 * U - before.position;
+    const std::uint64_t clipNeeded = (rest + 11) / 12;     // Clip flicks (12 units each), rounded up.
+    const std::uint64_t needed = (clipNeeded + 3) / 4;     // Engine flicks at 4x, rounded up.
+    CHECK(!player.advance(needed - 2).finished);
+    CHECK(player.advance(2).finished);
+    CHECK(player.status() == PlaybackStatus::Finished);
+    CHECK_EQ(player.remainder(), std::uint32_t{0});
+    // The speed stays with the player: across stop, restart and another clip.
+    player.stop();
+    player.play(clipOf(resource, "idle"));
+    CHECK_EQ(player.speed(), playbackSpeedUnits(4.0).value_or(0));
+    player.advance(animationFlicks(0.25));
+    CHECK_EQ(player.position(), 24 * U); // 0.25 s at 4x: one second of 24 FPS.
+}
+
+SCHUIMM_TEST(AnimationPlayer_HugeUpdatesAtHighSpeedStayBounded)
+{
+    const auto longest = uniformClip(240, 1, static_cast<int>(maxClipLength));
+    AnimationPlayer far;
+    far.setSpeed(maxPlaybackSpeedUnits);
+    far.play(clipOf(longest, "c"));
+    // 10^6 s at 1000x would be 10^9 s of clip time: clip time per update is capped at 10^6 s.
+    far.advance(std::numeric_limits<std::uint64_t>::max());
+    CHECK_EQ(far.position(), (std::uint64_t{240'000'000} % maxClipLength) * U);
+    const auto resource = heroResource();
+    AnimationPlayer once;
+    once.setSpeed(maxPlaybackSpeedUnits);
+    once.play(clipOf(resource, "wave"));
+    CHECK(once.advance(maxAdvanceFlicks).finished);
+}
+
+SCHUIMM_TEST(AnimationPlayer_RestoresSpeedAndRemainder)
+{
+    const auto resource = heroResource();
+    const AnimationClipRef idle = clipOf(resource, "idle");
+    using S = AnimationPlayer::State;
+    CHECK(AnimationPlayer::fits(idle, S{true, PlaybackStatus::Playing, U, 4, minPlaybackSpeedUnits, playbackSpeedOne - 1}));
+    CHECK(!AnimationPlayer::fits(idle, S{true, PlaybackStatus::Playing, U, 4, 0, 0}));
+    CHECK(!AnimationPlayer::fits(idle, S{true, PlaybackStatus::Playing, U, 4, maxPlaybackSpeedUnits + 1, 0}));
+    CHECK(!AnimationPlayer::fits(idle, S{true, PlaybackStatus::Playing, U, 4, playbackSpeedOne, playbackSpeedOne}));
+    CHECK(!AnimationPlayer::fits(idle, S{true, PlaybackStatus::Stopped, 0, 4, playbackSpeedOne, 1}));
+    AnimationPlayer original;
+    original.setSpeed(*playbackSpeedUnits(0.7));
+    original.play(idle);
+    original.advance(animationFlicks(0.3337));
+    REQUIRE(original.remainder() != 0);
+    AnimationPlayer restored;
+    REQUIRE(restored.restoreState(idle, original.state()));
+    for (const double seconds : {0.016, 0.5, 2.25}) {
+        original.advance(animationFlicks(seconds));
+        restored.advance(animationFlicks(seconds));
+        CHECK(restored.state() == original.state());
+    }
+}
+
 SCHUIMM_TEST(AnimationPlayer_StatusNames)
 {
     CHECK(std::string_view(playbackStatusName(PlaybackStatus::Finished)) == "finished");

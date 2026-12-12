@@ -125,6 +125,9 @@ public:
     // whose animation has no clip for the facing it turned to).
     void clear(std::size_t index, const PlaybackReporter& reporter) noexcept;
     void pause(std::size_t index) noexcept { channels_[index].player.pause(); }
+    // The channel's playback speed (AnimationPlayer.h, "Speed"); requires
+    // animation::isPlaybackSpeed(units). Nothing else changes.
+    void setSpeed(std::size_t index, std::uint32_t units) noexcept { channels_[index].player.setSpeed(units); }
     void resume(std::size_t index) noexcept { channels_[index].player.resume(); }
 
     // Advances every playing channel by `flicks` (AnimationTime.h). True if any finished.

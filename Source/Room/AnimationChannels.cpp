@@ -101,7 +101,9 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
     const animation::AnimationPlayer::State before = channel.player.state();
     const bool nextLoops = clip.clip.loop();
     const std::uint64_t end = std::uint64_t{clip.clip.length()} * animation::timelineUnitsPerFrame;
-    animation::AnimationPlayer::State state{true, before.status, before.position, before.generation};
+    // Speed and the carried remainder belong to the channel's player and go on (AnimationPlayer.h).
+    animation::AnimationPlayer::State state = before;
+    state.hasClip = true;
     const bool active = before.status == animation::PlaybackStatus::Playing || before.status == animation::PlaybackStatus::Paused;
     // Whether the playback's completion contract changes: a looping playback never completes, a
     // non-looping one does. An active playback (playing or paused) whose looping changes ends as
@@ -123,7 +125,9 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
         // Already reported. A finished playback cannot be finished on a looping clip: stopped
         // (nothing starts playing because the actor turned).
         if (nextLoops) {
-            state = {true, animation::PlaybackStatus::Stopped, 0, before.generation};
+            state.status = animation::PlaybackStatus::Stopped;
+            state.position = 0;
+            state.generation = before.generation;
         } else {
             state.position = end;
         }
@@ -137,6 +141,7 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
         } else if (state.position >= end) {
             state.status = animation::PlaybackStatus::Finished;
             state.position = end;
+            state.remainder = 0;
             finished = true;
         }
         break;

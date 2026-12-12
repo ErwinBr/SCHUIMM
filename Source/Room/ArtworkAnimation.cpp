@@ -67,6 +67,23 @@ Status ArtworkAnimation::pause(std::string_view channel, std::string_view what)
     return {};
 }
 
+Result<std::uint32_t> ArtworkAnimation::speed(std::string_view channel, std::string_view what) const
+{
+    if (auto status = requireAnimated("reading an animation speed", what); !status) return std::unexpected(status.error());
+    const auto index = channels_.require(channel, what);
+    if (!index) return std::unexpected(index.error());
+    return channels_.channel(*index).player.speed();
+}
+
+Status ArtworkAnimation::setSpeed(std::string_view channel, std::uint32_t units, std::string_view what)
+{
+    if (auto status = requireAnimated("setting an animation speed", what); !status) return status;
+    const auto index = channels_.require(channel, what);
+    if (!index) return std::unexpected(index.error());
+    channels_.setSpeed(*index, units);
+    return {};
+}
+
 Status ArtworkAnimation::resume(std::string_view channel, std::string_view what)
 {
     if (auto status = requireAnimated("resuming an animation", what); !status) return status;

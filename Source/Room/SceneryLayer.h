@@ -98,6 +98,11 @@ public:
     }
     [[nodiscard]] Status pauseAnimation(std::string_view channel = baseChannel) { return artwork_.pause(channel, what()); }
     [[nodiscard]] Status resumeAnimation(std::string_view channel = baseChannel) { return artwork_.resume(channel, what()); }
+    [[nodiscard]] Result<std::uint32_t> animationSpeed(std::string_view channel) const { return artwork_.speed(channel, what()); }
+    [[nodiscard]] Status setAnimationSpeed(std::string_view channel, std::uint32_t units)
+    {
+        return artwork_.setSpeed(channel, units, what());
+    }
     [[nodiscard]] Status stopAnimation(std::string_view channel = baseChannel)
     {
         return artwork_.stop(channel, reporter(), what());

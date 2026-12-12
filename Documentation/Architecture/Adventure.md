@@ -1515,6 +1515,26 @@ frame, so a snapshot boundary never has an idle pending ([Snapshots.md](Snapshot
   ([Animation.md](Animation.md#playback)), not the animation name. Playbacks on different
   channels are different operations, and ending one never touches another.
 
+**Playback speed** (Milestone 4.10 Part III, [Animation.md](Animation.md#playback-speed)):
+
+| Function | Notes |
+|---|---|
+| `get_animation_speed(target: entity) -> float`, `get_animation_speed(target, channel: string)` | base, or a channel; 1.0 until changed |
+| `set_animation_speed(target: entity, speed: float)`, `set_animation_speed(target, speed, channel: string)` | 0.001 to 1000; anything else is a script error |
+
+The channel comes last, as in `play_animation(target, name, channel)`. Speed belongs to the
+channel: it stays for every later animation there, until it is changed again, and it never
+restarts, pauses or replaces the playback. Speed is not coupled to walking speed. A static room
+object or layer refuses it like the other controls; a static item keeps the documented no-op
+(`get_animation_speed` returns 1.0).
+
+```python
+func hurry(cook: actor):
+	set_animation_speed(cook, 1.5)            # Base: walking and idling at 1.5x.
+	set_animation_speed(cook, 0.5, "gesture") # The gesture channel at half speed.
+	wait(play_animation(cook, "wave", "gesture"))
+```
+
 How the playback ended, as the room reports it:
 
 | The playback | Waiters of the operation |

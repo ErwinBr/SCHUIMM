@@ -297,12 +297,13 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     // The schemas before Milestone 4.9 Part I (scenery layers, depth, appearance) and Part II
     // (light maps, perspective participation, forced walks), Part III (the camera's requested
     // position, smoothing, dead zone, movement and zoom) and Milestone 4.10 Part I (animation
-    // positions in flicks, no animation clocks) and Part II (animation playback channels).
-    static_assert(snapshotSchemaVersion == 6u);
-    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u}) {
+    // positions in flicks, no animation clocks), Part II (animation playback channels) and
+    // Part III (playback speed).
+    static_assert(snapshotSchemaVersion == 7u);
+    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 6)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 7)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -1964,6 +1965,13 @@ func puppet_show():
 	wait(play_animation(cook, "nod", "face"))
 	print("nodded again")
 
+func puppet_speeds():
+	var cook: actor = get_actor("cook_2")
+	set_animation_speed(cook, 0.37)
+	set_animation_speed(cook, 1.73, "gesture")
+	set_animation_speed(cook, 0.61, "face")
+	puppet_show()
+
 func swing_turns():
 	var cook: actor = get_actor("cook_2")
 	spawn swing_wait(play_animation(cook, "swing", "gesture"), "first")
@@ -2122,4 +2130,74 @@ SCHUIMM_TEST(Animation_RestoredRetargetedRigMatchesUninterruptedPlayback)
         w.frames(1, steps[i % 6]);
         CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
     }
+}
+
+// Milestone 4.10 Part III: channels at different fractional speeds, saved with a carried remainder
+// of clip time, continue bit for bit like the uninterrupted game (positions, remainders, poses,
+// completions); speeds and remainders that cannot be are refused and change nothing.
+SCHUIMM_TEST(Animation_RestoredFractionalSpeedsMatchUninterruptedPlayback)
+{
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    const auto start = [](WorldGame& w) {
+        (void)w.joined();
+        w.call("puppet_speeds");
+        w.frames(3, 0.0611);
+        (void)w.joined();
+    };
+    const auto channels = [](WorldGame& w) { return w.runtime().activeRoom()->actor("cook_2")->channels().captureState(); };
+    std::vector<std::string> straight;
+    std::vector<room::AnimationChannels::State> states;
+    {
+        WorldGame w(nullptr, std::nullopt, rigTheCook);
+        start(w);
+        std::string all;
+        for (int i = 0; i < 120; ++i) {
+            w.frames(1, steps[i % 6]);
+            straight.push_back(describe(w) + w.joined());
+            states.push_back(channels(w));
+            all += straight.back();
+        }
+        CHECK(w.errors.empty());
+        CHECK(all.contains("nodded again"));
+    }
+    WorldGame w(nullptr, std::nullopt, rigTheCook);
+    start(w);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    const auto& saved = snapshot->world.room->actors;
+    const auto cook = std::ranges::find_if(saved, [](const ActorRecord& a) { return a.id == "cook_2"; });
+    REQUIRE(cook != saved.end());
+    CHECK_EQ(cook->state.channels.channels[1].playback.speed, animation::playbackSpeedUnits(1.73).value_or(0));
+    CHECK(cook->state.channels.channels[0].playback.remainder != 0); // A fraction of a flick carried.
+    w.frames(7, 0.05);
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    (void)w.joined();
+    for (int i = 0; i < 120; ++i) {
+        w.frames(1, steps[i % 6]);
+        CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+        CHECK(channels(w) == states[static_cast<std::size_t>(i)]);
+    }
+
+    const std::string before = describe(w);
+    const auto beforeChannels = channels(w);
+    const auto index = static_cast<std::size_t>(cook - saved.begin());
+    const auto rejects = [&](const char* what, const std::function<void(animation::AnimationPlayer::State&)>& change) {
+        SessionSnapshot bad = *snapshot;
+        change(bad.world.room->actors[index].state.channels.channels[0].playback);
+        const Status status = w.session->restoreSnapshot(bad);
+        if (status) std::fprintf(stderr, "    accepted: %s\n", what);
+        CHECK(!status.has_value());
+        if (!status) CHECK(status.error().message.contains("does not fit its clip"));
+        CHECK_EQ(describe(w), before);
+        CHECK(channels(w) == beforeChannels);
+    };
+    rejects("zero speed", [](auto& p) { p.speed = 0; });
+    rejects("too slow", [](auto& p) { p.speed = animation::minPlaybackSpeedUnits - 1; });
+    rejects("too fast", [](auto& p) { p.speed = animation::maxPlaybackSpeedUnits + 1; });
+    rejects("a whole flick of remainder", [](auto& p) { p.remainder = animation::playbackSpeedOne; });
+    rejects("a remainder while stopped", [](auto& p) {
+        p.status = animation::PlaybackStatus::Stopped;
+        p.position = 0;
+        p.remainder = 5;
+    });
 }

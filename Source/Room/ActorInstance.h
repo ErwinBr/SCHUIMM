@@ -218,6 +218,11 @@ public:
     [[nodiscard]] Status pauseAnimation(std::string_view channel);
     [[nodiscard]] Status resumeAnimation(std::string_view channel);
     [[nodiscard]] Status stopAnimation(std::string_view channel);
+    // A channel's playback speed in fixed-point units (AnimationTime.h, AnimationPlayer.h): not a
+    // request (the animation selection, walking and every playback stay); set requires
+    // animation::isPlaybackSpeed(units). NotFound for an unknown channel.
+    [[nodiscard]] Result<std::uint32_t> animationSpeed(std::string_view channel) const;
+    [[nodiscard]] Status setAnimationSpeed(std::string_view channel, std::uint32_t units);
 
     // Advances every channel by flicks of animation time (AnimationTime.h). True if a playback
     // finished.

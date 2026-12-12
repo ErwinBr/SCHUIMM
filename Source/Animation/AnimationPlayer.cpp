@@ -1,5 +1,7 @@
 #include "Animation/AnimationPlayer.h"
 
+#include "Core/Common/WideMath.h"
+
 #include <algorithm>
 
 namespace schuimm::animation {
@@ -21,12 +23,14 @@ bool AnimationPlayer::play(AnimationClipRef clip)
         if (clip_.isValid() || status_ != PlaybackStatus::Stopped) ++generation_;
         clip_ = AnimationClipRef();
         position_ = 0;
+        remainder_ = 0;
         status_ = PlaybackStatus::Stopped;
         return false;
     }
     if (clip == clip_ && (status_ == PlaybackStatus::Playing || status_ == PlaybackStatus::Paused)) return false;
     clip_ = std::move(clip);
     position_ = 0;
+    remainder_ = 0;
     status_ = PlaybackStatus::Playing;
     ++generation_;
     return true;
@@ -36,6 +40,7 @@ void AnimationPlayer::restart() noexcept
 {
     if (!clip_.isValid()) return;
     position_ = 0;
+    remainder_ = 0;
     status_ = PlaybackStatus::Playing;
     ++generation_;
 }
@@ -44,6 +49,7 @@ void AnimationPlayer::stop() noexcept
 {
     if (status_ != PlaybackStatus::Stopped) ++generation_;
     position_ = 0;
+    remainder_ = 0;
     status_ = PlaybackStatus::Stopped;
 }
 
@@ -61,6 +67,11 @@ bool AnimationPlayer::fits(const AnimationClipRef& clip, const State& state) noe
 {
     if (state.hasClip != clip.isValid()) return false;
     if (state.status > PlaybackStatus::Finished) return false;
+    if (!isPlaybackSpeed(state.speed) || state.remainder >= playbackSpeedOne) return false;
+    // Only an advancing playback carries a remainder (AnimationPlayer.h, "Speed").
+    if (state.remainder != 0 && state.status != PlaybackStatus::Playing && state.status != PlaybackStatus::Paused) {
+        return false;
+    }
     if (!clip.isValid()) return state.status == PlaybackStatus::Stopped && state.position == 0;
     const std::uint64_t end = static_cast<std::uint64_t>(clip.length()) * timelineUnitsPerFrame;
     switch (state.status) {
@@ -79,6 +90,8 @@ bool AnimationPlayer::restoreState(AnimationClipRef clip, const State& state) no
     status_ = state.status;
     position_ = state.position;
     generation_ = state.generation;
+    speed_ = state.speed;
+    remainder_ = state.remainder;
     return true;
 }
 
@@ -86,16 +99,26 @@ AdvanceResult AnimationPlayer::advance(std::uint64_t flicks) noexcept
 {
     if (status_ != PlaybackStatus::Playing || flicks == 0) return {};
     const AnimationClipRef& clip = clip_;
-    // length <= 2^20 and timelineUnitsPerFrame < 2^30: end < 2^50. flicks <= 7.056e14 < 2^50 and
-    // fps <= 240 < 2^8: delta < 2^58. position_ <= end. No sum or product below can overflow.
+    // Clip time: (engine flicks * speed + remainder) / 2^20, in 128 bits (flicks < 2^50 and
+    // speed < 2^31, so the product is below 2^81); the shift is exact, and the low 20 bits are
+    // the new remainder (AnimationPlayer.h, "Speed").
+    const wide::U128 scaled = wide::add(wide::multiply(std::min(flicks, maxAdvanceFlicks), speed_), remainder_);
+    remainder_ = static_cast<std::uint32_t>(scaled.low & (playbackSpeedOne - 1));
+    const std::uint64_t whole = (scaled.high << (64 - playbackSpeedFractionBits)) | (scaled.low >> playbackSpeedFractionBits);
+    const std::uint64_t clipFlicks = (scaled.high >> playbackSpeedFractionBits) != 0 ? maxAdvanceFlicks
+                                                                                     : std::min(whole, maxAdvanceFlicks);
+    if (clipFlicks == 0) return {};
+    // length <= 2^20 and timelineUnitsPerFrame < 2^30: end < 2^50. clipFlicks <= 7.056e14 < 2^50
+    // and fps <= 240 < 2^8: delta < 2^58. position_ <= end. No sum or product below can overflow.
     const std::uint64_t end = static_cast<std::uint64_t>(clip.length()) * timelineUnitsPerFrame;
-    const std::uint64_t delta = std::min(flicks, maxAdvanceFlicks) * clip.fps();
+    const std::uint64_t delta = clipFlicks * clip.fps();
     if (clip.loop()) {
         position_ = (position_ + delta % end) % end;
         return {};
     }
     if (delta >= end - position_) {
         position_ = end;
+        remainder_ = 0;
         status_ = PlaybackStatus::Finished;
         return {true};
     }
