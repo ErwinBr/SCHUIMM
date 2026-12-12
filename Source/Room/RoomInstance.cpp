@@ -1099,16 +1099,28 @@ namespace {
 template <typename Covers>
 bool spriteCovers(const RoomSprite& sprite, Vec2 position, Covers covers)
 {
+    // Every value is checked before it is converted: a non-finite point or destination, an empty
+    // destination or source covers nothing (NaN compares false, so a range test alone lets it in).
     const auto& destination = sprite.destination;
+    const auto& source = sprite.source;
     const auto width = static_cast<double>(destination.width);
     const auto height = static_cast<double>(destination.height);
     const auto x = static_cast<double>(position.x) - static_cast<double>(destination.x);
     const auto y = static_cast<double>(position.y) - static_cast<double>(destination.y);
-    if (x < 0.0 || y < 0.0 || x >= width || y >= height) return false;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) || !std::isfinite(height)) return false;
+    if (!(width > 0.0) || !(height > 0.0) || source.width <= 0 || source.height <= 0) return false;
+    if (!(x >= 0.0 && y >= 0.0 && x < width && y < height)) return false;
 
-    const auto& source = sprite.source;
-    const int column = std::min(static_cast<int>(x / width * source.width), source.width - 1);
-    const int row = std::min(static_cast<int>(y / height * source.height), source.height - 1);
+    // In [0, source size): x / width < 1 (and the products are exact enough), so the conversions
+    // are in range; the clamp covers rounding up to the size itself.
+    const double columnAt = x / width * source.width;
+    const double rowAt = y / height * source.height;
+    if (!(columnAt >= 0.0 && columnAt < static_cast<double>(source.width) + 1.0) ||
+        !(rowAt >= 0.0 && rowAt < static_cast<double>(source.height) + 1.0)) {
+        return false;
+    }
+    const int column = std::min(static_cast<int>(columnAt), source.width - 1);
+    const int row = std::min(static_cast<int>(rowAt), source.height - 1);
     return covers(source.x + (sprite.flipX ? source.width - 1 - column : column),
                   source.y + (sprite.flipY ? source.height - 1 - row : row));
 }
@@ -1145,7 +1157,9 @@ script::Value RoomInstance::entityAt(Vec2 screen, const SceneView& view) const
         // The point in the item's room-space artwork (before rotation and projection).
         const auto inverse = artworkTransform(item, view).inverse();
         if (!inverse) continue;
-        const Vec2 position = inverse->apply(screen);
+        const auto mapped = inverse->applyChecked(screen);
+        if (!mapped) continue;
+        const Vec2 position = *mapped;
         const auto spriteHits = [&] {
             const auto sprite = spriteFor(item);
             return sprite && sceneSpriteCovers(*sprite, position, room_.alphaMasks);
@@ -1157,12 +1171,13 @@ script::Value RoomInstance::entityAt(Vec2 screen, const SceneView& view) const
             const auto& area = placement.hitArea ? placement.hitArea : room_.actors[item.index]->hitArea;
             if (!actor.interactive() || transparent) continue;
             const auto rigHits = [&] {
-                // Front to back: the point in each node sprite's pixels (a singular transform
-                // covers nothing).
+                // Front to back: the point in each node sprite's pixels (a singular transform,
+                // or a point its inverse cannot map to a finite one, covers nothing).
                 const auto parts = rigParts(actor);
                 for (auto part = parts.rbegin(); part != parts.rend(); ++part) {
                     const auto toSprite = part->transform->inverse();
-                    if (toSprite && sceneSpriteCovers(*part, toSprite->apply(position), room_.alphaMasks)) return true;
+                    const auto inSprite = toSprite ? toSprite->applyChecked(position) : std::nullopt;
+                    if (inSprite && sceneSpriteCovers(*part, *inSprite, room_.alphaMasks)) return true;
                 }
                 return false;
             };

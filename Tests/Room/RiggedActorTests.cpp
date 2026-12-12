@@ -7,13 +7,16 @@
 #include "TestFramework.h"
 #include "TestImage.h"
 
+#include "Core/Image/Image.h"
 #include "Core/Logging/Logger.h"
+#include "Room/AlphaMask.h"
 #include "Room/ActorInstance.h"
 #include "Room/RoomInstance.h"
 #include "Room/RoomLibrary.h"
 
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -818,4 +821,73 @@ SCHUIMM_TEST(RiggedActor_ImpossibleChannelStatesAreRefused)
     ActorInstance::State claimed = cleared;
     claimed.channels.channels[2].playback.hasClip = true;
     CHECK(!actorOf(*other, "m").restoreState(claimed).has_value());
+}
+
+// Review correction: picking never converts a point that is not finite. A sprite hit test with a
+// NaN or infinite point, a non-finite or empty destination, or an empty source covers nothing.
+SCHUIMM_TEST(RiggedActor_SpriteHitTestsRefuseNonFiniteValues)
+{
+    auto image = Image::create({4, 4});
+    REQUIRE(image.has_value());
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) image->pixel(x, y)[3] = 255;
+    }
+    const AlphaMask mask(*image);
+    RoomSprite sprite;
+    sprite.source = {0, 0, 4, 4};
+    sprite.destination = {0, 0, 4, 4};
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    CHECK(sceneSpriteCovers(sprite, {1.5f, 1.5f}, mask));
+    for (const Vec2 point : {Vec2{nan, 1.0f}, Vec2{1.0f, nan}, Vec2{inf, 1.0f}, Vec2{1.0f, -inf}, Vec2{nan, nan}}) {
+        CHECK(!sceneSpriteCovers(sprite, point, mask));
+    }
+    for (const RectF destination : {RectF{0, 0, inf, 4}, RectF{0, 0, 4, nan}, RectF{nan, 0, 4, 4}, RectF{0, -inf, 4, 4},
+                                    RectF{0, 0, 0, 4}, RectF{0, 0, 4, -4}}) {
+        RoomSprite odd = sprite;
+        odd.destination = destination;
+        CHECK(!sceneSpriteCovers(odd, {1.5f, 1.5f}, mask));
+    }
+    RoomSprite empty = sprite;
+    empty.source = {0, 0, 0, 4};
+    CHECK(!sceneSpriteCovers(empty, {1.5f, 1.5f}, mask));
+    // A tiny destination: the point maps inside the source, never beyond it.
+    RoomSprite tiny = sprite;
+    tiny.destination = {0, 0, 1e-38f, 4};
+    CHECK(sceneSpriteCovers(tiny, {0.0f, 1.0f}, mask));
+}
+
+// The review's case end to end: an arm rotated by -45 degrees with an x scale of 1e-38 is a valid
+// node; its sprite's inverse is finite, but mapping room points through it overflows a float.
+// Picking anywhere around it stays defined (UBSan: float-cast-overflow) and finds the body.
+SCHUIMM_TEST(RiggedActor_PickingANearlySingularNodeStaysDefined)
+{
+    RigScene scene;
+    scene.write("thin.clip.json", R"({ "version": 1, "fps": 10, "length": 10, "loop": true, "tracks": [
+        { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": -45 } ] },
+        { "node": "arm", "property": "scale", "keyframes": [ { "frame": 0, "value": [1e-38, 1] } ] } ] })");
+    scene.write("thin.actor.json", R"({ "version": 1, "id": "thin", "rig": "puppet.rig.json",
+        "animations": { "idle": { "any": { "clip": "thin.clip.json" } } },
+        "default_animation": "idle", "default_facing": "east" })");
+    scene.write("test.room.json", R"({ "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
+        "actors": [ { "id": "t", "actor": "thin.actor.json", "position": [100, 112] } ] })");
+    // The shoulder at (106, 106): on the diagonal, so the inverse's translation cancels and the
+    // whole inverse is representable, as in the review.
+    auto room = scene.create();
+    ActorInstance& thin = actorOf(*room, "t");
+    const std::size_t arm = nodeIndex(thin, "arm");
+    REQUIRE(thin.pose().nodes()[arm].valid);
+    const auto parts = rigParts(thin);
+    REQUIRE(parts.size() == 2);
+    const auto inverse = parts[1].transform->inverse();
+    REQUIRE(inverse.has_value());
+    // In float, mapping a room point overflows to NaN; checked, it is finite or refused.
+    const Vec2 probe{108.0f, 108.0f};
+    const Vec2 unchecked = inverse->apply(probe);
+    CHECK(!std::isfinite(unchecked.x) || !std::isfinite(unchecked.y) || inverse->applyChecked(probe).has_value());
+    for (float y = 100.0f; y <= 124.0f; y += 0.5f) {
+        for (float x = 90.0f; x <= 114.0f; x += 0.5f) (void)room->entityAt({x, y});
+    }
+    CHECK(room->entityAt({99.5f, 107.5f}).asObject() == thin.handle()); // The body.
+    CHECK(room->entityAt({112.0f, 110.0f}).asObject().isNull());
 }

@@ -82,3 +82,35 @@ SCHUIMM_TEST(Transform2D_InverseRejectsWhatCannotBeRepresented)
     CHECK(shear.isFinite());
     CHECK(!(Transform2D{nan, 0, 0, 1, 0, 0}.isFinite()));
 }
+
+// A representable inverse can still overflow on a point: the review's case, a node rotated by
+// -45 degrees with an x scale of 1e-38. Its inverse is finite, but in float the two products of
+// (8, 8) overflow and cancel to NaN. Mapped in double, the point is exact enough and finite.
+SCHUIMM_TEST(Transform2D_CheckedApplicationStaysFinite)
+{
+    const Transform2D thin = Transform2D::rotation(-0.785398163f) * Transform2D::scaling(1e-38f, 1.0f); // -45 degrees.
+    const auto inverse = thin.inverse();
+    REQUIRE(inverse.has_value());
+    CHECK(inverse->isFinite());
+    const auto point = inverse->applyChecked({8.0f, 8.0f});
+    REQUIRE(point.has_value());
+    CHECK(std::isfinite(point->x));
+    CHECK(std::fabs(point->y - 11.3137f) < 0.001f);
+
+    // Results beyond the float range, and non-finite inputs, are refused.
+    CHECK(!(Transform2D{3e38f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f}).applyChecked({8.0f, 0.0f}).has_value());
+    CHECK(!(Transform2D{3e38f, 0.0f, 3e38f, 1.0f, 0.0f, 0.0f}).applyChecked({1.0f, 1.0f}).has_value());
+    CHECK(!Transform2D::identity().applyChecked({std::numeric_limits<float>::quiet_NaN(), 0.0f}).has_value());
+    CHECK(!Transform2D::identity().applyChecked({0.0f, std::numeric_limits<float>::infinity()}).has_value());
+    CHECK(!(Transform2D{1.0f, 0.0f, 0.0f, 1.0f, std::numeric_limits<float>::infinity(), 0.0f}).applyChecked({}).has_value());
+
+    // Ordinary points map exactly as apply() does.
+    const Transform2D ordinary = Transform2D::translation({3.0f, -2.0f}) * Transform2D::rotation(0.5f) *
+                                 Transform2D::scaling(2.0f, 0.5f);
+    for (const Vec2 p : {Vec2{0.0f, 0.0f}, Vec2{1.5f, -7.25f}, Vec2{1000.0f, 20.0f}}) {
+        const auto checked = ordinary.applyChecked(p);
+        REQUIRE(checked.has_value());
+        CHECK(std::fabs(checked->x - ordinary.apply(p).x) < 1e-3f);
+        CHECK(std::fabs(checked->y - ordinary.apply(p).y) < 1e-3f);
+    }
+}

@@ -43,6 +43,21 @@ struct Transform2D {
 
     // Transforms a point (translation applies).
     [[nodiscard]] constexpr Vec2 apply(Vec2 p) const noexcept { return {a * p.x + c * p.y + tx, b * p.x + d * p.y + ty}; }
+    // Transforms a point in double precision, or nullopt if the result is not a finite float. A
+    // representable transformation can still overflow on a point: the inverse of a nearly singular
+    // one has huge coefficients whose products overflow a float, or cancel to NaN. Picking uses
+    // this for every point it maps back into artwork.
+    [[nodiscard]] std::optional<Vec2> applyChecked(Vec2 p) const noexcept
+    {
+        const auto wide = [](float v) { return static_cast<double>(v); };
+        const double x = wide(a) * wide(p.x) + wide(c) * wide(p.y) + wide(tx);
+        const double y = wide(b) * wide(p.x) + wide(d) * wide(p.y) + wide(ty);
+        constexpr double largest = static_cast<double>(std::numeric_limits<float>::max());
+        if (!std::isfinite(x) || !std::isfinite(y) || std::fabs(x) > largest || std::fabs(y) > largest) {
+            return std::nullopt;
+        }
+        return Vec2{static_cast<float>(x), static_cast<float>(y)};
+    }
     // Transforms a direction or size (translation does not apply).
     [[nodiscard]] constexpr Vec2 applyVector(Vec2 v) const noexcept { return {a * v.x + c * v.y, b * v.x + d * v.y}; }
 

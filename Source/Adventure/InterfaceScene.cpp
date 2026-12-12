@@ -363,8 +363,9 @@ InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition, std::span<I
         Vec2 point = screenPosition;
         if (appearance.rotation != 0.0f) {
             const auto inverse = room::rotationAbout(anchor, appearance.rotation).inverse();
-            if (!inverse) continue;
-            point = inverse->apply(screenPosition);
+            const auto mapped = inverse ? inverse->applyChecked(screenPosition) : std::nullopt;
+            if (!mapped) continue;
+            point = *mapped;
         }
         const auto spriteHits = [&] {
             const auto frame = sprite(*entry);

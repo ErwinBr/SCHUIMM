@@ -389,6 +389,13 @@ adds its own scale):
   and it is never picked (it has no inverse, and none is invented).
 - `Transform2D::inverse()` is computed in double and returns nothing unless every inverse
   coefficient is a finite float (a tiny determinant whose reciprocal overflows has no inverse).
+  A representable inverse can still overflow on a point: a node rotated by -45 degrees with an
+  x scale of 1e-38 has inverse coefficients near 10^38, whose float products of an ordinary
+  room point overflow and cancel to NaN. Picking therefore maps every point with
+  `Transform2D::applyChecked()` (double arithmetic; nothing unless the result is a finite
+  float), and the sprite hit test refuses a non-finite point, a non-finite or empty destination
+  and an empty source before it converts anything to a pixel index. Such a node is valid and
+  drawn; tiny scales are not forbidden.
 - In the room, the rig's extent times the actor's scales (at most 1000 each) stays far inside the
   float range, so rendering, picking, bounds and speech placement only see finite values.
 - Measurements (`get_size`, `get_width`, `get_height`, `get_hotspot`) round up through a checked
@@ -433,7 +440,11 @@ events.
 
 `Tests/Core/Transform2DTests.cpp` checks that inverses are only returned when representable
 (non-finite input, a determinant whose float reciprocal overflows, coefficients beyond the float
-range) and unchanged otherwise; `CheckedMathTests.cpp` checks `checkedCeilToInt`.
+range) and unchanged otherwise, and that checked application maps the review's nearly singular
+case to a finite point and refuses non-finite results; `RiggedActorTests.cpp` picks around such
+a node in a room (`RiggedActor_PickingANearlySingularNodeStaysDefined`, which UBSan flags
+without the fix) and feeds NaN and infinity into the sprite hit test
+(`RiggedActor_SpriteHitTestsRefuseNonFiniteValues`); `CheckedMathTests.cpp` checks `checkedCeilToInt`.
 
 `Tests/Room/RiggedActorTests.cpp` covers rigged actors: loading the rig and binding each clip
 once (shared by mappings), the sprites an actor can show, invalid resources (rig and
