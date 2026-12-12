@@ -237,9 +237,12 @@ private:
         if (const Json* end = optional(value, "on_finish")) {
             SCHUIMM_JSON_TRY(readAnimationEnd(*this, *end, member(path, "on_finish"), out.end));
         }
+        if (const Json* phase = optional(value, "preserve_phase")) {
+            SCHUIMM_JSON_TRY(readBool(*phase, member(path, "preserve_phase"), out.preservePhase));
+        }
         if (const Json* any = optional(value, "any")) {
             for (const auto& item : value.items()) {
-                if (item.key() != "any" && item.key() != "on_finish") {
+                if (item.key() != "any" && item.key() != "on_finish" && item.key() != "preserve_phase") {
                     return fail(member(path, item.key()), "not allowed in an animation that uses \"any\"");
                 }
             }
@@ -249,7 +252,10 @@ private:
             return {};
         }
         for (const auto& item : value.items()) {
-            if (item.key() == "fallback" || item.key() == "any" || item.key() == "on_finish") continue; // "any" here is null: omitted.
+            if (item.key() == "fallback" || item.key() == "any" || item.key() == "on_finish" ||
+                item.key() == "preserve_phase") {
+                continue;
+            } // "any" here is null: omitted.
             const std::string itemPath = member(path, item.key());
             const auto facing = parseFacing(item.key());
             if (!facing) {

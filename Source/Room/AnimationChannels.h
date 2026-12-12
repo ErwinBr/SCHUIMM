@@ -59,6 +59,7 @@ struct ChannelClip {
     animation::AnimationClipRef clip;
     bool flipX = false;
     AnimationEnd end = AnimationEnd::Hold;
+    bool preservePhase = false; // The animation's preserve_phase (actors): see retarget.
 };
 
 // Who reports ends of playbacks: the owner's handle and sink (null sink: nobody, e.g. a copy).
@@ -120,6 +121,12 @@ public:
     //   * A finished playback stays finished at the end of a non-looping clip, and is stopped on a
     //     looping one (keeping its generation: it was reported already). A stopped one stays
     //     stopped. Nothing starts playing and nothing is reported twice.
+    //   * With clip.preservePhase (the animation's preserve_phase), a playing or paused playback
+    //     keeps its normalised phase instead of its frame position: floor(position * newEnd /
+    //     oldEnd), exact in 128 bits. That is always below the new clip's end, so it never
+    //     finishes or wraps; the looping rule above still decides whether it is a new playback.
+    // Speed, the carried remainder and a start still to be reached carry over. No events are
+    // reached by moving the position (AnimationPlayer.h).
     void retarget(std::size_t index, ChannelClip clip, const PlaybackReporter& reporter);
     // Stops the channel and drops its clip, keeping its logical animation (an actor's channel
     // whose animation has no clip for the facing it turned to).

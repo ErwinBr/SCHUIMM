@@ -9910,3 +9910,58 @@ object button:
     g.frames(1, 1.0); // Frames 4 to 14: two wraps (5 and 10).
     CHECK_EQ(g.joined(), std::string("button lit 2\nbutton lit 3\n"));
 }
+
+// Milestone 4.10 Part III: preserve_phase on a walk whose directional clips differ in length (24
+// frames east, 16 west): turning at an arrival continues the same walk playback at the same
+// phase; without it the west clip starts from its beginning. Chained walks keep the clip.
+SCHUIMM_TEST(Runtime_WalksTurnAtTheSamePhaseWithPreservePhase)
+{
+    for (const bool preserve : {true, false}) {
+        Game g(R"(
+func there_and_back():
+	walk_to(get_actor("cook"), vec2(200, 100))
+	walk_to(get_actor("cook"), vec2(150, 100))
+	print("back")
+)");
+        g.write("Art/cook.anim.json", R"({ "version": 1, "clips": {
+  "idle": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+  "walk_e": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 12 },
+                                                    { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "hold": 12 } ] },
+  "walk_w": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 8 },
+                                                    { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "hold": 8 } ] }
+} })");
+        std::string actor(cookActor);
+        const std::string_view walk = R"("walk": { "any": { "resource": "main", "clip": "walk" } })";
+        actor.replace(actor.find(walk), walk.size(),
+                      concat(R"("walk": { "east": { "resource": "main", "clip": "walk_e" }, "west": { "resource": "main", "clip": "walk_w" },
+                                          "fallback": "east")", preserve ? R"(, "preserve_phase": true)" : "", " }"));
+        g.write("Actors/Cook.actor.json", actor);
+        g.build();
+        g.newSession();
+        g.enter("Rooms/Kitchen.room.json");
+        g.frames(1, 0.0);
+        REQUIRE(g.runtime->start("there_and_back").has_value());
+        bool turned = false;
+        for (int i = 0; i < 60 && !turned; ++i) {
+            g.runtime->update(0.0371);
+            const room::ActorInstance& cook = *g.runtime->activeRoom()->actor("cook");
+            const animation::AnimationPlayer::State east = cook.channels().base().player.state();
+            const bool wasEast = cook.facing() == room::Facing::East;
+            g.host.update(0.0371);
+            if (!wasEast || cook.facing() != room::Facing::West) continue;
+            turned = true;
+            const animation::AnimationPlayer& west = cook.channels().base().player;
+            CHECK(west.status() == animation::PlaybackStatus::Playing);
+            if (preserve) {
+                CHECK_EQ(west.playbackGeneration(), east.generation); // The same walk playback,
+                CHECK_EQ(west.position(), east.position * 16 / 24);   // at the same phase.
+            } else {
+                CHECK_EQ(west.playbackGeneration(), east.generation + 1); // Started again.
+                CHECK_EQ(west.position(), std::uint64_t{0});
+            }
+        }
+        CHECK(turned);
+        g.frames(30, 0.05);
+        CHECK_EQ(g.joined(), std::string("back\n"));
+    }
+}

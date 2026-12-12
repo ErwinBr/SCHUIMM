@@ -2,6 +2,7 @@
 
 #include "Core/Common/Assert.h"
 #include "Core/Common/StringBuilder.h"
+#include "Core/Common/WideMath.h"
 
 #include <algorithm>
 #include <array>
@@ -134,9 +135,13 @@ void AnimationChannels::retarget(std::size_t index, ChannelClip clip, const Play
         break;
     case animation::PlaybackStatus::Playing:
     case animation::PlaybackStatus::Paused:
-        // The same frame position, wrapped on a looping clip, clamped on a shorter one, which
-        // finishes the playback at once.
-        if (nextLoops) {
+        // The same normalised phase (preserve_phase), or else the same frame position, wrapped
+        // on a looping clip, clamped on a shorter one, which finishes the playback at once.
+        if (clip.preservePhase && before.hasClip) {
+            // position < oldEnd, so the result is below `end`: no wrap, no finish.
+            const std::uint64_t oldEnd = std::uint64_t{channel.player.clip().length()} * animation::timelineUnitsPerFrame;
+            state.position = wide::mulAddDiv(before.position, end, 0, oldEnd).quotient;
+        } else if (nextLoops) {
             state.position %= end;
         } else if (state.position >= end) {
             state.status = animation::PlaybackStatus::Finished;

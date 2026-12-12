@@ -980,3 +980,135 @@ SCHUIMM_TEST(RiggedActor_TurningReachesNoEventsOfItsOwn)
     room->update(0.1);
     CHECK(events.names == (std::vector<std::string>{"replaced", "east_zero"}));    room->setEventListener(nullptr); // The listener goes before the room.
 }
+
+namespace {
+
+// A MirrorScene whose actor has "stride": 24 frames at 12 FPS facing east, 16 at 24 FPS facing
+// west (both looping, or west not looping), with or without preserve_phase, and "reach_r" in
+// the other direction.
+struct PhaseScene : MirrorScene {
+    explicit PhaseScene(bool preserve, bool westLoops = true)
+    {
+        write("stride_e.clip.json", R"({ "version": 1, "fps": 12, "length": 24, "loop": true,
+            "tracks": [ { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": 0 }, { "frame": 24, "value": 240 } ] } ] })");
+        write("stride_w.clip.json", concat(R"({ "version": 1, "fps": 24, "length": 16, "loop": )", westLoops ? "true" : "false", R"(,
+            "tracks": [ { "node": "arm", "property": "rotation", "keyframes": [ { "frame": 0, "value": 0 }, { "frame": 16, "value": -160 } ] } ] })"));
+        std::string actor(mirrorActor);
+        actor.replace(actor.find(R"("flipx": {)"), 10,
+                      concat(R"("stride": { "east": { "clip": "stride_e.clip.json" }, "west": { "clip": "stride_w.clip.json" })",
+                             preserve ? R"(, "preserve_phase": true)" : "", R"( }, "flipx": {)"));
+        write("mirror.actor.json", actor);
+    }
+};
+
+constexpr std::uint64_t U = animation::timelineUnitsPerFrame;
+
+} // namespace
+
+// Milestone 4.10 Part III: preserve_phase maps the normalised phase when the clip changes: frame
+// 15 of 24 is frame 10 of 16, on every channel, base included, as the same playback.
+SCHUIMM_TEST(RiggedActor_PreservePhaseMapsTheNormalisedPosition)
+{
+    for (const char* channel : {"base", "gesture"}) {
+        PhaseScene scene(true);
+        auto room = scene.create();
+        ActorInstance& m = actorOf(*room, "m");
+        const auto& player = channelOf(m, channel).player;
+        REQUIRE(m.playAnimation("stride", channel).has_value());
+        room->update(15.0 / 12.0); // Frame 15 of the east clip.
+        REQUIRE(player.position() == 15 * U);
+        const std::uint64_t generation = player.playbackGeneration();
+        const std::uint32_t speed = animation::playbackSpeedUnits(0.75).value_or(0);
+        REQUIRE(m.setAnimationSpeed(channel, speed).has_value());
+        REQUIRE(m.setFacing(Facing::West).has_value());
+        CHECK_EQ(player.position(), 10 * U);
+        CHECK_EQ(player.playbackGeneration(), generation); // The same playback.
+        CHECK_EQ(player.speed(), speed);
+        CHECK(player.status() == animation::PlaybackStatus::Playing);
+        // A fraction of a frame: floor(position * 16 / 24), exactly.
+        room->update(0.0013);
+        const std::uint64_t west = player.position();
+        REQUIRE(m.setFacing(Facing::East).has_value());
+        CHECK_EQ(player.position(), west * 24 / 16); // Below 2^50: no overflow in the check.
+        // Back west: the floor never rounds up, so the phase never moves forward.
+        REQUIRE(m.setFacing(Facing::West).has_value());
+        CHECK(player.position() <= west);
+        CHECK(west - player.position() <= 1);
+        room->setEventListener(nullptr);
+    }
+}
+
+SCHUIMM_TEST(RiggedActor_PreservePhaseEdgesAndWhatItLeavesAlone)
+{
+    // The last unit before the end maps below the new end: no wrap, no finish.
+    {
+        PhaseScene scene(true);
+        auto room = scene.create();
+        ActorInstance& m = actorOf(*room, "m");
+        const auto& player = channelOf(m, "gesture").player;
+        REQUIRE(m.playAnimation("stride", "gesture").has_value());
+        (void)m.update(2 * animation::flicksPerSecond - 1); // 12 units (one flick at 12 FPS) before the end.
+        REQUIRE(player.position() == 24 * U - 12);
+        REQUIRE(m.setFacing(Facing::West).has_value());
+        CHECK_EQ(player.position(), 16 * U - 8);
+        CHECK(player.position() < 16 * U);
+        CHECK(player.status() == animation::PlaybackStatus::Playing);
+    }
+    // Paused stays paused at the mapped phase; without preserve_phase base restarts and other
+    // channels keep the frame position (wrapped).
+    for (const bool preserve : {true, false}) {
+        PhaseScene scene(preserve);
+        auto room = scene.create();
+        ActorInstance& m = actorOf(*room, "m");
+        const auto& base = channelOf(m, "base").player;
+        const auto& gesture = channelOf(m, "gesture").player;
+        REQUIRE(m.playAnimation("stride").has_value());
+        REQUIRE(m.playAnimation("stride", "gesture").has_value());
+        room->update(18.0 / 12.0); // Frame 18 of 24.
+        REQUIRE(m.pauseAnimation("gesture").has_value());
+        const std::uint64_t baseGeneration = base.playbackGeneration();
+        REQUIRE(m.setFacing(Facing::West).has_value());
+        CHECK(gesture.status() == animation::PlaybackStatus::Paused);
+        if (preserve) {
+            CHECK_EQ(base.position(), 12 * U);
+            CHECK_EQ(gesture.position(), 12 * U);
+            CHECK_EQ(base.playbackGeneration(), baseGeneration);
+        } else {
+            CHECK_EQ(base.position(), std::uint64_t{0}); // Restarted: a new playback.
+            CHECK_EQ(base.playbackGeneration(), baseGeneration + 1);
+            CHECK_EQ(gesture.position(), 2 * U); // 18 wrapped on 16.
+        }
+    }
+    // Stopped and finished playbacks, and explicit requests, start at 0 as before.
+    {
+        PhaseScene scene(true);
+        auto room = scene.create();
+        ActorInstance& m = actorOf(*room, "m");
+        const auto& gesture = channelOf(m, "gesture").player;
+        REQUIRE(m.playAnimation("stride", "gesture").has_value());
+        room->update(1.0);
+        REQUIRE(m.stopAnimation("gesture").has_value());
+        REQUIRE(m.setFacing(Facing::West).has_value());
+        CHECK(gesture.status() == animation::PlaybackStatus::Stopped);
+        CHECK_EQ(gesture.position(), std::uint64_t{0});
+    }
+    // Looping changes (west does not loop): a new playback, at the mapped phase.
+    {
+        PhaseScene scene(true, false);
+        auto room = scene.create();
+        EventNames events;
+        room->setEventListener(&events);
+        ActorInstance& m = actorOf(*room, "m");
+        const auto& gesture = channelOf(m, "gesture").player;
+        REQUIRE(m.playAnimation("stride", "gesture").has_value());
+        room->update(21.0 / 12.0);
+        const std::uint64_t generation = gesture.playbackGeneration();
+        events.names.clear();
+        REQUIRE(m.setFacing(Facing::West).has_value());
+        CHECK(events.names == (std::vector<std::string>{"replaced"}));
+        CHECK_EQ(gesture.playbackGeneration(), generation + 1);
+        CHECK_EQ(gesture.position(), 14 * U);
+        CHECK(gesture.status() == animation::PlaybackStatus::Playing);
+        room->setEventListener(nullptr);
+    }
+}

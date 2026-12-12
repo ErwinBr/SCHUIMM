@@ -391,6 +391,10 @@ non-looping clip completes at its end.
   clip again, stopped.
 - base keeps its 4.9 behaviour: a different clip starts from its beginning
   ([Actors.md](Actors.md#facing-and-directional-animation)).
+- **`preserve_phase`** (an actor animation's opt-in, [Actors.md](Actors.md#keeping-the-phase-across-directions)):
+  a playing or paused playback keeps its normalised phase, floor(position × new length / old
+  length), instead of the frame position, on every channel, base included (which then does not
+  start over). The looping rule above still decides whether it is the same playback.
 
 ### Walking and pausing
 
@@ -418,8 +422,8 @@ unique among started channels and below the counter ([Snapshots.md](Snapshots.md
 Keyframe tracks belong to rig clips ([Rigs.md](Rigs.md)), not to sprite animations. There are
 no blending, cross-fading, state machines,
 skeletal animation, fractional FPS (23.976), runtime atlas packing or automatic page splitting.
-On base, changing direction does not keep the phase of the previous clip: see
-[Actors.md](Actors.md#facing-and-directional-animation). Channels have no priorities, weights,
+On base, changing direction starts the new clip over unless the animation has `preserve_phase`:
+see [Actors.md](Actors.md#facing-and-directional-animation). Channels have no priorities, weights,
 blending or layers within a channel; there is no per-call completion override.
 
 ## Tests
@@ -460,6 +464,13 @@ them, speed changes, the bounded count of a 10^6 s update at 1000x); `ObjectChan
 `Runtime_ChainedWalksDoNotRepeatTheWalkClipsStart` (`walk_to` and `force_walk_to` chains),
 `Runtime_InterfaceObjectsReachTheirEvents` and `Animation_RestoredGamesReachTheSameEvents` (saved
 with starts pending and a handler waiting).
+
+`preserve_phase`: `ActorAnimation_PreservePhaseIsAnOptionalBoolean`,
+`RiggedActor_PreservePhaseMapsTheNormalisedPosition` (base and another channel, different
+lengths and frame rates, fractional positions, speed kept, turning back never moving forward),
+`RiggedActor_PreservePhaseEdgesAndWhatItLeavesAlone` (the last unit before the end, paused,
+stopped, looping changes, and the behaviour without it) and
+`Runtime_WalksTurnAtTheSamePhaseWithPreservePhase` (a sprite actor's walk turning at an arrival).
 
 `Tests/Core/WideMathTests.cpp` checks the portable 128-bit multiply, add and divide against known
 values and, where the compiler has `__int128`, against it for 20 000 spread operands.

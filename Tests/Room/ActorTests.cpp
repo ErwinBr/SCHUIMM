@@ -1272,6 +1272,27 @@ RectI shownSource(const ActorInstance& actor)
 
 } // namespace
 
+SCHUIMM_TEST(ActorAnimation_PreservePhaseIsAnOptionalBoolean)
+{
+    const auto text = [](std::string_view value) {
+        return actorReplacing(R"("glow": { "any")", concat(R"("glow": { "preserve_phase": )", value, R"(, "any")"));
+    };
+    const auto with = [&](std::string_view value) { return decodeActor(text(value)); };
+    const auto yes = with("true");
+    REQUIRE(yes.has_value());
+    CHECK(yes->animations.at("glow").preservePhase);
+    CHECK(!yes->animations.at("wave").preservePhase); // Off unless asked for.
+    CHECK(!with("false")->animations.at("glow").preservePhase);
+    // Next to directional clips, and resolved with every clip of the animation.
+    const auto directional = decodeActor(actorReplacing(R"("wave": { "south")", R"("wave": { "preserve_phase": true, "south")"));
+    REQUIRE(directional.has_value());
+    const auto resolved = directional->resolve("wave", Facing::North);
+    REQUIRE(resolved.has_value());
+    CHECK(resolved->preservePhase);
+    CHECK_ACTOR_ERROR(text("1"), ErrorCode::InvalidData, "animations.glow.preserve_phase: expected true or false");
+    CHECK_ACTOR_ERROR(text(R"("yes")"), ErrorCode::InvalidData, "animations.glow.preserve_phase: expected true or false");
+}
+
 SCHUIMM_TEST(ActorChannels_AreDeclaredAndChecked)
 {
     const auto hero = channelHero();

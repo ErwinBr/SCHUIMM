@@ -177,10 +177,40 @@ south clip:
 **Changing facing** (`ActorInstance::setFacing`, and `setAnimation` in general):
 - **Same clip:** if the new facing resolves to the clip already selected (perhaps mirrored
   differently), playback continues untouched, including a paused state.
-- **Different clip:** it starts from its first frame. The phase is not synchronised between
-  directional clips yet.
+- **Different clip:** it starts from its first frame, unless the animation has
+  `"preserve_phase": true` (below).
 - **No clip:** if the current animation has no clip for the new facing, the call fails and the
   actor keeps its previous facing, clip and playback.
+
+### Keeping the phase across directions
+
+```json
+"walk": { "east": { "resource": "main", "clip": "walk_e" }, "north": { "resource": "main", "clip": "walk_n" },
+          "fallback": "east", "preserve_phase": true }
+```
+
+`preserve_phase` (a boolean, default `false`; any animation, sprite or rigged, also next to
+`any`) keeps the walk cycle in step when the same animation moves to another directional clip
+while it is **playing or paused**: turning, a walk changing direction at a waypoint, or a new
+walk after an arrival (continuous walking). The playback goes on at the same **normalised phase**
+instead of starting over:
+
+    new position = floor(old position × new length / old length)
+
+with positions in exact timeline units, computed in 128 bits: frame 15 of a 24-frame clip is
+frame 10 of a 16-frame one, whatever their frame rates, and a fraction of a frame maps too. The
+result is always before the new clip's end, so it never wraps or finishes. It is the same
+playback (the same generation and operation) when both clips loop or both do not; when the
+looping differs, the old playback ends as "replaced" and a new one goes on at the mapped phase,
+as on other channels ([Animation.md](Animation.md#turning)). Speed and the carried remainder
+continue; no animation events are reached for the skipped part ([Animation.md](Animation.md#animation-events)).
+
+What it does not change:
+- the same clip with only its mirroring changed keeps its position (as always);
+- a stopped or finished playback, another animation, and `play_animation`/`restart_animation`
+  of a playback that is not active start from the beginning;
+- without it, base starts the new clip over and other channels keep the frame position
+  (wrapped or clamped), as before.
 
 ## Actor instances
 
@@ -507,7 +537,8 @@ on the compass directions.
   walk clip play: it restarts it if it was stopped or finished, resumes it if it was paused, and
   continues it if it was playing.
 - **At each waypoint:** the walk animation, in the new facing. The same clip keeps playing,
-  mirrored or not. A different clip starts over; directional clips are not phase-synchronised.
+  mirrored or not. A different clip starts over, or with `preserve_phase` continues at the same
+  phase.
 - **On cancellation:** the idle animation, keeping the last facing.
 - **On completion:** the walk animation turns to the facing of the last segment walked, even when
   that segment was entered and finished within one update (so the final facing does not depend on
@@ -679,7 +710,7 @@ actor:
 ## Not included
 
 - **Movement extras:** collision between actors, avoidance, clearance, acceleration, root motion,
-  phase-synchronised direction changes, interaction hit-testing.
+  interaction hit-testing.
 - **Story and game flow:** dialogue, lip sync and room transitions.
 - **Persistence:** persistent or off-screen actors, actor managers or registries, cross-room
   validation, save and load.

@@ -300,7 +300,7 @@ private:
     [[nodiscard]] PlaybackReporter reporter() const noexcept { return {handle_, events_, true}; }
     [[nodiscard]] static ChannelClip channelClip(ResolvedActorClip clip) noexcept
     {
-        return {std::move(clip.clip), clip.flipX, clip.end};
+        return {std::move(clip.clip), clip.flipX, clip.end, clip.preservePhase};
     }
 
     ActorInstance(std::string id, script::ObjectRef handle, std::shared_ptr<const ActorResource> resource,

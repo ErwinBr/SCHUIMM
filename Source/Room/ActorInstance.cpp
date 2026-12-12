@@ -378,6 +378,19 @@ Status ActorInstance::changeAnimation(std::string_view name, Facing facing, Rest
     const bool turned = facing != facing_;
     pendingIdle_ = false; // Whatever was pending, this animation is the one selected now.
     facing_ = facing;
+    // preserve_phase: the same animation continuing on another clip (turning, a walk changing
+    // direction, a new walk after an arrival) keeps its normalised phase when it is playing or
+    // paused, as the other channels do (AnimationChannels::retarget), instead of starting the new
+    // clip from its beginning. Play continues an active playback of the same animation anyway
+    // (select), so this holds for both kinds of request.
+    const animation::AnimationPlayer& base = channels_.base().player;
+    if (!otherAnimation && clip->preservePhase && base.hasClip() &&
+        clip->clip != base.clip() &&
+        (base.status() == animation::PlaybackStatus::Playing || base.status() == animation::PlaybackStatus::Paused)) {
+        channels_.retarget(0, channelClip(std::move(*clip)), reporter());
+        if (turned) refaceChannels();
+        return {};
+    }
     // A different clip starts from its beginning; for the same clip, an explicit request (Play)
     // restarts it only if it is stopped or finished and leaves it untouched if it is playing or
     // paused.

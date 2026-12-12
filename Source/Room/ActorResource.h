@@ -72,6 +72,10 @@ struct ActorClipMapping {
 
 struct ActorAnimation {
     AnimationEnd end = AnimationEnd::Hold; // on_finish.
+    // preserve_phase: turning to another clip of this animation keeps the normalised phase of a
+    // playing or paused playback (AnimationChannels::retarget) instead of its frame position
+    // (other channels) or restarting it (base).
+    bool preservePhase = false;
     std::array<std::optional<ActorClipMapping>, facingCount> directions;
     std::optional<ActorClipMapping> any;
     std::optional<Facing> fallback; // Has an explicit mapping in `directions`.
@@ -94,6 +98,7 @@ struct ResolvedActorClip {
     animation::AnimationClipRef clip;
     bool flipX = false;
     AnimationEnd end = AnimationEnd::Hold;
+    bool preservePhase = false;
 };
 
 struct ActorResource {
