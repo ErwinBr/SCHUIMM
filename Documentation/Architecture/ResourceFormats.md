@@ -86,10 +86,30 @@ source. The shipped runtime loads the compiled program and item definitions. [Th
 | `version` | integer, **required** | must be `1` |
 | `id` | identifier, **required** | unique among the game's items |
 | `name` | string | initial display name, defaults to `id` |
-| `sprite` | asset path, **required** | static image artwork |
-| `hotspot` | point | artwork-local coordinates inside the image, defaults to its centre |
+| `sprite` | asset path | static image artwork; required unless the item is animated |
+| `hotspot` | point | artwork-local coordinates inside the image, defaults to its centre; static items only |
+| `animation_resources`, `animations`, `default_animation`, `channels` | | an animated item instead of `sprite`: exactly as on a [room object](Rooms.md#properties) (all but `channels` required together); not with `sprite` or `hotspot` |
 | `script` | asset path | an optional `.sch` source containing one `item:` declaration |
 | `pauseable` | boolean | whether the item's handlers freeze while the game is paused, defaults to `true` |
+
+An animated item:
+
+```json
+{
+  "version": 1,
+  "id": "orb",
+  "animation_resources": { "main": "Items/Orb/orb.anim.json" },
+  "animations": { "glow": { "resource": "main", "clip": "glow" },
+                  "activate": { "resource": "main", "clip": "activate" } },
+  "default_animation": "glow",
+  "channels": ["sparkle"]
+}
+```
+
+Each frame's pivot is the item's hotspot and its source rectangle its size, so frames of
+different sizes stay anchored; clips may come from spritesheets with several pages. The clips
+are resolved when the game is built (an unknown clip, resource or default animation is a build
+error, naming the item resource).
 
 The build and session loader validate image headers and dimensions through the image metadata
 cache. The hotspot is the common anchor for interface placement and item cursors.

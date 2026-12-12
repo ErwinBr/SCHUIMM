@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion` (9 since Milestone 4.10 Part III: 7 added playback speed, 8 animation events, 9 the channel of a line's talking animation): the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (10 since Milestone 4.10 Part III: 7 added playback speed, 8 animation events, 9 the channel of a line's talking animation, 10 animated items): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -310,7 +310,8 @@ What is recorded:
 * **Interfaces:** id, position, visibility, modality, order, pauseability, opacity, the fade in
   progress (target, rate, token), the behaviour, the layers and the objects.
 * **Items:** name, visibility, interactivity, pauseability, position, opacity and tint, the interface they are
-  placed in, and the behaviour; the possessed items in possession order; whether an
+  placed in, the behaviour, and an animated item's playback channels (restored onto its
+  animations and checked like an object's; present exactly for the animated items); the possessed items in possession order; whether an
   `inventory_changed()` is still due.
 * **Camera:** the effective position, the requested position (before the bounds:
   `Camera2D::requestedPosition`) and the zoom; the actor it follows, the smoothing and the dead
@@ -426,8 +427,8 @@ them exactly where they were; nothing is restarted, re-pathed or replayed.
 * **Interactions:** the actor, the target and event, the arguments while the handler is not yet
   dispatched, the room target, the completion token, the approach (a walk's request and the
   arrival pose: position, facing), and the handler coroutine once it runs.
-* **Animation playbacks** (`play_animation`): the actor, object or layer, whether the animation is
-  persistent, the channel by name, that channel's playback generation it waits for, and the
+* **Animation playbacks** (`play_animation`): the actor, object, layer or item, whether the
+  animation is persistent (an interface object's or an item's), the channel by name, that channel's playback generation it waits for, and the
   token.
 * **Speech lines:** the id, the speaker (an entity or the narrator), the text, the time left,
   whether it is timed, the style (font, colours, outline, `show_text`), the voice sound, the

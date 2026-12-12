@@ -181,7 +181,14 @@ Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetP
     if (!items) return std::unexpected(items.error());
     for (std::size_t i = 0; i < resource->items.size(); ++i) {
         collector.add(resource->items[i], ManifestRole::Resource);
-        collector.add((*items)[i]->sprite, ManifestRole::Media);
+        const ItemResource& item = *(*items)[i];
+        if (item.sprite) collector.add(*item.sprite, ManifestRole::Media);
+        if (item.animations) {
+            // Its animation resources, with their sheets, pages and images, like an object's.
+            for (const auto& entry : item.animations->resources) {
+                if (auto status = collector.animation(entry.first); !status) return std::unexpected(status.error());
+            }
+        }
     }
     return collector.finish(resource->id);
 }

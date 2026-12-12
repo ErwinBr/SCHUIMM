@@ -593,6 +593,7 @@ private:
         bool actor = false;
         InterfaceScene* scene = nullptr; // An interface object's interface; null in the room.
         std::string event;
+        bool item = false; // An inventory item's (they belong to no scene).
     };
     static constexpr std::size_t maxPendingAnimationEvents = 4096; // Per update; beyond: dropped.
     std::vector<AnimationEventRecord> animationEvents_;

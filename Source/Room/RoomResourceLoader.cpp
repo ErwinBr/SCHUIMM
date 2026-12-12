@@ -308,7 +308,7 @@ private:
                 return fail(member(path, "pivot"), "an animated layer takes its pivot from its animation frames");
             }
             ObjectAnimationConfig config;
-            SCHUIMM_JSON_TRY(readObjectAnimation(value, path, config));
+            SCHUIMM_JSON_TRY(room::readObjectAnimation(*this, value, path, config));
             layer.animation = std::move(config);
         } else {
             return fail(path, "a layer needs artwork: a sprite or animations "
@@ -370,7 +370,7 @@ private:
                 return fail(member(path, "pivot"), "an animated object takes its pivot from its animation frames");
             }
             ObjectAnimationConfig config;
-            SCHUIMM_JSON_TRY(readObjectAnimation(value, path, config));
+            SCHUIMM_JSON_TRY(room::readObjectAnimation(*this, value, path, config));
             object.animation = std::move(config);
         }
         SCHUIMM_JSON_TRY(readPlacement(value, path, object.position, object.pivot));
@@ -458,58 +458,6 @@ private:
         };
         SCHUIMM_JSON_TRY(length("max_width", static_cast<double>(maxTextWidth), text.maxWidth));
         SCHUIMM_JSON_TRY(length("line_spacing", static_cast<double>(maxLineSpacing), text.lineSpacing));
-        return {};
-    }
-
-    // animation_resources {name: path}, animations {name: {resource, clip}} and
-    // default_animation, all three required together. Clip names are checked when the room is
-    // loaded, against the animation resources.
-    Status readObjectAnimation(const Json& value, const std::string& path, ObjectAnimationConfig& out) const
-    {
-        const Json* field = nullptr;
-        const std::string resourcesPath = member(path, "animation_resources");
-        SCHUIMM_JSON_TRY(required(value, path, "animation_resources", field));
-        SCHUIMM_JSON_TRY(readJsonObject(*field, resourcesPath));
-        if (field->empty()) return fail(resourcesPath, "needs at least one animation resource");
-        for (const auto& item : field->items()) {
-            const std::string itemPath = member(resourcesPath, item.key());
-            SCHUIMM_JSON_TRY(checkName(item.key(), itemPath, "animation resource"));
-            std::optional<AssetPath> asset;
-            SCHUIMM_JSON_TRY(readAssetPath(item.value(), itemPath, asset));
-            out.resources.emplace(item.key(), std::move(*asset));
-        }
-        const std::string animationsPath = member(path, "animations");
-        SCHUIMM_JSON_TRY(required(value, path, "animations", field));
-        SCHUIMM_JSON_TRY(readJsonObject(*field, animationsPath));
-        if (field->empty()) return fail(animationsPath, "needs at least one animation");
-        for (const auto& item : field->items()) {
-            const std::string itemPath = member(animationsPath, item.key());
-            SCHUIMM_JSON_TRY(checkName(item.key(), itemPath, "animation"));
-            SCHUIMM_JSON_TRY(readJsonObject(item.value(), itemPath));
-            SCHUIMM_JSON_TRY(onlyKnown(item.value(), itemPath, {"resource", "clip", "on_finish"}));
-            ObjectClipMapping mapping;
-            const Json* part = nullptr;
-            SCHUIMM_JSON_TRY(required(item.value(), itemPath, "resource", part));
-            SCHUIMM_JSON_TRY(readString(*part, member(itemPath, "resource"), mapping.resource));
-            if (!out.resources.contains(mapping.resource)) {
-                return fail(member(itemPath, "resource"),
-                            concat("no animation resource '", mapping.resource, "' in animation_resources"));
-            }
-            SCHUIMM_JSON_TRY(required(item.value(), itemPath, "clip", part));
-            SCHUIMM_JSON_TRY(readString(*part, member(itemPath, "clip"), mapping.clip));
-            if (const Json* end = optional(item.value(), "on_finish")) {
-                SCHUIMM_JSON_TRY(readAnimationEnd(*this, *end, member(itemPath, "on_finish"), mapping.end));
-            }
-            out.animations.emplace(item.key(), std::move(mapping));
-        }
-        SCHUIMM_JSON_TRY(required(value, path, "default_animation", field));
-        SCHUIMM_JSON_TRY(readIdentifier(*field, member(path, "default_animation"), out.defaultAnimation));
-        if (!out.animations.contains(out.defaultAnimation)) {
-            return fail(member(path, "default_animation"), concat("no animation '", out.defaultAnimation, "'"));
-        }
-        if (const Json* channels = optional(value, "channels")) {
-            SCHUIMM_JSON_TRY(readChannels(*this, *channels, member(path, "channels"), out.channels));
-        }
         return {};
     }
 

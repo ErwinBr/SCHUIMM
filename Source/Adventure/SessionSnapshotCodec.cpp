@@ -358,6 +358,9 @@ void encodeItem(ByteWriter& out, const ItemRecord& item)
     encodeReference(out, item.scene);
     encodeReference(out, item.behaviour);
     encodeAppearance(out, item.appearance);
+    encodeOptional(out, item.animation, [](ByteWriter& o, const room::ArtworkAnimation::State& state) {
+        encodeChannels(o, state.channels);
+    });
 }
 
 bool decodeItem(SnapshotDecoder& in, ItemRecord& item)
@@ -365,7 +368,10 @@ bool decodeItem(SnapshotDecoder& in, ItemRecord& item)
     return in.string(item.id, "an item id") && in.string(item.name, "an item name") && in.boolean(item.visible, "an item visibility") &&
            in.boolean(item.interactive, "an item interactivity") && in.boolean(item.pauseable, "an item pauseability") &&
            decodeVec2(in, item.position, "an item position") && decodeReference(in, item.scene) && decodeReference(in, item.behaviour) &&
-           decodeAppearance(in, item.appearance);
+           decodeAppearance(in, item.appearance) &&
+           decodeOptional(in, item.animation, "an item animation flag", [](SnapshotDecoder& d, room::ArtworkAnimation::State& state) {
+               return decodeChannels(d, state.channels);
+           });
 }
 
 void encodeAnchor(ByteWriter& out, const SpeechAnchorRecord& anchor)

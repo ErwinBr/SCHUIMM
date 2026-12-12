@@ -30,6 +30,12 @@ using script::Value;
 
 namespace {
 
+// "item 'lamp'", for messages.
+std::string describeItem(const ItemInstance& item)
+{
+    return concat("item '", item.resource->id, "'");
+}
+
 // adventure.Direction ordinal -> Facing. Written out: the script enum's order is the interface's
 // declaration, not the C++ enum's.
 constexpr std::array<room::Facing, 8> directionTable = {
@@ -218,7 +224,7 @@ void AdventureContext::setActiveRoom(room::RoomInstance* room)
 void AdventureContext::roomDestroyed()
 {
     // The room calls this first thing in its destructor (it already forgot this listener).
-    std::erase_if(animationEvents_, [](const AnimationEventRecord& record) { return record.scene == nullptr; });
+    std::erase_if(animationEvents_, [](const AnimationEventRecord& record) { return record.scene == nullptr && !record.item; });
     talkingReleases_.clear(); // Only actors talk; the lines cancelled below queue none (no room).
     room_ = nullptr;
     input_.roomChanged();
@@ -263,19 +269,21 @@ void AdventureContext::animationEvent(script::ObjectRef entity, bool isActor, st
     // Only entities with behaviour have handlers: actors and objects, in the room or an
     // interface. Scenery layers (and anything unknown) have none.
     InterfaceScene* scene = nullptr;
+    bool item = false;
     if (!isActor && (room_ == nullptr || room_->object(entity) == nullptr)) {
         if (interfaces_ != nullptr) {
             for (const auto& candidate : *interfaces_) {
                 if (candidate->object(entity) != nullptr) scene = candidate.get();
             }
         }
-        if (scene == nullptr) return;
+        item = scene == nullptr && inventory_ != nullptr && inventory_->find(entity) != nullptr;
+        if (scene == nullptr && !item) return;
     }
     if (animationEvents_.size() >= maxPendingAnimationEvents) {
         ++droppedAnimationEvents_;
         return;
     }
-    animationEvents_.push_back({entity, isActor, scene, std::string(event)});
+    animationEvents_.push_back({entity, isActor, scene, std::string(event), item});
 }
 
 void AdventureContext::animationEventsDropped(script::ObjectRef /*entity*/, bool /*isActor*/, std::size_t /*channel*/,
@@ -298,6 +306,12 @@ void AdventureContext::publishAnimationEvents()
     animationEvents_.clear();
     for (const AnimationEventRecord& record : events) {
         Entity target;
+        if (record.item) {
+            target.item = inventory_ != nullptr ? inventory_->find(record.entity) : nullptr;
+            script::CompletionRef completion;
+            if (target.item != nullptr) (void)dispatchEvent(target, record.event, {}, completion);
+            continue;
+        }
         if (record.scene != nullptr) {
             target = {.object = record.scene->object(record.entity), .scene = record.scene};
         } else if (room_ != nullptr && record.actor) {
@@ -395,6 +409,7 @@ const room::AnimationChannels& AdventureContext::channelsOf(const Entity& entity
 {
     return entity.actor != nullptr ? entity.actor->channels()
          : entity.layer != nullptr ? entity.layer->channels()
+         : entity.item != nullptr  ? entity.item->animation.channels()
                                    : entity.object->channels();
 }
 
@@ -643,14 +658,17 @@ NativeResult AdventureContext::playAnimation(const Value& entityValue, std::stri
 {
     auto entity = resolve(entityValue, true);
     if (!entity) return failure(entity.error());
-    if (entity->item != nullptr) {
+    ItemInstance* item = entity->item;
+    if (item != nullptr && !item->isAnimated()) {
+        // A static item: the documented no-op, an operation that has already completed.
         auto completed = script::CompletionToken::create();
         completed->complete();
         return NativeResult::returnValue(Value::fromOperation(completed));
     }
     const Status status = entity->actor != nullptr ? entity->actor->playAnimation(name, channel)
                         : entity->layer != nullptr ? entity->layer->playAnimation(name, channel)
-                                                   : entity->object->playAnimation(name, channel);
+                        : item != nullptr ? item->animation.play(name, channel, inventory_->reporter(*item), describeItem(*item))
+                                          : entity->object->playAnimation(name, channel);
     if (!status) return failure(status.error());
     const room::AnimationChannels& channels = channelsOf(*entity);
     const std::size_t index = *channels.find(channel); // It played, so the channel exists.
@@ -670,7 +688,8 @@ NativeResult AdventureContext::playAnimation(const Value& entityValue, std::stri
         token->setNotAwaitable(concat("animation '", name, "' loops, so its playback never completes; "
                                       "wait for a non-looping animation, or wait(seconds)"));
     }
-    playbacks_.push_back({handle, isActor, entity->scene != nullptr, index, generation, token});
+    // Interface objects' and items' playbacks outlive the room.
+    playbacks_.push_back({handle, isActor, entity->scene != nullptr || item != nullptr, index, generation, token});
     return NativeResult::returnValue(Value::fromOperation(token));
 }
 
@@ -999,15 +1018,19 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
             if (!entity) return failure(entity.error());
             Extent2D size;
             Vec2 hotspot;
-            const auto& sizes = entity->scene != nullptr ? entity->scene->imageSizes() : room_->imageSizes();
+            // Objects' and layers' image sizes: their interface's or the room's (items belong to
+            // neither, and a session may have no room).
+            const auto imageSizes = [&]() -> const auto& {
+                return entity->scene != nullptr ? entity->scene->imageSizes() : room_->imageSizes();
+            };
             if (const room::ImageOverride* image = entity->object != nullptr ? entity->object->imageOverride() : nullptr) {
                 // The image as shown: its display size (whole pixels for the width and height) and
                 // the hotspot that keeps the artwork's anchor.
-                const Vec2 shown = entity->object->imageHotspot(sizes);
+                const Vec2 shown = entity->object->imageHotspot(imageSizes());
                 if (field == Measurement::Size) return NativeResult::returnValue(vec2Value(image->size));
                 size = {static_cast<int>(std::lround(image->size.x)), static_cast<int>(std::lround(image->size.y))};
                 hotspot = shown;
-            } else if (entity->item != nullptr) {
+            } else if (entity->item != nullptr && !entity->item->isAnimated()) {
                 size = entity->item->resource->size;
                 hotspot = entity->item->resource->hotspot;
             } else if (entity->object != nullptr && entity->object->hasText()) {
@@ -1043,10 +1066,12 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
                 hotspot = frame.pivot;
             } else if (entity->object != nullptr && entity->object->definition().sprite) {
                 const auto& definition = entity->object->definition();
+                const auto& sizes = imageSizes();
                 if (const auto found = sizes.find(*definition.sprite); found != sizes.end()) size = found->second;
                 hotspot = definition.pivot;
             } else if (entity->layer != nullptr && entity->layer->definition().sprite) {
                 const auto& definition = entity->layer->definition();
+                const auto& sizes = imageSizes();
                 if (const auto found = sizes.find(*definition.sprite); found != sizes.end()) size = found->second;
                 hotspot = definition.pivot;
             }
@@ -1087,7 +1112,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     natives["get_animation"] = [this, channelArgument](NativeContext&, Arguments a) {
         auto e = resolve(a[0], true);
         if (!e) return failure(e.error());
-        if (e->item != nullptr) return NativeResult::returnValue(Value::fromString(""));
+        if (e->item != nullptr && !e->item->isAnimated()) return NativeResult::returnValue(Value::fromString(""));
         if (e->layer != nullptr && !e->layer->isAnimated()) {
             return NativeResult::error(concat("layer '", e->layer->id(), "' has no animations"));
         }
@@ -1097,6 +1122,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
         const room::AnimationChannels& channels = channelsOf(*e);
         const std::string what = e->actor != nullptr ? concat("actor '", e->actor->id(), "'")
                                : e->layer != nullptr ? concat("layer '", e->layer->id(), "'")
+                               : e->item != nullptr  ? describeItem(*e->item)
                                                      : concat("object '", e->object->id(), "'");
         auto index = channels.require(channelArgument(a, 1), what);
         if (!index) return failure(index.error());
@@ -1107,29 +1133,33 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     };
     // Playback controls: stop ends the playback (its waiters are cancelled at the next publish);
     // pause and resume keep it, and none of them affects walking.
-    using Control = Status (*)(const Entity&, std::string_view);
+    // A static item keeps its documented no-op; an animated one is controlled like an object.
+    using Control = Status (*)(const Entity&, std::string_view, const AdventureContext&);
     const auto control = [this, channelArgument](Control apply) {
         return [this, channelArgument, apply](NativeContext&, Arguments a) {
             auto e = resolve(a[0], true);
             if (!e) return failure(e.error());
-            if (e->item != nullptr) return NativeResult::returnValue();
-            const Status status = apply(*e, channelArgument(a, 1));
+            if (e->item != nullptr && !e->item->isAnimated()) return NativeResult::returnValue();
+            const Status status = apply(*e, channelArgument(a, 1), *this);
             return status ? NativeResult::returnValue() : failure(status.error());
         };
     };
-    natives["stop_animation"] = control([](const Entity& e, std::string_view channel) {
+    natives["stop_animation"] = control([](const Entity& e, std::string_view channel, const AdventureContext& self) {
         return e.actor != nullptr ? e.actor->stopAnimation(channel)
              : e.layer != nullptr ? e.layer->stopAnimation(channel)
+             : e.item != nullptr  ? e.item->animation.stop(channel, self.inventory_->reporter(*e.item), describeItem(*e.item))
                                   : e.object->stopAnimation(channel);
     });
-    natives["pause_animation"] = control([](const Entity& e, std::string_view channel) {
+    natives["pause_animation"] = control([](const Entity& e, std::string_view channel, const AdventureContext&) {
         return e.actor != nullptr ? e.actor->pauseAnimation(channel)
              : e.layer != nullptr ? e.layer->pauseAnimation(channel)
+             : e.item != nullptr  ? e.item->animation.pause(channel, describeItem(*e.item))
                                   : e.object->pauseAnimation(channel);
     });
-    natives["resume_animation"] = control([](const Entity& e, std::string_view channel) {
+    natives["resume_animation"] = control([](const Entity& e, std::string_view channel, const AdventureContext&) {
         return e.actor != nullptr ? e.actor->resumeAnimation(channel)
              : e.layer != nullptr ? e.layer->resumeAnimation(channel)
+             : e.item != nullptr  ? e.item->animation.resume(channel, describeItem(*e.item))
                                   : e.object->resumeAnimation(channel);
     });
 
@@ -1138,10 +1168,11 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     natives["get_animation_speed"] = [this, channelArgument](NativeContext&, Arguments a) {
         auto e = resolve(a[0], true);
         if (!e) return failure(e.error());
-        if (e->item != nullptr) return NativeResult::returnValue(Value::fromFloat(1.0));
+        if (e->item != nullptr && !e->item->isAnimated()) return NativeResult::returnValue(Value::fromFloat(1.0));
         const std::string_view channel = channelArgument(a, 1);
         const Result<std::uint32_t> units = e->actor != nullptr ? e->actor->animationSpeed(channel)
                                           : e->layer != nullptr ? e->layer->animationSpeed(channel)
+                                          : e->item != nullptr  ? e->item->animation.speed(channel, describeItem(*e->item))
                                                                 : e->object->animationSpeed(channel);
         if (!units) return failure(units.error());
         return NativeResult::returnValue(Value::fromFloat(animation::playbackSpeedValue(*units)));
@@ -1156,10 +1187,11 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
                                               " to ", animation::maxPlaybackSpeed, ", not ", speed,
                                               " (pause_animation pauses)"));
         }
-        if (e->item != nullptr) return NativeResult::returnValue();
+        if (e->item != nullptr && !e->item->isAnimated()) return NativeResult::returnValue();
         const std::string_view channel = channelArgument(a, 2);
         const Status status = e->actor != nullptr ? e->actor->setAnimationSpeed(channel, *units)
                             : e->layer != nullptr ? e->layer->setAnimationSpeed(channel, *units)
+                            : e->item != nullptr  ? e->item->animation.setSpeed(channel, *units, describeItem(*e->item))
                                                   : e->object->setAnimationSpeed(channel, *units);
         return status ? NativeResult::returnValue() : failure(status.error());
     };

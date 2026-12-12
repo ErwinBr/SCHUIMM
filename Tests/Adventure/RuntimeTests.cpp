@@ -2828,6 +2828,215 @@ SCHUIMM_TEST(Runtime_InterfaceDrawingUsesVirtualCoordinatesAndStableLayers)
     CHECK_EQ(renderer.texturesCreated, 3);
 }
 
+namespace {
+
+// An orb item animated like a room object: "glow" loops through two frames of different sizes
+// and pivots, "activate" plays once and marks its end, "twinkle" plays on its "spark" channel.
+void addAnimatedOrb(Game& g, std::string_view extraGame = {})
+{
+    g.write("Art/orb.png", test::opaquePng(64, 32));
+    g.write("Art/orb.anim.json", R"({ "version": 1, "clips": {
+      "glow": { "fps": 6, "loop": true, "frames": [
+        { "image": "Art/orb.png", "source": [0, 0, 16, 16], "pivot": [8, 8], "hold": 1 },
+        { "image": "Art/orb.png", "source": [16, 0, 32, 16], "pivot": [16, 8], "hold": 1 } ] },
+      "activate": { "fps": 6, "loop": false, "events": [ { "frame": 3, "event": "activated" } ], "frames": [
+        { "image": "Art/orb.png", "source": [48, 0, 16, 16], "pivot": [8, 8], "hold": 3 } ] },
+      "twinkle": { "fps": 6, "loop": true, "frames": [
+        { "image": "Art/orb.png", "source": [0, 16, 8, 8], "pivot": [4, 4], "hold": 2 } ] } } })");
+    g.write("Items/Orb.item.json", R"({"version":1,"id":"orb","name":"Orb","script":"Items/Orb.sch",
+      "animation_resources": {"main": "Art/orb.anim.json"},
+      "animations": {"glow": {"resource": "main", "clip": "glow"}, "activate": {"resource": "main", "clip": "activate"},
+                     "twinkle": {"resource": "main", "clip": "twinkle"}},
+      "default_animation": "glow", "channels": ["spark"]})");
+    g.write("Items/Orb.sch", R"(item:
+	func activated():
+		print("event activated")
+)");
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png"})");
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","visible":true,"position":[10,10]})");
+    g.write("Game.game.json", gameWithSettings(concat(R"("interfaces":["UI/Panel.interface.json"],
+        "items":["Items/Orb.item.json","Items/Key.item.json"])", extraGame)));
+    g.build();
+    g.newSession();
+}
+
+} // namespace
+
+SCHUIMM_TEST(Items_AnimatedItemsPlayLikeObjects)
+{
+    test::FakeRenderer renderer;
+    std::optional<Game> g;
+    g.emplace(R"(func give():
+	var orb = get_item("orb")
+	add_inventory(orb)
+	set_interface(orb, get_interface("panel"))
+	set_position(orb, vec2(30, 20))
+
+func measure():
+	print(get_size(get_item("orb")))
+	print(get_hotspot(get_item("orb")))
+
+func activate():
+	var orb = get_item("orb")
+	print(get_animation(orb))
+	wait(play_animation(orb, "activate"))
+	print("activated " + get_animation(orb))
+
+func activate_and_leave():
+	spawn activate()
+	change_room(get_room("garden"), Transition.IMMEDIATE)
+
+func sparkle():
+	var orb = get_item("orb")
+	play_animation(orb, "twinkle", "spark")
+	set_animation_speed(orb, 2.0, "spark")
+	print(get_animation(orb, "spark") + " " + str(get_animation_speed(orb, "spark")) + " " + str(get_animation_speed(orb)))
+
+func static_key():
+	var key = get_item("key")
+	wait(play_animation(key, "anything"))
+	stop_animation(key)
+	print("key '" + get_animation(key) + "' " + str(get_animation_speed(key)))
+
+func unknown_animation():
+	play_animation(get_item("orb"), "nope")
+
+func unknown_channel():
+	stop_animation(get_item("orb"), "face")
+
+func hide_and_drop():
+	set_visible(get_item("orb"), False)
+	remove_inventory(get_item("orb"))
+
+func pause_now():
+	pause_game()
+)");
+    addAnimatedOrb(*g);
+    ResourceCache<Image> images(*g->locator, loadImage);
+    TextureCache textures(renderer, images);
+    ItemInstance& orb = *g->runtime->inventory().find("orb");
+    REQUIRE(orb.isAnimated());
+    const auto draw = [&] {
+        renderer.sprites.clear();
+        REQUIRE(g->runtime->drawInterfaces(renderer, textures).has_value());
+        REQUIRE(renderer.sprites.size() == 1);
+        return renderer.sprites[0];
+    };
+    REQUIRE(g->runtime->start("give").has_value());
+    g->frames(1, 0.0);
+    // The first frame, its pivot on the item's position in the panel (10, 10) + (30, 20).
+    Sprite drawn = draw();
+    CHECK(drawn.destination == (RectF{32, 22, 16, 16}));
+    CHECK(drawn.source == std::optional<RectF>(RectF{0, 0, 16, 16}));
+    REQUIRE(g->runtime->start("measure").has_value());
+    g->frames(1, 0.0);
+    CHECK_EQ(g->joined(), std::string("vec2(16.0, 16.0)\nvec2(8.0, 8.0)\n"));
+    const auto pick = [&](Vec2 point) { return g->runtime->context().entityAtScreen(point); };
+    CHECK(pick({26, 30}).asReference().isNull()); // Beside the small frame.
+    // A sixth of a second later the wider frame, with its own pivot: drawing, size and picking
+    // follow it. Drawing twice advances nothing.
+    g->frames(1, 1.0 / 6.0);
+    drawn = draw();
+    CHECK(drawn.destination == (RectF{24, 22, 32, 16}));
+    CHECK(drawn.source == std::optional<RectF>(RectF{16, 0, 32, 16}));
+    CHECK(draw().destination == drawn.destination);
+    REQUIRE(g->runtime->start("measure").has_value());
+    g->frames(1, 0.0);
+    CHECK_EQ(g->joined(), std::string("vec2(32.0, 16.0)\nvec2(16.0, 8.0)\n"));
+    CHECK(pick({26, 30}).is(script::ScriptType::Item));
+    // A second channel draws above base (the latest started playback) at its own speed.
+    REQUIRE(g->runtime->start("sparkle").has_value());
+    g->frames(1, 0.0);
+    CHECK_EQ(g->joined(), std::string("twinkle 2.0 1.0\n"));
+    drawn = draw();
+    CHECK(drawn.destination == (RectF{36, 26, 8, 8}));
+    CHECK(drawn.source == std::optional<RectF>(RectF{0, 16, 8, 8}));
+    // Static items keep their no-ops; an animated item's errors are an object's.
+    REQUIRE(g->runtime->start("static_key").has_value());
+    g->frames(1, 0.0);
+    CHECK_EQ(g->joined(), std::string("key '' 1.0\n"));
+    REQUIRE(g->runtime->start("unknown_animation").has_value());
+    g->frames(1, 0.0);
+    REQUIRE(g->errors.size() == 1);
+    CHECK(g->errors[0].message.contains("item 'orb'"));
+    CHECK(g->errors[0].message.contains("nope"));
+    g->errors.clear();
+    REQUIRE(g->runtime->start("unknown_channel").has_value());
+    g->frames(1, 0.0);
+    REQUIRE(g->errors.size() == 1);
+    CHECK(g->errors[0].message.contains("no animation channel 'face'"));
+    g->errors.clear();
+    // Waiting for a playback, across a room change (items outlive rooms): its end event, then
+    // the waiter.
+    const std::uint64_t generation = orb.animation.channels().base().player.playbackGeneration();
+    REQUIRE(g->runtime->start("activate_and_leave").has_value());
+    g->frames(2, 0.0);
+    CHECK_EQ(g->runtime->activeRoom()->resource().id, std::string("garden"));
+    CHECK_EQ(orb.animation.channels().base().player.playbackGeneration(), generation + 1);
+    const std::string left = g->joined(); // With the garden's own output.
+    CHECK(left.starts_with("glow\n"));
+    CHECK(!left.contains("activated"));
+    g->frames(3, 0.2);
+    const std::string done = g->joined();
+    CHECK(done.contains("event activated\n"));
+    CHECK(done.contains("activated activate\n"));
+    // Hidden and dropped: the playback goes on regardless.
+    REQUIRE(g->runtime->start("hide_and_drop").has_value());
+    g->frames(1, 0.0);
+    const std::uint64_t position = orb.animation.channels().channel(1).player.position();
+    g->frames(1, 0.1);
+    CHECK(orb.animation.channels().channel(1).player.position() != position);
+    // A pauseable item freezes with the game.
+    REQUIRE(g->runtime->start("pause_now").has_value());
+    g->frames(1, 0.0);
+    const std::uint64_t paused = orb.animation.channels().channel(1).player.position();
+    g->frames(3, 0.1);
+    CHECK_EQ(orb.animation.channels().channel(1).player.position(), paused);
+    CHECK(g->errors.empty());
+    g.reset(); // Release textures before the renderer.
+}
+
+SCHUIMM_TEST(Items_AnimatedItemResourcesAreChecked)
+{
+    Game g;
+    addAnimatedOrb(g);
+    const auto gamePath = asset("Game.game.json");
+    const auto fails = [&](std::string_view item, std::string_view message) {
+        g.write("Items/Orb.item.json", item);
+        const auto built = compileGame(*g.locator, gamePath);
+        if (built.has_value()) {
+            std::fprintf(stderr, "  built: %s\n", std::string(item).c_str());
+            return false;
+        }
+        if (!built.error().message.contains(message)) {
+            std::fprintf(stderr, "  got: %s\n", built.error().message.c_str());
+            return false;
+        }
+        return true;
+    };
+    const std::string_view animations = R"("animation_resources": {"main": "Art/orb.anim.json"},
+      "animations": {"glow": {"resource": "main", "clip": "glow"}}, "default_animation": "glow")";
+    CHECK(fails(concat(R"({"version":1,"id":"orb","sprite":"Art/orb.png",)", animations, "}"),
+                "sprite: an item has either a static sprite or animations"));
+    CHECK(fails(concat(R"({"version":1,"id":"orb","hotspot":[1,1],)", animations, "}"),
+                "hotspot: an animated item takes its hotspot from the pivot of each animation frame"));
+    CHECK(fails(R"({"version":1,"id":"orb"})", "an item needs artwork"));
+    CHECK(fails(R"({"version":1,"id":"orb","animation_resources": {"main": "Art/orb.anim.json"},
+      "animations": {"glow": {"resource": "main", "clip": "shine"}}, "default_animation": "glow"})",
+                "animations.glow.clip: no clip 'shine'"));
+    CHECK(fails(R"({"version":1,"id":"orb","animation_resources": {"main": "Art/orb.anim.json"},
+      "animations": {"glow": {"resource": "main", "clip": "glow"}}, "default_animation": "dim"})",
+                "default_animation: no animation 'dim'"));
+    CHECK(fails(concat(R"({"version":1,"id":"orb","channels":["base"],)", animations, "}"), "channels"));
+    g.write("Items/Orb.item.json", concat(R"({"version":1,"id":"orb",)", animations, "}"));
+    const auto built = compileGame(*g.locator, gamePath);
+    REQUIRE(built.has_value());
+    const auto& orb = *(*built)->sources.items[0];
+    CHECK(!orb.sprite.has_value());
+    REQUIRE(orb.animations != nullptr);
+    CHECK_EQ(orb.animations->defaultAnimation, std::string("glow"));
+}
+
 SCHUIMM_TEST(Runtime_PixelPerfectSnapsInterfaceDrawingAndPickingTogether)
 {
     test::FakeRenderer renderer;

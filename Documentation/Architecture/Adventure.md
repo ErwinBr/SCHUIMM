@@ -591,6 +591,38 @@ For static items, `get_animation` returns an empty string (with any channel name
 controls have no effect,
 and `play_animation` returns a completed operation that can safely be passed to `wait`.
 
+### Animated items
+
+An item resource may be animated like a room object ([ResourceFormats.md](ResourceFormats.md#inventory-item-resources)).
+Its default animation starts on base when the session starts, and the animation natives work
+on it exactly as on an animated object: `play_animation` (an operation to wait for, a
+non-looping animation's), `get_animation`, `stop_animation`, `pause_animation`,
+`resume_animation`, `get_animation_speed` and `set_animation_speed`, on base or a declared
+channel; an unknown animation or channel is a script error naming the item.
+
+* **One playback per item**, advanced once per update after the interfaces, whether the item is
+  possessed or not, shown or not, placed in an interface or not: hiding, dropping and picking it
+  up again never restart it. A pauseable item (`pauseable`, `set_pauseable`) freezes while the
+  game is paused; one that is not plays on.
+* **Drawing, size and picking** follow the shown frame (the latest started playback of the
+  channels, as on objects): each frame's pivot sits on the item's position, `get_size` and
+  `get_hotspot` report the frame's rectangle and pivot, and picking uses the frame's alpha. An
+  item whose channels all stopped shows nothing.
+* **Operations and events** outlive rooms, like the item: a `wait(play_animation(item, ...))`
+  goes on across `change_room`. [Animation events](Animation.md#animation-events) run handlers
+  of the item's script (`func activated():`).
+* **As the cursor** (`set_cursor(item)`) the item draws its current frame, pivot on the
+  pointer, from the same playback: the cursor never advances it, and drawing twice in an update
+  shows the same frame.
+* Textures of every frame's image are prepared once, when the item is first drawn or selected
+  as the cursor; alpha masks when the session starts.
+
+Tests: `Items_AnimatedItemResourcesAreChecked` (the format), `Items_AnimatedItemsPlayLikeObjects`
+(frames of different sizes drawn, measured and picked; channels and speed; static items' no-ops;
+errors; a waiter across a room change with the end event; hidden and dropped; pause) and
+`Items_RestoredAnimatedItemsPlayOn` (snapshots with a waiter and a pending start, invalid
+records, the manifest).
+
 ## Interface lifecycle
 
 An interface scene is either **persistent** (`"persistent": true` in its resource) or
@@ -1282,7 +1314,7 @@ and the pointer coordinates used for input and picking retain their precision.
 | Script call | Result |
 |---|---|
 | `set_cursor(id: string)` | selects a declared cursor. Pass `""` to select the operating-system cursor |
-| `set_cursor(target: item)` | selects the item's existing sprite and hotspot |
+| `set_cursor(target: item)` | selects the item's existing sprite and hotspot (an animated item: its current frame and pivot) |
 | `get_cursor() -> string` | returns the selected named cursor ID, or `""` for the operating-system cursor or an item cursor |
 | `get_cursor_item() -> item` | returns the selected item or a typed null |
 | `set_cursor_visible(visible: bool)` | shows or hides whichever cursor is selected in the focused viewport |
@@ -1526,7 +1558,7 @@ The channel comes last, as in `play_animation(target, name, channel)`. Speed bel
 channel: it stays for every later animation there, until it is changed again, and it never
 restarts, pauses or replaces the playback. Speed is not coupled to walking speed. A static room
 object or layer refuses it like the other controls; a static item keeps the documented no-op
-(`get_animation_speed` returns 1.0).
+(`get_animation_speed` returns 1.0); an animated item has speeds like an object.
 
 ```python
 func hurry(cook: actor):

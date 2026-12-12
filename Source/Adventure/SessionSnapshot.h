@@ -33,8 +33,8 @@ namespace schuimm::adventure {
 // participation of objects and layers, forced walks); 4: Part III (camera operations); 5:
 // Milestone 4.10 Part I (animation positions in flicks of timeline frames, no animation clocks);
 // 6: Part II (animation playback channels, operations per channel); 7, 8, 9: Part III (playback
-// speed; pending start events; the channel of a line's talking animation).
-inline constexpr std::uint32_t snapshotSchemaVersion = 9;
+// speed; pending start events; the channel of a line's talking animation); 10: animated items.
+inline constexpr std::uint32_t snapshotSchemaVersion = 10;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
 inline constexpr std::uint32_t engineCompatibilityVersion = 1;
@@ -136,6 +136,8 @@ struct ItemRecord {
     SnapshotReference scene = SnapshotReference::null(script::snapshot::Domain::Interface);
     SnapshotReference behaviour = SnapshotReference::null(script::snapshot::Domain::Behaviour);
     room::Appearance appearance{}; // Opacity and tint only.
+    // An animated item's playback channels (exactly for the items whose resource is animated).
+    std::optional<room::ArtworkAnimation::State> animation;
 };
 
 // What a pause key belongs to: the room (its room-wide key) or an entity (its handle).
@@ -270,8 +272,8 @@ struct InteractionRecord {
 
 // play_animation()'s operation of an actor, object or layer playback.
 struct PlaybackRecord {
-    SnapshotReference entity; // An actor or object (room or interface).
-    bool persistent = false;  // An interface object's: it outlives the room.
+    SnapshotReference entity; // An actor, object (room or interface), layer or item.
+    bool persistent = false;  // An interface object's or an item's: it outlives the room.
     std::string channel;      // The entity's animation channel ("base" or a declared one).
     std::uint64_t generation = 0; // That channel's playback generation.
     SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);

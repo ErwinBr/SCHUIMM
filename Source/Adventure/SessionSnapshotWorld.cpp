@@ -321,10 +321,15 @@ std::optional<std::string> AdventureRuntime::snapshotIneligibility(bool forSave)
 
 namespace {
 
-// The captured playback channels of a live actor, object or layer (null if the id names none).
+// The captured playback channels of a live actor, object, layer or animated item (null if the id
+// names none).
 const room::AnimationChannels::State* channelsOf(const WorldSnapshot& world, Domain domain, SnapshotId id)
 {
     std::size_t index = static_cast<std::size_t>(id);
+    if (domain == Domain::Item) {
+        if (index >= world.items.size() || !world.items[index].animation) return nullptr;
+        return &world.items[index].animation->channels;
+    }
     if (domain == Domain::Actor) {
         if (!world.room || index >= world.room->actors.size()) return nullptr;
         return &world.room->actors[index].state.channels;
@@ -492,7 +497,8 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         auto reference = behaviour(item.behaviour);
         if (!reference) return std::unexpected(reference.error());
         world.items.push_back({item.resource->id, item.name, item.visible, item.interactive, item.pauseable, item.position,
-                               mapper.entity(Domain::Interface, item.scene), *reference, item.appearance});
+                               mapper.entity(Domain::Interface, item.scene), *reference, item.appearance,
+                               item.isAnimated() ? std::optional(item.animation.captureState()) : std::nullopt});
     }
     for (const script::ObjectRef handle : inventory_.contents()) world.inventory.push_back(mapper.entity(Domain::Item, handle));
     world.inventoryChanged = inventory_.changePending();
@@ -607,6 +613,7 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         if (!playbackToken) return std::unexpected(playbackToken.error());
         const Domain domain = playback.actor                                   ? Domain::Actor
                               : mapper.isLive(Domain::Layer, playback.entity.id) ? Domain::Layer
+                              : mapper.isLive(Domain::Item, playback.entity.id)  ? Domain::Item
                                                                                  : Domain::Object;
         PlaybackRecord record{mapper.entity(domain, playback.entity), playback.persistent, {}, playback.generation,
                               *playbackToken};
@@ -984,6 +991,15 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         }
         const snap::ValueRecord expected = self(script::ScriptType::Item, Domain::Item, i);
         if (auto status = behaviourOf(record.behaviour, items[i].behaviour, &expected, name); !status) return status;
+        // Its playback, against its animations (a scratch copy, so the session does not change).
+        if (record.animation.has_value() != items[i].isAnimated()) {
+            return std::unexpected(worldInvalid(name, "animation", items[i].isAnimated() ? "missing" : "the item is not animated"));
+        }
+        if (record.animation) {
+            auto restored = items[i].animation.restored(*record.animation, name);
+            if (!restored) return std::unexpected(worldInvalid(name, "animation", restored.error().message));
+            noteLoops(record.animation->channels, restored->channels());
+        }
     }
     std::set<SnapshotId> possessed;
     for (const Reference& item : world.inventory) {
@@ -1336,8 +1352,8 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         const PlaybackRecord& playback = operations.playbacks[i];
         const std::string name = concat("playback ", i);
         const Domain domain = playback.entity.domain;
-        if (domain != Domain::Actor && domain != Domain::Object && domain != Domain::Layer) {
-            return fail(name, "entity", "not an actor, object or layer");
+        if (domain != Domain::Actor && domain != Domain::Object && domain != Domain::Layer && domain != Domain::Item) {
+            return fail(name, "entity", "not an actor, object, layer or item");
         }
         if (auto status = reference(playback.entity, domain, false, name, "entity"); !status) return status;
         if (playback.entity.state == Reference::State::Live) {
@@ -1345,7 +1361,8 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
                                        : domain == Domain::Object ? world.room->objects.size()
                                        : domain == Domain::Layer  ? world.room->layers.size()
                                                                   : world.room->actors.size();
-            const bool inInterface = domain != Domain::Actor && playback.entity.id >= inRoom;
+            // Items belong to the session, like interface objects.
+            const bool inInterface = domain == Domain::Item || (domain != Domain::Actor && playback.entity.id >= inRoom);
             if (playback.persistent != inInterface) return fail(name, "persistent", "does not match the entity");
             // A playback's end is reported to its operation the moment it happens (and the record
             // goes), so an operation still waiting names the channel's current playback, which
@@ -1814,6 +1831,11 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         item.pauseable = record.pauseable;
         item.position = record.position;
         item.appearance = record.appearance;
+        if (record.animation) {
+            auto restored = item.animation.restored(*record.animation, concat("item '", record.id, "'"));
+            if (!restored) return std::unexpected(restored.error()); // Validated already.
+            item.animation = std::move(*restored);
+        }
         auto scene = mapper.handle(record.scene, Domain::Interface);
         if (!scene) return std::unexpected(scene.error());
         item.scene = *scene;

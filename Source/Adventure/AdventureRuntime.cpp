@@ -118,6 +118,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     }
     natives.context().setInterfaces(&runtime->interfaces_);
     natives.context().inventory_ = &runtime->inventory_;
+    runtime->inventory_.setEventListener(&natives.context());
     natives.context().fonts_ = runtime->fonts_.get();
     natives.context().audio_ = runtime->audio_.get();
     natives.context().music_ = runtime->music_.get();
@@ -173,6 +174,7 @@ AdventureRuntime::~AdventureRuntime()
     natives_.context().unloadInterface_ = nullptr;
     natives_.context().cancelAll("destroyed", true);
     natives_.context().inventory_ = nullptr;
+    inventory_.setEventListener(nullptr);
     natives_.context().resetSpeech(nullptr);
     natives_.context().fonts_ = nullptr;
     natives_.context().audio_ = nullptr;
@@ -535,16 +537,27 @@ void AdventureRuntime::drawCursor(Renderer2D& renderer)
 
     const Texture* texture = nullptr;
     Vec2 hotspot;
+    if (game_.pixelPerfect) *position = {std::round(position->x), std::round(position->y)};
     if (const auto selected = context().cursor_) {
         texture = cursorTextures_[*selected].get();
         hotspot = game_.cursors[*selected].hotspot;
     } else if (const auto* item = inventory_.find(context().cursorItem_)) {
+        if (item->isAnimated()) {
+            // The item's current frame (its own playback, never advanced here), its pivot on the
+            // pointer.
+            const auto shown = item->spriteAt(*position);
+            if (!shown || item->textures == nullptr) return;
+            const Transform2D previousView = renderer.view();
+            renderer.resetView();
+            renderer.drawSprite(room::makeSprite(*shown, *item->textures, 0, nullptr));
+            renderer.setView(previousView);
+            return;
+        }
         texture = item->texture.get();
         hotspot = item->resource->hotspot;
     }
     if (texture == nullptr) return;
     const auto size = texture->size();
-    if (game_.pixelPerfect) *position = {std::round(position->x), std::round(position->y)};
     const Vec2 topLeft = *position - hotspot;
     const Transform2D previousView = renderer.view();
     renderer.resetView();
@@ -614,6 +627,12 @@ void AdventureRuntime::update(double deltaSeconds)
     // following of the camera's target. Their completions are delivered by publish() below.
     if (room_ && !roomFrozen) context().updateCamera(deltaSeconds);
     for (const auto& scene : interfaces_) scene->update(deltaSeconds, paused);
+    // Animated items, possessed or not, shown or not: once per update, after the interfaces
+    // (their events and ends are delivered by publish() below). A pauseable item freezes with
+    // the game; one that is not plays on.
+    inventory_.updateAnimations(animation::animationFlicks(deltaSeconds), [this](const ItemInstance& item) {
+        return context().frozen(item.handle.id);
+    });
     // Speech timers run on the same clock as the room: their outcomes are delivered just below.
     // Audio first: a voiced line ends in the same update as its recording. Music fades first
     // of all, so a faded-out voice is released in the same update.

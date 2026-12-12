@@ -204,9 +204,8 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   drawn and picked: an entity's logical position, interaction position, navigation and depth stay
   in room space, and the camera follows logical positions. Actors and items cannot be rotated or
   flipped; text objects cannot be flipped. Items have no authored opacity or tint (scripts only).
-* [Animation events](Animation.md#animation-events) start handlers without arguments, on actors
-  and objects only (scenery layers have no behaviour; inventory items and cursors are not
-  animated yet). At most 1024 events per channel and 4096 in all are delivered per update; the
+* [Animation events](Animation.md#animation-events) start handlers without arguments, on actors,
+  objects and items only (scenery layers and cursors have no behaviour). At most 1024 events per channel and 4096 in all are delivered per update; the
   rest are dropped with a logged warning. Handlers started by an update run after the coroutines
   that were already running, in start order, also a waiter of the playback whose last-frame
   event started them.
@@ -285,7 +284,8 @@ Language scope (version 4.5, see [Language.md](../Scripting/Language.md#12-limit
 
 Inventory supports one ordered collection per game session. Item quantities and currency
 are represented in script. Each item can be placed in one interface scene at a time.
-Animated item artwork is deferred. Games author inventory layout, selection and combinations
+Items are animated like room objects (sprite frames, channels, speed, events), not rigged.
+Games author inventory layout, selection and combinations
 in script. Interface scenes and their objects are declared in resources. Modality affects
 picking; scripts decide how to handle the resulting mouse event. Session snapshots keep the
 inventory (Snapshots.md), also in save files (SaveFiles.md).

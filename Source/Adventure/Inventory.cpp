@@ -3,6 +3,8 @@
 #include "Adventure/AdventureContext.h"
 #include "Adventure/InterfaceScene.h"
 #include "Core/Common/StringBuilder.h"
+#include "Room/RoomInstance.h"
+#include "Room/RoomLibrary.h"
 #include "Script/Runtime/EntityHandles.h"
 
 #include <algorithm>
@@ -30,7 +32,33 @@ Status Inventory::initialize(std::span<const std::shared_ptr<const ItemResource>
             if (!instance) return std::unexpected(instance.error());
             state = std::move(*instance);
         }
-        auto mask = assets.loadAlphaMask(resource->sprite);
+        if (resource->animations) {
+            // Every image its frames use, for picking; each frame's rectangle lies inside it.
+            std::map<AssetPath, std::shared_ptr<const room::AlphaMask>> masks;
+            for (const auto& [path, animations] : resource->animations->resources) {
+                for (const auto& clip : animations->clips) {
+                    for (const auto& frame : clip.frames) {
+                        const AssetPath& image = frame.sprite.image;
+                        if (!masks.contains(image)) {
+                            auto mask = assets.loadAlphaMask(image);
+                            if (!mask) return std::unexpected(mask.error());
+                            masks.emplace(image, std::move(*mask));
+                        }
+                        const Extent2D size = masks.at(image)->size();
+                        const RectI& source = frame.sprite.source;
+                        if (source.x + source.width > size.width || source.y + source.height > size.height) {
+                            return makeError(ErrorCode::InvalidData, concat("item '", resource->id, "': animation source rectangle exceeds '",
+                                                                            image.view(), "'"));
+                        }
+                    }
+                }
+            }
+            instances.push_back({.resource = resource, .handle = handle, .behaviour = std::move(state),
+                                 .name = resource->name, .pauseable = resource->pauseable,
+                                 .animation = room::ArtworkAnimation(resource->animations), .masks = std::move(masks)});
+            continue;
+        }
+        auto mask = assets.loadAlphaMask(*resource->sprite);
         if (!mask) return std::unexpected(mask.error());
         if ((*mask)->size() != resource->size) return makeError(ErrorCode::InvalidData, "item image size changed while loading");
         instances.push_back({.resource = resource, .handle = handle, .behaviour = std::move(state),
@@ -138,22 +166,51 @@ std::vector<ItemInstance*> Inventory::presentedItems(script::ObjectRef scene)
     return result;
 }
 
-room::RoomSprite ItemInstance::sprite() const
+std::optional<room::RoomSprite> ItemInstance::spriteAt(Vec2 hotspotPosition) const
 {
+    if (isAnimated()) return animation.frameSprite(hotspotPosition);
     const auto size = resource->size;
-    const auto topLeft = position - resource->hotspot;
-    return {resource->sprite, {0, 0, size.width, size.height},
-            {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)}, false, nullptr};
+    const auto topLeft = hotspotPosition - resource->hotspot;
+    return room::RoomSprite{*resource->sprite, {0, 0, size.width, size.height},
+                            {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)}, false,
+                            nullptr};
 }
 
-Status ItemInstance::prepareTexture(TextureCache& textures)
+bool ItemInstance::covers(const room::RoomSprite& shown, Vec2 point) const
 {
+    return isAnimated() ? room::sceneSpriteCovers(shown, point, masks) : room::sceneSpriteCovers(shown, point, *mask);
+}
+
+Status ItemInstance::prepareTexture(TextureCache& cache)
+{
+    if (isAnimated()) {
+        if (textures) return {};
+        room::SceneArtwork artwork;
+        artwork.objectAnimations.push_back(resource->animations);
+        auto prepared = room::RoomTextures::prepareScene(cache, artwork);
+        if (!prepared) return std::unexpected(prepared.error());
+        textures = std::make_shared<const room::RoomTextures>(std::move(*prepared));
+        return {};
+    }
     if (texture) return {};
-    auto loaded = textures.load(ResourceId<Image>(resource->sprite));
+    auto loaded = cache.load(ResourceId<Image>(*resource->sprite));
     if (!loaded) return std::unexpected(loaded.error());
     if ((*loaded)->size() != resource->size) return makeError(ErrorCode::InvalidData, "item texture size differs from its artwork");
     texture = std::move(*loaded);
     return {};
+}
+
+const Texture* ItemInstance::textureOf(const room::RoomSprite& shown) const
+{
+    if (!isAnimated()) return texture.get();
+    return textures != nullptr && shown.image ? textures->find(*shown.image) : nullptr;
+}
+
+void Inventory::updateAnimations(std::uint64_t flicks, const std::function<bool(const ItemInstance&)>& frozen) noexcept
+{
+    for (ItemInstance& item : items_) {
+        if (item.isAnimated() && !frozen(item)) item.animation.update(flicks, reporter(item));
+    }
 }
 
 Result<script::DispatchResult> Inventory::dispatch(const ItemInstance& item, std::string_view event,

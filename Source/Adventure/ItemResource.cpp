@@ -1,5 +1,7 @@
 #include "Adventure/ItemResource.h"
 
+#include "Room/ActorLibrary.h"
+#include "Room/AnimationEndLoader.h"
 #include "Room/SpeechStyleLoader.h"
 
 #include "Core/Common/StringBuilder.h"
@@ -19,6 +21,7 @@ struct ItemDefinition {
     std::string name;
     std::optional<AssetPath> sprite;
     std::optional<Vec2> hotspot;
+    std::optional<room::ObjectAnimationConfig> animation;
     std::optional<AssetPath> script;
     room::SpeechStyle speech;
     bool pauseable = true;
@@ -32,7 +35,8 @@ public:
     {
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "item resource", 1, 1, version));
-        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "sprite", "hotspot", "script", "speech", "pauseable"}));
+        SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "sprite", "hotspot", "animation_resources", "animations",
+                                               "default_animation", "channels", "script", "speech", "pauseable"}));
         ItemDefinition item;
         const Json* field = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "id", field));
@@ -41,8 +45,23 @@ public:
         if (const Json* name = optional(root, "name")) {
             SCHUIMM_JSON_TRY(readString(*name, "name", item.name));
         }
-        SCHUIMM_JSON_TRY(required(root, "", "sprite", field));
-        SCHUIMM_JSON_TRY(readAssetPath(*field, "sprite", item.sprite));
+        // Artwork: a sprite or animations, like a room object's.
+        const bool animated = optional(root, "animation_resources") != nullptr || optional(root, "animations") != nullptr ||
+                              optional(root, "default_animation") != nullptr || optional(root, "channels") != nullptr;
+        if (const Json* sprite = optional(root, "sprite")) {
+            if (animated) {
+                return fail("sprite", "an item has either a static sprite or animations "
+                                      "(animation_resources, animations, default_animation), not both");
+            }
+            SCHUIMM_JSON_TRY(readAssetPath(*sprite, "sprite", item.sprite));
+        } else if (animated) {
+            if (optional(root, "hotspot") != nullptr) {
+                return fail("hotspot", "an animated item takes its hotspot from the pivot of each animation frame");
+            }
+            SCHUIMM_JSON_TRY(room::readObjectAnimation(*this, root, "", item.animation.emplace()));
+        } else {
+            return fail("", "an item needs artwork: a sprite or animations (animation_resources, animations, default_animation)");
+        }
         if (const Json* hotspot = optional(root, "hotspot")) {
             item.hotspot.emplace();
             SCHUIMM_JSON_TRY(readPoint(*hotspot, "hotspot", *item.hotspot));
@@ -64,7 +83,7 @@ public:
 } // namespace
 
 Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPath& asset,
-                                      ResourceCache<ImageInfo>& images)
+                                      ResourceCache<ImageInfo>& images, room::ActorLibrary& animations)
 {
     auto bytes = locator.readBytes(asset, 1u << 20);
     if (!bytes) return makeError(bytes.error().code, concat(asset.view(), ": ", bytes.error().message));
@@ -73,6 +92,13 @@ Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPa
         return decoder.decodeRoot(root);
     });
     if (!definition) return std::unexpected(definition.error());
+    if (definition->animation) {
+        const room::AnimationLoader load = [&animations](const AssetPath& path) { return animations.loadAnimation(path); };
+        auto set = room::resolveObjectAnimations(*definition->animation, load);
+        if (!set) return makeError(set.error().code, concat(asset.view(), ": ", set.error().message));
+        return ItemResource{std::move(definition->id), std::move(definition->name), std::nullopt, {}, {}, std::move(*set),
+                            std::move(definition->script), std::move(definition->speech), definition->pauseable};
+    }
     auto image = images.load(ResourceId<ImageInfo>(*definition->sprite));
     if (!image) {
         return makeError(image.error().code, concat(asset.view(), ": sprite: ", image.error().message));
@@ -85,7 +111,7 @@ Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPa
                                                         (*image)->size.width, "x", (*image)->size.height, " image"));
     }
     return ItemResource{std::move(definition->id), std::move(definition->name), std::move(*definition->sprite),
-                        hotspot, (*image)->size, std::move(definition->script), std::move(definition->speech),
+                        hotspot, (*image)->size, nullptr, std::move(definition->script), std::move(definition->speech),
                         definition->pauseable};
 }
 
@@ -93,11 +119,12 @@ Result<std::vector<std::shared_ptr<const ItemResource>>> loadGameItems(const Ass
                                                                       std::span<const AssetPath> items)
 {
     ResourceCache<ImageInfo> images(locator, loadImageInfo);
+    room::ActorLibrary animations(locator);
     std::map<std::string_view, std::size_t, std::less<>> ids;
     std::vector<std::shared_ptr<const ItemResource>> resources;
     resources.reserve(items.size());
     for (std::size_t i = 0; i < items.size(); ++i) {
-        auto item = loadItemResource(locator, items[i], images);
+        auto item = loadItemResource(locator, items[i], images, animations);
         if (!item) return std::unexpected(item.error());
         auto resource = std::make_shared<const ItemResource>(std::move(*item));
         const auto [first, inserted] = ids.try_emplace(resource->id, i);

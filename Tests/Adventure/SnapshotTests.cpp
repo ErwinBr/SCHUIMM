@@ -298,12 +298,12 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     // (light maps, perspective participation, forced walks), Part III (the camera's requested
     // position, smoothing, dead zone, movement and zoom) and Milestone 4.10 Part I (animation
     // positions in flicks, no animation clocks), Part II (animation playback channels) and
-    // Part III (playback speed, then animation events, then talking channels).
-    static_assert(snapshotSchemaVersion == 9u);
-    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
+    // Part III (playback speed, then animation events, talking channels, animated items).
+    static_assert(snapshotSchemaVersion == 10u);
+    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 9)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 10)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -2400,6 +2400,104 @@ func cook_2_chats():
         (void)w.joined();
         for (int i = at; i < 90; ++i) {
             if (i == 10) w.call("wave_at_it");
+            w.frames(1, steps[i % 6]);
+            CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+        }
+    }
+}
+
+SCHUIMM_TEST(Items_RestoredAnimatedItemsPlayOn)
+{
+    // The coin is animated: "spin" loops, "flip" plays once (a waiter, and an event at its end).
+    const auto withAnimatedCoin = [](const WorldGame& g) {
+        g.write("Art/coin.anim.json", R"({ "version": 1, "clips": {
+  "spin": { "fps": 12, "loop": true, "frames": [
+    { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 8], "hold": 2 },
+    { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [16, 8], "hold": 3 } ] },
+  "flip": { "fps": 12, "loop": false, "events": [ { "frame": 7, "event": "flipped" } ], "frames": [
+    { "image": "Art/sheet.png", "source": [0, 16, 16, 16], "pivot": [8, 8], "hold": 7 } ] } } })");
+        g.write("Items/Coin.item.json", R"({"version":1,"id":"coin","script":"Items/Coin.sch",
+  "animation_resources": {"main": "Art/coin.anim.json"},
+  "animations": {"spin": {"resource": "main", "clip": "spin"}, "flip": {"resource": "main", "clip": "flip"}},
+  "default_animation": "spin", "channels": ["shine"]})");
+        g.write("Items/Coin.sch", R"(item:
+	func flipped():
+		print("coin flipped")
+)");
+        auto global = fs::readFile(path::join(g.root, "Scripts/Global.sch"));
+        REQUIRE(global.has_value());
+        std::string script(reinterpret_cast<const char*>(global->data()), global->size());
+        script += R"(
+func flip_coin():
+	var coin = get_item("coin")
+	set_animation_speed(coin, 0.7)
+	play_animation(coin, "spin", "shine")
+	wait(play_animation(coin, "flip"))
+	print("flip done " + get_animation(coin))
+)";
+        g.write("Scripts/Global.sch", script);
+    };
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    const auto start = [](WorldGame& w) {
+        (void)w.joined();
+        w.call("flip_coin");
+        w.frames(1, 0.0);
+        (void)w.joined();
+    };
+    std::vector<std::string> straight;
+    std::string all;
+    {
+        WorldGame w(nullptr, std::nullopt, withAnimatedCoin);
+        start(w);
+        for (int i = 0; i < 80; ++i) {
+            w.frames(1, steps[i % 6]);
+            straight.push_back(describe(w) + w.joined());
+            all += straight.back();
+        }
+        CHECK(w.errors.empty());
+    }
+    CHECK(all.contains("coin flipped\n"));
+    CHECK(all.contains("flip done flip\n"));
+    {
+        // The manifest lists the item's animation resource and the images of its frames.
+        WorldGame w(nullptr, std::nullopt, withAnimatedCoin);
+        auto manifest = buildGameManifest(*w.locator, asset("Game.game.json"));
+        REQUIRE(manifest.has_value());
+        const ManifestEntry* animation = find(*manifest, "Art/coin.anim.json");
+        REQUIRE(animation != nullptr);
+        CHECK(animation->role == ManifestRole::Resource);
+        const ManifestEntry* image = find(*manifest, "Art/sheet.png");
+        REQUIRE(image != nullptr);
+        CHECK(image->role == ManifestRole::Media);
+    }
+    for (const int at : {0, 9, 30}) { // A pending start; mid-flip with a waiter; after it.
+        WorldGame w(nullptr, std::nullopt, withAnimatedCoin);
+        start(w);
+        for (int i = 0; i < at; ++i) {
+            w.frames(1, steps[i % 6]);
+            (void)w.joined();
+        }
+        auto snapshot = w.session->captureSnapshot();
+        REQUIRE(snapshot.has_value());
+        REQUIRE(snapshot->world.items.size() == 2);
+        CHECK(!snapshot->world.items[0].animation.has_value()); // The key is static.
+        REQUIRE(snapshot->world.items[1].animation.has_value());
+        if (at == 9) {
+            CHECK(std::ranges::any_of(snapshot->operations.playbacks, [](const PlaybackRecord& playback) {
+                return playback.entity.domain == script::snapshot::Domain::Item && playback.persistent;
+            }));
+            const SessionSnapshot& s0 = *snapshot;
+            expectRejected(w, s0, "static item animated", "the item is not animated",
+                           [](SessionSnapshot& s) { s.world.items[0].animation = s.world.items[1].animation; });
+            expectRejected(w, s0, "animation missing", "missing", [](SessionSnapshot& s) { s.world.items[1].animation.reset(); });
+            expectRejected(w, s0, "a channel too many", "item 'coin'", [](SessionSnapshot& s) {
+                s.world.items[1].animation->channels.channels.push_back(s.world.items[1].animation->channels.channels.back());
+            });
+        }
+        w.frames(5, 0.05); // Diverge, then go back.
+        REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+        (void)w.joined();
+        for (int i = at; i < 80; ++i) {
             w.frames(1, steps[i % 6]);
             CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
         }

@@ -317,7 +317,10 @@ std::optional<RectF> InterfaceScene::artworkScreenBounds(const room::RoomObject&
 
 RectF InterfaceScene::itemScreenBounds(const ItemInstance& item) const
 {
-    return screenSprite(item.sprite()).destination;
+    // An animated item without a frame shown has no extent: a point at its hotspot.
+    const auto shown = item.sprite();
+    if (!shown) return RectF{screenPosition(item.position).x, screenPosition(item.position).y, 0.0f, 0.0f};
+    return screenSprite(*shown).destination;
 }
 
 std::vector<std::string> InterfaceScene::unknownFonts(const std::function<bool(std::string_view)>& known) const
@@ -352,8 +355,8 @@ InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition, std::span<I
         const bool transparent = appearance.opacity <= 0.0f;
         if (entry->kind == room::RoomDrawKind::Item) {
             const auto& item = *items[entry->index];
-            if (item.interactive && !transparent &&
-                room::sceneSpriteCovers(screenSprite(item.sprite()), screenPosition, *item.mask)) {
+            const auto shown = item.sprite();
+            if (item.interactive && !transparent && shown && item.covers(screenSprite(*shown), screenPosition)) {
                 return {script::Value::fromItem(item.handle)};
             }
             continue;
@@ -411,13 +414,19 @@ Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const>
         const room::Appearance& appearance = appearanceOf(entry, items);
         if (entry.kind == room::RoomDrawKind::Item) {
             const auto& item = *items[entry.index];
-            if (!item.texture) {
+            if (!item.texture && !item.textures) {
                 return makeError(ErrorCode::InvalidState, concat("item texture not prepared for '", item.resource->id, "'"));
             }
-            if (appearance.opacity <= 0.0f) continue;
+            const auto shown = item.sprite();
+            if (appearance.opacity <= 0.0f || !shown) continue;
+            const room::RoomSprite placed = screenSprite(*shown);
             Sprite drawn;
-            drawn.texture = item.texture.get();
-            drawn.destination = screenSprite(item.sprite()).destination;
+            if (item.isAnimated()) {
+                drawn = room::makeSprite(placed, *item.textures, 0, nullptr); // The frame's page and rectangle.
+            } else {
+                drawn.texture = item.texture.get();
+                drawn.destination = placed.destination;
+            }
             drawn.tint = room::tintColor(appearance.tint, appearance.opacity);
             renderer.drawSprite(drawn);
         } else if (entry.kind == room::RoomDrawKind::Object && objects_[entry.index].showsText()) {

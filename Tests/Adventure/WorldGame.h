@@ -903,6 +903,7 @@ inline std::string describe(WorldGame& w)
         text += concat("item ", item.resource->id, " '", item.name, "' visible ", item.visible, " pauseable ", item.pauseable,
                        describeAppearance(item.appearance),
                        " scene ", scene != nullptr ? scene->id() : std::string("-"), "\n");
+        if (item.isAnimated()) text += concat("  animation ", describeChannels(item.animation.channels()), "\n");
     }
     text += "inventory";
     for (const script::ObjectRef handle : inventory.contents()) text += concat(" ", inventory.find(handle)->resource->id);
