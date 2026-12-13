@@ -56,16 +56,27 @@ bool AnimationChannels::select(std::size_t index, std::string_view animation, Ch
                                const PlaybackReporter& reporter)
 {
     Channel& channel = channels_[index];
-    const bool request = animation != channel.animation || selection == Selection::Play;
+    const bool otherAnimation = animation != channel.animation;
+    const bool request = otherAnimation || selection != Selection::Continue;
     // `animation` may refer to channel.animation itself: copy before assigning.
     std::string name(animation);
     channel.animation = std::move(name);
     channel.flipX = clip.flipX;
     channel.end = clip.end;
     bool started = false;
-    if (!(clip.clip == channel.player.clip()) || selection == Selection::Play) {
+    const bool sameClip = clip.clip == channel.player.clip();
+    if (!sameClip || selection != Selection::Continue) {
         const std::uint64_t before = channel.player.playbackGeneration();
-        started = channel.player.play(std::move(clip.clip));
+        const animation::PlaybackStatus status = channel.player.status();
+        if (selection == Selection::Request && otherAnimation && sameClip &&
+            (status == animation::PlaybackStatus::Playing || status == animation::PlaybackStatus::Paused)) {
+            // Another logical animation on the same clip: a playback of its own (play() would
+            // take it for the one already playing).
+            channel.player.restart();
+            started = true;
+        } else {
+            started = channel.player.play(std::move(clip.clip));
+        }
         report(index, before, reporter);
     }
     if (started && request) channel.precedence = nextPrecedence_++;

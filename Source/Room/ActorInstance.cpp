@@ -303,7 +303,7 @@ void ActorInstance::stopWalking()
     if (!movement_.isMoving()) return;
     endWalk(MovementOutcome::Stopped);
     // The idle animation was checked for every facing of the walk when it was accepted.
-    const Status idle = changeAnimation(resource_->movement->idleAnimation, facing_, RestartFinished::No);
+    const Status idle = changeAnimation(resource_->movement->idleAnimation, facing_, AnimationChannels::Selection::Continue);
     SCHUIMM_ASSERT(idle.has_value(), "the idle animation resolves for every facing of an accepted walk");
 }
 
@@ -318,7 +318,7 @@ void ActorInstance::beginWalk(MovementRequestId request, Vec2 requested, Vec2 re
     // the walk clip is still playing: the same clip continues (continuous walking).
     pendingIdle_ = false;
     const Status walk = changeAnimation(resource_->movement->walkAnimation, facing,
-                                        newRequest ? RestartFinished::Yes : RestartFinished::No);
+                                        newRequest ? AnimationChannels::Selection::Play : AnimationChannels::Selection::Continue);
     SCHUIMM_ASSERT(walk.has_value(), "the walk animation was checked for every facing of the walk");
     if (newRequest) channels_.resume(0);
 }
@@ -338,7 +338,7 @@ void ActorInstance::settleIdle() noexcept
     if (!pendingIdle_) return;
     pendingIdle_ = false;
     // The idle animation was checked for every facing of the walk when it was accepted.
-    const Status idle = changeAnimation(resource_->movement->idleAnimation, facing_, RestartFinished::No);
+    const Status idle = changeAnimation(resource_->movement->idleAnimation, facing_, AnimationChannels::Selection::Continue);
     SCHUIMM_ASSERT(idle.has_value(), "the idle animation resolves for every facing of an accepted walk");
 }
 
@@ -357,18 +357,18 @@ void ActorInstance::advanceMovement(double seconds)
         // scripts had their chance to walk on (settleIdle).
         Facing facing = facing_;
         if (step.lastDirection) facing = facingFromDirection(*step.lastDirection).value_or(facing_);
-        const Status walk = changeAnimation(config.walkAnimation, facing, RestartFinished::No);
+        const Status walk = changeAnimation(config.walkAnimation, facing, AnimationChannels::Selection::Continue);
         SCHUIMM_ASSERT(walk.has_value(), "the walk animation was checked for every facing of the walk");
         pendingIdle_ = true;
     } else if (step.segmentChanged) {
         if (const auto facing = facingFromDirection(movement_.segmentDirection())) {
-            const Status walk = changeAnimation(config.walkAnimation, *facing, RestartFinished::No);
+            const Status walk = changeAnimation(config.walkAnimation, *facing, AnimationChannels::Selection::Continue);
             SCHUIMM_ASSERT(walk.has_value(), "the walk animation was checked for every facing of the walk");
         }
     }
 }
 
-Status ActorInstance::changeAnimation(std::string_view name, Facing facing, RestartFinished restart)
+Status ActorInstance::changeAnimation(std::string_view name, Facing facing, AnimationChannels::Selection selection)
 {
     // Resolve the whole combination first: nothing changes unless it resolves.
     auto clip = resource_->resolve(name, facing);
@@ -391,16 +391,15 @@ Status ActorInstance::changeAnimation(std::string_view name, Facing facing, Rest
         if (turned) refaceChannels();
         return {};
     }
-    // A different clip starts from its beginning; for the same clip, an explicit request (Play)
-    // restarts it only if it is stopped or finished and leaves it untouched if it is playing or
-    // paused.
-    const bool started = channels_.select(0, name, channelClip(std::move(*clip)),
-                                          restart == RestartFinished::Yes ? AnimationChannels::Selection::Play
-                                                                          : AnimationChannels::Selection::Continue,
-                                          reporter());
+    // A different clip starts from its beginning; for the same clip, Play and Request restart it
+    // only if it is stopped or finished and leave it untouched if it is playing or paused, except
+    // that an explicit Request for another logical animation is a playback of its own
+    // (AnimationChannels::select). A walk starting (Play) or idling (Continue) on a clip shared
+    // with the animation before it goes on without a restart.
+    const bool started = channels_.select(0, name, channelClip(std::move(*clip)), selection, reporter());
     // A new logical request: another animation, or the same one explicitly played again. A
     // facing change (same animation, perhaps another clip) is not one.
-    if (otherAnimation || (restart == RestartFinished::Yes && started)) ++animationSelection_;
+    if (otherAnimation || (selection != AnimationChannels::Selection::Continue && started)) ++animationSelection_;
     if (turned) refaceChannels();
     return {};
 }
@@ -420,7 +419,7 @@ void ActorInstance::refaceChannels()
 // animation from then on (the walk would otherwise change it again at its next waypoint).
 Status ActorInstance::setAnimation(std::string_view name, Facing facing)
 {
-    auto status = changeAnimation(name, facing, RestartFinished::No);
+    auto status = changeAnimation(name, facing, AnimationChannels::Selection::Continue);
     if (status) endWalk(MovementOutcome::Stopped);
     return status;
 }
@@ -429,7 +428,7 @@ Status ActorInstance::setFacing(Facing facing)
 {
     // A pending idle settles in the new facing (an approach ends idle, facing its target).
     const std::string& animation = pendingIdle_ ? resource_->movement->idleAnimation : channels_.base().animation;
-    auto status = changeAnimation(animation, facing, RestartFinished::No);
+    auto status = changeAnimation(animation, facing, AnimationChannels::Selection::Continue);
     if (status) endWalk(MovementOutcome::Stopped);
     return status;
 }
@@ -439,13 +438,13 @@ Status ActorInstance::playAnimation(std::string_view name, std::string_view chan
     const auto index = channels_.require(channel, concat("actor '", id_, "'"));
     if (!index) return std::unexpected(index.error());
     if (*index == 0) {
-        auto status = changeAnimation(name, facing_, RestartFinished::Yes);
+        auto status = changeAnimation(name, facing_, AnimationChannels::Selection::Request);
         if (status) endWalk(MovementOutcome::Stopped);
         return status;
     }
     auto clip = resource_->resolve(name, facing_);
     if (!clip) return std::unexpected(clip.error());
-    (void)channels_.select(*index, name, channelClip(std::move(*clip)), AnimationChannels::Selection::Play, reporter());
+    (void)channels_.select(*index, name, channelClip(std::move(*clip)), AnimationChannels::Selection::Request, reporter());
     return {};
 }
 

@@ -276,7 +276,6 @@ public:
 
 private:
     friend class RoomInstance;
-    enum class RestartFinished { No, Yes };
 
     // For RoomInstance::walkTo and forceWalk, after they validated the request.
     void beginWalk(MovementRequestId request, Vec2 requested, Vec2 resolved, std::vector<Vec2> path, Facing facing,
@@ -289,7 +288,9 @@ private:
     void advanceMovement(double seconds);
 
     // base's animation and the facing together; turning re-resolves the other channels.
-    Status changeAnimation(std::string_view name, Facing facing, RestartFinished restart);
+    // `selection` as AnimationChannels::select: Continue for turning, walking on and idling,
+    // Play for a new walk, Request for an explicit request (playAnimation).
+    Status changeAnimation(std::string_view name, Facing facing, AnimationChannels::Selection selection);
     enum class Control { Restart, Pause, Resume, Stop };
     [[nodiscard]] bool control(std::size_t channel, Control control) noexcept;
     [[nodiscard]] Status control(std::string_view channel, Control control);

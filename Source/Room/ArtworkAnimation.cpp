@@ -45,7 +45,7 @@ Status ArtworkAnimation::play(std::string_view name, std::string_view channel, c
     if (!index) return std::unexpected(index.error());
     const ObjectAnimation* entry = animations_->find(name);
     if (entry == nullptr) return makeError(ErrorCode::NotFound, concat(what, " has no animation '", name, "'"));
-    (void)channels_.select(*index, name, {entry->clip, false, entry->end}, AnimationChannels::Selection::Play, reporter);
+    (void)channels_.select(*index, name, {entry->clip, false, entry->end}, AnimationChannels::Selection::Request, reporter);
     return {};
 }
 

@@ -435,6 +435,8 @@ private:
     // has its selection and the actor is not walking; another channel still plays (or pauses, or
     // holds) its playback.
     [[nodiscard]] bool stillTalking(const room::ActorInstance& actor, std::size_t channel, std::uint64_t mark) const;
+    // stillTalking, and the playback is playing or paused: a line may hand it to the next line.
+    [[nodiscard]] bool canHandOver(const room::ActorInstance& actor, std::size_t channel, std::uint64_t mark) const;
     [[nodiscard]] script::NativeResult say(const script::NativeContext& context, const script::Value* speaker, std::string text,
                                            std::optional<double> duration, std::optional<std::string> voice);
     // Queues the release of the talking animation the line owns (settleTalking).

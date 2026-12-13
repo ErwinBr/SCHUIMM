@@ -356,7 +356,10 @@ What is recorded:
   finish them.
 * **Cursor:** the cursor or the item shown as cursor, whether it is visible, and an animated
   cursor's playback (present exactly when the selected cursor is animated; checked against its
-  clip; restoring never restarts it).
+  clip; restoring never restarts it). The playback must be one a cursor can reach: playing, or
+  finished on a clip that does not loop; at speed 1 with no remainder; a generation from 1 to
+  the playback counter's bound. Anything else (paused, stopped, finished on a looping clip,
+  another speed) is rejected, never corrected. Animated item cursors are item records.
 * **Speech settings:** `set_speech_*()` overrides of entities that still exist (overrides of
   destroyed entities can never apply again and are left out) and the narration position.
 * **Room fade:** amount, target, rate, colour and token.

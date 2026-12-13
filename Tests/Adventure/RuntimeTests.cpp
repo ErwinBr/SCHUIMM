@@ -7212,6 +7212,43 @@ const room::AnimationChannels::Channel& speechChannel(Game& g)
     return g.runtime->activeRoom()->actor("cook")->channels().channel(1);
 }
 
+// addVoices' cook whose "talk" and "smile" are two logical animations of one clip ("face"),
+// talking on a "speech" channel when `channel` (else on base). The clip loops unless `loops` is
+// false: then it lasts 0.2 s, long before a line ends. "talk" ends with `talkEnd`, "smile"
+// releases. "idle" and "walk" share the clip "stand" (walking continuity on a shared clip).
+void addSharedClipCook(SpeechGame& speech, bool channel, bool loops, std::string_view talkEnd)
+{
+    addVoices(speech);
+    Game& g = *speech;
+    g.write("Art/cook.anim.json", concat(R"({ "version": 1, "clips": {
+      "stand": { "fps": 60, "loop": true, "frames": [ { "image": "Art/sheet.png", "source": [0, 0, 16, 32], "pivot": [8, 32], "hold": 30 },
+                                                     { "image": "Art/sheet.png", "source": [16, 0, 16, 32], "pivot": [8, 32], "hold": 30 } ] },
+      "face": { "fps": 60, "loop": )", loops ? "true" : "false", R"(, "frames": [ { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "hold": 6 },
+                                                          { "image": "Art/sheet.png", "source": [48, 0, 16, 32], "pivot": [8, 32], "hold": 6 } ] }
+    } })"));
+    g.write("Actors/Cook.actor.json", concat(R"({ "version": 1, "id": "cook", "script": "Actors/Cook.sch",
+      "animation_resources": { "main": "Art/cook.anim.json" },)", channel ? R"( "channels": ["speech"],)" : "", R"(
+      "animations": { "idle": { "any": { "resource": "main", "clip": "stand" } },
+                      "walk": { "any": { "resource": "main", "clip": "stand" } },
+                      "talk": { "any": { "resource": "main", "clip": "face" }, "on_finish": ")", talkEnd, R"(" },
+                      "smile": { "any": { "resource": "main", "clip": "face" }, "on_finish": "release" } },
+      "default_animation": "idle", "default_facing": "south", "perspective_scale": false,
+      "movement": { "speed": 100, "walk_animation": "walk", "idle_animation": "idle", "perspective_speed": false },
+      "speech": { "color": "#FFFF80", "animation": "talk")", channel ? R"(, "channel": "speech")" : "", R"( } })"));
+    g.build();
+    g.newSession(&speech.camera);
+    g.runtime->configureInput({640, 360}, {640, 360}, {.virtualResolution = {640, 360}}, true, false);
+    g.enter("Rooms/Kitchen.room.json");
+    speech.camera.setBounds(std::nullopt);
+    speech.camera.setPosition({320, 180});
+}
+
+// The cook's talking channel: "speech" (1) or base (0).
+const room::AnimationChannels::Channel& talkingChannel(Game& g, bool channel)
+{
+    return g.runtime->activeRoom()->actor("cook")->channels().channel(channel ? 1 : 0);
+}
+
 } // namespace
 
 SCHUIMM_TEST(Voice_TalkingOnAChannelOfItsOwn)
@@ -7374,6 +7411,226 @@ func end_line():
     CHECK(status() == animation::PlaybackStatus::Playing);
     endLine();
     CHECK(status() == animation::PlaybackStatus::Stopped);
+    CHECK(g->errors.empty());
+}
+
+SCHUIMM_TEST(Voice_LogicalAnimationsSharingAClipArePlaybacksOfTheirOwn)
+{
+    constexpr std::string_view script = R"(
+var task: coroutine
+
+func talk():
+	task = spawn say(cook, "A long line to do things in, really quite long.")
+
+func wait_talk_there():
+	wait(play_animation(cook, "talk", "speech"))
+	print("talk ended")
+
+func talk_there():
+	play_animation(cook, "talk", "speech")
+
+func smile_there():
+	play_animation(cook, "smile", "speech")
+
+func stop_there():
+	stop_animation(cook, "speech")
+
+func fast_there():
+	set_animation_speed(cook, 2.0, "speech")
+
+func smile_base():
+	play_animation(cook, "smile")
+
+func walk_there():
+	walk_to(cook, vec2(150, 150))
+	print("walked")
+
+func force_there():
+	force_walk_to(cook, vec2(200, 150))
+	print("forced")
+
+func end_line():
+	skip_speech()
+)";
+    for (const bool loops : {true, false}) {
+        SpeechGame g(script);
+        addSharedClipCook(g, true, loops, "hold");
+        const auto& speech = [&]() -> const room::AnimationChannels::Channel& { return talkingChannel(*g, true); };
+        const auto endLine = [&] {
+            g.start("end_line");
+            g->frames(1, 0.0);
+        };
+        // An explicit request for another logical animation on the clip that is playing is a
+        // playback of its own: from the beginning, the next generation, the newest precedence,
+        // the old playback replaced (its waiter cancelled), the channel's speed kept.
+        const auto waiter = g->runtime->start("wait_talk_there");
+        REQUIRE(waiter.has_value());
+        g->frames(1, 0.0);
+        g.start("fast_there");
+        g->frames(3, 0.02);
+        REQUIRE(speech().player.position() > 0);
+        const std::uint64_t generation = speech().player.playbackGeneration();
+        const std::uint64_t precedence = speech().precedence;
+        g.start("smile_there");
+        CHECK_EQ(speech().animation, std::string("smile"));
+        CHECK_EQ(speech().player.playbackGeneration(), generation + 1);
+        CHECK(speech().precedence > precedence);
+        CHECK_EQ(speech().player.position(), std::uint64_t{0});
+        CHECK(speech().player.status() == animation::PlaybackStatus::Playing);
+        CHECK_EQ(speech().player.speed(), animation::playbackSpeedOne * 2);
+        CHECK(speech().end == room::AnimationEnd::Release);
+        g->frames(1, 0.0);
+        const auto state = g->host.scheduler().state(*waiter);
+        CHECK(!state.has_value() || *state == script::CoroutineState::Cancelled);
+        CHECK(!g->joined().contains("talk ended"));
+        // The same logical animation again: redundant.
+        g->frames(2, 0.02);
+        const std::uint64_t smiling = speech().player.playbackGeneration();
+        const std::uint64_t position = speech().player.position();
+        g.start("smile_there");
+        CHECK_EQ(speech().player.playbackGeneration(), smiling);
+        CHECK_EQ(speech().player.position(), position);
+        if (!loops) {
+            // Its own completion: "smile" releases at its end, "talk" holds.
+            g->frames(20, 0.1);
+            CHECK(speech().player.status() == animation::PlaybackStatus::Finished);
+            CHECK(speech().end == room::AnimationEnd::Release);
+            // Finished: played again.
+            g.start("smile_there");
+            CHECK(speech().player.status() == animation::PlaybackStatus::Playing);
+            CHECK_EQ(speech().player.playbackGeneration(), smiling + 1);
+            g->frames(20, 0.1);
+            g.start("talk_there");
+            CHECK(speech().end == room::AnimationEnd::Hold);
+        }
+        // Stopped: played again.
+        g.start("stop_there");
+        const std::uint64_t stopped = speech().player.playbackGeneration();
+        g.start("smile_there");
+        CHECK(speech().player.status() == animation::PlaybackStatus::Playing);
+        CHECK_EQ(speech().player.playbackGeneration(), stopped + 1);
+        g.start("stop_there");
+        // A line talking on its channel; the script smiles there (the same clip): the line owns
+        // nothing any more, and its end leaves the smile alone.
+        g.start("talk");
+        CHECK_EQ(speech().animation, std::string("talk"));
+        g.start("smile_there");
+        endLine();
+        CHECK_EQ(speech().animation, std::string("smile"));
+        CHECK(speech().player.status() != animation::PlaybackStatus::Stopped);
+        g.start("stop_there");
+        // A script playing the talking animation itself during the line stays redundant: the
+        // line keeps it and stops it at its end.
+        g.start("talk");
+        g.start("talk_there");
+        endLine();
+        CHECK(speech().player.status() == animation::PlaybackStatus::Stopped);
+        // Walking on a clip shared by idle and walk: neither a new walk, nor walking on, nor
+        // arriving restarts it, and turning keeps the precedence.
+        room::ActorInstance& cook = *g->runtime->activeRoom()->actor("cook");
+        const std::uint64_t base = cook.channels().base().player.playbackGeneration();
+        const std::uint64_t basePrecedence = cook.channels().base().precedence;
+        g.start("walk_there");
+        CHECK_EQ(cook.animation(), std::string("walk"));
+        g->frames(3, 0.1);
+        g.start("force_there");
+        g->frames(30, 0.1);
+        CHECK(g->joined().contains("forced"));
+        CHECK_EQ(cook.animation(), std::string("idle"));
+        CHECK_EQ(cook.channels().base().player.playbackGeneration(), base);
+        CHECK(cook.channels().base().precedence >= basePrecedence);
+        CHECK(g->errors.empty());
+    }
+    // The same on base: a line talking on base, the script smiles (the same clip): a new
+    // playback, and the line's end leaves it.
+    SpeechGame g(script);
+    addSharedClipCook(g, false, true, "hold");
+    room::ActorInstance& cook = *g->runtime->activeRoom()->actor("cook");
+    g.start("talk");
+    CHECK_EQ(cook.animation(), std::string("talk"));
+    const std::uint64_t generation = cook.channels().base().player.playbackGeneration();
+    g.start("smile_base");
+    CHECK_EQ(cook.animation(), std::string("smile"));
+    CHECK_EQ(cook.channels().base().player.playbackGeneration(), generation + 1);
+    g.start("end_line");
+    g->frames(1, 0.0);
+    CHECK_EQ(cook.animation(), std::string("smile"));
+    CHECK(g->errors.empty());
+}
+
+SCHUIMM_TEST(Voice_OnlyAnActiveTalkingAnimationGoesOnIntoTheNextLine)
+{
+    constexpr std::string_view script = R"(
+func two_lines():
+	say(cook, "First line.")
+	say(cook, "Second line.")
+	print("both said")
+
+func pause_talk():
+	pause_animation(cook, "speech")
+
+func wave_there():
+	play_animation(cook, "smile", "speech")
+)";
+    // A talking animation that finished during the first line (0.2 s of a 1.6 s line) is played
+    // again by the second, whether it holds or releases, on base or on a channel of its own;
+    // a looping one goes on. After the last line it is cleaned up.
+    for (const bool channel : {true, false}) {
+        for (const bool loops : {true, false}) {
+            for (const std::string_view end : {"hold", "release"}) {
+                SpeechGame g(script);
+                addSharedClipCook(g, channel, loops, end);
+                room::ActorInstance& cook = *g->runtime->activeRoom()->actor("cook");
+                const auto& talking = [&]() -> const room::AnimationChannels::Channel& { return talkingChannel(*g, channel); };
+                g.start("two_lines");
+                const std::uint64_t first = talking().player.playbackGeneration();
+                const std::uint64_t selection = cook.animationSelection();
+                CHECK_EQ(talking().animation, std::string("talk"));
+                g->frames(5, 0.1);
+                CHECK(talking().player.status() ==
+                      (loops ? animation::PlaybackStatus::Playing : animation::PlaybackStatus::Finished));
+                // Into the second line.
+                int frames = 0;
+                while (g.views().empty() || !g.views().front().text.contains("Second")) {
+                    g->frames(1, 0.05);
+                    REQUIRE(++frames < 100);
+                }
+                CHECK_EQ(talking().animation, std::string("talk"));
+                CHECK(talking().player.status() == animation::PlaybackStatus::Playing);
+                if (loops) {
+                    CHECK_EQ(talking().player.playbackGeneration(), first);
+                    CHECK_EQ(cook.animationSelection(), selection);
+                } else {
+                    CHECK_EQ(talking().player.playbackGeneration(), first + 1);
+                    CHECK(talking().player.position() < std::uint64_t{12} * animation::timelineUnitsPerFrame);
+                    if (!channel) CHECK(cook.animationSelection() != selection);
+                }
+                g->frames(30, 0.1);
+                CHECK(g->joined().contains("both said"));
+                if (channel) {
+                    CHECK(talking().player.status() == animation::PlaybackStatus::Stopped);
+                } else {
+                    CHECK_EQ(cook.animation(), std::string("idle"));
+                }
+                CHECK(g->errors.empty());
+            }
+        }
+    }
+    // A talking animation paused on purpose goes on into the next line paused; stopped after.
+    SpeechGame g(script);
+    addSharedClipCook(g, true, true, "hold");
+    g.start("two_lines");
+    const std::uint64_t first = talkingChannel(*g, true).player.playbackGeneration();
+    g.start("pause_talk");
+    int frames = 0;
+    while (g.views().empty() || !g.views().front().text.contains("Second")) {
+        g->frames(1, 0.05);
+        REQUIRE(++frames < 100);
+    }
+    CHECK(talkingChannel(*g, true).player.status() == animation::PlaybackStatus::Paused);
+    CHECK_EQ(talkingChannel(*g, true).player.playbackGeneration(), first);
+    g->frames(30, 0.1);
+    CHECK(talkingChannel(*g, true).player.status() == animation::PlaybackStatus::Stopped);
     CHECK(g->errors.empty());
 }
 

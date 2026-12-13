@@ -602,6 +602,53 @@ SCHUIMM_TEST(ObjectChannels_PrecedenceCompletionAndReports)
     room->setEventListener(nullptr);
 }
 
+// Two logical animations of one clip ("puff" holds, "burst" releases) are playbacks of their
+// own when played explicitly: the second starts over with the next generation and the newest
+// precedence, ends the first as replaced, keeps the channel's speed and has its own completion.
+// The same animation again is redundant.
+SCHUIMM_TEST(ObjectChannels_AnotherAnimationOnTheSameClipIsANewPlayback)
+{
+    Fixture fixture;
+    const AssetLocator locator = fixture.locator();
+    RoomLibrary library(locator);
+    auto room = channelWorkshop(fixture, library);
+    PlaybackListener listener;
+    room->setEventListener(&listener);
+    RoomObject& fan = *room->object("fan");
+    const std::string id = concat("object #", fan.handle().id);
+    const room::AnimationChannels::Channel& light = fan.channels().channel(1);
+    REQUIRE(fan.setAnimationSpeed("light", animation::playbackSpeedOne / 2).has_value());
+    REQUIRE(fan.playAnimation("puff", "light").has_value());
+    room->update(2.0 / 60.0);
+    REQUIRE(light.player.position() > 0);
+    const std::uint64_t puff = light.player.playbackGeneration();
+    REQUIRE(fan.playAnimation("spinning").has_value()); // base now has the newest precedence
+    REQUIRE(fan.playAnimation("burst", "light").has_value());
+    CHECK_EQ(light.animation, std::string("burst"));
+    CHECK_EQ(light.player.playbackGeneration(), puff + 1);
+    CHECK_EQ(light.player.position(), std::uint64_t{0});
+    CHECK(light.player.status() == PlaybackStatus::Playing);
+    CHECK(light.precedence > fan.channels().base().precedence);
+    CHECK_EQ(light.player.speed(), animation::playbackSpeedOne / 2);
+    CHECK(light.end == room::AnimationEnd::Release);
+    CHECK_EQ(listener.events.back(), concat(id, " c1 g", puff, " replaced"));
+    // Redundant: the same animation, playing or paused.
+    room->update(1.0 / 60.0);
+    const std::uint64_t position = light.player.position();
+    REQUIRE(fan.playAnimation("burst", "light").has_value());
+    REQUIRE(fan.pauseAnimation("light").has_value());
+    REQUIRE(fan.playAnimation("burst", "light").has_value());
+    CHECK_EQ(light.player.playbackGeneration(), puff + 1);
+    CHECK_EQ(light.player.position(), position);
+    CHECK(light.player.status() == PlaybackStatus::Paused);
+    // Paused: another animation of the clip still starts a playback of its own, playing.
+    REQUIRE(fan.playAnimation("puff", "light").has_value());
+    CHECK_EQ(light.player.playbackGeneration(), puff + 2);
+    CHECK(light.player.status() == PlaybackStatus::Playing);
+    CHECK(light.end == room::AnimationEnd::Hold);
+    room->setEventListener(nullptr);
+}
+
 // Milestone 4.10 Part III: events are reported as each channel advances (base first), in timeline
 // order and before the end of their playback; a channel hidden by a later one still reports, a
 // paused one does not.

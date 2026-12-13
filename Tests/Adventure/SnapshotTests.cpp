@@ -2407,6 +2407,98 @@ func cook_2_chats():
     }
 }
 
+SCHUIMM_TEST(Speech_RestoredLinesKeepFinishedAndReplacedTalking)
+{
+    // The cooks talk on their "gesture" channel; "talk" does not loop (0.2 s, finished long
+    // before a line ends) and "smile" is another logical animation of the same clip.
+    const auto withTalking = [](const WorldGame& g) {
+        auto art = fs::readFile(path::join(g.root, "Art/cook.anim.json"));
+        REQUIRE(art.has_value());
+        std::string clips(reinterpret_cast<const char*>(art->data()), art->size());
+        clips.replace(clips.find(R"("wave":)"), 0, R"("face": { "fps": 60, "loop": false, "frames": [
+    { "image": "Art/sheet.png", "source": [32, 0, 16, 32], "pivot": [8, 32], "hold": 5 },
+    { "image": "Art/sheet.png", "source": [48, 0, 16, 32], "pivot": [8, 32], "hold": 7 } ] },
+  )");
+        g.write("Art/cook.anim.json", clips);
+        auto actor = fs::readFile(path::join(g.root, "Actors/Cook.actor.json"));
+        REQUIRE(actor.has_value());
+        std::string text(reinterpret_cast<const char*>(actor->data()), actor->size());
+        text.replace(text.find(R"("wave": { "any")"), 0, R"("talk": { "any": { "resource": "main", "clip": "face" }, "on_finish": "release" },
+            "smile": { "any": { "resource": "main", "clip": "face" } }, )");
+        text.replace(text.rfind('}'), 0, R"(, "speech": { "animation": "talk", "channel": "gesture" } )");
+        g.write("Actors/Cook.actor.json", text);
+        auto global = fs::readFile(path::join(g.root, "Scripts/Global.sch"));
+        REQUIRE(global.has_value());
+        std::string script(reinterpret_cast<const char*>(global->data()), global->size());
+        script += R"(
+func chat():
+	say(get_actor("cook"), "First line.", 0.4)
+	say(get_actor("cook"), "Second line.", 0.3)
+	print("chat done")
+
+func smile_at_it():
+	play_animation(get_actor("cook_2"), "smile", "gesture")
+
+func cook_2_chats():
+	say(get_actor("cook_2"), "My line.", 0.5)
+	print("cook_2 done")
+)";
+        g.write("Scripts/Global.sch", script);
+    };
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    const auto start = [](WorldGame& w) {
+        (void)w.joined();
+        w.call("chat");
+        w.call("cook_2_chats");
+        w.frames(1, 0.0);
+        (void)w.joined();
+    };
+    // cook_2's line loses its playback at step 4 to a smile on the same clip; the cook's first
+    // line owns a finished talk from about step 12, and its second line plays it again.
+    std::vector<std::string> straight;
+    std::string all;
+    {
+        WorldGame w(nullptr, std::nullopt, withTalking);
+        start(w);
+        const room::RoomInstance& room = *w.runtime().activeRoom();
+        for (int i = 0; i < 70; ++i) {
+            if (i == 4) w.call("smile_at_it");
+            w.frames(1, steps[i % 6]);
+            straight.push_back(describe(w) + w.joined());
+            all += straight.back();
+            if (i == 18) {
+                CHECK(room.actor("cook")->channels().channel(1).player.status() == animation::PlaybackStatus::Finished);
+            }
+        }
+        CHECK(w.errors.empty());
+        CHECK(room.actor("cook")->channels().channel(1).player.status() == animation::PlaybackStatus::Stopped);
+        CHECK_EQ(room.actor("cook_2")->channels().channel(1).animation, std::string("smile"));
+        CHECK(room.actor("cook_2")->channels().channel(1).player.status() != animation::PlaybackStatus::Stopped);
+    }
+    CHECK(all.contains("chat done\n"));
+    CHECK(all.contains("cook_2 done\n"));
+    // Restored: while cook_2's smile replaced its talk; while the cook's first line owns a
+    // finished talk; during the second line.
+    for (const int at : {6, 18, 30}) {
+        WorldGame w(nullptr, std::nullopt, withTalking);
+        start(w);
+        for (int i = 0; i < at; ++i) {
+            if (i == 4) w.call("smile_at_it");
+            w.frames(1, steps[i % 6]);
+            (void)w.joined();
+        }
+        auto snapshot = w.session->captureSnapshot();
+        REQUIRE(snapshot.has_value());
+        w.frames(5, 0.05); // Diverge, then go back.
+        REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+        (void)w.joined();
+        for (int i = at; i < 70; ++i) {
+            w.frames(1, steps[i % 6]);
+            CHECK_EQ(describe(w) + w.joined(), straight[static_cast<std::size_t>(i)]);
+        }
+    }
+}
+
 SCHUIMM_TEST(Items_RestoredAnimatedItemsPlayOn)
 {
     // The coin is animated: "spin" loops, "flip" plays once (a waiter, and an event at its end).
@@ -2577,5 +2669,136 @@ func look_busy():
         const ManifestEntry* animation = find(*manifest, "Art/busy.anim.json");
         REQUIRE(animation != nullptr);
         CHECK(animation->role == ManifestRole::Resource);
+    }
+}
+
+SCHUIMM_TEST(Cursor_OnlyReachableCursorPlaybackIsRestored)
+{
+    // "busy" loops; "settle" plays once (a third of a second) and holds its last frame.
+    const auto withCursors = [](const WorldGame& g) {
+        g.write("Art/busy.anim.json", R"({ "version": 1, "clips": {
+  "spin": { "fps": 12, "loop": true, "frames": [
+    { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 8], "hold": 2 },
+    { "image": "Art/sheet.png", "source": [16, 0, 32, 16], "pivot": [16, 8], "hold": 3 } ] },
+  "settle": { "fps": 12, "loop": false, "frames": [
+    { "image": "Art/sheet.png", "source": [0, 0, 16, 16], "pivot": [8, 8], "hold": 4 } ] } } })");
+        auto manifest = fs::readFile(path::join(g.root, "Game.game.json"));
+        REQUIRE(manifest.has_value());
+        std::string text(reinterpret_cast<const char*>(manifest->data()), manifest->size());
+        const std::string_view from = R"("cursors": [{"id": "look", "image": "Art/sheet.png", "hotspot": [0, 0]}])";
+        REQUIRE(text.find(from) != std::string::npos);
+        text.replace(text.find(from), from.size(), R"("cursors": [{"id": "look", "image": "Art/sheet.png", "hotspot": [0, 0]},
+                {"id": "busy", "animation": "Art/busy.anim.json", "clip": "spin"},
+                {"id": "settle", "animation": "Art/busy.anim.json", "clip": "settle"}])");
+        g.write("Game.game.json", text);
+        auto global = fs::readFile(path::join(g.root, "Scripts/Global.sch"));
+        REQUIRE(global.has_value());
+        std::string script(reinterpret_cast<const char*>(global->data()), global->size());
+        script += R"(
+func look_busy():
+	set_cursor("busy")
+
+func look_settled():
+	set_cursor("settle")
+
+func hold_everything():
+	pause_game()
+)";
+        g.write("Scripts/Global.sch", script);
+    };
+    const auto playback = [](WorldGame& w) {
+        const animation::AnimationPlayer* cursor = w.runtime().context().cursorPlayback();
+        REQUIRE(cursor != nullptr);
+        return cursor->state();
+    };
+    const double steps[] = {0.0173, 0.0041, 0.0291, 0.0069, 0.0333, 0.0101};
+    using animation::PlaybackStatus;
+
+    // Invalid states the general player would accept are rejected, and the running game goes on
+    // unchanged (expectRejected compares describe(), which includes the cursor's playback).
+    {
+        WorldGame w(nullptr, std::nullopt, withCursors);
+        w.call("look_busy");
+        w.frames(1, 0.0);
+        w.frames(7, 0.02);
+        auto snapshot = w.session->captureSnapshot();
+        REQUIRE(snapshot.has_value());
+        const SessionSnapshot& s0 = *snapshot;
+        REQUIRE(s0.world.cursorPlayback.has_value());
+        CHECK(s0.world.cursorPlayback->status == PlaybackStatus::Playing);
+        expectRejected(w, s0, "paused", "is playing, or finished",
+                       [](SessionSnapshot& s) { s.world.cursorPlayback->status = PlaybackStatus::Paused; });
+        expectRejected(w, s0, "stopped", "is playing, or finished", [](SessionSnapshot& s) {
+            s.world.cursorPlayback->status = PlaybackStatus::Stopped;
+            s.world.cursorPlayback->position = 0;
+            s.world.cursorPlayback->startPending = false;
+        });
+        expectRejected(w, s0, "a looping clip finished", nullptr,
+                       [](SessionSnapshot& s) { s.world.cursorPlayback->status = PlaybackStatus::Finished; });
+        expectRejected(w, s0, "twice the speed", "at speed 1",
+                       [](SessionSnapshot& s) { s.world.cursorPlayback->speed = animation::playbackSpeedOne * 2; });
+        expectRejected(w, s0, "a remainder", "no remainder", [](SessionSnapshot& s) { s.world.cursorPlayback->remainder = 5; });
+        expectRejected(w, s0, "generation 0", "generation is out of range",
+                       [](SessionSnapshot& s) { s.world.cursorPlayback->generation = 0; });
+        expectRejected(w, s0, "a generation past the counter", "generation is out of range",
+                       [](SessionSnapshot& s) { s.world.cursorPlayback->generation = room::maxPlaybackCounter + 1; });
+        expectRejected(w, s0, "no clip", nullptr, [](SessionSnapshot& s) { s.world.cursorPlayback->hasClip = false; });
+        expectRejected(w, s0, "a start with a position", nullptr, [](SessionSnapshot& s) { s.world.cursorPlayback->startPending = true; });
+        // The cursor still turns, and the original snapshot still restores.
+        const auto before = playback(w);
+        w.frames(1, 0.05);
+        CHECK(playback(w).position != before.position);
+        CHECK(w.session->restoreSnapshot(s0).has_value());
+        CHECK(playback(w) == *s0.world.cursorPlayback);
+    }
+
+    // Reachable states restore and go on exactly as an uninterrupted run: just selected (its
+    // start still to come), turning, and a clip that does not loop, finished on its last frame.
+    // After every capture the game is paused (a restored game is not, GameSession.h): the cursor
+    // turns on regardless.
+    const auto timeline = [&](std::string_view select, int at) {
+        WorldGame w(nullptr, std::nullopt, withCursors);
+        w.call(select);
+        w.frames(1, 0.0);
+        std::vector<std::string> out;
+        std::optional<SessionSnapshot> saved;
+        for (int i = 0; i < 40; ++i) {
+            if (i == at) {
+                auto snapshot = w.session->captureSnapshot();
+                REQUIRE(snapshot.has_value());
+                saved = *snapshot;
+            }
+            if (i == 34) w.call("hold_everything");
+            w.frames(1, steps[i % 6]);
+            out.push_back(describe(w));
+        }
+        return std::pair(out, saved);
+    };
+    for (const auto& [select, at, expected] : {std::tuple{std::string_view("look_busy"), 0, PlaybackStatus::Playing},
+                                              std::tuple{std::string_view("look_busy"), 13, PlaybackStatus::Playing},
+                                              std::tuple{std::string_view("look_settled"), 30, PlaybackStatus::Finished}}) {
+        const auto [straight, saved] = timeline(select, at);
+        REQUIRE(saved.has_value());
+        REQUIRE(saved->world.cursorPlayback.has_value());
+        CHECK(saved->world.cursorPlayback->status == expected);
+        if (at == 0) CHECK(saved->world.cursorPlayback->startPending);
+        WorldGame w(nullptr, std::nullopt, withCursors);
+        w.call(select);
+        w.frames(1, 0.0);
+        w.frames(9, 0.05); // Elsewhere, then back.
+        REQUIRE(w.session->restoreSnapshot(*saved).has_value());
+        for (int i = at; i < 40; ++i) {
+            if (i == 34) w.call("hold_everything");
+            w.frames(1, steps[i % 6]);
+            CHECK_EQ(describe(w), straight[static_cast<std::size_t>(i)]);
+        }
+        CHECK(w.runtime().context().isGamePaused());
+        if (expected == PlaybackStatus::Playing) {
+            // Paused game, turning cursor.
+            const auto before = playback(w);
+            w.frames(1, 0.05);
+            CHECK(playback(w).position != before.position);
+        }
+        CHECK(w.errors.empty());
     }
 }

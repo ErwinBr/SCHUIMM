@@ -928,6 +928,12 @@ inline std::string describe(WorldGame& w)
     }
     const ItemInstance* cursorItem = inventory.find(context.cursorItem());
     text += concat("cursor item ", cursorItem != nullptr ? cursorItem->resource->id : std::string("-"), "\n");
+    if (const animation::AnimationPlayer* cursor = context.cursorPlayback()) {
+        const animation::AnimationPlayer::State playback = cursor->state();
+        text += concat("cursor playback ", static_cast<int>(playback.status), " at ", playback.position, " g",
+                       playback.generation, " speed ", playback.speed, " remainder ", playback.remainder, " start ",
+                       playback.startPending, "\n");
+    }
     text += concat("fade ", context.roomFade().amount, " paused ", context.isGamePaused(), "\n");
     text += concat("operations walks ", context.pendingWalks(), " playbacks ", context.pendingPlaybacks(), " speech ",
                    context.speechLineCount(), " undelivered ", context.undelivered(), "\n");

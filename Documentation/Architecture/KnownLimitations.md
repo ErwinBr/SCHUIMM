@@ -10,6 +10,9 @@ engine class rather than to what a game sees, the class is named.
   keys (Pause, PrintScreen, media keys) map to `Key::Unknown`.
 * No gamepads, touch or cursor-capture (relative mouse) APIs. Animated cursors play one sprite
   clip each (no channels, speed or events), and the operating-system cursor is not animated.
+  This is by design, not a gap to fill: effects go into the clip itself (more frames, other
+  holds), and a different pace is another cursor ("busy", "busy_fast"). Speed or channels are
+  added only when a game needs what a clip cannot do.
 * Fixed framebuffer format: RGBA8 with 24-bit depth and 8-bit stencil, no MSAA, no sRGB.
 * Single-threaded except for the audio mixer thread; the Logger is the only thread-safe
   component. `ResourceCache`, `TextureCache`, `Font` and `AudioDevice` must be used from the main

@@ -1342,12 +1342,16 @@ animation resource:
   its last frame. A cursor has no behaviour: it has no animation events, operations, channels
   or speed, and the animation natives do not reach it.
 * Textures of every image of its frames are loaded when the cursor display is attached, with the
-  static cursors' images. A save keeps the playback, and loading goes on from there.
+  static cursors' images. A save keeps the playback, and loading goes on from there. Nothing
+  pauses, stops or speeds up a cursor's playback, so a save holding such a state is rejected
+  ([Snapshots.md](Snapshots.md)).
 
 Tests: `Runtime_CursorResourcesValidateIdentifiersImagesHotspotsAndDefault` (the format),
 `Runtime_AnimatedCursorsPlayOnTheirOwnClock` (frames of different sizes and images, selection
 rules, item cursors, a clip that does not loop, the pause) and
-`Cursor_RestoredAnimatedCursorsGoOnWhereTheyWere` (snapshots, invalid records, the manifest).
+`Cursor_RestoredAnimatedCursorsGoOnWhereTheyWere` (snapshots, invalid records, the manifest) and
+`Cursor_OnlyReachableCursorPlaybackIsRestored` (states a cursor cannot reach, a clip that does
+not loop, the pause after a restore).
 
 The game build checks literal IDs in `set_cursor` calls against the cursor declarations.
 An unknown ID computed by a script raises an error when passed to `set_cursor`.

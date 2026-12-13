@@ -493,6 +493,9 @@ is only **pending** (`ActorInstance::pendingIdle()`). The next request decides:
 - **Another walk** (`walkTo` or `forceWalk`, in either order) in the same frame continues the walk
   clip untouched when it resolves to the same clip: the same playback generation, timeline
   position (fraction included) and frame. A different direction clip changes as a turn at a waypoint does.
+  This holds when the walk and idle animations share a clip, too: the engine's selections never
+  restart a clip that is playing; only an explicit request for another logical animation does
+  ([Animation.md](Animation.md), precedence).
 - **An explicit animation** (`setAnimation`, `playAnimation`, `restart`/`stop`/`pause`/`resume`)
   replaces the pending idle: it is never selected over it.
 - **`setFacing`** settles the idle in the new facing (an approach ends idle, facing its target).

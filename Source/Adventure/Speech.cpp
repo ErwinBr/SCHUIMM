@@ -96,6 +96,15 @@ bool AdventureContext::stillTalking(const room::ActorInstance& actor, std::size_
     return player.playbackGeneration() == mark && player.status() != animation::PlaybackStatus::Stopped;
 }
 
+bool AdventureContext::canHandOver(const room::ActorInstance& actor, std::size_t channel, std::uint64_t mark) const
+{
+    // Ownership (stillTalking) also covers a finished playback, which the line still cleans up;
+    // only an active one goes on into the next line. A finished one is played again by it.
+    if (!stillTalking(actor, channel, mark)) return false;
+    const animation::PlaybackStatus status = actor.channels().channel(channel).player.status();
+    return status == animation::PlaybackStatus::Playing || status == animation::PlaybackStatus::Paused;
+}
+
 void AdventureContext::endTalking(const SpeechLine& line)
 {
     // Without a room (it is being destroyed) its actors are gone with it.
@@ -230,9 +239,10 @@ NativeResult AdventureContext::say(const NativeContext& context, const Value* sp
             const std::size_t channel = style.channel ? actor.channels().find(*style.channel).value_or(0) : 0;
             line.talkingChannel = channel;
             // A line of the speaker that ended in this frame hands its talking animation on, if
-            // it is still the line's and the same animation: consecutive lines do not restart it.
+            // it is still the line's, the same animation, and still playing or paused:
+            // consecutive lines do not restart it, and a finished one is played again below.
             const auto adopted = std::ranges::find_if(talkingReleases_, [&](const TalkingRelease& release) {
-                return release.speaker == line.speaker && release.channel == channel && stillTalking(actor, channel, release.mark) &&
+                return release.speaker == line.speaker && release.channel == channel && canHandOver(actor, channel, release.mark) &&
                        actor.channels().channel(channel).animation == *style.animation;
             });
             if (adopted != talkingReleases_.end()) {

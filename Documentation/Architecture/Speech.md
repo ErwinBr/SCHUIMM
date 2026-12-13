@@ -168,8 +168,12 @@ run**, like the idle after an arrival ([Adventure.md](Adventure.md)). A new line
 speaker started in that frame (the next `say` of a conversation) with the same talking animation
 on the same channel **takes the playback over** instead of restarting it: the mouth goes on
 moving from line to line, and only the last line's end releases it. On base this keeps the
-talking animation selected (no idle frame between the lines). A line whose talking animation is
-no longer its own hands nothing on; the new line then plays the talking animation as usual.
+talking animation selected (no idle frame between the lines). Only a talking animation that is
+still the line's own **and still playing or paused** is handed on. One that is no longer the
+line's (a script played something else, or another animation of the same clip, on its channel)
+hands nothing on; one that finished during the line (a clip that does not loop, holding or
+released) is cleaned up as at any line's end, and the new line plays the talking animation again
+from the beginning, as its own. A talking animation paused by `pause_animation` goes on paused.
 
 A paused game freezes the line's timer and its actor's channels together (a pauseable actor);
 a channel paused by `pause_animation` stays paused. Objects, interface objects and items speak
@@ -178,8 +182,12 @@ without a talking animation.
 Tests: `ActorLoader_ReadsSpeechStyles` (the format), `Voice_TalkingOnAChannelOfItsOwn` (base
 untouched, walking, a gesture on base, cancel, consecutive lines),
 `Voice_ALineOwnsOnlyThePlaybackItStartedOnItsChannel` (scripts taking the channel over, a
-no-op request, turning across looping), `Voice_PausingFreezesTheTalkingChannelWithTheLine` and
-`Speech_RestoredLinesOwnTheirTalkingChannel` (snapshots, invalid records, a room change).
+no-op request, turning across looping), `Voice_LogicalAnimationsSharingAClipArePlaybacksOfTheirOwn`
+(another animation of the talking clip, on base and on a channel),
+`Voice_OnlyAnActiveTalkingAnimationGoesOnIntoTheNextLine` (looping, finished with hold and
+release, paused), `Voice_PausingFreezesTheTalkingChannelWithTheLine`,
+`Speech_RestoredLinesOwnTheirTalkingChannel` (snapshots, invalid records, a room change) and
+`Speech_RestoredLinesKeepFinishedAndReplacedTalking`.
 
 ## Ownership
 

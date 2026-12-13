@@ -339,9 +339,18 @@ only when a playback really starts from a request:
 - another animation is played on it, or a stopped or finished one is played again;
 - it is restarted.
 
+An explicit request (`play_animation`, a line's talking animation) for **another logical
+animation** is a new playback even when it resolves to the clip already playing or paused (a
+`talk` and a `smile` drawn by one clip): it starts from the beginning with the next playback
+generation and the newest precedence, the previous playback ends as replaced (its waiter is
+cancelled), the new animation's completion behaviour applies, and the channel's speed stays.
+Selections the engine makes are not requests: walking on, a new walk, settling the idle and
+turning keep a playback of the same clip going (an idle and a walk sharing a clip never restart
+each other).
+
 These keep the precedence:
 - a request for the animation the channel is already playing or paused on (a no-op: the same
-  playback goes on);
+  playback goes on), whatever its clip;
 - pausing, resuming, advancing, finishing and stopping;
 - turning: the same animation resolved for another facing.
 
@@ -491,7 +500,8 @@ Playback channels are covered by:
   contribution, the legacy stopped look, turning (the same playback carried over, wrapping, a
   missing facing stopping only that channel), and channel state round trips with every rejection;
 - `Tests/Room/ObjectAnimationTests.cpp` (`ObjectChannels_*`): the room format (`channels`,
-  `on_finish`), objects and layers, per-channel end reports, restoring;
+  `on_finish`), objects and layers, per-channel end reports, restoring, another logical
+  animation of the playing clip (`ObjectChannels_AnotherAnimationOnTheSameClipIsANewPlayback`);
 - `Tests/Adventure/AdventureTests.cpp` (`Adventure_ChannelsHaveTheirOwnPlaybacks`): the script
   overloads, a gesture during a walk, per-channel operations and cancellation, unknown channel
   errors;

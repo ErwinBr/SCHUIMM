@@ -1139,6 +1139,20 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
         if (!world.cursorPlayback->hasClip || !scratch.restoreState(animatedCursor->resolved, *world.cursorPlayback)) {
             return std::unexpected(worldInvalid("cursor", "playback", concat("does not fit the clip of cursor '", animatedCursor->id, "'")));
         }
+        // A standalone cursor is only ever selected (played from its start) and advanced at
+        // speed 1: it is never paused, stopped or sped up, so its playback is playing, or
+        // finished on a clip that does not loop, with no remainder and a started generation.
+        const animation::AnimationPlayer::State& cursor = *world.cursorPlayback;
+        const bool finishedOnce = cursor.status == animation::PlaybackStatus::Finished && !animatedCursor->resolved.loop();
+        if (cursor.status != animation::PlaybackStatus::Playing && !finishedOnce) {
+            return std::unexpected(worldInvalid("cursor", "playback", "an animated cursor is playing, or finished on a clip that does not loop"));
+        }
+        if (cursor.speed != animation::playbackSpeedOne || cursor.remainder != 0) {
+            return std::unexpected(worldInvalid("cursor", "playback", "an animated cursor plays at speed 1 with no remainder"));
+        }
+        if (cursor.generation == 0 || cursor.generation > room::maxPlaybackCounter) {
+            return std::unexpected(worldInvalid("cursor", "playback", "the playback generation is out of range"));
+        }
     }
     if (!world.cursorItem.isNull() && world.cursorItem.state != Reference::State::Live) {
         return std::unexpected(worldInvalid("cursor", "item", "must refer to a live item"));

@@ -95,14 +95,20 @@ public:
 
     // How select() treats the clip that is already selected.
     enum class Selection {
-        Continue, // Leave it as it is, whatever its status (turning, walking on).
-        Play,     // "Play this": start it again if it is stopped or finished.
+        Continue, // Leave it as it is, whatever its status (turning, walking on, idling).
+        Play,     // Start it again if it is stopped or finished (a new walk, a default).
+        // An explicit request (play_animation, speech): as Play, and another logical animation
+        // is a new playback even when it resolves to the clip already playing or paused.
+        Request,
     };
     // Selects `animation` (resolved to `clip`) on channel `index`. A different clip starts from
-    // its beginning; the same clip continues if it is playing or paused, and with Play starts
-    // again if it is stopped or finished. A playback that starts takes the newest precedence if
-    // this is a request: another logical animation, or Play (merely turning, Continue with the
-    // same animation, keeps it). Returns whether a playback started.
+    // its beginning; the same clip continues if it is playing or paused, and with Play or Request
+    // starts again if it is stopped or finished. With Request, another logical animation on the
+    // same playing or paused clip starts again too (a new generation; the old playback ends as
+    // replaced), so playbacks are told apart by their logical animation, not their clip. A
+    // playback that starts takes the newest precedence if this is a request: another logical
+    // animation, Play or Request (merely turning, Continue with the same animation, keeps it).
+    // The channel's speed is kept. Returns whether a playback started.
     bool select(std::size_t index, std::string_view animation, ChannelClip clip, Selection selection,
                 const PlaybackReporter& reporter);
     // Starts the channel's clip again from its beginning, with the newest precedence (no effect
