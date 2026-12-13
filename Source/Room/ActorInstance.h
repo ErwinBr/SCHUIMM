@@ -68,7 +68,7 @@ struct ActorConfiguration {
     Vec2 position;
     Facing facing = Facing::South;
     std::string animation;
-    float baseScale = 1.0f;
+    Vec2 scale{1.0f, 1.0f}; // The manual scale (Appearance::scale).
     bool visible = true;
     std::optional<float> walkSpeed; // Defaults to the resource's movement speed.
     bool interactive = true;
@@ -130,9 +130,9 @@ public:
     // set_depth) that moving keeps. Actors have no depth lines.
     [[nodiscard]] float depth() const noexcept { return depth_.reference(false, position_.y); }
     [[nodiscard]] Status setDepth(float depth) { return depth_.set(depth, false, position_.y, concat("actor '", id_, "'")); }
-    // Projection and appearance (EntityAppearance.h): parallax, zoom factor, opacity and tint;
-    // actors are never rotated or flipped by hand (their animation mirrors them). The setter
-    // checks (InvalidArgument, nothing changes).
+    // Projection and appearance (EntityAppearance.h): parallax, zoom factor, opacity, tint and
+    // the manual scale; actors are never flipped by hand (their animation mirrors them). The
+    // setter checks (InvalidArgument, nothing changes).
     [[nodiscard]] const Appearance& appearance() const noexcept { return appearance_; }
     [[nodiscard]] Status setAppearance(const Appearance& appearance)
     {
@@ -144,14 +144,15 @@ public:
     }
     [[nodiscard]] static AppearanceCapabilities appearanceCapabilities() noexcept { return {.projection = true}; }
 
-    // Scale: effective = base x perspective. The base scale is the actor's own; the perspective
-    // scale comes from the room's scale map at the actor's ground y (1 without a map or when
-    // perspective scaling is off), derived on every call so it never goes stale.
-    [[nodiscard]] float baseScale() const noexcept { return baseScale_; }
-    // InvalidArgument unless within [minActorScale, maxActorScale].
-    [[nodiscard]] Status setBaseScale(float scale);
+    // Scale: effective = manual x perspective, per axis. The manual scale is the actor's own
+    // (Appearance::scale); the perspective scale comes from the room's scale map at the actor's
+    // ground point (1 without a map or when perspective scaling is off), derived on every call
+    // so it never goes stale. Walking speed does not depend on either.
+    [[nodiscard]] Vec2 scale() const noexcept { return appearance_.scale; }
+    // InvalidArgument unless each axis is within [minManualScale, maxManualScale].
+    [[nodiscard]] Status setScale(Vec2 scale);
     [[nodiscard]] float perspectiveScale() const noexcept;
-    [[nodiscard]] float effectiveScale() const noexcept;
+    [[nodiscard]] Vec2 effectiveScale() const noexcept;
     [[nodiscard]] bool perspectiveScaling() const noexcept { return perspectiveScaling_; }
     void setPerspectiveScaling(bool enabled) noexcept { perspectiveScaling_ = enabled; }
     // Whether the room's light map lights it (Rooms.md, "Light maps"); authored, then scripts.
@@ -260,7 +261,6 @@ public:
         bool visible = true;
         bool interactive = true;
         bool pauseable = true;
-        float baseScale = 1.0f;
         bool perspectiveScaling = true;
         float walkSpeed = 0.0f;
         bool lightMapEnabled = true;
@@ -319,7 +319,6 @@ private:
     bool pauseable_;
     EntityDepth depth_;
     Appearance appearance_;
-    float baseScale_;
     bool perspectiveScaling_;
     bool lightMapEnabled_;
     Perspective perspective_;

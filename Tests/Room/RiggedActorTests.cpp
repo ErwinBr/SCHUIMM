@@ -455,9 +455,13 @@ SCHUIMM_TEST(RiggedActor_HiddenNodesDepthAndPerspective)
     ActorInstance& nearer = actorOf(*room, "near");
     ActorInstance& farther = actorOf(*room, "far");
     // The scale map scales the whole rig about its ground point: 1.25 at y 150, 1 at y 100.
-    CHECK(near(nearer.effectiveScale(), 1.25f));
+    CHECK(near(nearer.effectiveScale().x, 1.25f) && near(nearer.effectiveScale().y, 1.25f));
     CHECK(sameRect(room->artworkBounds(nearer), {97.5f, 140, 11.25f, 10}));
     CHECK(sameRect(room->artworkBounds(farther), {100, 92, 9, 8}));
+    // A manual X/Y scale scales the whole rig per axis about the ground point (102, 100).
+    REQUIRE(farther.setScale({2.0f, 0.5f}).has_value());
+    CHECK(sameRect(room->artworkBounds(farther), {98, 96, 18, 4}));
+    REQUIRE(farther.setScale({1.0f, 1.0f}).has_value());
     // Each rigged actor is one entity in the room's depth order: the nearer one is drawn later,
     // all its parts together, and is picked first where they overlap.
     const RoomDrawList list = room->drawList();

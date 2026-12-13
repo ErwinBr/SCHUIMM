@@ -39,6 +39,17 @@ Status checkTint(std::uint32_t tint)
     return {};
 }
 
+Status checkScale(Vec2 scale)
+{
+    const auto valid = [](float value) {
+        return std::isfinite(value) && static_cast<double>(value) >= minManualScale && static_cast<double>(value) <= maxManualScale;
+    };
+    if (!valid(scale.x) || !valid(scale.y)) {
+        return makeError(ErrorCode::InvalidArgument, "the scale must be from 0.001 to 1000 on each axis (flip instead of a negative scale)");
+    }
+    return {};
+}
+
 Result<float> normalizeRotation(float degrees)
 {
     if (!std::isfinite(degrees) || std::fabs(degrees) > maxRotation) {
@@ -60,6 +71,7 @@ Status checkAppearance(const Appearance& a, AppearanceCapabilities allowed, std:
     if (auto s = checkZoomFactor(a.zoomFactor); !s) return fail(s.error().message);
     if (auto s = checkOpacity(a.opacity); !s) return fail(s.error().message);
     if (auto s = checkTint(a.tint); !s) return fail(s.error().message);
+    if (auto s = checkScale(a.scale); !s) return fail(s.error().message);
     if (!std::isfinite(a.rotation) || a.rotation < 0.0f || a.rotation >= 360.0f) {
         return fail("the rotation is not normalized");
     }

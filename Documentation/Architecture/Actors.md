@@ -75,7 +75,7 @@ its clips and images are in the same folder.
 | `default_animation` | identifier, **required** | must be one of `animations`; plays on base |
 | `channels` | array of identifiers | the [playback channels](Animation.md#playback-channels) besides base, e.g. `["expression", "gesture"]`; unique, not `base`, at most 15 |
 | `default_facing` | facing, **required** | the default animation must resolve with it |
-| `default_scale` | number | the base scale: default 1, from 0.001 to 1000 |
+| `default_scale` | number or `[x, y]` | the manual scale: default 1; each axis from 0.001 to 1000 |
 | `interactive` | boolean | initial interactivity, defaults to `true` |
 | `hit_area` | object | optional [rectangle or polygon](Rooms.md#picking-entities) relative to the actor's ground point |
 | `interaction` | object | optional [interaction definitions by facing](#actor-interaction-positions) |
@@ -258,8 +258,8 @@ What it does not change:
 - `position` is the actor's **ground point** in room coordinates, normally its feet. The current
   frame's pivot is placed there.
 - Frame changes never move the actor, even when frames differ in size or pivot.
-- The **scale** is uniform and scales the artwork around the ground point. It is the base scale
-  times the room's perspective scale ([Perspective](#perspective)).
+- The **scale** scales the artwork around the ground point, each axis on its own. It is the
+  manual scale times the room's perspective scale ([Perspective](#perspective)).
 
 **Handles:**
 - Room objects and actors take handles from one process-wide counter
@@ -292,7 +292,7 @@ A room resource lists its actors in an optional `actors` array ([Rooms.md](Rooms
 | `position` | point, **required** | the ground point. It need not be inside the room or a walkable area. |
 | `facing` | facing | default: the resource's `default_facing` |
 | `animation` | identifier | default: the resource's `default_animation` |
-| `scale` | number | base scale; default: the resource's `default_scale`; from 0.001 to 1000 |
+| `scale` | number or `[x, y]` | manual scale; default: the resource's `default_scale`; each axis from 0.001 to 1000 |
 | `visible` | boolean | default `true` |
 | `depth` | number | a fixed [depth](Rooms.md#depth) in place of the ground y; within ±1,048,576 |
 | `parallax`, `zoom_factor` | `[x, y]`, number | how the actor follows the camera ([Projection and appearance](Rooms.md#projection-and-appearance)); default `[1, 1]` and 1 |
@@ -567,17 +567,19 @@ scale** for a ground position. `Perspective` (`Room/Perspective.h`) evaluates it
 Point scales are from 0.001 to 1000.
 
 **Scales, kept separate:**
-- **Base scale:** the actor's own (`default_scale`, the placement's `scale`, `setBaseScale`). It is
-  never overwritten.
+- **Manual scale:** the actor's own, per axis (`default_scale`, the placement's `scale`,
+  `setScale`, `set_scale`). It is never overwritten. Mirroring stays with the facing.
 - **Perspective scale:** derived from the actor's current position on every call. It is 1 when
   `perspective_scale` is false, after `setPerspectiveScaling(false)`, or in a room without a map.
   Being derived, it is never stale after a move or reposition.
-- **Effective scale** = base × perspective. Both factors lie in [0.001, 1000], so the product is
-  finite and never zero. Rendering uses it, around the ground point.
+- **Effective scale** = manual × perspective, per axis. Every factor lies in [0.001, 1000], so the
+  product is finite and never zero. Rendering, picking (also an authored hit area, scaled per axis
+  and never mirrored), interaction offsets and speech offsets use it, around the ground point; a
+  rig is scaled as a whole (`rigTransform`).
 
 **Speed:** the effective walking speed is the reference speed × perspective scale at the actor's
 feet, when `perspective_speed` is on.
-- It is never multiplied by the base scale: a smaller actor does not walk more slowly.
+- It is never multiplied by the manual scale: a smaller actor does not walk more slowly.
 - Visual perspective and speed perspective can be switched off independently.
 
 **Integration:** the scale changes continuously along a path, and the motion follows it.

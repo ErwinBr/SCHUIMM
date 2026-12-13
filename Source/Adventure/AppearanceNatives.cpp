@@ -1,7 +1,7 @@
 // The projection and appearance natives (Rooms.md, "Projection and appearance"): parallax and
-// zoom factor for room actors, objects and layers; opacity and tint for every entity; rotation
-// and flipping for objects and layers (typed: the compiler rejects actors and items). Each
-// change is checked first and changes nothing on failure.
+// zoom factor for room actors, objects and layers; opacity, tint and the manual scale for every
+// entity; rotation and flipping for objects and layers (typed: the compiler rejects items).
+// Each change is checked first and changes nothing on failure.
 
 #include "Adventure/AdventureContext.h"
 #include "Adventure/InterfaceScene.h"
@@ -114,6 +114,14 @@ void AdventureContext::addAppearanceNatives(std::unordered_map<std::string, scri
         }
         next.tint = *parsed;
         return room::checkTint(next.tint);
+    });
+    natives["get_scale"] = getter(false, [](const room::Appearance& a) {
+        return Value::fromVec2(static_cast<double>(a.scale.x), static_cast<double>(a.scale.y));
+    });
+    // A number scales both axes; a vec2 each one.
+    natives["set_scale"] = setter(false, [](room::Appearance& next, const Value& v, const AppearanceTarget&) -> Status {
+        next.scale = v.is(script::ScriptType::Vec2) ? Vec2{narrow(v.vec2X()), narrow(v.vec2Y())} : Vec2{narrow(v.asFloat()), narrow(v.asFloat())};
+        return room::checkScale(next.scale);
     });
     natives["get_rotation"] = getter(false, [](const room::Appearance& a) { return floatValue(a.rotation); });
     natives["set_rotation"] = setter(false, [](room::Appearance& next, const Value& v, const AppearanceTarget&) -> Status {

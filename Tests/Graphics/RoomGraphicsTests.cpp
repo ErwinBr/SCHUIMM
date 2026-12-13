@@ -88,7 +88,7 @@ struct Scene {
         resource.id = "test";
         resource.size = {100, 100};
         const AssetPath actorPath = AssetPath::parse("Actors/blob.actor.json").value();
-        resource.actors.push_back(ActorPlacement{"front", actorPath, {10, 50}, std::nullopt, std::nullopt, 2.0f, std::nullopt, std::nullopt});
+        resource.actors.push_back(ActorPlacement{"front", actorPath, {10, 50}, std::nullopt, std::nullopt, Vec2{2.0f, 2.0f}, std::nullopt, std::nullopt});
         resource.actors.push_back(ActorPlacement{"back", actorPath, {30, 20}, Facing::East, std::nullopt, std::nullopt, std::nullopt, std::nullopt});
         resource.actors.push_back(ActorPlacement{"hidden", actorPath, {50, 90}, std::nullopt, std::string("glow"), std::nullopt, false, std::nullopt});
         room = LoadedRoom{std::make_shared<const RoomResource>(std::move(resource)), nullptr,
@@ -333,13 +333,13 @@ SCHUIMM_TEST(RoomGraphics_TextScalesAndTurnsAboutItsAnchor)
     RoomDrawItem item;
     item.anchor = {100, 50};
     item.rotation = 90.0f;
-    item.textScale = 2.0f;
+    item.textScale = {2.0f, 2.0f};
     const Transform2D base = Transform2D::translation({-10, -20});
     const Transform2D view = textView(base, item);
     const auto near = [](Vec2 a, Vec2 b) { return std::fabs(a.x - b.x) < 1e-4f && std::fabs(a.y - b.y) < 1e-4f; };
     CHECK(near(view.apply({100, 50}), {90, 30}));  // The anchor stays (then the projection).
     CHECK(near(view.apply({103, 50}), {90, 36}));  // 3 to the right: twice as far, turned clockwise.
-    item.textScale = 1.0f;
+    item.textScale = {1.0f, 1.0f};
     item.rotation = 0.0f;
     CHECK(textView(base, item) == base);
 }
@@ -498,7 +498,7 @@ SCHUIMM_TEST(RoomGraphics_PreparesAndDrawsRiggedActors)
     resource.id = "rigged";
     resource.size = {100, 100};
     resource.actors.push_back(ActorPlacement{"blob", AssetPath::parse("Actors/blob.actor.json").value(), {40, 60},
-                                             std::nullopt, std::nullopt, 2.0f, std::nullopt, std::nullopt});
+                                             std::nullopt, std::nullopt, Vec2{2.0f, 2.0f}, std::nullopt, std::nullopt});
     const LoadedRoom room{std::make_shared<const RoomResource>(std::move(resource)), nullptr,
                           {std::make_shared<const ActorResource>(std::move(*actor))}, nullptr, {}, {}};
 

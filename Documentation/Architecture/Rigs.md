@@ -301,7 +301,7 @@ most 16 (the channel limit), so a frame allocates nothing once the pose's buffer
 ### Placement in the room
 
 `ActorInstance::rigTransform()` maps rig space into the room: the rig's origin on the actor's
-ground point, scaled by its effective scale (perspective and base scale), and mirrored
+ground point, scaled per axis by its effective scale (manual and perspective scale), and mirrored
 horizontally when **base's** directional mapping has `flip_x`. The room's projection and the
 actor's rotation, tint, opacity and light apply on top, as for every actor.
 

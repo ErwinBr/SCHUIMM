@@ -6,6 +6,7 @@
 // on failure.
 
 #include "Adventure/AdventureContext.h"
+#include "Adventure/Inventory.h"
 #include "Core/Common/StringBuilder.h"
 
 namespace schuimm::adventure {
@@ -88,13 +89,18 @@ void AdventureContext::addEnvironmentNatives(std::unordered_map<std::string, scr
     natives["get_effective_scale"] = [this](NativeContext&, Arguments a) {
         auto e = resolve(a[0], true);
         if (!e) return error(e.error());
-        float scale = 1.0f; // Interface objects and layers: never scaled.
+        // Interface entities and items have no perspective: their manual scale.
+        Vec2 scale{1.0f, 1.0f};
         if (e->actor != nullptr) {
             scale = e->actor->effectiveScale();
-        } else if (e->scene == nullptr && room_ != nullptr) {
+        } else if (e->item != nullptr) {
+            scale = e->item->appearance.scale;
+        } else if (e->scene != nullptr) {
+            scale = e->layer != nullptr ? e->layer->appearance().scale : e->object->appearance().scale;
+        } else if (room_ != nullptr) {
             scale = e->layer != nullptr ? room_->effectiveScale(*e->layer) : room_->effectiveScale(*e->object);
         }
-        return NativeResult::returnValue(Value::fromFloat(static_cast<double>(scale)));
+        return NativeResult::returnValue(Value::fromVec2(static_cast<double>(scale.x), static_cast<double>(scale.y)));
     };
 }
 

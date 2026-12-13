@@ -237,8 +237,10 @@ std::vector<room::ScenePlacement> InterfaceScene::sceneOrder(std::span<ItemInsta
 
 namespace {
 
+// Scaled about the anchor (the local position) by the manual scale, then mirrored around it.
 std::optional<room::RoomSprite> flipped(std::optional<room::RoomSprite> sprite, Vec2 anchor, const room::Appearance& a)
 {
+    if (sprite) sprite->destination = room::scaledAbout(sprite->destination, anchor, a.scale);
     if (sprite && (a.flipX || a.flipY)) sprite = room::flippedSprite(std::move(*sprite), anchor, a.flipX, a.flipY);
     return sprite;
 }
@@ -306,10 +308,17 @@ std::optional<RectF> InterfaceScene::textScreenBounds(const room::RoomObject& ob
     return RectF{topLeft.x, topLeft.y, local->width, local->height};
 }
 
+std::optional<RectF> InterfaceScene::scaledTextScreenBounds(const room::RoomObject& object) const
+{
+    const auto bounds = textScreenBounds(object);
+    if (!bounds) return bounds;
+    return room::scaledAbout(*bounds, hitAreaOrigin(object), object.appearance().scale);
+}
+
 std::optional<RectF> InterfaceScene::artworkScreenBounds(const room::RoomObject& object) const
 {
     std::optional<RectF> bounds;
-    if (object.showsText()) bounds = textScreenBounds(object);
+    if (object.showsText()) bounds = scaledTextScreenBounds(object);
     else if (const auto frame = objectSprite(object)) bounds = screenSprite(*frame).destination;
     if (!bounds || object.appearance().rotation == 0.0f) return bounds;
     return room::transformedBounds(room::rotationAbout(hitAreaOrigin(object), object.appearance().rotation), *bounds);
@@ -383,15 +392,16 @@ InterfaceScene::PickResult InterfaceScene::pick(Vec2 screenPosition, std::span<I
         if (transparent && (object.showsText() || objectSprite(object))) continue; // Artwork-free regions stay.
         const auto& area = object.definition().hitArea;
         if (!area && object.showsText()) {
-            if (room::textCovers(textScreenBounds(object), point)) return {script::Value::fromObject(object.handle())};
+            if (room::textCovers(scaledTextScreenBounds(object), point)) return {script::Value::fromObject(object.handle())};
             continue;
         }
         bool hit = false;
         if (area) {
-            // The area turns with the artwork (above) and mirrors with it around the anchor.
+            // The area turns with the artwork (above), and scales and mirrors with it around the
+            // anchor.
             const Vec2 local = point - anchor;
             hit = room::sceneAreaCovers(*area, {appearance.flipX ? -local.x : local.x, appearance.flipY ? -local.y : local.y},
-                                        {}, 1.0f);
+                                        {}, appearance.scale);
         } else {
             hit = spriteHits();
         }
@@ -437,13 +447,17 @@ Status InterfaceScene::draw(Renderer2D& renderer, std::span<ItemInstance* const>
             Font* font = fonts && text != nullptr ? fonts(text->font) : nullptr;
             if (block == nullptr || text == nullptr || !bounds || font == nullptr || appearance.opacity <= 0.0f) continue;
             const TextPaint paint = room::textPaint(*text, 0, appearance.tint, appearance.opacity);
-            if (appearance.rotation == 0.0f) {
+            const bool scaled = appearance.scale.x != 1.0f || appearance.scale.y != 1.0f;
+            if (appearance.rotation == 0.0f && !scaled) {
                 drawTextBlock(renderer, *font, *block, {bounds->x, bounds->y}, paint);
                 continue;
             }
-            // Text turns through the view: the layout's glyphs stay as they are.
+            // Text turns and scales through the view: the layout's glyphs (font size, wrapping)
+            // stay as they are.
             const Transform2D saved = renderer.view();
-            renderer.setView(saved * room::rotationAbout(hitAreaOrigin(object), appearance.rotation));
+            const Vec2 origin = hitAreaOrigin(object);
+            renderer.setView(saved * room::rotationAbout(origin, appearance.rotation) * Transform2D::translation(origin) *
+                             Transform2D::scaling(appearance.scale.x, appearance.scale.y) * Transform2D::translation(-origin));
             drawTextBlock(renderer, *font, *block, {bounds->x, bounds->y}, paint);
             renderer.setView(saved);
         } else if (const auto frame = sprite(entry)) {

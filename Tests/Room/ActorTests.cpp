@@ -188,7 +188,7 @@ SCHUIMM_TEST(Actor_DecodesAResource)
     CHECK_EQ(actor->animations.size(), std::size_t{4});
     CHECK(actor->defaultAnimation == "idle");
     CHECK(actor->defaultFacing == Facing::South);
-    CHECK(actor->defaultScale == 1.0f);
+    CHECK((actor->defaultScale == Vec2{1.0f, 1.0f}));
 }
 
 SCHUIMM_TEST(Actor_ScriptReferenceIsOptionalAndChecked)
@@ -297,7 +297,7 @@ SCHUIMM_TEST(Actor_DefaultScale)
 {
     const auto scaled = decodeActor(actorWith(R"("default_scale": 0.75)"));
     REQUIRE(scaled.has_value());
-    CHECK(scaled->defaultScale == 0.75f);
+    CHECK((scaled->defaultScale == Vec2{0.75f, 0.75f}));
     for (const char* bad : {"0", "-1", "1e4", "\"1\"", "1e-50"}) {
         const auto result = decodeActor(actorWith(concat(R"("default_scale": )", bad)));
         if (result.has_value()) {
@@ -309,6 +309,20 @@ SCHUIMM_TEST(Actor_DefaultScale)
     CHECK_ACTOR_ERROR(actorWith(R"("default_scale": 1e-50)"), ErrorCode::InvalidData,
                       "default_scale: must be a number from 0.001 to 1000, found 1e-50");
     CHECK(decodeActor(actorWith(R"("default_scale": 0.001)")).has_value());
+    // One number per axis.
+    const auto stretched = decodeActor(actorWith(R"("default_scale": [0.5, 2])"));
+    REQUIRE(stretched.has_value());
+    CHECK((stretched->defaultScale == Vec2{0.5f, 2.0f}));
+    for (const char* bad : {"[]", "[1]", "[1, 2, 3]", "[1, \"2\"]", "[1, 0]", "[-1, 1]", "[1, 1001]", "{}"}) {
+        const auto result = decodeActor(actorWith(concat(R"("default_scale": )", bad)));
+        if (result.has_value()) {
+            SCHUIMM_TEST_FAIL_(concat("default_scale ", bad, " was accepted"), false);
+            continue;
+        }
+        CHECK(contains(result.error().message, "default_scale"));
+    }
+    CHECK_ACTOR_ERROR(actorWith(R"("default_scale": "big")"), ErrorCode::InvalidData,
+                      "default_scale: a scale is a number, or [x, y] for each axis");
 }
 
 // --- Actor instances ---
@@ -337,7 +351,7 @@ SCHUIMM_TEST(Actor_CreatedFromTheResourceDefaults)
     CHECK(actor.position() == (Vec2{100, 200}));
     CHECK(actor.facing() == Facing::South);
     CHECK(actor.visible());
-    CHECK(actor.baseScale() == 1.0f);
+    CHECK((actor.scale() == Vec2{1.0f, 1.0f}));
     CHECK(actor.animation() == "idle");
     CHECK(clipName(actor) == "idle_south");
     CHECK(actor.playbackStatus() == PlaybackStatus::Playing);
@@ -356,7 +370,7 @@ SCHUIMM_TEST(Actor_CreationValidatesTheConfiguration)
     CHECK(ActorInstance::create("guard", resource, configuration).has_value());
 
     configuration = defaultActorConfiguration(*resource, {0, 0});
-    configuration.baseScale = 0.0f;
+    configuration.scale = {0.0f, 1.0f};
     CHECK(!ActorInstance::create("guard", resource, configuration).has_value());
     configuration = defaultActorConfiguration(*resource, {std::nanf(""), 0});
     CHECK(!ActorInstance::create("guard", resource, configuration).has_value());
@@ -375,13 +389,13 @@ SCHUIMM_TEST(Actor_InstancesSharingAResourceAreIndependent)
     REQUIRE(a.setFacing(Facing::West).has_value());
     REQUIRE(a.setPosition({50, 60}).has_value());
     a.setVisible(false);
-    REQUIRE(a.setBaseScale(2.0f).has_value());
+    REQUIRE(a.setScale({2.0f, 2.0f}).has_value());
     a.update(ticks(15));
     b.update(ticks(3));
     CHECK(b.facing() == Facing::South);
     CHECK(b.position() == (Vec2{20, 20}));
     CHECK(b.visible());
-    CHECK(b.baseScale() == 1.0f);
+    CHECK((b.scale() == Vec2{1.0f, 1.0f}));
     CHECK(clipName(a) == "idle_west");
     CHECK(clipName(b) == "idle_south");
     CHECK_EQ(a.player().timelineFrame(), std::uint64_t{15});
@@ -509,11 +523,11 @@ SCHUIMM_TEST(Actor_FailedChangesPreserveTheState)
     CHECK(actor.setPosition({std::numeric_limits<float>::infinity(), 0}).error().code == ErrorCode::InvalidArgument);
     CHECK(!actor.setPosition({0, 2e6f}).has_value());
     CHECK(actor.position() == position);
-    CHECK(!actor.setBaseScale(0.0f).has_value());
-    CHECK(!actor.setBaseScale(-1.0f).has_value());
-    CHECK(!actor.setBaseScale(std::nanf("")).has_value());
-    CHECK(!actor.setBaseScale(2000.0f).has_value());
-    CHECK(actor.baseScale() == 1.0f);
+    CHECK(!actor.setScale({0.0f, 0.0f}).has_value());
+    CHECK(!actor.setScale({-1.0f, -1.0f}).has_value());
+    CHECK(!actor.setScale({std::nanf(""), std::nanf("")}).has_value());
+    CHECK(!actor.setScale({2000.0f, 2000.0f}).has_value());
+    CHECK((actor.scale() == Vec2{1.0f, 1.0f}));
 }
 
 SCHUIMM_TEST(Actor_StopPauseResume)
@@ -637,11 +651,17 @@ SCHUIMM_TEST(Actor_RenderStateMirroringAndScale)
     CHECK(state.flipX);
     CHECK(state.destination == (RectF{80, 140, 30, 64}));
     // Scaled about the ground point.
-    REQUIRE(actor.setBaseScale(2.0f).has_value());
+    REQUIRE(actor.setScale({2.0f, 2.0f}).has_value());
     state = actor.renderState();
     CHECK(state.destination == (RectF{60, 80, 60, 128}));
-    CHECK(state.destination.x + (30.0f - state.pivot.x) * state.scale == 100.0f);
-    CHECK(state.destination.y + state.destination.height - (64.0f - state.pivot.y) * state.scale == 200.0f);
+    CHECK(state.destination.x + (30.0f - state.pivot.x) * state.scale.x == 100.0f);
+    CHECK(state.destination.y + state.destination.height - (64.0f - state.pivot.y) * state.scale.y == 200.0f);
+    // Each axis on its own, about the ground point; the mirrored pivot stays on it.
+    REQUIRE(actor.setScale({2.0f, 0.5f}).has_value());
+    CHECK(actor.renderState().destination == (RectF{60, 170, 60, 32}));
+    REQUIRE(actor.setFacing(Facing::West).has_value());
+    CHECK(actor.renderState().destination == (RectF{80, 170, 60, 32}));
+    CHECK((actor.effectiveScale() == Vec2{2.0f, 0.5f})); // No perspective here.
 }
 
 SCHUIMM_TEST(Actor_RenderingDoesNotAdvancePlayback)
@@ -788,7 +808,7 @@ SCHUIMM_TEST(RoomActors_PlacementsAndDefaults)
     const auto& placements = loaded->resource->actors;
     REQUIRE(placements.size() == 4);
     CHECK(placements[1].facing == Facing::East);
-    CHECK(placements[1].scale == 0.85f);
+    CHECK((placements[1].scale == Vec2{0.85f, 0.85f}));
     CHECK(placements[2].visible == false);
     CHECK(!placements[0].facing.has_value());
     REQUIRE(loaded->actors.size() == 4);
@@ -804,13 +824,13 @@ SCHUIMM_TEST(RoomActors_PlacementsAndDefaults)
     const ActorInstance& hero = room->actors()[0];
     CHECK(hero.id() == "hero");
     CHECK(hero.facing() == Facing::South);   // Resource default.
-    CHECK(hero.baseScale() == 0.5f);              // Resource default.
+    CHECK((hero.scale() == Vec2{0.5f, 0.5f}));              // Resource default.
     CHECK(hero.animation() == "idle");        // Resource default.
     CHECK(hero.visible());                    // Runtime default.
     const ActorInstance& guard = room->actors()[1];
     CHECK(guard.facing() == Facing::East);
     CHECK(guard.flipX());
-    CHECK(guard.baseScale() == 0.85f);
+    CHECK((guard.scale() == Vec2{0.85f, 0.85f}));
     CHECK(!room->actors()[2].visible());
     CHECK(room->actors()[3].animation() == "glow");
 }
@@ -950,7 +970,7 @@ SCHUIMM_TEST(RoomActors_RecreatingARoomStartsFromItsPlacements)
     // Change everything a visit can change.
     REQUIRE(hero->setPosition({1, 1}).has_value());
     REQUIRE(hero->setFacing(Facing::West).has_value());
-    REQUIRE(hero->setBaseScale(3.0f).has_value());
+    REQUIRE(hero->setScale({3.0f, 3.0f}).has_value());
     hero->setVisible(false);
     REQUIRE(hero->playAnimation("glow").has_value());
     hall->update(0.5);
@@ -978,7 +998,7 @@ SCHUIMM_TEST(RoomActors_RecreatingARoomStartsFromItsPlacements)
     CHECK(hall->object(oldDoor) == nullptr);
     CHECK(hero->position() == (Vec2{400, 500}));
     CHECK(hero->facing() == Facing::South);
-    CHECK(hero->baseScale() == 0.5f);
+    CHECK((hero->scale() == Vec2{0.5f, 0.5f}));
     CHECK(hero->visible());
     CHECK(hero->animation() == "idle");
     CHECK_EQ(hero->player().timelineFrame(), std::uint64_t{0});

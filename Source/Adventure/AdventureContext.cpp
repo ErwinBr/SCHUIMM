@@ -544,7 +544,7 @@ AdventureContext::ApproachTarget AdventureContext::approachTarget(const Entity& 
 {
     if (target.scene != nullptr || target.item != nullptr) return {};
     Vec2 origin;
-    float scale = 1.0f;
+    Vec2 scale{1.0f, 1.0f};
     const room::InteractionPoint* point;
     if (target.actor != nullptr) {
         origin = target.actor->position();
@@ -555,7 +555,8 @@ AdventureContext::ApproachTarget AdventureContext::approachTarget(const Entity& 
         point = &target.object->definition().interaction;
     }
     ApproachTarget pose{std::nullopt, point->direction};
-    if (point->offset) pose.position = origin + *point->offset * scale;
+    // An actor's interaction offset follows its effective scale, per axis (not its rotation).
+    if (point->offset) pose.position = origin + room::scaledBy(*point->offset, scale);
     return pose;
 }
 
@@ -1254,9 +1255,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
             return status ? NativeResult::returnValue() : failure(status.error());
         };
     };
-    natives["get_scale"] = actorFloat(&room::ActorInstance::baseScale);
-    natives["set_scale"] = setActorFloat(&room::ActorInstance::setBaseScale);
-    // get_effective_scale: EnvironmentNatives.cpp.
+    // get_scale, set_scale: AppearanceNatives.cpp; get_effective_scale: EnvironmentNatives.cpp.
     natives["get_walk_speed"] = actorFloat(&room::ActorInstance::walkSpeed);
     natives["set_walk_speed"] = setActorFloat(&room::ActorInstance::setWalkSpeed);
 

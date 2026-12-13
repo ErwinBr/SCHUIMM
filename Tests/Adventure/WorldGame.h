@@ -356,6 +356,10 @@ func mutate(shown: image):
 	set_opacity(get_item("key"), 0.5)
 	set_tint(get_interface_layer(get_interface("hud"), "hud_frame"), "#00FF00")
 	set_rotation(get_interface_layer(get_interface("hud"), "hud_frame"), 15.0)
+	set_scale(get_actor("cook_2"), vec2(1.25, 0.75))
+	set_scale(backdrop, 2)
+	set_scale(get_item("key"), vec2(0.5, 2))
+	set_scale(get_interface_layer(get_interface("hud"), "hud_frame"), vec2(3, 1))
 	set_pauseable(pennant, False)
 	pause_animation(pennant)
 	set_blocks_picking(get_interface_layer(get_interface("hud"), "hud_frame"), True)
@@ -775,7 +779,7 @@ func noise():
 inline std::string describeAppearance(const room::Appearance& a)
 {
     return concat(" look ", a.parallax.x, ",", a.parallax.y, " zoom ", a.zoomFactor, " opacity ", a.opacity, " tint ", a.tint,
-                  " rotation ", a.rotation, " flips ", a.flipX, a.flipY);
+                  " scale ", a.scale.x, ",", a.scale.y, " rotation ", a.rotation, " flips ", a.flipX, a.flipY);
 }
 
 inline std::string describeLight(bool enabled)
@@ -871,8 +875,7 @@ inline std::string describe(WorldGame& w)
         text += concat("room ", room->resource().id, " pauseable ", room->pauseable(), " light '", room->lightMap(), "'", describeBehaviour(room->roomScript(), "visits"), "\n");
         for (const room::ActorInstance& actor : room->actors()) {
             text += concat("  actor ", actor.id(), " '", actor.name(), "' ", actor.position().x, ",", actor.position().y, " facing ",
-                           static_cast<int>(actor.facing()), " visible ", actor.visible(), " pauseable ", actor.pauseable(), " scale ",
-                           actor.baseScale(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), describeAppearance(actor.appearance()), describeLight(actor.lightMapEnabled()), " animation ", actor.animation(), " position ",
+                           static_cast<int>(actor.facing()), " visible ", actor.visible(), " pauseable ", actor.pauseable(), " speed ", actor.walkSpeed(), " depth ", actor.depth(), describeAppearance(actor.appearance()), describeLight(actor.lightMapEnabled()), " animation ", actor.animation(), " position ",
                            actor.player().state().position, describeChannels(actor.channels()), describePose(actor),
                            describeBehaviour(room->actorScript(actor.id()), "greetings"), "\n");
         }

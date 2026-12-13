@@ -33,7 +33,7 @@ struct ItemInstance {
     bool interactive = true;
     bool pauseable = true; // The resource's, replaced by set_pauseable.
     Vec2 position{};
-    room::Appearance appearance{}; // Opacity and tint only: items are not projected, turned or flipped.
+    room::Appearance appearance{}; // Opacity, tint and scale: items are not projected, turned or flipped.
     script::ObjectRef scene{};
     const std::shared_ptr<const room::AlphaMask> mask{}; // A static item's.
     TextureCache::Handle texture{};                      // A static item's.

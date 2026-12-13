@@ -177,6 +177,7 @@ void encodeAppearance(ByteWriter& out, const room::Appearance& a)
     out.f32(a.zoomFactor);
     out.f32(a.opacity);
     out.u32(a.tint);
+    encodeVec2(out, a.scale);
     out.f32(a.rotation);
     out.boolean(a.flipX);
     out.boolean(a.flipY);
@@ -185,7 +186,7 @@ void encodeAppearance(ByteWriter& out, const room::Appearance& a)
 bool decodeAppearance(SnapshotDecoder& in, room::Appearance& a)
 {
     return decodeVec2(in, a.parallax, "a parallax") && in.f32(a.zoomFactor, "a zoom factor") && in.f32(a.opacity, "an opacity") &&
-           in.u32(a.tint, "a tint") && in.f32(a.rotation, "a rotation") && in.boolean(a.flipX, "a horizontal flip") &&
+           in.u32(a.tint, "a tint") && decodeVec2(in, a.scale, "a scale") && in.f32(a.rotation, "a rotation") && in.boolean(a.flipX, "a horizontal flip") &&
            in.boolean(a.flipY, "a vertical flip");
 }
 
@@ -199,7 +200,6 @@ void encodeActor(ByteWriter& out, const ActorRecord& actor)
     out.boolean(s.visible);
     out.boolean(s.interactive);
     out.boolean(s.pauseable);
-    out.f32(s.baseScale);
     out.boolean(s.perspectiveScaling);
     out.f32(s.walkSpeed);
     out.boolean(s.lightMapEnabled);
@@ -218,7 +218,7 @@ bool decodeActor(SnapshotDecoder& in, ActorRecord& actor)
     return in.string(actor.id, "an actor id") && in.string(s.name, "an actor name") && decodeVec2(in, s.position, "an actor position") &&
            in.enumeration(s.facing, room::Facing::NorthWest, "a facing") && in.boolean(s.visible, "an actor visibility") &&
            in.boolean(s.interactive, "an actor interactivity") && in.boolean(s.pauseable, "an actor pauseability") &&
-           in.f32(s.baseScale, "an actor scale") && in.boolean(s.perspectiveScaling, "a perspective flag") &&
+           in.boolean(s.perspectiveScaling, "a perspective flag") &&
            in.f32(s.walkSpeed, "a walk speed") && in.boolean(s.lightMapEnabled, "an actor light map flag") &&
            decodeChannels(in, s.channels) && in.u64(s.animationSelection, "an animation selection") && decodeMovement(in, s.movement) &&
            decodeOptional(in, s.depth, "an actor depth flag", [](SnapshotDecoder& d, float& v) { return d.f32(v, "an actor depth"); }) &&

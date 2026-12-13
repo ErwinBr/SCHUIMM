@@ -299,12 +299,12 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     // position, smoothing, dead zone, movement and zoom) and Milestone 4.10 Part I (animation
     // positions in flicks, no animation clocks), Part II (animation playback channels) and
     // Part III (playback speed, then animation events, talking channels, animated items and
-    // cursors).
-    static_assert(snapshotSchemaVersion == 11u);
-    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u}) {
+    // cursors), and Milestone 4.10 Part IV (the manual X/Y scale).
+    static_assert(snapshotSchemaVersion == 12u);
+    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 11)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 12)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -344,7 +344,11 @@ SCHUIMM_TEST(World_ARestoredSessionContinuesWhereItWasCaptured)
     CHECK(before.contains("look 0.25,0.5 zoom 0.5"));
     CHECK(before.contains("opacity 0.75 tint 4286611711")); // cook_2: #FF8080.
     CHECK(before.contains("item key 'Brass key' visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5"));
-    CHECK(before.contains("tint 16711935 rotation 15")); // hud_frame: #00FF00.
+    CHECK(before.contains("tint 16711935 scale 3,1 rotation 15")); // hud_frame: #00FF00.
+    // Part IV: manual X/Y scales.
+    CHECK(before.contains("tint 4286611711 scale 1.25,0.75"));
+    CHECK(before.contains("item key 'Brass key' visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5 tint 4294967295 scale 0.5,2"));
+    CHECK(before.contains("zoom 0.5 opacity 1 tint 4294967295 scale 2,2")); // The backdrop.
     CHECK(fenceDepth(w) == 3.0f * room::maxEntityDepth); // A depth line moved past 2^20 after set_depth.
     // Part II: the alternate light map and changed participation (the authored ones: day, cook
     // lit, pennant unlit).
@@ -477,6 +481,12 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
     rejects("actor flip", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.appearance.flipX = true; });
     rejects("interface parallax", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].layers[0].state.appearance.zoomFactor = 0.5f; });
     rejects("item rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.items[0].appearance.rotation = 90.0f; });
+    rejects("actor scale", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.appearance.scale.y = 0.0f; });
+    rejects("item scale", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.items[0].appearance.scale.x = -1.0f; });
+    rejects("layer scale", ErrorCode::InvalidData, [&](SessionSnapshot& s) {
+        layer(s, "backdrop").state.appearance.scale.x = std::numeric_limits<float>::quiet_NaN();
+    });
+    rejects("interface scale", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].layers[0].state.appearance.scale.y = 1001.0f; });
     rejects("layer depth", ErrorCode::InvalidData, [&](SessionSnapshot& s) {
         layer(s, "fence").state.depth = std::numeric_limits<float>::quiet_NaN();
     });

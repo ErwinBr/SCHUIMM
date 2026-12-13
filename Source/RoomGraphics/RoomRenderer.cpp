@@ -77,8 +77,8 @@ Status prepareDynamicSprite(const RoomSprite& sprite, DynamicTextureCache* dynam
 Transform2D textView(const Transform2D& base, const RoomDrawItem& item) noexcept
 {
     Transform2D view = base * rotationAbout(item.anchor, item.rotation);
-    if (item.textScale != 1.0f) {
-        view = view * Transform2D::translation(item.anchor) * Transform2D::scaling(item.textScale, item.textScale) *
+    if (item.textScale.x != 1.0f || item.textScale.y != 1.0f) {
+        view = view * Transform2D::translation(item.anchor) * Transform2D::scaling(item.textScale.x, item.textScale.y) *
                Transform2D::translation(-item.anchor);
     }
     return view;

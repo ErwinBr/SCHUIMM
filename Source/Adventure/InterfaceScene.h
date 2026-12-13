@@ -104,6 +104,8 @@ public:
     // A text object's rectangle on the virtual screen (alignment, outline and pixel snapping
     // applied), as it is drawn and picked; nullopt without text or fonts.
     [[nodiscard]] std::optional<RectF> textScreenBounds(const room::RoomObject& object) const;
+    // The same, scaled about the object's anchor by its manual scale (picking, bounds).
+    [[nodiscard]] std::optional<RectF> scaledTextScreenBounds(const room::RoomObject& object) const;
     // Virtual-screen geometry (pixel snapping applied): a local point, the rectangle an object's
     // sprite, frame or text covers (nullopt without artwork), and a presented item's rectangle.
     [[nodiscard]] Vec2 toScreen(Vec2 local) const noexcept { return screenPosition(local); }

@@ -6,6 +6,7 @@
 #include "Resource/Json/JsonDecoder.h"
 #include "Room/ActorResource.h"
 #include "Room/AnimationEndLoader.h"
+#include "Room/AppearanceLoader.h"
 #include "Room/HitAreaLoader.h"
 #include "Room/InterfaceResource.h"
 #include "Room/InteractionPointLoader.h"
@@ -236,10 +237,11 @@ private:
         return {};
     }
 
-    // Projection and appearance keys: parallax and zoom_factor (rooms only), opacity, tint, and
-    // where `allowed` says so rotation, flip_x and flip_y.
+    // Projection and appearance keys: parallax and zoom_factor (rooms only), opacity, tint, the
+    // manual scale where `scale` (actor placements read theirs themselves: it overrides the actor
+    // resource's), and where `allowed` says so rotation, flip_x and flip_y.
     Status readAppearance(const Json& value, const std::string& path, AppearanceCapabilities allowed, bool interfaceScene,
-                          bool text, Appearance& out) const
+                          bool text, bool scale, Appearance& out) const
     {
         const auto check = [&](const char* key, Status status) -> Status {
             if (!status) return fail(member(path, key), status.error().message);
@@ -268,6 +270,9 @@ private:
             SCHUIMM_JSON_TRY(check("tint", checkTint(*parsed)));
             out.tint = *parsed;
         }
+        if (const Json* field = optional(value, "scale"); field != nullptr && scale) {
+            SCHUIMM_JSON_TRY(readManualScale(*this, *field, member(path, "scale"), out.scale));
+        }
         if (const Json* field = optional(value, "rotation"); field != nullptr && allowed.rotation) {
             float degrees = 0.0f;
             SCHUIMM_JSON_TRY(readFloatInRange(*field, member(path, "rotation"), -static_cast<double>(maxRotation), static_cast<double>(maxRotation), degrees));
@@ -288,7 +293,7 @@ private:
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "sprite", "position", "pivot", "animation_resources", "animations",
                                                  "default_animation", "channels", "visible", "pauseable", "blocks_picking", "depth",
-                                                 "depth_line", "parallax", "zoom_factor", "opacity", "tint", "rotation",
+                                                 "depth_line", "parallax", "zoom_factor", "opacity", "tint", "scale", "rotation",
                                                  "flip_x", "flip_y", "light_map_enabled", "perspective_scale"}));
         SceneryLayerDefinition layer;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, layer.id));
@@ -325,7 +330,7 @@ private:
             SCHUIMM_JSON_TRY(readBool(*blocks, member(path, "blocks_picking"), layer.blocksPicking));
         }
         SCHUIMM_JSON_TRY(readDepth(value, path, interfaceScene, layer.depth, &layer.depthLine));
-        SCHUIMM_JSON_TRY(readAppearance(value, path, {true, true, true}, interfaceScene, false, layer.appearance));
+        SCHUIMM_JSON_TRY(readAppearance(value, path, {true, true, true}, interfaceScene, false, true, layer.appearance));
         SCHUIMM_JSON_TRY(readEnvironment(value, path, interfaceScene, layer.lightMapEnabled, layer.perspectiveScale));
         out.push_back(std::move(layer));
         return {};
@@ -338,7 +343,8 @@ private:
         SCHUIMM_JSON_TRY(onlyKnown(value, path, {"id", "name", "sprite", "position", "pivot", "animation_resources", "animations",
                                                  "default_animation", "channels", "interactive", "hit_area", "interaction", "text",
                                                  "speech", "pauseable", "depth", "depth_line", "parallax", "zoom_factor",
-                                                 "opacity", "tint", "rotation", "flip_x", "flip_y", "light_map_enabled", "perspective_scale"}));
+                                                 "opacity", "tint", "scale", "rotation", "flip_x", "flip_y", "light_map_enabled",
+                                                 "perspective_scale"}));
         RoomObjectDefinition object;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, object.id));
         if (const Json* name = optional(value, "name")) {
@@ -381,7 +387,8 @@ private:
             SCHUIMM_JSON_TRY(readBool(*pauseable, member(path, "pauseable"), object.pauseable.emplace()));
         }
         SCHUIMM_JSON_TRY(readDepth(value, path, interfaceScene, object.depth, &object.depthLine));
-        SCHUIMM_JSON_TRY(readAppearance(value, path, {true, true, true}, interfaceScene, object.text.has_value(), object.appearance));
+        SCHUIMM_JSON_TRY(readAppearance(value, path, {true, true, true}, interfaceScene, object.text.has_value(), true,
+                                        object.appearance));
         SCHUIMM_JSON_TRY(readEnvironment(value, path, interfaceScene, object.lightMapEnabled, object.perspectiveScale));
         if (const Json* area = optional(value, "hit_area")) {
             SCHUIMM_JSON_TRY(readHitArea(*this, *area, member(path, "hit_area"), object.hitArea));
@@ -665,12 +672,10 @@ private:
             placement.animation = std::move(name);
         }
         if (const Json* scale = optional(value, "scale")) {
-            float stored = 1.0f;
-            SCHUIMM_JSON_TRY(readFloatInRange(*scale, member(path, "scale"), minActorScale, maxActorScale, stored));
-            placement.scale = stored;
+            SCHUIMM_JSON_TRY(readManualScale(*this, *scale, member(path, "scale"), placement.scale.emplace()));
         }
         SCHUIMM_JSON_TRY(readDepth(value, path, false, placement.depth, nullptr));
-        SCHUIMM_JSON_TRY(readAppearance(value, path, {.projection = true}, false, false, placement.appearance));
+        SCHUIMM_JSON_TRY(readAppearance(value, path, {.projection = true}, false, false, false, placement.appearance));
         if (const Json* speed = optional(value, "walk_speed")) {
             float stored = 1.0f;
             SCHUIMM_JSON_TRY(readFloatInRange(*speed, member(path, "walk_speed"), minWalkSpeed, maxWalkSpeed, stored));

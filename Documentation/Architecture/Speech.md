@@ -217,7 +217,7 @@ Every frame, a line's **anchor** is found in virtual-screen coordinates:
 1. an explicit position (`set_speech_position(target, p, SpeechSpace.ROOM | SpeechSpace.SCREEN)`;
    `set_narration_position(p, space)` for lines without a speaker);
 2. otherwise the speaker's origin plus its speech offset (scripted, else from the resource). An
-   actor's offset is scaled by its effective scale (perspective and base scale), so it stays at
+   offset is scaled per axis by the speaker's effective scale (manual and perspective scale), so it stays at
    the same place on its artwork;
 3. otherwise above the speaker's current artwork (its frame, sprite or text), centred, 6 pixels
    above the top;

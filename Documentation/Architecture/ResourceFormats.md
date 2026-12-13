@@ -91,6 +91,7 @@ source. The shipped runtime loads the compiled program and item definitions. [Th
 | `animation_resources`, `animations`, `default_animation`, `channels` | | an animated item instead of `sprite`: exactly as on a [room object](Rooms.md#properties) (all but `channels` required together); not with `sprite` or `hotspot` |
 | `script` | asset path | an optional `.sch` source containing one `item:` declaration |
 | `pauseable` | boolean | whether the item's handlers freeze while the game is paused, defaults to `true` |
+| `scale` | number or `[x, y]` | the manual scale, about the hotspot (also as the cursor item); each axis from 0.001 to 1000, default 1 |
 
 An animated item:
 
@@ -175,8 +176,10 @@ interface's `"layer": n` becomes `"order": n`.
 Room objects and layers may add `depth` and `depth_line`, and actor placements `depth`, to
 place them in the room's [depth order](Rooms.md#depth); interface scenes reject these keys.
 Objects and layers also take `parallax`, `zoom_factor` (rooms only), `opacity`, `tint`,
-`rotation`, `flip_x` and `flip_y`, actor placements `parallax`, `zoom_factor`, `opacity` and
-`tint` ([Projection and appearance](Rooms.md#projection-and-appearance)).
+`scale`, `rotation`, `flip_x` and `flip_y`, actor placements `parallax`, `zoom_factor`, `opacity`,
+`tint` and `scale` ([Projection and appearance](Rooms.md#projection-and-appearance)). A `scale`
+is a number for both axes or `[x, y]`, each axis from 0.001 to 1000; an actor placement's
+overrides the actor resource's `default_scale`.
 
 ## Pre-release resource format and compatibility policy
 

@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion` (11 since Milestone 4.10 Part III: 7 added playback speed, 8 animation events, 9 the channel of a line's talking animation, 10 animated items, 11 animated cursors): the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (12 since Milestone 4.10 Part IV: 7 added playback speed, 8 animation events, 9 the channel of a line's talking animation, 10 animated items, 11 animated cursors, 12 the manual X/Y scale in every appearance): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -288,8 +288,8 @@ What is recorded:
   by name (`""` none; a name the room does not declare is rejected) and behaviour; the current
   and previous room and the entry object. Map images are never stored: they belong to the
   resource, whose media the compatibility check covers.
-* **Actors:** name, position, facing, visibility, interactivity, pauseability, base scale,
-  perspective scaling, walk speed, light map participation, the depth if fixed, the appearance (never a rotation or flip), the playback channels
+* **Actors:** name, position, facing, visibility, interactivity, pauseability,
+  perspective scaling, walk speed, light map participation, the depth if fixed, the appearance (its manual X/Y scale included; never a rotation or flip), the playback channels
   ([below](#animation-playback)) and base's animation selection, the movement
   (status, request, requested and resolved destinations, the path, the next waypoint, the
   distance travelled along its segment and the mode: navigated or forced), and the behaviour. Each channel's flip and clip are derived again from its animation and the facing.
@@ -309,7 +309,7 @@ What is recorded:
   that names an animation the entity does not have, is rejected.
 * **Interfaces:** id, position, visibility, modality, order, pauseability, opacity, the fade in
   progress (target, rate, token), the behaviour, the layers and the objects.
-* **Items:** name, visibility, interactivity, pauseability, position, opacity and tint, the interface they are
+* **Items:** name, visibility, interactivity, pauseability, position, opacity, tint and manual scale, the interface they are
   placed in, the behaviour, and an animated item's playback channels (restored onto its
   animations and checked like an object's; present exactly for the animated items); the possessed items in possession order; whether an
   `inventory_changed()` is still due.

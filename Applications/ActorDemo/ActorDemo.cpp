@@ -185,8 +185,16 @@ void ActorDemoListener::perform(Application& app, Action action)
         actor->setVisible(!actor->visible());
         report({}, actor->visible() ? "visible" : "invisible (still animating)");
         break;
-    case Action::ScaleUp: report(actor->setBaseScale(std::min(actor->baseScale() * 1.25f, 8.0f)), "scale up"); break;
-    case Action::ScaleDown: report(actor->setBaseScale(std::max(actor->baseScale() / 1.25f, 0.25f)), "scale down"); break;
+    case Action::ScaleUp: {
+        const Vec2 scale = actor->scale();
+        report(actor->setScale({std::min(scale.x * 1.25f, 8.0f), std::min(scale.y * 1.25f, 8.0f)}), "scale up");
+        break;
+    }
+    case Action::ScaleDown: {
+        const Vec2 scale = actor->scale();
+        report(actor->setScale({std::max(scale.x / 1.25f, 0.25f), std::max(scale.y / 1.25f, 0.25f)}), "scale down");
+        break;
+    }
     }
     updateTitle(app);
 }
@@ -412,7 +420,8 @@ void ActorDemoListener::updateTitle(Application& app)
         title += concat(" - room '", active->resource().id, "'");
         if (const ActorInstance* actor = selected()) {
             title += concat(" - ", actor->id(), ": ", actor->animation(), ", ", room::facingName(actor->facing()),
-                            ", x", actor->baseScale(), actor->visible() ? "" : ", invisible");
+                            ", x", actor->scale().x, actor->scale().x != actor->scale().y ? concat("/", actor->scale().y) : std::string(),
+                            actor->visible() ? "" : ", invisible");
         }
         if (active->navigation() != nullptr) {
             title += concat(" - click to walk, G: debug");

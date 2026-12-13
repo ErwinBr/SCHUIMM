@@ -6,6 +6,7 @@
 #include "TestFramework.h"
 #include "TestImage.h"
 
+#include "Core/Common/StringBuilder.h"
 #include "Core/Image/Image.h"
 #include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
@@ -118,14 +119,14 @@ SCHUIMM_TEST(PerspectiveScene_ScalesArtworkAboutThePosition)
     auto room = scene.create();
     const RoomDrawList list = room->drawList();
     // Static sprites: 4 x 2 with the pivot on the position, scaled 1.5 about it.
-    CHECK(room->effectiveScale(*room->object("crate")) == 1.5f);
+    CHECK((room->effectiveScale(*room->object("crate")) == Vec2{1.5f, 1.5f}));
     CHECK(sameRect(drawn(list, RoomDrawKind::Object, 0)->sprite->destination, {50, 97, 6, 3}));
     // Flipped after scaling, around the position.
     CHECK(sameRect(drawn(list, RoomDrawKind::Object, 1)->sprite->destination, {144, 97, 6, 3}));
     // A layer that takes part, and one that does not (default).
     CHECK(sameRect(drawn(list, RoomDrawKind::Layer, 0)->sprite->destination, {100, 97, 6, 3}));
     CHECK(sameRect(drawn(list, RoomDrawKind::Layer, 1)->sprite->destination, {20, 148, 4, 2}));
-    CHECK(room->effectiveScale(*room->layer("flat")) == 1.0f);
+    CHECK((room->effectiveScale(*room->layer("flat")) == Vec2{1.0f, 1.0f}));
     // An animation frame (2 x 1, pivot (1, 1)) at scale 2.
     CHECK(sameRect(drawn(list, RoomDrawKind::Object, 5)->sprite->destination, {118, 148, 4, 2}));
     // An image override keeps its hotspot on the position and scales with it.
@@ -136,9 +137,9 @@ SCHUIMM_TEST(PerspectiveScene_ScalesArtworkAboutThePosition)
     crate.resetImage();
     // Moving re-samples the map; opting out at run time restores the authored size.
     REQUIRE(crate.setPosition({50, 150}).has_value());
-    CHECK(room->effectiveScale(crate) == 2.0f);
+    CHECK((room->effectiveScale(crate) == Vec2{2.0f, 2.0f}));
     crate.setPerspectiveScaling(false);
-    CHECK(room->effectiveScale(crate) == 1.0f);
+    CHECK((room->effectiveScale(crate) == Vec2{1.0f, 1.0f}));
     CHECK(sameRect(drawn(room->drawList(), RoomDrawKind::Object, 0)->sprite->destination, {50, 148, 4, 2}));
 }
 
@@ -227,4 +228,95 @@ SCHUIMM_TEST(PerspectiveScene_CompositionUsesTheScaledBounds)
     CHECK_EQ(order(), std::string("barrel fence "));
     room->object("barrel")->setPerspectiveScaling(true);
     CHECK_EQ(order(), std::string("fence barrel "));
+}
+
+namespace {
+
+// Manual X/Y scale on objects and layers; the plate's area at [2, -1] + [1, 1] scales with it.
+constexpr std::string_view manualScaleText = R"({
+    "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
+    "scale_map": { "type": "linear", "points": [ { "y": 0, "scale": 0.5 }, { "y": 200, "scale": 2.5 } ] },
+    "layers": [
+        { "id": "band", "sprite": "solid.png", "position": [100, 20], "pivot": [0, 2], "scale": [3, 1] }
+    ],
+    "objects": [
+        { "id": "wide", "sprite": "solid.png", "position": [50, 100], "pivot": [0, 2], "scale": [2, 0.5] },
+        { "id": "mirrored", "sprite": "solid.png", "position": [150, 100], "pivot": [0, 2], "scale": [2, 0.5], "flip_x": true },
+        { "id": "near", "sprite": "solid.png", "position": [50, 50], "pivot": [0, 2], "scale": [2, 0.5],
+          "perspective_scale": true },
+        { "id": "uniform", "sprite": "solid.png", "position": [150, 50], "pivot": [0, 2], "scale": 0.5 },
+        { "id": "plate", "position": [50, 150], "scale": [2, 0.5],
+          "hit_area": { "type": "rectangle", "position": [2, -1], "size": [1, 1] } }
+    ]
+})";
+
+std::string replacing(std::string_view text, std::string_view from, std::string_view to)
+{
+    std::string result(text);
+    result.replace(result.find(from), from.size(), to);
+    return result;
+}
+
+} // namespace
+
+SCHUIMM_TEST(PerspectiveScene_ManualScaleIsPerAxisAboutThePosition)
+{
+    PerspectiveScene scene(manualScaleText);
+    auto room = scene.create();
+    const RoomDrawList list = room->drawList();
+    // 4 x 2, pivot (0, 2): twice as wide, half as high, the pivot staying on the position.
+    CHECK(sameRect(drawn(list, RoomDrawKind::Object, 0)->sprite->destination, {50, 99, 8, 1}));
+    CHECK(sameRect(drawn(list, RoomDrawKind::Object, 1)->sprite->destination, {142, 99, 8, 1})); // Mirrored after.
+    // Manual times perspective (1 at y 50), per axis.
+    CHECK((room->effectiveScale(*room->object("near")) == Vec2{2.0f, 0.5f}));
+    REQUIRE(room->object("near")->setPosition({50, 100}).has_value()); // Perspective 1.5.
+    CHECK((room->effectiveScale(*room->object("near")) == Vec2{3.0f, 0.75f}));
+    CHECK((room->object("near")->appearance().scale == Vec2{2.0f, 0.5f})); // The manual scale stays.
+    CHECK(sameRect(drawn(room->drawList(), RoomDrawKind::Object, 2)->sprite->destination, {50, 98.5f, 12, 1.5f}));
+    REQUIRE(room->object("near")->setPosition({50, 50}).has_value()); // Out of the way again.
+    // A number scales both axes; a layer scales too.
+    CHECK((room->object("uniform")->appearance().scale == Vec2{0.5f, 0.5f}));
+    CHECK(sameRect(drawn(list, RoomDrawKind::Layer, 0)->sprite->destination, {100, 18, 12, 2}));
+    // Picking follows the drawn rectangles.
+    const auto front = [&room](Vec2 point) { return room->entityAt(point).asObject(); };
+    CHECK(front({57.5f, 99.5f}) == room->object("wide")->handle());
+    CHECK(front({57.5f, 98.5f}).isNull()); // Inside the authored height, outside the scaled one.
+    CHECK(front({142.5f, 99.5f}) == room->object("mirrored")->handle());
+    CHECK(front({150.5f, 99.5f}).isNull());
+    // The custom area: [54, 56] x [149.5, 150].
+    CHECK(front({55.5f, 149.8f}) == room->object("plate")->handle());
+    CHECK(front({55.5f, 149.3f}).isNull());
+    CHECK(front({52.5f, 149.8f}).isNull());
+    // Extreme valid scales stay pickable without overflow.
+    Appearance tiny = room->object("wide")->appearance();
+    tiny.scale = {static_cast<float>(minManualScale), static_cast<float>(maxManualScale)};
+    REQUIRE(room->object("wide")->setAppearance(tiny).has_value());
+    const RoomDrawList thinList = room->drawList();
+    const RoomDrawItem* thinItem = drawn(thinList, RoomDrawKind::Object, 0);
+    REQUIRE((thinItem != nullptr && thinItem->sprite));
+    const RectF thin = thinItem->sprite->destination;
+    CHECK(std::isfinite(thin.width) && std::isfinite(thin.height));
+    CHECK(front({50.002f, 99.0f}) == room->object("wide")->handle());
+    CHECK(front({50.01f, 99.0f}).isNull());
+    // An invalid scale changes nothing.
+    Appearance bad = tiny;
+    for (const Vec2 scale : {Vec2{0, 1}, Vec2{1, -1}, Vec2{1, 1001}, Vec2{std::nanf(""), 1}}) {
+        bad.scale = scale;
+        CHECK(!room->object("wide")->setAppearance(bad).has_value());
+    }
+    CHECK((room->object("wide")->appearance().scale == tiny.scale));
+}
+
+SCHUIMM_TEST(PerspectiveScene_ManualScaleResourceForms)
+{
+    for (const char* bad : {"0", "[1]", "[1, 2, 3]", "[1, \"2\"]", "[1, 0]", "[1, 1001]", "\"big\"", "{}"}) {
+        PerspectiveScene scene(replacing(manualScaleText, R"("scale": [2, 0.5] },)", concat(R"("scale": )", bad, " },")));
+        const auto loaded = scene.library.load(test::assetPath("test.room.json"));
+        if (loaded.has_value()) {
+            SCHUIMM_TEST_FAIL_(concat("scale ", bad, " was accepted"), false);
+            continue;
+        }
+        CHECK(loaded.error().message.contains("scale"));
+        CHECK(loaded.error().message.contains("test.room.json"));
+    }
 }

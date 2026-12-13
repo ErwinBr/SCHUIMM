@@ -590,8 +590,14 @@ void AdventureRuntime::drawCursor(Renderer2D& renderer)
             renderer.setView(previousView);
             return;
         }
-        texture = item->texture.get();
-        hotspot = item->resource->hotspot;
+        // A static item: its texture in its (scaled) rectangle, the hotspot on the pointer.
+        const auto shown = item->spriteAt(*position);
+        if (!shown || !item->texture) return;
+        const Transform2D previousView = renderer.view();
+        renderer.resetView();
+        renderer.drawTexture(*item->texture.get(), shown->destination);
+        renderer.setView(previousView);
+        return;
     }
     if (texture == nullptr) return;
     const auto size = texture->size();

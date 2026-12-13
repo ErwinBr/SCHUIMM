@@ -581,27 +581,27 @@ SCHUIMM_TEST(Perspective_BaseAndPerspectiveScalesAreSeparate)
     MovementFixture fixture;
     const auto room = fixture.room("Yard");
     ActorInstance& hero = *room->actor("hero");
-    CHECK(hero.baseScale() == 1.0f);
+    CHECK((hero.scale() == Vec2{1.0f, 1.0f}));
     CHECK(hero.perspectiveScale() == 0.5f); // y 100: the first point.
-    CHECK(hero.effectiveScale() == 0.5f);
-    REQUIRE(hero.setBaseScale(0.8f).has_value());
-    CHECK(hero.baseScale() == 0.8f); // Not overwritten by perspective.
-    CHECK(std::fabs(hero.effectiveScale() - 0.4f) < 1e-6f);
+    CHECK((hero.effectiveScale() == Vec2{0.5f, 0.5f}));
+    REQUIRE(hero.setScale({0.8f, 0.8f}).has_value());
+    CHECK((hero.scale() == Vec2{0.8f, 0.8f})); // Not overwritten by perspective.
+    CHECK(std::fabs(hero.effectiveScale().x - 0.4f) < 1e-6f);
     REQUIRE(hero.setPosition({80, 200}).has_value());
     CHECK(hero.perspectiveScale() == 1.0f); // Derived from the new position.
-    CHECK(std::fabs(hero.effectiveScale() - 0.8f) < 1e-6f);
+    CHECK(std::fabs(hero.effectiveScale().x - 0.8f) < 1e-6f);
     // The render state uses the effective scale (frame 16 x 32).
-    CHECK(hero.renderState().destination.width == 16.0f * hero.effectiveScale());
+    CHECK(hero.renderState().destination.width == 16.0f * hero.effectiveScale().x);
     // Opting out, per instance or per resource.
     hero.setPerspectiveScaling(false);
     CHECK(hero.perspectiveScale() == 1.0f);
-    CHECK(hero.effectiveScale() == 0.8f);
+    CHECK((hero.effectiveScale() == Vec2{0.8f, 0.8f}));
     const ActorInstance& steady = *room->actor("steady");
     CHECK(!steady.perspectiveScaling());
-    CHECK(steady.effectiveScale() == steady.baseScale());
+    CHECK(steady.effectiveScale() == steady.scale());
     // Base scale limits keep the effective scale finite and non-zero.
-    CHECK(!hero.setBaseScale(0.0001f).has_value());
-    CHECK(!hero.setBaseScale(2000.0f).has_value());
+    CHECK(!hero.setScale({0.0001f, 0.0001f}).has_value());
+    CHECK(!hero.setScale({2000.0f, 2000.0f}).has_value());
 }
 
 SCHUIMM_TEST(Perspective_ScalesTheWalkingSpeed)
@@ -1149,9 +1149,9 @@ SCHUIMM_TEST(TextureScaleMap_ScalesActorsInRooms)
     CHECK(hero.perspectiveScale() == 0.5f);
     REQUIRE(hero.setPosition({300, 75}).has_value()); // The scale follows x as well as y.
     CHECK(hero.perspectiveScale() == 1.5f);
-    REQUIRE(hero.setBaseScale(2.0f).has_value());
-    CHECK(hero.effectiveScale() == 3.0f);
-    REQUIRE(hero.setBaseScale(1.0f).has_value());
+    REQUIRE(hero.setScale({2.0f, 2.0f}).has_value());
+    CHECK((hero.effectiveScale() == Vec2{3.0f, 3.0f}));
+    REQUIRE(hero.setScale({1.0f, 1.0f}).has_value());
     // Walking: the speed follows the map (base scale has no effect), matching the reference.
     REQUIRE(hero.setPosition({20, 40}).has_value());
     REQUIRE(room->walkTo(hero, {380, 260}).has_value());

@@ -7,8 +7,8 @@
 // pixels from the source rectangle's top-left corner on pixel edges, is put on that point:
 //
 //     px = flipX ? width - pivot.x : pivot.x        (mirroring mirrors the pivot as well)
-//     destination = { position.x - px * scale, position.y - pivot.y * scale,
-//                     width * scale, height * scale }
+//     destination = { position.x - px * scale.x, position.y - pivot.y * scale.y,
+//                     width * scale.x, height * scale.y }
 //
 // so the ground point stays where it is whatever the sprite's size, pivot and texture page, the
 // mirroring or the scale. A sprite drawn into `destination` with its source rectangle (flipped
@@ -27,12 +27,12 @@ struct ActorRenderState {
     RectI source;
     Vec2 position; // Ground point, room coordinates.
     Vec2 pivot;    // As in the sprite (not mirrored).
-    float scale = 1.0f;
+    Vec2 scale{1.0f, 1.0f}; // The effective scale, per axis.
     bool flipX = false;
     RectF destination; // Room coordinates.
 };
 
 [[nodiscard]] ActorRenderState makeActorRenderState(const animation::SpriteDefinition& sprite, Vec2 position,
-                                                    float scale, bool flipX);
+                                                    Vec2 scale, bool flipX);
 
 } // namespace schuimm::room

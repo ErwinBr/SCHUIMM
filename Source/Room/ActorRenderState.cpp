@@ -2,7 +2,7 @@
 
 namespace schuimm::room {
 
-ActorRenderState makeActorRenderState(const animation::SpriteDefinition& sprite, Vec2 position, float scale, bool flipX)
+ActorRenderState makeActorRenderState(const animation::SpriteDefinition& sprite, Vec2 position, Vec2 scale, bool flipX)
 {
     const auto width = static_cast<float>(sprite.source.width);
     const auto height = static_cast<float>(sprite.source.height);
@@ -14,7 +14,7 @@ ActorRenderState makeActorRenderState(const animation::SpriteDefinition& sprite,
         sprite.pivot,
         scale,
         flipX,
-        RectF{position.x - pivotX * scale, position.y - sprite.pivot.y * scale, width * scale, height * scale},
+        RectF{position.x - pivotX * scale.x, position.y - sprite.pivot.y * scale.y, width * scale.x, height * scale.y},
     };
 }
 

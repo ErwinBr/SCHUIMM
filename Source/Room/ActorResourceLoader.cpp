@@ -1,4 +1,5 @@
 #include "Room/ActorResourceLoader.h"
+#include "Room/AppearanceLoader.h"
 
 #include "Core/Common/StringBuilder.h"
 #include "Resource/Json/JsonDecoder.h"
@@ -83,7 +84,7 @@ public:
         SCHUIMM_JSON_TRY(required(root, "", "default_facing", value));
         SCHUIMM_JSON_TRY(readFacing(*value, "default_facing", actor.defaultFacing));
         if (const Json* scale = optional(root, "default_scale")) {
-            SCHUIMM_JSON_TRY(readFloatInRange(*scale, "default_scale", minActorScale, maxActorScale, actor.defaultScale));
+            SCHUIMM_JSON_TRY(readManualScale(*this, *scale, "default_scale", actor.defaultScale));
         }
         if (const Json* perspective = optional(root, "perspective_scale")) {
             SCHUIMM_JSON_TRY(readBool(*perspective, "perspective_scale", actor.perspectiveScale));

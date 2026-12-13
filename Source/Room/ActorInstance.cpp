@@ -50,7 +50,7 @@ ActorConfiguration placementConfiguration(const ActorPlacement& placement, const
     if (placement.lightMapEnabled) configuration.lightMapEnabled = *placement.lightMapEnabled;
     if (placement.facing) configuration.facing = *placement.facing;
     if (placement.animation) configuration.animation = *placement.animation;
-    if (placement.scale) configuration.baseScale = *placement.scale;
+    if (placement.scale) configuration.scale = *placement.scale;
     if (placement.visible) configuration.visible = *placement.visible;
     if (placement.name) configuration.name = placement.name;
     if (placement.interactive) configuration.interactive = *placement.interactive;
@@ -67,9 +67,7 @@ Result<std::unique_ptr<ActorInstance>> ActorInstance::create(std::string id, std
         return makeError(error.code, concat("actor '", id, "': ", error.message));
     };
     if (auto status = checkPosition(configuration.position); !status) return prefix(status.error());
-    if (auto status = checkRange(configuration.baseScale, minActorScale, maxActorScale, "scale"); !status) {
-        return prefix(status.error());
-    }
+    if (auto status = checkScale(configuration.scale); !status) return prefix(status.error());
     if (configuration.walkSpeed) {
         if (!resource->movement) {
             return makeError(ErrorCode::InvalidState,
@@ -98,13 +96,13 @@ ActorInstance::ActorInstance(std::string id, script::ObjectRef handle, std::shar
     , visible_(configuration.visible)
     , interactive_(configuration.interactive)
     , pauseable_(resource_ ? resource_->pauseable : true)
-    , baseScale_(configuration.baseScale)
     , perspectiveScaling_(resource_->perspectiveScale)
     , lightMapEnabled_(configuration.lightMapEnabled)
     , perspective_(std::move(perspective))
     , channels_(resource_->channels)
     , walkSpeed_(configuration.walkSpeed.value_or(resource_->movement ? resource_->movement->speed : 0.0f))
 {
+    appearance_.scale = configuration.scale;
     (void)channels_.select(0, configuration.animation, channelClip(std::move(clip)), AnimationChannels::Selection::Play, {});
 }
 
@@ -125,7 +123,6 @@ ActorInstance::State ActorInstance::captureState() const
     state.visible = visible_;
     state.interactive = interactive_;
     state.pauseable = pauseable_;
-    state.baseScale = baseScale_;
     state.perspectiveScaling = perspectiveScaling_;
     state.walkSpeed = walkSpeed_;
     state.lightMapEnabled = lightMapEnabled_;
@@ -144,9 +141,6 @@ Status ActorInstance::restoreState(const State& state)
     };
     if (auto status = checkPosition(state.position); !status) return fail(status.error().message);
     if (static_cast<std::size_t>(state.facing) >= facingCount) return fail("unknown facing");
-    if (auto status = checkRange(state.baseScale, minActorScale, maxActorScale, "scale"); !status) {
-        return fail(status.error().message);
-    }
     if (canWalk()) {
         if (auto status = checkRange(state.walkSpeed, minWalkSpeed, maxWalkSpeed, "walk speed"); !status) {
             return fail(status.error().message);
@@ -192,7 +186,6 @@ Status ActorInstance::restoreState(const State& state)
     pauseable_ = state.pauseable;
     depth_.restore(state.depth);
     appearance_ = state.appearance;
-    baseScale_ = state.baseScale;
     perspectiveScaling_ = state.perspectiveScaling;
     walkSpeed_ = state.walkSpeed;
     lightMapEnabled_ = state.lightMapEnabled;
@@ -203,10 +196,10 @@ Status ActorInstance::restoreState(const State& state)
     return {};
 }
 
-Status ActorInstance::setBaseScale(float scale)
+Status ActorInstance::setScale(Vec2 scale)
 {
-    if (auto status = checkRange(scale, minActorScale, maxActorScale, "scale"); !status) return status;
-    baseScale_ = scale;
+    if (auto status = checkScale(scale); !status) return status;
+    appearance_.scale = scale;
     return {};
 }
 
@@ -215,10 +208,12 @@ float ActorInstance::perspectiveScale() const noexcept
     return perspectiveScaling_ ? perspective_.scale(position_) : 1.0f;
 }
 
-float ActorInstance::effectiveScale() const noexcept
+Vec2 ActorInstance::effectiveScale() const noexcept
 {
-    // Both factors are within [0.001, 1000] (validated), so the product is in [1e-6, 1e6].
-    return static_cast<float>(static_cast<double>(baseScale_) * static_cast<double>(perspectiveScale()));
+    // Both factors are within [0.001, 1000] (validated), so each product is in [1e-6, 1e6].
+    const auto perspective = static_cast<double>(perspectiveScale());
+    return {static_cast<float>(static_cast<double>(appearance_.scale.x) * perspective),
+            static_cast<float>(static_cast<double>(appearance_.scale.y) * perspective)};
 }
 
 Status ActorInstance::setWalkSpeed(float speed)
@@ -469,9 +464,9 @@ const animation::Pose& ActorInstance::pose() const
 
 Transform2D ActorInstance::rigTransform() const noexcept
 {
-    const float scale = effectiveScale();
-    return Transform2D::translation(position_) *
-           Transform2D::scaling(flipX() ? -scale : scale, scale);
+    // Mirrored, then scaled per axis (the two commute); a rotation is the room's (artworkTransform).
+    const Vec2 scale = effectiveScale();
+    return Transform2D::translation(position_) * Transform2D::scaling(flipX() ? -scale.x : scale.x, scale.y);
 }
 
 std::optional<RectF> ActorInstance::rigBounds() const

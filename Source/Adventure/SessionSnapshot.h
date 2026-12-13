@@ -34,8 +34,8 @@ namespace schuimm::adventure {
 // Milestone 4.10 Part I (animation positions in flicks of timeline frames, no animation clocks);
 // 6: Part II (animation playback channels, operations per channel); 7, 8, 9: Part III (playback
 // speed; pending start events; the channel of a line's talking animation); 10: animated items;
-// 11: animated cursors.
-inline constexpr std::uint32_t snapshotSchemaVersion = 11;
+// 11: animated cursors; 12: Part IV (the manual X/Y scale in every appearance).
+inline constexpr std::uint32_t snapshotSchemaVersion = 12;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
 inline constexpr std::uint32_t engineCompatibilityVersion = 1;

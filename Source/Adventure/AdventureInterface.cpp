@@ -322,13 +322,11 @@ const script::NativeInterface& adventureInterface()
         add("stop_walking", {Actor}, None, immediate, "Stops the actor where it is (a coroutine waiting for the walk is cancelled).");
         add("is_walking", {Actor}, Bool, immediate, "Whether the actor is walking.");
         // Scale and speed.
-        add("get_scale", {Actor}, Float, immediate, "The actor's base scale.");
-        add("set_scale", {Actor, Float}, None, immediate, "Sets the base scale (0.001 to 1000).");
-        add("get_effective_scale", {Actor}, Float, immediate, "Base scale times the room's perspective scale.");
-        for (const auto target : {Object, Layer}) {
-            add("get_effective_scale", {target}, Float, immediate,
-                "The room's perspective scale at the object or layer if it takes part, else 1.");
-        }
+        add("get_scale", {Entity}, Vec2, immediate, "The entity's manual scale, per axis.");
+        add("set_scale", {Entity, Float}, None, immediate, "Sets the manual scale of both axes (0.001 to 1000).");
+        add("set_scale", {Entity, Vec2}, None, immediate, "Sets the manual scale of each axis (0.001 to 1000; flip instead of negative).");
+        add("get_effective_scale", {Entity}, Vec2, immediate,
+            "The manual scale times the room's perspective scale where the room entity takes part (else the manual scale).");
         add("get_walk_speed", {Actor}, Float, immediate, "Walking speed in room pixels per second at perspective scale 1.");
         add("set_walk_speed", {Actor, Float}, None, immediate, "Sets the walking speed (also of a walk in progress).");
         // Camera.

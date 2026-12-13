@@ -35,6 +35,7 @@ struct ItemResource {
     std::optional<AssetPath> script;
     room::SpeechStyle speech{};
     bool pauseable = true; // Whether the item's handlers freeze while the game is paused.
+    Vec2 scale{1.0f, 1.0f}; // The manual scale the item starts with ("scale": a number or [x, y]).
 };
 
 [[nodiscard]] Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPath& asset,

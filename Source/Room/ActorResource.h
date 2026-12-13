@@ -44,10 +44,6 @@
 namespace schuimm::room {
 
 inline constexpr int actorResourceVersion = 1;
-// Base scales (default_scale, placement scale, setBaseScale). With a scale map's [0.001, 1000]
-// the effective scale stays within [1e-6, 1e6]: finite, and never zero.
-inline constexpr double minActorScale = 0.001;
-inline constexpr double maxActorScale = 1000.0;
 // Walking speeds, room pixels per second at perspective scale 1.
 inline constexpr double minWalkSpeed = 0.001;
 inline constexpr double maxWalkSpeed = 100000.0;
@@ -115,8 +111,11 @@ struct ActorResource {
     // any channel.
     std::vector<std::string> channels;
     Facing defaultFacing = Facing::South;
-    float defaultScale = 1.0f; // Base scale.
-    // Whether the room's scale map scales the actor (its effective scale is base x perspective).
+    // The manual scale a placement starts with unless it sets its own (EntityAppearance.h; each
+    // axis from 0.001 to 1000, so with a scale map's [0.001, 1000] the effective scale stays
+    // within [1e-6, 1e6]: finite, and never zero).
+    Vec2 defaultScale{1.0f, 1.0f};
+    // Whether the room's scale map scales the actor (its effective scale is manual x perspective).
     bool perspectiveScale = true;
     // Whether the room's light map lights actors of this resource (a placement may override it).
     bool lightMapEnabled = true;

@@ -51,6 +51,13 @@ RectF transformedBounds(const Transform2D& transform, const RectF& r) noexcept
     return {low.x, low.y, high.x - low.x, high.y - low.y};
 }
 
+RectF scaledAbout(RectF rectangle, Vec2 anchor, Vec2 scale) noexcept
+{
+    if (scale.x == 1.0f && scale.y == 1.0f) return rectangle;
+    return {anchor.x + (rectangle.x - anchor.x) * scale.x, anchor.y + (rectangle.y - anchor.y) * scale.y,
+            rectangle.width * scale.x, rectangle.height * scale.y};
+}
+
 RectF mirrored(RectF rectangle, Vec2 anchor, bool x, bool y) noexcept
 {
     if (x) rectangle.x = 2.0f * anchor.x - (rectangle.x + rectangle.width);

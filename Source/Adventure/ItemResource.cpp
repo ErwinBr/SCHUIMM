@@ -2,6 +2,7 @@
 
 #include "Room/ActorLibrary.h"
 #include "Room/AnimationEndLoader.h"
+#include "Room/AppearanceLoader.h"
 #include "Room/SpeechStyleLoader.h"
 
 #include "Core/Common/StringBuilder.h"
@@ -25,6 +26,7 @@ struct ItemDefinition {
     std::optional<AssetPath> script;
     room::SpeechStyle speech;
     bool pauseable = true;
+    Vec2 scale{1.0f, 1.0f};
 };
 
 class Decoder : public json::Decoder {
@@ -36,7 +38,8 @@ public:
         int version = 0;
         SCHUIMM_JSON_TRY(readVersion(root, "item resource", 1, 1, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "name", "sprite", "hotspot", "animation_resources", "animations",
-                                               "default_animation", "channels", "script", "speech", "pauseable"}));
+                                               "default_animation", "channels", "script", "speech", "pauseable",
+                                               "scale"}));
         ItemDefinition item;
         const Json* field = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "id", field));
@@ -76,6 +79,9 @@ public:
         if (const Json* pauseable = optional(root, "pauseable")) {
             SCHUIMM_JSON_TRY(readBool(*pauseable, "pauseable", item.pauseable));
         }
+        if (const Json* scale = optional(root, "scale")) {
+            SCHUIMM_JSON_TRY(room::readManualScale(*this, *scale, "scale", item.scale));
+        }
         return item;
     }
 };
@@ -97,7 +103,8 @@ Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPa
         auto set = room::resolveObjectAnimations(*definition->animation, load);
         if (!set) return makeError(set.error().code, concat(asset.view(), ": ", set.error().message));
         return ItemResource{std::move(definition->id), std::move(definition->name), std::nullopt, {}, {}, std::move(*set),
-                            std::move(definition->script), std::move(definition->speech), definition->pauseable};
+                            std::move(definition->script), std::move(definition->speech), definition->pauseable,
+                            definition->scale};
     }
     auto image = images.load(ResourceId<ImageInfo>(*definition->sprite));
     if (!image) {
@@ -112,7 +119,7 @@ Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPa
     }
     return ItemResource{std::move(definition->id), std::move(definition->name), std::move(*definition->sprite),
                         hotspot, (*image)->size, nullptr, std::move(definition->script), std::move(definition->speech),
-                        definition->pauseable};
+                        definition->pauseable, definition->scale};
 }
 
 Result<std::vector<std::shared_ptr<const ItemResource>>> loadGameItems(const AssetLocator& locator,

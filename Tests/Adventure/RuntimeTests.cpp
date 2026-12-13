@@ -1295,16 +1295,16 @@ SCHUIMM_TEST(Runtime_HoverUsesCurrentMirroringScaleAndAnimationAlpha)
     runtime.collectInput(MouseMovedEvent{{98.5f, 99.5f}});
     auto* cook = runtime.activeRoom()->actor("cook");
     REQUIRE(cook != nullptr);
-    REQUIRE(cook->setBaseScale(2.0f).has_value());
+    REQUIRE(cook->setScale({2.0f, 2.0f}).has_value());
     g.frames(1, 0.0);
     CHECK(g.joined().empty()); // Left texel is transparent.
     REQUIRE(cook->setFacing(room::Facing::East).has_value());
     g.frames(1, 0.0);
     CHECK_EQ(g.joined(), std::string("True\n"));
-    REQUIRE(cook->setBaseScale(1.0f).has_value());
+    REQUIRE(cook->setScale({1.0f, 1.0f}).has_value());
     g.frames(1, 0.0);
     CHECK_EQ(g.joined(), std::string("False\n")); // Cursor is outside the smaller frame.
-    REQUIRE(cook->setBaseScale(2.0f).has_value());
+    REQUIRE(cook->setScale({2.0f, 2.0f}).has_value());
     g.frames(1, 0.0);
     CHECK_EQ(g.joined(), std::string("True\n"));
     g.frames(1, 2.0 / 60.0);
@@ -1814,17 +1814,17 @@ SCHUIMM_TEST(Runtime_ApproachChecksWhereAMovingActorIsAfterTheRoomUpdate)
     g.frames(1, 0.0);
     const Vec2 firstDestination = actor->movement().requested;
     const auto firstRoute = actor->movement().request;
-    CHECK(firstDestination == target->position() + (Vec2{12, 0} * target->effectiveScale()));
+    CHECK(firstDestination == target->position() + room::scaledBy(Vec2{12, 0}, target->effectiveScale()));
     g.frames(1, 1.8); // The approaching actor reaches the old point before the target finishes moving.
     CHECK(actor->position() == firstDestination);
-    CHECK(actor->movement().requested == target->position() + (Vec2{12, 0} * target->effectiveScale()));
+    CHECK(actor->movement().requested == target->position() + room::scaledBy(Vec2{12, 0}, target->effectiveScale()));
     CHECK(actor->movement().request != firstRoute);
     CHECK(g.host.state(*caller) == script::CoroutineState::Waiting);
     CHECK_EQ(script::CompletionToken::liveCount(), tokens + 1);
     CHECK(g.output.empty());
 
     target->stopWalking();
-    const Vec2 finalDestination = target->position() + (Vec2{12, 0} * target->effectiveScale());
+    const Vec2 finalDestination = target->position() + room::scaledBy(Vec2{12, 0}, target->effectiveScale());
     g.frames(1, 1.0);
     CHECK(actor->position() == finalDestination);
     CHECK(actor->facing() == room::Facing::West);
@@ -1845,7 +1845,7 @@ SCHUIMM_TEST(Runtime_ApproachUsesLiveTargetFacingAndPerspectiveScale)
     const auto request = actor->movement().request;
     CHECK_NEAR(actor->movement().requested.y, 162.0, 0.001);
 
-    REQUIRE(target->setBaseScale(2.0f).has_value());
+    REQUIRE(target->setScale({2.0f, 2.0f}).has_value());
     REQUIRE(target->setPosition({230, 180}).has_value());
     g.frames(1, 0.0);
     CHECK_EQ(actor->movement().request, request);
@@ -3236,6 +3236,33 @@ SCHUIMM_TEST(Runtime_InterfaceLocalPickingUsesObjectAreasAndBlockingLayers)
     CHECK(!(*scene)->pick({52, 45}).blocked);
 }
 
+SCHUIMM_TEST(Interfaces_ManualScaleDrawsAndPicksAboutTheAnchor)
+{
+    Game g;
+    g.write("UI/Scaled.interface.json", R"({"version":1,"persistent":true,"id":"scaled","position":[50,30],"visible":true,
+        "objects":[
+            {"id":"wide","position":[0,0],"sprite":"Art/sheet.png","pivot":[0,0],"scale":[2,0.5]},
+            {"id":"plate","position":[200,15],"scale":[2,0.5],"flip_x":true,
+             "hit_area":{"type":"rectangle","position":[2,0],"size":[10,10]}}
+        ]})");
+    const std::array paths{asset("UI/Scaled.interface.json")};
+    auto loaded = g.runtime->library().loadInterfaces(paths);
+    REQUIRE(loaded.has_value());
+    auto scene = InterfaceScene::create(std::move(loaded->front()), g.host, g.runtime->sessionOwner(), g.runtime->globals());
+    REQUIRE(scene.has_value());
+    const room::RoomObject& wide = *(*scene)->object("wide");
+    const auto bounds = (*scene)->artworkScreenBounds(wide);
+    REQUIRE(bounds.has_value());
+    CHECK(*bounds == (RectF{50, 30, 128, 32})); // 64 x 64 scaled about the anchor (the top-left).
+    CHECK((*scene)->pick({170, 60}).target.asReference() == wide.handle());
+    CHECK((*scene)->pick({170, 64}).target.asReference().isNull());
+    // The area scales and mirrors about the anchor (250, 45): x [226, 246], y [45, 50].
+    const auto plate = (*scene)->object("plate")->handle();
+    CHECK((*scene)->pick({230, 49}).target.asReference() == plate);
+    CHECK((*scene)->pick({230, 51}).target.asReference().isNull());
+    CHECK((*scene)->pick({254, 47}).target.asReference().isNull()); // Where the unmirrored area would be.
+}
+
 SCHUIMM_TEST(Runtime_UnifiedPickingAgreesWithLayersAndOcclusion)
 {
     Game g(R"(func mouse_over_changed(target: entity):
@@ -3537,6 +3564,95 @@ func mouse_pressed(button: MouseButton, position: vec2, target: entity):
     run("detach_item");
     CHECK_EQ(g.joined(), std::string("True\nTrue\nplain\n"));
     CHECK(pick({109.5f, 59.5f}).asReference().isNull());
+}
+
+SCHUIMM_TEST(Items_ManualScaleDrawsPicksAndShowsTheCursorAboutTheHotspot)
+{
+    test::MockWindow window;
+    test::FakeRenderer renderer;
+    Game g(R"(
+func place_item():
+	var tool = get_item("key")
+	set_interface(tool, get_interface("panel"))
+	set_position(tool, vec2(10, 10))
+	add_inventory(tool)
+	print(get_scale(tool))
+	print(get_effective_scale(tool))
+	print(get_size(tool))
+	print(get_hotspot(tool))
+
+func uniform():
+	set_scale(get_item("key"), 0.5)
+	print(get_scale(get_item("key")))
+
+func stretch():
+	set_scale(get_item("key"), vec2(2, 3))
+
+func select_item():
+	var tool = get_item("key")
+	set_cursor(tool)
+	remove_inventory(tool)
+)");
+    g.write("Game.game.json", gameWithSettings(R"(
+      "items":["Items/Key.item.json"], "interfaces":["UI/Panel.interface.json"], "pixel_perfect":true)"));
+    const auto png = test::testAssetLocator().readBytes(asset("Images/rgba_4x2.png"));
+    REQUIRE(png.has_value());
+    g.write("Art/key.png", *png);
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/key.png","hotspot":[1,1],"scale":[2,3]})");
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","position":[20,15],"visible":true,
+        "objects":[{"id":"under","position":[0,0],"hit_area":{"type":"rectangle","position":[0,0],"size":[60,60]}}]})");
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    auto& runtime = *g.runtime;
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    window.windowSize = {200, 150};
+    window.pixelSize = {400, 300};
+    window.pointer = Vec2{40.4f, 30.6f};
+    REQUIRE(runtime.attachCursorDisplay(window, textures, {.virtualResolution = {200, 150}}).has_value());
+    const auto run = [&](std::string_view name) { REQUIRE(runtime.start(name).has_value()); g.frames(); };
+    run("place_item");
+    // The authored scale; the size and hotspot stay those of the artwork.
+    CHECK_EQ(g.joined(), std::string("vec2(2.0, 3.0)\nvec2(2.0, 3.0)\nvec2(4.0, 2.0)\nvec2(1.0, 1.0)\n"));
+    REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
+    REQUIRE(renderer.sprites.size() == 1);
+    // At (30, 25) on the screen, scaled about the hotspot (1, 1).
+    CHECK(renderer.sprites[0].destination == (RectF{28, 22, 8, 6}));
+    const auto pick = [&](Vec2 point) { return runtime.context().entityAtScreen(point); };
+    CHECK(pick({29.0f, 23.0f}).is(script::ScriptType::Item));
+    CHECK(pick({33.0f, 23.0f}).is(script::ScriptType::Object)); // Transparent pixel 2, twice as wide.
+    CHECK(pick({36.5f, 23.0f}).is(script::ScriptType::Object)); // Beyond the scaled sprite.
+    run("uniform");
+    CHECK_EQ(g.joined(), std::string("vec2(0.5, 0.5)\n"));
+    renderer.sprites.clear();
+    REQUIRE(runtime.drawInterfaces(renderer, textures).has_value());
+    REQUIRE(renderer.sprites.size() == 1);
+    CHECK(renderer.sprites[0].destination == (RectF{30, 25, 2, 1})); // (29.5, 24.5), pixel snapped.
+    run("stretch");
+    run("select_item");
+    runtime.collectInput(MouseMovedEvent{{40.4f, 30.6f}});
+    renderer.sprites.clear();
+    runtime.drawCursor(renderer);
+    REQUIRE(renderer.sprites.size() == 1);
+    // The cursor item: its hotspot on the (snapped) pointer at (40, 31), scaled about it.
+    CHECK(renderer.sprites[0].destination == (RectF{38, 28, 8, 6}));
+}
+
+SCHUIMM_TEST(Items_ScaleResourceFormsAreChecked)
+{
+    for (const char* bad : {"0", "[1]", "[1, -2]", "[1, 1001]", "\"big\""}) {
+        Game g;
+        g.write("Game.game.json", gameWithSettings(R"("items":["Items/Key.item.json"])"));
+        g.write("Items/Key.item.json", concat(R"({"version":1,"id":"key","sprite":"Art/sheet.png","scale":)", bad, "}"));
+        const auto built = compileGame(*g.locator, asset("Game.game.json"));
+        if (built.has_value()) {
+            SCHUIMM_TEST_FAIL_(concat("item scale ", bad, " was accepted"), false);
+            continue;
+        }
+        CHECK(built.error().message.contains("Key.item.json"));
+        CHECK(built.error().message.contains("scale"));
+    }
 }
 
 SCHUIMM_TEST(Runtime_InventoryChangesCoalesceAndUseTheNextSchedulerUpdate)
@@ -5651,6 +5767,50 @@ SCHUIMM_TEST(Runtime_TextObjectsAreDrawnInRoomsAndInterfaces)
     }
 }
 
+SCHUIMM_TEST(Interfaces_ScaledTextKeepsItsLayout)
+{
+    test::FakeRenderer renderer;
+    Game g;
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","visible":true,"position":[10,20],
+       "objects":[{"id":"caption","position":[5,3],"scale":[2,3],"text":{"value":"Go","font":"big"}}]})");
+    addTextObjects(g, R"("value": "Hi", "font": "ui")");
+    g.write("Game.game.json", gameWithSettings(concat(fontsSetting, R"(, "interfaces": ["UI/Panel.interface.json"])")));
+    g.build();
+    g.newSession();
+    g.enter("Rooms/Kitchen.room.json");
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    InterfaceScene* scene = g.runtime->interfaceScene("panel");
+    REQUIRE(scene != nullptr);
+    const room::RoomObject& caption = *scene->object("caption");
+    const auto layout = scene->textScreenBounds(caption);
+    const auto scaled = scene->scaledTextScreenBounds(caption);
+    REQUIRE((layout.has_value() && scaled.has_value()));
+    // The layout (font size, wrapping) is the authored one; drawing and picking scale it.
+    const Vec2 anchor{15, 23};
+    CHECK(std::fabs(scaled->width - 2.0f * layout->width) < 1e-4f);
+    CHECK(std::fabs(scaled->height - 3.0f * layout->height) < 1e-4f);
+    CHECK(std::fabs((scaled->x - anchor.x) - 2.0f * (layout->x - anchor.x)) < 1e-4f);
+    CHECK(std::fabs((scaled->y - anchor.y) - 3.0f * (layout->y - anchor.y)) < 1e-4f);
+    const auto handle = caption.handle();
+    CHECK(g.runtime->context().entityAtScreen({scaled->x + scaled->width - 0.25f, scaled->y + scaled->height - 0.25f})
+              .asReference() == handle);
+    CHECK(g.runtime->context().entityAtScreen({scaled->x + scaled->width + 0.25f, scaled->y + 0.25f}).asReference() != handle);
+    renderer.sprites.clear();
+    renderer.spriteViews.clear();
+    REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+    REQUIRE(!renderer.sprites.empty());
+    // Glyphs laid out unscaled, in a view that scales them about the anchor.
+    const Sprite& glyph = renderer.sprites.front();
+    CHECK(glyph.destination.x >= layout->x - 1e-4f);
+    CHECK(glyph.destination.x + glyph.destination.width <= layout->x + layout->width + 1e-4f);
+    const Transform2D& view = renderer.spriteViews.front();
+    const Vec2 corner = view.apply({layout->x, layout->y});
+    CHECK(std::fabs(corner.x - scaled->x) < 1e-3f);
+    CHECK(std::fabs(corner.y - scaled->y) < 1e-3f);
+    g.runtime->fonts().releaseDrawingFonts();
+}
+
 SCHUIMM_TEST(Runtime_HoverFollowsTextChangesUnderAStillPointer)
 {
     Camera2D camera({400, 300});
@@ -5859,7 +6019,7 @@ func flat_mug():
     bool found = false;
     for (const room::RoomDrawItem& item : room.drawList().items) {
         if (item.text && item.kind == room::RoomDrawKind::Object && &room.objects()[item.index] == &label) {
-            CHECK(item.textScale == 2.0f);
+            CHECK((item.textScale == Vec2{2.0f, 2.0f}));
             CHECK(item.anchor == label.position());
             found = true;
         }
@@ -9073,6 +9233,36 @@ func probe_perspective():
 func scale_interface_layer():
 	set_perspective_scaling(panel_frame, True)
 
+func probe_manual_scale():
+	var size: vec2 = get_size(sky)
+	var hotspot: vec2 = get_hotspot(sky)
+	var speed: float = get_walk_speed(get_actor("cook"))
+	print(get_scale(sky))
+	set_scale(sky, vec2(2, 0.5))
+	print(get_scale(sky))
+	print(get_size(sky) == size)
+	print(get_hotspot(sky) == hotspot)
+	set_scale(get_object("mug"), 3)
+	print(get_scale(get_object("mug")))
+	set_scale(panel_frame, vec2(0.5, 4))
+	print(get_effective_scale(panel_frame))
+	set_scale(get_actor("cook"), vec2(1.5, 2))
+	print(get_scale(get_actor("cook")))
+	print(get_walk_speed(get_actor("cook")) == speed)
+	set_perspective_scaling(get_object("oven"), True)
+	set_scale(get_object("oven"), vec2(2, 4))
+	print(get_effective_scale(get_object("oven")))
+	print(get_scale(get_object("oven")))
+
+func zero_scale():
+	set_scale(sky, 0.0)
+
+func negative_scale_axis():
+	set_scale(sky, vec2(1, -1))
+
+func huge_scale_axis():
+	set_scale(get_actor("cook"), vec2(1001, 1))
+
 func check_interface_layer():
 	print(is_valid(kept_frame))
 	print(get_position(kept_frame))
@@ -9280,7 +9470,7 @@ SCHUIMM_TEST(Perspective_NativesControlParticipationAndEffectiveScale)
     g.frames();
     // The cook's resource opts out; objects and layers default to off. The oven stands at y 50:
     // 0.5 + 1.5 * 50 / 300 = 0.75; the sky at y 0: 0.5; the cook at y 100: 1.0.
-    CHECK_EQ(g.joined(), std::string("False\nFalse\nFalse\n1.0\n0.75\n0.5\n1.0\n1.0\n1.0\n"));
+    CHECK_EQ(g.joined(), std::string("False\nFalse\nFalse\nvec2(1.0, 1.0)\nvec2(0.75, 0.75)\nvec2(0.5, 0.5)\nvec2(1.0, 1.0)\nvec2(1.0, 1.0)\nvec2(1.0, 1.0)\n"));
     CHECK(room->layer("sky")->perspectiveScaling());
     CHECK(!room->object("oven")->perspectiveScaling());
     CHECK(room->actor("cook")->perspectiveScaling());
@@ -9316,7 +9506,30 @@ SCHUIMM_TEST(Layers_AppearanceNativesCheckValuesAndCapabilities)
         CHECK(text.contains(failure.message));
     }
     CHECK(sky->appearance().opacity == 1.0f); // Failed changes change nothing.
+}
 
+SCHUIMM_TEST(Appearance_ManualScaleNativesCoverEveryEntity)
+{
+    Game g;
+    writeLayeredGame(g);
+    REQUIRE(g.runtime->start("probe_manual_scale").has_value());
+    g.frames();
+    // The oven stands where the perspective scale is 0.75 (Perspective_NativesControl...).
+    CHECK_EQ(g.joined(), std::string("vec2(1.0, 1.0)\nvec2(2.0, 0.5)\nTrue\nTrue\nvec2(3.0, 3.0)\nvec2(0.5, 4.0)\n"
+                                     "vec2(1.5, 2.0)\nTrue\nvec2(1.5, 3.0)\nvec2(2.0, 4.0)\n"));
+    room::RoomInstance& room = *g.runtime->activeRoom();
+    CHECK((room.layer("sky")->appearance().scale == Vec2{2.0f, 0.5f}));
+    CHECK((room.actor("cook")->scale() == Vec2{1.5f, 2.0f}));
+    for (const char* function : {"zero_scale", "negative_scale_axis", "huge_scale_axis"}) {
+        REQUIRE(g.runtime->start(function).has_value());
+        g.frames();
+        const std::string text = g.joined();
+        if (!text.contains("the scale must be from 0.001 to 1000 on each axis")) std::fprintf(stderr, "%s: %s\n", function, text.c_str());
+        CHECK(text.contains("the scale must be from 0.001 to 1000 on each axis"));
+    }
+    // Failed changes change nothing.
+    CHECK((room.layer("sky")->appearance().scale == Vec2{2.0f, 0.5f}));
+    CHECK((room.actor("cook")->scale() == Vec2{1.5f, 2.0f}));
 }
 
 // --- Forced and continuous walking ---

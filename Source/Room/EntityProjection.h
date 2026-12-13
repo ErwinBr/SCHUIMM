@@ -15,9 +15,11 @@
 // `screen = room`, independent of the camera. At zoom 1 with the room origin at the top-left of
 // the screen every parallax agrees: the room origin is the parallax reference.
 //
-// The artwork of an object or layer is transformed in room space before projection: flipped
-// (mirrored around its anchor, the position: hotspot or pivot), then rotated clockwise around
-// the anchor. Actors are scaled by their effective scale (as before) and never rotated.
+// The artwork of an entity is transformed in room space before projection: flipped (mirrored
+// around its anchor, the position: hotspot, pivot or ground point; an actor by its animation
+// only), scaled per axis about the anchor by its effective scale (manual x perspective), then
+// rotated clockwise around the anchor. Mirroring and scaling commute; the rotation comes last,
+// so a nonuniform scale stretches the artwork along its own axes.
 
 #include "Core/Common/Geometry.h"
 #include "Core/Common/Transform2D.h"
@@ -46,6 +48,12 @@ struct SceneView {
 
 // The axis-aligned bounds of a transformed rectangle (conservative for rotations).
 [[nodiscard]] RectF transformedBounds(const Transform2D& transform, const RectF& rectangle) noexcept;
+
+// Component-wise product: a vector in an entity's artwork scaled by its per-axis scale.
+[[nodiscard]] constexpr Vec2 scaledBy(Vec2 v, Vec2 scale) noexcept { return {v.x * scale.x, v.y * scale.y}; }
+
+// A rectangle scaled per axis about `anchor` (which stays where it is). Scales are positive.
+[[nodiscard]] RectF scaledAbout(RectF rectangle, Vec2 anchor, Vec2 scale) noexcept;
 
 // A rectangle mirrored around `anchor`: horizontally and/or vertically.
 [[nodiscard]] RectF mirrored(RectF rectangle, Vec2 anchor, bool x, bool y) noexcept;

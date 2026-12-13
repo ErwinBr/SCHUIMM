@@ -13,6 +13,18 @@
 
 namespace schuimm::adventure {
 
+namespace {
+
+// An item starts with its resource's manual scale (opacity and tint as default).
+room::Appearance startAppearance(const ItemResource& resource)
+{
+    room::Appearance appearance;
+    appearance.scale = resource.scale;
+    return appearance;
+}
+
+} // namespace
+
 Status Inventory::initialize(std::span<const std::shared_ptr<const ItemResource>> resources,
                              const std::shared_ptr<script::GlobalState>& globals, room::RoomLibrary& assets)
 {
@@ -55,6 +67,7 @@ Status Inventory::initialize(std::span<const std::shared_ptr<const ItemResource>
             }
             instances.push_back({.resource = resource, .handle = handle, .behaviour = std::move(state),
                                  .name = resource->name, .pauseable = resource->pauseable,
+                                 .appearance = startAppearance(*resource),
                                  .animation = room::ArtworkAnimation(resource->animations), .masks = std::move(masks)});
             continue;
         }
@@ -62,7 +75,8 @@ Status Inventory::initialize(std::span<const std::shared_ptr<const ItemResource>
         if (!mask) return std::unexpected(mask.error());
         if ((*mask)->size() != resource->size) return makeError(ErrorCode::InvalidData, "item image size changed while loading");
         instances.push_back({.resource = resource, .handle = handle, .behaviour = std::move(state),
-                             .name = resource->name, .pauseable = resource->pauseable, .mask = std::move(*mask)});
+                             .name = resource->name, .pauseable = resource->pauseable,
+                             .appearance = startAppearance(*resource), .mask = std::move(*mask)});
     }
     items_ = std::move(instances);
     contents_.clear();
@@ -168,12 +182,19 @@ std::vector<ItemInstance*> Inventory::presentedItems(script::ObjectRef scene)
 
 std::optional<room::RoomSprite> ItemInstance::spriteAt(Vec2 hotspotPosition) const
 {
-    if (isAnimated()) return animation.frameSprite(hotspotPosition);
-    const auto size = resource->size;
-    const auto topLeft = hotspotPosition - resource->hotspot;
-    return room::RoomSprite{*resource->sprite, {0, 0, size.width, size.height},
-                            {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)}, false,
-                            nullptr};
+    std::optional<room::RoomSprite> shown;
+    if (isAnimated()) {
+        shown = animation.frameSprite(hotspotPosition);
+    } else {
+        const auto size = resource->size;
+        const auto topLeft = hotspotPosition - resource->hotspot;
+        shown = room::RoomSprite{*resource->sprite, {0, 0, size.width, size.height},
+                                 {topLeft.x, topLeft.y, static_cast<float>(size.width), static_cast<float>(size.height)}, false,
+                                 nullptr};
+    }
+    // Scaled about the hotspot: in an interface, and as the cursor on the pointer.
+    if (shown) shown->destination = room::scaledAbout(shown->destination, hotspotPosition, appearance.scale);
+    return shown;
 }
 
 bool ItemInstance::covers(const room::RoomSprite& shown, Vec2 point) const

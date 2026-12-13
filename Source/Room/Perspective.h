@@ -1,7 +1,7 @@
 #pragma once
 
 // Room perspective: the scale map (RoomResource::scaleMap) gives a scale for a ground position. It
-// scales actors (their effective scale is base scale x perspective scale) and, unless an actor
+// scales actors (their effective scale is manual scale x perspective scale, per axis) and, unless an actor
 // opts out, their walking speed; objects and layers that opt in are scaled by it too (Rooms.md,
 // "Perspective").
 //

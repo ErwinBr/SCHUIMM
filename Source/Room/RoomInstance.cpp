@@ -15,15 +15,17 @@
 
 namespace schuimm::room {
 
-bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale)
+bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, Vec2 scale)
 {
-    const Vec2 local = (point - origin) / scale;
+    // Scales are positive (validated), so the division is safe; a huge point may still give an
+    // infinite local one, which covers nothing.
+    const Vec2 local{(point.x - origin.x) / scale.x, (point.y - origin.y) / scale.y};
+    if (!std::isfinite(local.x) || !std::isfinite(local.y)) return false;
     if (const auto* rectangle = std::get_if<RectF>(&area)) {
         const auto x = static_cast<double>(local.x) - static_cast<double>(rectangle->x);
         const auto y = static_cast<double>(local.y) - static_cast<double>(rectangle->y);
         return x >= 0.0 && y >= 0.0 && x <= static_cast<double>(rectangle->width) && y <= static_cast<double>(rectangle->height);
     }
-    if (!std::isfinite(local.x) || !std::isfinite(local.y)) return false;
     return locatePoint(local, std::get<std::vector<Vec2>>(area)) != PointLocation::Outside;
 }
 
@@ -108,7 +110,10 @@ Result<std::unique_ptr<RoomInstance>> RoomInstance::create(LoadedRoom room, scri
             return makeError(actor.error().code, concat("room '", room.resource->id, "': ", actor.error().message));
         }
         (*actor)->depth_ = EntityDepth::authored(placements[i].depth, false, placements[i].position.y);
+        // The placement's appearance, with the manual scale its configuration already gave it.
+        const Vec2 scale = (*actor)->appearance_.scale;
         (*actor)->appearance_ = placements[i].appearance;
+        (*actor)->appearance_.scale = scale;
         actors.push_back(std::move(*actor));
     }
     return std::unique_ptr<RoomInstance>(new RoomInstance(std::move(room), host, std::move(globals), std::move(actors)));
@@ -645,12 +650,12 @@ std::optional<RectF> unite(const std::optional<RectF>& a, const std::optional<Re
     return RectF{left, top, right - left, bottom - top};
 }
 
-// The room-space bounds of a custom hit area at `origin`, scaled by `scale`.
-RectF areaBounds(const HitArea& area, Vec2 origin, float scale)
+// The room-space bounds of a custom hit area at `origin`, scaled per axis by `scale`.
+RectF areaBounds(const HitArea& area, Vec2 origin, Vec2 scale)
 {
     if (const auto* rectangle = std::get_if<RectF>(&area)) {
-        return {origin.x + rectangle->x * scale, origin.y + rectangle->y * scale, rectangle->width * scale,
-                rectangle->height * scale};
+        return {origin.x + rectangle->x * scale.x, origin.y + rectangle->y * scale.y, rectangle->width * scale.x,
+                rectangle->height * scale.y};
     }
     const auto& points = std::get<std::vector<Vec2>>(area);
     Vec2 low = points.front();
@@ -659,7 +664,7 @@ RectF areaBounds(const HitArea& area, Vec2 origin, float scale)
         low = {std::min(low.x, point.x), std::min(low.y, point.y)};
         high = {std::max(high.x, point.x), std::max(high.y, point.y)};
     }
-    return {origin.x + low.x * scale, origin.y + low.y * scale, (high.x - low.x) * scale, (high.y - low.y) * scale};
+    return {origin.x + low.x * scale.x, origin.y + low.y * scale.y, (high.x - low.x) * scale.x, (high.y - low.y) * scale.y};
 }
 
 const char* kindName(RoomDrawKind kind) noexcept
@@ -699,27 +704,20 @@ namespace {
 
 // An object's hit area is local to its position and scales, turns and mirrors with its artwork:
 // local -> room-space artwork (before rotation, which artworkTransform adds). `scale` is the
-// object's perspective scale.
-Transform2D objectAreaTransform(const RoomObject& object, float scale) noexcept
+// object's effective scale (manual x perspective, per axis).
+Transform2D objectAreaTransform(const RoomObject& object, Vec2 scale) noexcept
 {
     const Appearance& a = object.appearance();
-    return Transform2D::translation(object.position()) * Transform2D::scaling(a.flipX ? -scale : scale, a.flipY ? -scale : scale);
+    return Transform2D::translation(object.position()) *
+           Transform2D::scaling(a.flipX ? -scale.x : scale.x, a.flipY ? -scale.y : scale.y);
 }
 
-// The inverse of objectAreaTransform: a mirror is its own inverse.
-Vec2 objectAreaLocal(const RoomObject& object, Vec2 point, float scale) noexcept
+// The inverse of objectAreaTransform (scales are positive; a mirror is its own inverse).
+Vec2 objectAreaLocal(const RoomObject& object, Vec2 point, Vec2 scale) noexcept
 {
     const Appearance& a = object.appearance();
-    const Vec2 local = (point - object.position()) / scale;
+    const Vec2 local{(point.x - object.position().x) / scale.x, (point.y - object.position().y) / scale.y};
     return {a.flipX ? -local.x : local.x, a.flipY ? -local.y : local.y};
-}
-
-// A rectangle scaled about `anchor` (which stays where it is).
-RectF scaledAbout(RectF rectangle, Vec2 anchor, float scale) noexcept
-{
-    if (scale == 1.0f) return rectangle;
-    return {anchor.x + (rectangle.x - anchor.x) * scale, anchor.y + (rectangle.y - anchor.y) * scale,
-            rectangle.width * scale, rectangle.height * scale};
 }
 
 std::optional<RectF> transformed(const Transform2D& transform, const std::optional<RectF>& bounds)
@@ -750,7 +748,7 @@ std::optional<RectF> RoomInstance::compositionBounds(const ScenePlacement& item,
         else if (const auto sprite = spriteFor(item)) artwork = sprite->destination;
         if (transparent && (artwork || object.showsText())) return std::nullopt;
         const auto areaRect = area ? std::optional<RectF>(transformedBounds(objectAreaTransform(object, effectiveScale(object)),
-                                                                            areaBounds(*area, {}, 1.0f)))
+                                                                            areaBounds(*area, {}, Vec2{1.0f, 1.0f})))
                                    : std::nullopt;
         return transformed(toScreen, unite(artwork, areaRect));
     }
@@ -894,7 +892,7 @@ std::optional<RoomSprite> RoomInstance::spriteFor(const ScenePlacement& item) co
         return sprite;
     };
     // Scaled about the anchor (the position), then mirrored around it.
-    const auto scaled = [](std::optional<RoomSprite> sprite, Vec2 anchor, float scale) {
+    const auto scaled = [](std::optional<RoomSprite> sprite, Vec2 anchor, Vec2 scale) {
         if (sprite) sprite->destination = scaledAbout(sprite->destination, anchor, scale);
         return sprite;
     };
@@ -975,14 +973,25 @@ std::optional<RectF> RoomInstance::artworkBounds(const RoomObject& object) const
     return std::nullopt;
 }
 
-float RoomInstance::effectiveScale(const RoomObject& object) const noexcept
+namespace {
+
+Vec2 timesPerspective(Vec2 manual, float perspective) noexcept
 {
-    return object.perspectiveScaling() ? perspective_.scale(object.position()) : 1.0f;
+    // Both within [0.001, 1000] (validated): each product is finite and positive.
+    return {static_cast<float>(static_cast<double>(manual.x) * static_cast<double>(perspective)),
+            static_cast<float>(static_cast<double>(manual.y) * static_cast<double>(perspective))};
 }
 
-float RoomInstance::effectiveScale(const SceneryLayer& layer) const noexcept
+} // namespace
+
+Vec2 RoomInstance::effectiveScale(const RoomObject& object) const noexcept
 {
-    return layer.perspectiveScaling() ? perspective_.scale(layer.position()) : 1.0f;
+    return timesPerspective(object.appearance().scale, object.perspectiveScaling() ? perspective_.scale(object.position()) : 1.0f);
+}
+
+Vec2 RoomInstance::effectiveScale(const SceneryLayer& layer) const noexcept
+{
+    return timesPerspective(layer.appearance().scale, layer.perspectiveScaling() ? perspective_.scale(layer.position()) : 1.0f);
 }
 
 std::optional<RectF> RoomInstance::artworkScreenBounds(const ActorInstance& actor, const SceneView& view) const
@@ -1199,7 +1208,7 @@ script::Value RoomInstance::entityAt(Vec2 screen, const SceneView& view) const
                 }
                 continue;
             }
-            const bool hit = area ? sceneAreaCovers(*area, objectAreaLocal(object, position, effectiveScale(object)), {}, 1.0f)
+            const bool hit = area ? sceneAreaCovers(*area, objectAreaLocal(object, position, effectiveScale(object)), {}, Vec2{1.0f, 1.0f})
                                   : spriteHits();
             if (hit) return script::Value::fromObject(object.handle());
         } else if (item.kind == RoomDrawKind::Layer && layers_[item.index].blocksPicking() && !transparent && spriteHits()) {

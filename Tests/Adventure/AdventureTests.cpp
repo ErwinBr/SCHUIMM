@@ -335,7 +335,7 @@ SCHUIMM_TEST(Adventure_StateNatives)
     f.frame();
     CHECK(f.errors.empty());
     CHECK_EQ(f.joined(), std::string("vec2(100.0, 100.0)\nvec2(300.0, 50.0)\nvec2(120.0, 130.5)\nvec2(310.0, 50.0)\nFalse\nTrue\n"
-                                     "Direction.SOUTH\nDirection.NORTH_WEST\n1.0\n2.0\n2.0\n100.0\n40.0\nidle\nstill\n"));
+                                     "Direction.SOUTH\nDirection.NORTH_WEST\nvec2(1.0, 1.0)\nvec2(2.0, 2.0)\nvec2(2.0, 2.0)\n100.0\n40.0\nidle\nstill\n"));
     CHECK(f.actor("hero").facing() == Facing::NorthWest);
     CHECK(!f.room->object("fan")->visible());
     CHECK(f.room->object("fan")->player().status() == animation::PlaybackStatus::Playing); // Hiding stops nothing.
@@ -354,7 +354,7 @@ SCHUIMM_TEST(Adventure_InvalidRequestsAreErrorsAndChangeNothing)
         CHECK(contains(f.firstError(), message));
     };
     expectError("set_scale(hero, 0)", "set_scale(): ");
-    CHECK_EQ(f.actor("hero").baseScale(), 1.0f);
+    CHECK((f.actor("hero").scale() == Vec2{1.0f, 1.0f}));
     expectError("set_walk_speed(plant, 10)", "set_walk_speed(): ");
     expectError("set_walk_speed(hero, -1)", "set_walk_speed(): ");
     CHECK_EQ(f.actor("hero").walkSpeed(), 100.0f);
@@ -1994,7 +1994,7 @@ SCHUIMM_TEST(Adventure_TheDemoStreetPicksAndDrawsWhatItShows)
     CHECK(perspective.scale({400, 400}) > perspective.scale({400, 240}));
     CHECK(perspective.scale({1200, 300}) > perspective.scale({100, 300}));
     const room::SceneryLayer& plank = *street.layer("street_plank");
-    CHECK(street.effectiveScale(plank) == perspective.scale(plank.position()));
+    CHECK((street.effectiveScale(plank) == Vec2{perspective.scale(plank.position()), perspective.scale(plank.position())}));
 
     // The courier's round: in from off-screen and out through the right edge in one walking
     // playback, then back in to end idle.

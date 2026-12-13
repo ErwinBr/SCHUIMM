@@ -66,8 +66,8 @@ See [Text.md](Text.md).
 * **Kerning:** legacy `kern` tables and simple GPOS pair adjustment only (FreeType's basic
   support, locally patched to tolerate contextual lookups, see `ThirdParty/README.md`).
   Class-based, context-dependent kerning is not applied.
-* **Sizes and scaling:** a font has one pixel size. Text scaled by the camera zoom (room text) or
-  by the window scale is resampled, not rasterised again.
+* **Sizes and scaling:** a font has one pixel size. Text scaled by the camera zoom (room text),
+  by a manual or perspective scale, or by the window scale is resampled, not rasterised again.
 * **Glyph atlas:** each game font has up to 8 atlas pages of 512×512 (the low-level `Font`
   class defaults to 4). Filled glyphs and their outline masks (one per outline width) share it.
   A glyph that does not fit any more is drawn as nothing; the first time, a warning naming the

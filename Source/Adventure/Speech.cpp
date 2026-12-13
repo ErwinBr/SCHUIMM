@@ -327,12 +327,14 @@ std::optional<Vec2> AdventureContext::speechAnchor(const SpeechLine& line)
             SpeechLine narration;
             return speechAnchor(narration);
         }
-        if (hasOffset) return scene->toScreen(entity->item->position + offsetValue);
+        if (hasOffset) return scene->toScreen(entity->item->position + room::scaledBy(offsetValue, entity->item->appearance.scale));
         const RectF bounds = scene->itemScreenBounds(*entity->item);
         return Vec2{bounds.x + bounds.width * 0.5f, bounds.y - speechGap};
     }
     if (entity->scene != nullptr) { // An interface object, in its scene's screen space.
-        if (hasOffset) return entity->scene->toScreen(entity->object->position() + offsetValue);
+        if (hasOffset) {
+            return entity->scene->toScreen(entity->object->position() + room::scaledBy(offsetValue, entity->object->appearance().scale));
+        }
         if (const auto bounds = entity->scene->artworkScreenBounds(*entity->object)) {
             return Vec2{bounds->x + bounds->width * 0.5f, bounds->y - speechGap};
         }
@@ -345,7 +347,7 @@ std::optional<Vec2> AdventureContext::speechAnchor(const SpeechLine& line)
     if (entity->actor != nullptr) {
         const room::ActorInstance& actor = *entity->actor;
         const Transform2D projection = room::RoomInstance::projectionOf(actor.appearance(), view);
-        if (hasOffset) return projection.apply(actor.position() + offsetValue * actor.effectiveScale());
+        if (hasOffset) return projection.apply(actor.position() + room::scaledBy(offsetValue, actor.effectiveScale()));
         if (const auto bounds = room_->artworkScreenBounds(actor, view)) {
             return Vec2{bounds->x + bounds->width * 0.5f, bounds->y - speechGap};
         }
@@ -353,7 +355,7 @@ std::optional<Vec2> AdventureContext::speechAnchor(const SpeechLine& line)
     }
     const room::RoomObject& object = *entity->object;
     const Transform2D projection = room::RoomInstance::projectionOf(object.appearance(), view);
-    if (hasOffset) return projection.apply(object.position() + offsetValue * room_->effectiveScale(object));
+    if (hasOffset) return projection.apply(object.position() + room::scaledBy(offsetValue, room_->effectiveScale(object)));
     if (const auto bounds = room_->artworkScreenBounds(object, view)) {
         return Vec2{bounds->x + bounds->width * 0.5f, bounds->y - speechGap};
     }

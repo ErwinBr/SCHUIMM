@@ -278,7 +278,7 @@ struct ScenePlacement {
                                                           std::span<const RoomObject> objects,
                                                           std::size_t additional = 0);
 void sortScenePlacements(std::vector<ScenePlacement>& placements);
-[[nodiscard]] bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, float scale);
+[[nodiscard]] bool sceneAreaCovers(const HitArea& area, Vec2 point, Vec2 origin, Vec2 scale);
 // Whether a text object's rectangle (RoomObject::textBounds) covers a point; never for empty text.
 [[nodiscard]] bool textCovers(const std::optional<RectF>& bounds, Vec2 point) noexcept;
 [[nodiscard]] bool sceneSpriteCovers(const RoomSprite& sprite, Vec2 point, const AlphaMask& mask);
@@ -452,8 +452,9 @@ public:
     [[nodiscard]] const Perspective& perspective() const noexcept { return perspective_; }
     // An object's or layer's perspective scale: the scale map at its position when it takes part
     // (perspectiveScaling()), else 1. Its artwork, hit area and text scale about its position.
-    [[nodiscard]] float effectiveScale(const RoomObject& object) const noexcept;
-    [[nodiscard]] float effectiveScale(const SceneryLayer& layer) const noexcept;
+    // Manual x perspective, per axis (the perspective part only where the entity takes part).
+    [[nodiscard]] Vec2 effectiveScale(const RoomObject& object) const noexcept;
+    [[nodiscard]] Vec2 effectiveScale(const SceneryLayer& layer) const noexcept;
     // --- Light maps (Rooms.md, "Light maps") ------------------------------------------------------
     // The selected light map's name; empty when none is selected (neutral white light).
     [[nodiscard]] const std::string& lightMap() const noexcept { return lightMap_; }

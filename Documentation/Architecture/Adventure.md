@@ -994,9 +994,9 @@ image goes at the first frame after nothing holds the image any more.
 | `force_walk_to(target: actor, destination: vec2)` | suspending | a straight line that ignores the walkable areas; see [force_walk_to](#force_walk_to) |
 | `walk_to_entity(character: actor, target: entity)` | suspending | walks to the target's authored position and applies its optional facing |
 | `stop_walking(target: actor)` / `is_walking(target: actor) -> bool` | immediate | |
-| `get_scale` / `set_scale(target: actor, s: float)` | immediate | the base scale (0.001 to 1000) |
-| `get_effective_scale(target: actor) -> float` | immediate | base × perspective |
-| `get_effective_scale(target: object)`, `get_effective_scale(target: layer) -> float` | immediate | the room's perspective scale at the object's or layer's position when it takes part, else 1 (always 1 in an interface scene) |
+| `get_scale(target: entity) -> vec2` | immediate | the manual scale of each axis ([Rooms.md](Rooms.md#projection-and-appearance)) |
+| `set_scale(target: entity, s: float)`, `set_scale(target: entity, s: vec2)` | immediate | a number scales both axes; each axis from 0.001 to 1000 (mirror with `set_flip_x`/`set_flip_y`); any entity, items included |
+| `get_effective_scale(target: entity) -> vec2` | immediate | manual × the room's perspective scale at a room actor's, object's or layer's position when it takes part; the manual scale of an interface entity or item. Never the camera zoom |
 | `get_walk_speed` / `set_walk_speed(target: actor, s: float)` | immediate | the reference speed at perspective scale 1; changing it keeps the walk in progress |
 | `get_camera_position() -> vec2` / `set_camera_position(p)` | immediate | the view centre, clamped to the camera's bounds; setting it stops following and a camera movement |
 | `get_camera_zoom() -> float` / `set_camera_zoom(z)` | immediate | finite, positive and at most 1e30; clamped to the camera's limits; setting it stops a zoom operation |

@@ -27,7 +27,7 @@
 //   * script: the actor's script source (.sch): the identity of its behaviour in the game's
 //     compiled program (the build compiles it; the runtime needs no source file).
 //   * default_animation must resolve with default_facing.
-//   * default_scale: positive, finite, at most maxActorScale, positive as a float.
+//   * default_scale: a number or [x, y], each from minManualScale to maxManualScale.
 //
 // Unknown properties, duplicate keys and other versions are errors. Errors: InvalidData
 // "<source>: <path>: <reason>"; a missing referenced asset keeps its code (NotFound).

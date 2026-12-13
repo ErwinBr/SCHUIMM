@@ -181,7 +181,7 @@ struct ActorPlacement {
     Vec2 position; // Ground point.
     std::optional<Facing> facing;
     std::optional<std::string> animation;
-    std::optional<float> scale;     // Base scale.
+    std::optional<Vec2> scale;      // The manual scale (overrides the resource's default_scale).
     std::optional<bool> visible;
     std::optional<float> walkSpeed; // Overrides the actor resource's movement speed.
 
@@ -190,7 +190,9 @@ struct ActorPlacement {
 
     std::optional<std::string> name{};
     std::optional<float> depth = std::nullopt; // An explicit depth that replaces the ground y.
-    Appearance appearance = {}; // Parallax, zoom factor, opacity and tint; never rotated or flipped.
+    // Parallax, zoom factor, opacity and tint; never flipped. Its scale stays [1, 1]: the
+    // placement's own `scale` above overrides the resource default instead.
+    Appearance appearance = {};
     std::optional<bool> lightMapEnabled = std::nullopt; // Overrides the actor resource's light_map_enabled.
 
     friend bool operator==(const ActorPlacement&, const ActorPlacement&) = default;

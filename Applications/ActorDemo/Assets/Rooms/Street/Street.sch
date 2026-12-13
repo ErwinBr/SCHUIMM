@@ -164,7 +164,7 @@ func describe_street() -> string:
 	text += ", light '" + get_light_map() + "'"
 	text += ", sign lit " + str(is_light_map_enabled(inn_sign))
 	text += ", visitor lit " + str(is_light_map_enabled(visitor)) + " tint " + get_tint(visitor)
-	text += ", plank scale " + decimals(get_effective_scale(street_plank))
+	text += ", plank scale " + vec2_text(get_effective_scale(street_plank))
 	text += ", courier walking " + str(is_walking(courier))
 	return text
 

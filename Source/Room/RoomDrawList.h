@@ -85,8 +85,9 @@ struct RoomDrawItem {
     float opacity = 1.0f;
     std::uint32_t tint = 0xFFFFFFFFu; // 0xRRGGBBFF: the manual tint.
     LightColor light = neutralLight;  // The light map's colour at the entity; multiplies the tint.
-    // A text object's perspective scale, about the anchor (a sprite's is in its destination).
-    float textScale = 1.0f;
+    // A text object's effective scale per axis, about the anchor (a sprite's is in its
+    // destination): the glyphs are laid out unscaled (font size and wrap width as authored).
+    Vec2 textScale{1.0f, 1.0f};
     // A rigged actor: its drawn node sprites, back to front (Pose::drawOrder), drawn together at
     // the actor's place in the order.
     std::vector<RoomSprite> parts{};

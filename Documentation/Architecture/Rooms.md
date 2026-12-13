@@ -574,8 +574,18 @@ for an `actor`):
   (either one mirrors, both cancel out). Text objects are never flipped.
 - `rotation` turns it clockwise around the same anchor, in degrees; it is stored, and returned by
   `get_rotation`, normalized to 0 up to 360.
-- Order: mirror, then the actor's scale (actors), then rotation, then the projection. Drawing
-  and picking use the same order.
+- `scale` is the manual scale of every entity (actors, objects, layers, interface objects and
+  layers, items): a number for both axes or `[x, y]`, each axis from 0.001 to 1000 (default 1;
+  mirror with `flip_x`/`flip_y`, never with a negative scale). It scales the artwork about the
+  same anchor, each axis on its own. A room entity's **effective scale** is the manual scale times
+  its perspective scale (below), per axis; an interface entity's or item's is its manual scale.
+  The camera zoom and zoom factor are not part of it.
+- Order: mirror, then the (effective) scale, then rotation, then the projection. Drawing and
+  picking use the same order.
+- What the scale leaves alone: the position, interaction positions, depths and depth lines,
+  navigation, walking speed, and `get_size`, `get_width`, `get_height` and `get_hotspot` (the
+  unscaled artwork). A text object keeps its font size and wrap width: its laid-out text is
+  scaled as it is drawn.
 
 **Colour.** `opacity` (0 to 1) and `tint` (an opaque `"#RRGGBB"`, multiplied with the artwork)
 apply to every entity, also interface objects, interface layers and items. Opacity does not
@@ -587,9 +597,9 @@ opacity. Interface group opacity (fades) applies on top, to the composed scene.
 **Picking.** A pick inverts the entity's whole transformation and tests the alpha mask (or the
 run-time image) in artwork pixels, so turned, mirrored, parallax and zoom-factored artwork is
 picked where it is drawn, animation frames included.
-- **Custom hit areas** of objects are local to the position and turn and mirror with the
-  artwork; they never change with animation frames. Actors' hit areas are scaled with the actor
-  and never mirrored, as before; both are projected.
+- **Custom hit areas** of objects are local to the position and scale (per axis), turn and
+  mirror with the artwork; they never change with animation frames. Actors' hit areas are scaled
+  (per axis) with the actor and never mirrored, as before; both are projected.
 - **Fully transparent** entities (opacity 0) are not picked and a transparent blocking layer
   blocks nothing. An object without any artwork (a hit-area region) stays pickable at any
   opacity: there is nothing to make transparent.
@@ -597,11 +607,13 @@ picked where it is drawn, animation frames included.
   `get_entity_at_screen` and the mouse pick on the screen.
 
 **Speech** stands above the speaker as it is drawn: an offset is projected through the
-speaker's own projection (scaled with an actor, never turned or mirrored), the automatic
-position is the top centre of its projected artwork. The text itself is not scaled.
+speaker's own projection (scaled per axis with the speaker's effective scale, never turned or
+mirrored), the automatic position is the top centre of its projected artwork. The text itself is
+not scaled.
 
-**Interface scenes** have no camera: their layers and objects can be turned, mirrored and
-coloured, their items coloured; `parallax` and `zoom_factor` are rejected there.
+**Interface scenes** have no camera: their layers and objects can be scaled, turned, mirrored
+and coloured, their items scaled and coloured (about the hotspot, also as the cursor item);
+`parallax` and `zoom_factor` are rejected there.
 
 **A worked example.** ActorDemo's street (`Applications/ActorDemo/Assets/Rooms/Street.room.json`
 and `Street/Street.sch`) is a 1280 x 440 room built from layers, in this spirit:
@@ -732,13 +744,14 @@ street, with the plank scaled by it ([ManualTesting.md](ManualTesting.md#the-str
 - **Where it is sampled:** an actor at its ground point, an object or layer at its position.
   Camera, parallax, zoom factor, rotation and flipping change nothing.
 - **What scales.** An object's or layer's artwork (static sprite, animation frame or `set_image`
-  image), its custom hit area and a text object's laid-out text scale about its position, before
-  its flips and rotation; drawing, picking, blocking layers, composition bounds and speech
+  image), its custom hit area and a text object's laid-out text scale about its position by the
+  effective scale (manual × perspective, per axis), before its flips and rotation; drawing, picking, blocking layers, composition bounds and speech
   placement all use the scaled artwork. An object's speech offset is scaled like an actor's.
   Authored interaction positions, depths and depth lines are not scaled.
 - **At run time** `set_perspective_scaling(entity, flag)` turns it on or off for a room actor,
-  object or layer, and `get_effective_scale(entity)` gives the factor in use (an actor's includes
-  its base scale; 1 for an object or layer that does not take part) ([Adventure.md](Adventure.md#functions)).
+  object or layer, and `get_effective_scale(entity) -> vec2` gives the factor in use: the manual
+  scale times the perspective scale, which is 1 for an entity that does not take part
+  ([Adventure.md](Adventure.md#functions)).
   The flags are part of saves ([Snapshots.md](Snapshots.md)). Interface objects and layers have no
   perspective.
 - **Walking** over a texture map follows the scale at every point of the path: each segment is

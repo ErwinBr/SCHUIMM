@@ -106,7 +106,7 @@ std::optional<RoomSprite> ArtworkAnimation::frameSprite(Vec2 position) const
 {
     const auto shown = channels_.shown();
     if (!shown) return std::nullopt;
-    return room::frameSprite(makeActorRenderState(*shown->sprite, position, 1.0f, false));
+    return room::frameSprite(makeActorRenderState(*shown->sprite, position, Vec2{1.0f, 1.0f}, false));
 }
 
 Result<ArtworkAnimation> ArtworkAnimation::restored(const State& state, std::string_view what) const
