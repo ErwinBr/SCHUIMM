@@ -476,11 +476,6 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         record.order = state.order;
         record.pauseable = state.pauseable;
         record.opacity = state.opacity;
-        record.fadeTarget = state.fadeTarget;
-        record.fadeRate = state.fadeRate;
-        auto fade = token(state.fadeToken);
-        if (!fade) return std::unexpected(fade.error());
-        record.fadeToken = *fade;
         auto own = behaviour(scene->script());
         if (!own) return std::unexpected(own.error());
         record.behaviour = *own;
@@ -947,22 +942,11 @@ Status AdventureRuntime::validateSnapshot(const SessionSnapshot& snapshot)
                                               game_.pixelPerfect);
         if (!scratch) return std::unexpected(worldInvalid(name, {}, scratch.error().message));
         InterfaceScene& scene = **scratch;
+        // Any group opacity: its fades are opacity operations (checked with the operations).
         if (auto status = scene.restoreState({record.position, record.visible, record.modal, record.order, record.pauseable,
-                                              record.opacity, record.fadeTarget, record.fadeRate, {}});
+                                              record.opacity});
             !status) {
             return std::unexpected(worldInvalid(name, "state", status.error().message));
-        }
-        if (auto status = reference(record.fadeToken, Domain::Token, true, name, "fadeToken"); !status) return status;
-        // An interface fade moves only while someone may wait for it: unfinished, it has a pending
-        // token (one at its target completes at the next update).
-        const bool fading = !record.fadeToken.isNull();
-        if (fading && (record.fadeToken.state != Reference::State::Live ||
-                       snapshot.script.tokens[record.fadeToken.id].state != script::CompletionToken::State::Pending ||
-                       !isUnitTarget(record.fadeTarget))) {
-            return std::unexpected(worldInvalid(name, "fadeToken", "must be a pending fade to 0 or 1"));
-        }
-        if ((!fading && record.opacity != record.fadeTarget) || !progresses(record.opacity, record.fadeTarget, record.fadeRate)) {
-            return std::unexpected(worldInvalid(name, "fadeRate", "the fade cannot arrive at its target"));
         }
         const snap::ValueRecord expected = self(script::ScriptType::Interface, Domain::Interface, i);
         if (auto status = behaviourOf(record.behaviour, scene.script(), &expected, name); !status) return status;
@@ -1306,7 +1290,7 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
     // Who resolves each token (Snapshots.md, "Relationships"): every pending token has exactly one
     // producer. An interaction and its dispatched handler, whose invocation completion it is,
     // count as one.
-    enum class Producer : std::uint8_t { Walk, Interaction, Playback, Speech, Sound, RoomFade, InterfaceFade, Invocation, CameraMove,
+    enum class Producer : std::uint8_t { Walk, Interaction, Playback, Speech, Sound, RoomFade, Invocation, CameraMove,
                                          CameraZoom, PropertyOperation };
     struct Produced {
         Producer kind;
@@ -1489,7 +1473,14 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
             return fail(name, "elapsed", "must be less than the duration");
         }
         if (!validEasing(operation.easing)) return fail(name, "easing", "unknown easing");
-        if (operation.hideOnCompletion) return fail(name, "hideOnCompletion", "only an interface's fade hides it");
+        if (operation.hideOnCompletion &&
+            (domain != Domain::Interface || property != AnimatedProperty::Opacity ||
+             std::get<LevelChange>(operation.change).destination != 0.0f || !world.interfaces[id].visible)) {
+            return fail(name, "hideOnCompletion", "only a visible interface's fade to 0 hides it");
+        }
+        if (domain == Domain::Interface && property != AnimatedProperty::Position && property != AnimatedProperty::Opacity) {
+            return fail(name, "property", "an interface has only a position and an opacity to animate");
+        }
         if (auto status = pendingToken(operation.token, name, "token"); !status) return status;
         if (auto status = ownToken(operation.token, name, Producer::PropertyOperation, i); !status) return status;
         const auto interpolated = [](float saved, float expected, float start, float destination) {
@@ -1523,7 +1514,59 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
             }
             break;
         }
-        default: return fail(name, "property", concat("the ", animatedPropertyName(property), " is not animated"));
+        default: {
+            // The appearance of an entity (an interface has only its group opacity).
+            const room::Appearance* appearance = nullptr;
+            switch (domain) {
+            case Domain::Actor: appearance = &world.room->actors[id].state.appearance; break;
+            case Domain::Object: appearance = &objects[id]->state.appearance; break;
+            case Domain::Layer: appearance = &layers[id]->state.appearance; break;
+            case Domain::Item: appearance = &world.items[id].appearance; break;
+            default: break;
+            }
+            const auto easing = static_cast<Easing>(operation.easing);
+            if (property == AnimatedProperty::Rotation) {
+                const auto& change = std::get<AngleChange>(operation.change);
+                if (domain == Domain::Item || appearance == nullptr) return fail(name, "property", "items cannot be rotated");
+                if (!std::isfinite(change.start) || change.start < 0.0 || !(change.start < 360.0) || !std::isfinite(change.displacement) ||
+                    std::fabs(change.displacement) > static_cast<double>(room::maxRotation)) {
+                    return fail(name, "change", "out of range");
+                }
+                // Compared on the circle: 359.9999 and 0 are neighbours.
+                const double difference = std::fabs(static_cast<double>(appearance->rotation) -
+                                                    static_cast<double>(rotationAt(change, operation.elapsed, operation.duration, easing)));
+                if (std::min(difference, 360.0 - difference) > 1e-3) {
+                    return fail(name, "elapsed", "the entity is not where the operation puts it");
+                }
+            } else if (property == AnimatedProperty::Scale) {
+                const auto& change = std::get<VectorChange>(operation.change);
+                if (appearance == nullptr) return fail(name, "property", "an interface has no scale");
+                if (!room::checkScale(change.start) || !room::checkScale(change.destination)) return fail(name, "change", "out of range");
+                const Vec2 expected = vectorAt(change, operation.elapsed, operation.duration, easing);
+                if (!interpolated(appearance->scale.x, expected.x, change.start.x, change.destination.x) ||
+                    !interpolated(appearance->scale.y, expected.y, change.start.y, change.destination.y)) {
+                    return fail(name, "elapsed", "the entity is not where the operation puts it");
+                }
+            } else if (property == AnimatedProperty::Opacity) {
+                const auto& change = std::get<LevelChange>(operation.change);
+                if (!room::checkOpacity(change.start) || !room::checkOpacity(change.destination)) {
+                    return fail(name, "change", "out of range");
+                }
+                const float saved = appearance != nullptr ? appearance->opacity : world.interfaces[id].opacity;
+                const float expected = levelAt(change, operation.elapsed, operation.duration, easing);
+                if (!interpolated(saved, expected, change.start, change.destination)) {
+                    return fail(name, "elapsed", "the entity is not where the operation puts it");
+                }
+            } else {
+                const auto& change = std::get<ColorChange>(operation.change);
+                if (appearance == nullptr) return fail(name, "property", "an interface has no tint");
+                if (!room::checkTint(change.start) || !room::checkTint(change.destination)) return fail(name, "change", "out of range");
+                if (appearance->tint != colorAt(change, operation.elapsed, operation.duration, easing)) {
+                    return fail(name, "elapsed", "the entity is not where the operation puts it");
+                }
+            }
+            break;
+        }
         }
     }
     std::set<std::uint64_t> lines;
@@ -1648,11 +1691,6 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
     }
     if (const auto& zoom = world.cameraDirection.zoom) {
         if (auto status = produce(zoom->token, Producer::CameraZoom, 0, "camera zoom"); !status) return status;
-    }
-    for (std::size_t i = 0; i < world.interfaces.size(); ++i) {
-        if (auto status = produce(world.interfaces[i].fadeToken, Producer::InterfaceFade, i, concat("interface ", i)); !status) {
-            return status;
-        }
     }
     // Interactions: the approach is the interaction's own walk; a dispatched handler is the
     // target's event handler, invoked with the interaction's completion.
@@ -1924,14 +1962,8 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
     for (std::size_t i = 0; i < world.interfaces.size(); ++i) {
         const InterfaceRecord& record = world.interfaces[i];
         InterfaceScene& scene = *interfaces_[i];
-        script::CompletionRef fadeToken;
-        if (!record.fadeToken.isNull()) {
-            auto token = restore.token(record.fadeToken);
-            if (!token) return std::unexpected(token.error());
-            fadeToken = std::move(*token);
-        }
         if (auto status = scene.restoreState({record.position, record.visible, record.modal, record.order, record.pauseable,
-                                              record.opacity, record.fadeTarget, record.fadeRate, std::move(fadeToken)});
+                                              record.opacity});
             !status) {
             return status;
         }

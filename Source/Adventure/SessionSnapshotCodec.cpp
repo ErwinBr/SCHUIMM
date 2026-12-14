@@ -327,9 +327,6 @@ void encodeInterface(ByteWriter& out, const InterfaceRecord& record)
     out.i64(record.order);
     out.boolean(record.pauseable);
     out.f32(record.opacity);
-    out.f32(record.fadeTarget);
-    out.f64(record.fadeRate);
-    encodeReference(out, record.fadeToken);
     encodeReference(out, record.behaviour);
     encodeVector(out, record.layers, encodeLayer);
     encodeVector(out, record.objects, encodeObject);
@@ -340,8 +337,7 @@ bool decodeInterface(SnapshotDecoder& in, InterfaceRecord& record)
     return in.string(record.id, "an interface id") && decodeVec2(in, record.position, "an interface position") &&
            in.boolean(record.visible, "an interface visibility") && in.boolean(record.modal, "an interface modality") &&
            in.i64(record.order, "an interface order") && in.boolean(record.pauseable, "an interface pauseability") &&
-           in.f32(record.opacity, "an interface opacity") && in.f32(record.fadeTarget, "an interface fade target") &&
-           in.f64(record.fadeRate, "an interface fade rate") && decodeReference(in, record.fadeToken) &&
+           in.f32(record.opacity, "an interface opacity") &&
            decodeReference(in, record.behaviour) &&
            decodeVector(in, record.layers, maxRecordsPerDomain, 30, recordCost, "interface layers", decodeLayer) &&
            decodeVector(in, record.objects, maxRecordsPerDomain, 40, recordCost, "interface objects", decodeObject);

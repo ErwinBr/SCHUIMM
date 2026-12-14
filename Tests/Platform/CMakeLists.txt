@@ -17,7 +17,7 @@ target_compile_definitions(FileSystemTests PRIVATE SCHUIMM_TEST_OUTPUT_DIR="${CM
 #   ctest -L integration
 if(SCHUIMM_BUILD_DEMO)
     add_test(NAME EngineDemoSmoke COMMAND EngineDemo --frames 30)
-    set_tests_properties(EngineDemoSmoke PROPERTIES LABELS integration TIMEOUT 60)
+    set_tests_properties(EngineDemoSmoke PROPERTIES LABELS integration RUN_SERIAL TRUE TIMEOUT 60)
     # Runs the game's auto_tour() (menus, doors, every room), which quits the game when it ends;
     # the scripts' clock is real time, so no frame count. A script error fails the run. Saves go
     # to the build tree: the tour saves and loads itself, and the host saves, closes and reopens
@@ -25,11 +25,11 @@ if(SCHUIMM_BUILD_DEMO)
     set(SCHUIMM_ACTOR_DEMO_SAVES "${CMAKE_CURRENT_BINARY_DIR}/ActorDemoSaves")
     add_test(NAME ActorDemoSmoke COMMAND ActorDemo --auto --save-dir "${SCHUIMM_ACTOR_DEMO_SAVES}")
     # The tour's own assertions (check() in Game.sch) print "CHECK FAILED" and go on.
-    set_tests_properties(ActorDemoSmoke PROPERTIES LABELS integration TIMEOUT 120 FIXTURES_SETUP ActorDemoSaves
+    set_tests_properties(ActorDemoSmoke PROPERTIES LABELS integration RUN_SERIAL TRUE TIMEOUT 120 FIXTURES_SETUP ActorDemoSaves
                          FAIL_REGULAR_EXPRESSION "CHECK FAILED")
     # A new process loads the save the tour made: the rest of the tour runs from it (nothing of
     # the first process is left) and quits the game. Fails when the save does not load.
     add_test(NAME ActorDemoRelaunch COMMAND ActorDemo --load tour --save-dir "${SCHUIMM_ACTOR_DEMO_SAVES}")
-    set_tests_properties(ActorDemoRelaunch PROPERTIES LABELS integration TIMEOUT 60 FIXTURES_REQUIRED ActorDemoSaves
+    set_tests_properties(ActorDemoRelaunch PROPERTIES LABELS integration RUN_SERIAL TRUE TIMEOUT 60 FIXTURES_REQUIRED ActorDemoSaves
                          FAIL_REGULAR_EXPRESSION "CHECK FAILED")
 endif()

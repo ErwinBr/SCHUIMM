@@ -527,6 +527,11 @@ walkable area, no facing and no walk animation. It stops a walk in progress, and
 starts replaces it from where the actor is. Use it for being pushed, falling or carried; use
 `walk_to` or `force_walk_to` for walking.
 
+The actor's other animated properties go on while it walks or slides: `rotate` turns the whole
+actor (its hit area with it) by a number of degrees, `scale_to` changes its manual scale under
+the perspective scale, and `fade_to` and `tint_to` its opacity and tint. None of them changes
+where the actor is, where it goes, its facing or its animations.
+
 ### Timing
 
 Movement is time-based (seconds, the engine's update delta) and independent of animation time.

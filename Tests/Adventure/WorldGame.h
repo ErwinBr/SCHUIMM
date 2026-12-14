@@ -651,6 +651,50 @@ func slide_cook():
 	move_to(get_actor("cook"), vec2(260, 150), 1.0)
 	print("never: the walk replaced the slide")
 
+# Every animated property at once: the walking cook turns two revolutions, a layer turns back
+# a turn and a half, an object and an item scale, fade and tint, the hud fades out (and hides)
+# and the panel fades to 0 (and stays visible).
+func transform():
+	spawn turn_cook()
+	spawn walk_cook()
+	spawn turn_pennant()
+	spawn shape_mug()
+	spawn dim_key()
+	spawn hide_hud()
+	spawn dim_panel()
+	tint_to(get_object("mug"), "#3366CC", 0.7, Easing.EASE_IN)
+	print("mug tinted")
+
+func turn_cook():
+	rotate(get_actor("cook"), 720.0, 1.5, Easing.EASE_IN_OUT)
+	print("cook turned")
+	print(get_rotation(get_actor("cook")))
+
+func walk_cook():
+	walk_to(get_actor("cook"), vec2(220, 160))
+	print("cook walked")
+
+func turn_pennant():
+	set_rotation(get_layer("pennant"), 10.0)
+	rotate(get_layer("pennant"), -540.0, 1.0)
+	print("pennant turned")
+	print(get_rotation(get_layer("pennant")))
+
+func shape_mug():
+	scale_to(get_object("mug"), vec2(2, 0.5), 0.8, Easing.EASE_OUT)
+	fade_to(get_object("mug"), 0.25, 0.6)
+	print("mug shaped")
+
+func dim_key():
+	tint_to(get_item("key"), "#FF8000", 0.3)
+	fade_to(get_item("key"), 0.0, 0.9)
+	scale_to(get_item("key"), 3.0, 0.4)
+	print("key dimmed")
+
+func dim_panel():
+	fade_to(get_interface("panel"), 0.0, 0.7, Easing.EASE_OUT)
+	print("panel dimmed " + str(is_visible(get_interface("panel"))))
+
 func show_hud():
 	fade_in(get_interface("hud"), 0.5)
 	print("hud shown")
@@ -976,6 +1020,12 @@ inline std::string describe(WorldGame& w)
                        operation.hideOnCompletion);
         if (const auto* vector = std::get_if<VectorChange>(&operation.change)) {
             text += concat(" ", vector->start.x, ",", vector->start.y, " -> ", vector->destination.x, ",", vector->destination.y);
+        } else if (const auto* angle = std::get_if<AngleChange>(&operation.change)) {
+            text += concat(" ", angle->start, " turn ", angle->displacement);
+        } else if (const auto* level = std::get_if<LevelChange>(&operation.change)) {
+            text += concat(" ", level->start, " -> ", level->destination);
+        } else if (const auto* color = std::get_if<ColorChange>(&operation.change)) {
+            text += concat(" ", color->start, " -> ", color->destination);
         }
         text += "\n";
     }

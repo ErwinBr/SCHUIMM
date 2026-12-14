@@ -687,9 +687,6 @@ void AdventureRuntime::update(double deltaSeconds)
     if (music_) music_->update(deltaSeconds);
     if (audio_) audio_->update(deltaSeconds, context().recorded_);
     if (!roomFrozen) context().updateRoomFade(deltaSeconds);
-    for (const auto& scene : interfaces_) {
-        if (!context().frozen(scene->handle().id)) scene->updateFade(deltaSeconds, context().recorded_);
-    }
     context().updateSpeech(deltaSeconds);
     context().publish();
     if (inventory_.takeChange()) queueInput(InputHandler::InventoryChanged, {});

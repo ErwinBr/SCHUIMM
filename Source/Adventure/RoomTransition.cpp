@@ -186,11 +186,13 @@ void AdventureRuntime::stopGameplay(std::string_view reason)
     startOutcome_ = {};
     // Every coroutine of the game ends, whoever owns it: the session's (globals, items, the
     // lifecycle handlers), each interface's, then the room's with the room.
-    host_.cancelOwner(owner_);
+    // A fading interface is left opaque, as set_visible() leaves it (cancelling its waiter, or
+    // cancelAll below, ends the fade itself).
     for (const auto& scene : interfaces_) {
-        host_.cancelOwner(scene->owner());
-        scene->stopFade(reason, context.recorded_);
+        if (context.propertyAnimated(scene->handle(), AnimatedProperty::Opacity)) scene->setOpacity(1.0f);
     }
+    host_.cancelOwner(owner_);
+    for (const auto& scene : interfaces_) host_.cancelOwner(scene->owner());
     for (PendingUnload& pending : pendingUnloads_) {
         if (!pending.done || !pending.done->isPending()) continue;
         pending.done->recordCancelled(std::string(reason));

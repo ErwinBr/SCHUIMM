@@ -1008,7 +1008,8 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
             const auto scene = resolveInterface(a[0]);
             if (!scene) return failure(scene.error());
             // An explicit visibility wins over a fade in progress, and shows the scene opaque.
-            (*scene)->stopFade("replaced by set_visible()", recorded_);
+            cancelPropertyOperation(a[0].asReference(), AnimatedProperty::Opacity, "replaced by set_visible()");
+            (*scene)->setOpacity(1.0f);
             (*scene)->setVisible(a[1].asBool());
             return NativeResult::returnValue();
         }

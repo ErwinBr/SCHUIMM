@@ -3,7 +3,8 @@
 schuimm_add_test(AdventureTests
     SOURCES AdventureTests.cpp RuntimeTests.cpp SaveTests.cpp SnapshotTests.cpp
     LIBRARIES Schuimm::Adventure Schuimm::GameBuild Schuimm::ThirdParty::ZLIB
-    LABELS unit)
+    LABELS unit
+    SHARDS 8)
 target_include_directories(AdventureTests PRIVATE
     "${PROJECT_SOURCE_DIR}/Tests/Resource"
     "${PROJECT_SOURCE_DIR}/Tests/Script")

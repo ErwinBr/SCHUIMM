@@ -55,7 +55,7 @@
     { "name": "linux-clang-release",  "configurePreset": "linux-clang",  "configuration": "Release" }
   ],
   "testPresets": [
-    { "name": "test-base", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error" } },
+    { "name": "test-base", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "error", "jobs": 8 } },
     { "name": "windows-msvc-debug",   "inherits": "test-base", "configurePreset": "windows-msvc", "configuration": "Debug" },
     { "name": "windows-msvc-release", "inherits": "test-base", "configurePreset": "windows-msvc", "configuration": "Release" },
     { "name": "macos-clang-debug",    "inherits": "test-base", "configurePreset": "macos-clang",  "configuration": "Debug" },

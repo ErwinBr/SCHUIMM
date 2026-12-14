@@ -660,7 +660,7 @@ Notes:
 
 ## Headless combined interactions
 
-Run `ctest --preset macos-clang-debug -R '^AdventureTests$'` or the equivalent platform
+Run `ctest --preset macos-clang-debug -R '^AdventureTests-'` or the equivalent platform
 suite. The fixtures send script input on the arrival frame, move a target before dispatch,
 overlap two executing handlers, and exercise room destruction during both phases.
 
@@ -698,7 +698,7 @@ state, cancellation in both directions and room replacement.
 
 ## Headless adventure input
 
-Run the adventure suites with `ctest --preset macos-clang-debug -R '^AdventureTests$'`
+Run the adventure suites with `ctest --preset macos-clang-debug -R '^AdventureTests-'`
 or the corresponding platform preset. The runtime tests exercise native-window geometry
 using synthetic events, then run compiled handlers. They cover high DPI, letterboxing,
 camera position and zoom, input transitions, focus and pointer exit, concurrent input

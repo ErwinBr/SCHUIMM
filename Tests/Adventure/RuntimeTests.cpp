@@ -5013,6 +5013,20 @@ func drop_note():
 
 func errors():
 	fade_in(get_interface("panel"), -1.0)
+
+func dim(level: float, seconds: float):
+	fade_to(get_interface("panel"), level, seconds)
+	print("dimmed " + str(is_visible(get_interface("panel"))) + " " + str(get_opacity(get_interface("panel"))))
+
+func panel_opacity(level: float):
+	set_opacity(get_interface("panel"), level)
+	print("opacity " + str(get_opacity(get_interface("panel"))))
+
+func knob_opacity(level: float):
+	set_opacity(get_interface_object(get_interface("panel"), "knob"), level)
+
+func panel_modal():
+	set_modal(get_interface("panel"), True)
 )"));
     g.build();
     g.newSession();
@@ -9327,9 +9341,9 @@ constexpr std::string_view flagAnimation = R"({ "version": 1, "clips": {
                                       { "image": "Art/sheet.png", "source": [8, 0, 8, 8], "pivot": [4, 8], "hold": 3 } ] }
 } })";
 
-void writeLayeredGame(Game& g)
+void writeLayeredGame(Game& g, std::string_view extraScript = {})
 {
-    g.write("Scripts/Interface.sch", concat(interfaceScript, "\n", layerScript));
+    g.write("Scripts/Interface.sch", concat(interfaceScript, "\n", layerScript, extraScript));
     g.write("Art/flag.anim.json", flagAnimation);
     g.write("Rooms/Kitchen.room.json", layeredKitchen);
     g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","visible":true,
@@ -11390,4 +11404,326 @@ SCHUIMM_TEST(AnimatedProperties_InterfacesPauseAndLifetime)
     CHECK(key->position == (Vec2{0, 0}));
     CHECK(g.runtime->context().propertyOperations().empty());
     CHECK_EQ(g.joined(), std::string("note gone\n"));
+}
+
+namespace {
+
+constexpr std::string_view appearanceOperationScript = R"(
+func turn(degrees: float, seconds: float):
+	rotate(get_actor("cook"), degrees, seconds)
+	print("turned " + str(get_rotation(get_actor("cook"))))
+
+func turn_to(degrees: float):
+	set_rotation(get_actor("cook"), degrees)
+
+func turn_far():
+	rotate(get_actor("cook"), 2000000.0, 1.0)
+
+func stretch_oven(seconds: float):
+	set_perspective_scaling(get_object("oven"), True)
+	scale_to(get_object("oven"), vec2(2, 0.5), seconds)
+	print("stretched")
+	print(get_scale(get_object("oven")))
+	print(get_effective_scale(get_object("oven")))
+
+func grow_cook():
+	scale_to(get_actor("cook"), 2.0, 0.5, Easing.EASE_OUT)
+	print("grown")
+	print(get_scale(get_actor("cook")))
+
+func flatten_oven():
+	scale_to(get_object("oven"), 0.0, 1.0)
+
+func reset_oven_scale():
+	set_scale(get_object("oven"), 1.0)
+
+func vanish_cook(seconds: float):
+	fade_to(get_actor("cook"), 0.0, seconds)
+	print("vanished " + str(is_visible(get_actor("cook"))))
+
+func cook_picked():
+	print("cook picked " + str(get_entity_at(vec2(100, 90)) == get_actor("cook")))
+
+func show_cook():
+	set_opacity(get_actor("cook"), 1.0)
+
+func darken_sky(easing: int):
+	if easing == 0:
+		tint_to(get_layer("sky"), "#000000", 1.0)
+	if easing == 1:
+		tint_to(get_layer("sky"), "#000000", 1.0, Easing.EASE_IN)
+	print("dark " + get_tint(get_layer("sky")))
+
+func sky_tint():
+	print(get_tint(get_layer("sky")) + " " + get_light_map() + " " + str(is_light_map_enabled(get_layer("sky"))))
+
+func clear_sky():
+	set_tint(get_layer("sky"), "#FFFFFF")
+
+func translucent_sky():
+	tint_to(get_layer("sky"), "#FF000080", 1.0)
+)";
+
+float cookRotation(Game& g) { return g.runtime->activeRoom()->actor("cook")->appearance().rotation; }
+
+} // namespace
+
+// rotate() turns by a signed number of degrees (several turns included) from the rotation when it
+// starts; the getter stays normalized, the end is exact, a replacement goes on from the current
+// angle, and set_rotation() ends it.
+SCHUIMM_TEST(AnimatedProperties_RotateTurnsByItsDisplacement)
+{
+    Game g;
+    writeLayeredGame(g, appearanceOperationScript);
+    const auto near = [&](float expected) {
+        const float actual = cookRotation(g);
+        if (std::fabs(actual - expected) > 1e-3f) std::fprintf(stderr, "rotation %f, expected %f\n", static_cast<double>(actual), static_cast<double>(expected));
+        CHECK(std::fabs(actual - expected) <= 1e-3f);
+    };
+    const auto turn = [&](double degrees, double seconds) {
+        return startOperation(g, "turn", {floatArg(degrees), floatArg(seconds)});
+    };
+    (void)startOperation(g, "turn_to", {floatArg(350.0)});
+    // Clockwise across zero.
+    (void)turn(20.0, 1.0);
+    g.frames(2, 0.125);
+    near(355.0f);
+    g.frames(2, 0.125);
+    near(0.0f);
+    g.frames(4, 0.125);
+    CHECK_EQ(g.joined(), std::string("turned 10.0\n"));
+    // Counterclockwise back across zero.
+    (void)turn(-30.0, 1.0);
+    g.frames(4, 0.125);
+    near(355.0f);
+    g.frames(4, 0.125);
+    CHECK_EQ(g.joined(), std::string("turned 340.0\n"));
+    // Two turns: the angle goes all the way round twice and ends exactly where it started.
+    (void)turn(720.0, 1.0);
+    g.frames(1, 0.125);
+    near(70.0f);
+    g.frames(3, 0.125);
+    near(340.0f);
+    g.frames(4, 0.125);
+    CHECK_EQ(g.joined(), std::string("turned 340.0\n"));
+    (void)turn(360.0, 0.5);
+    g.frames(4, 0.125);
+    CHECK_EQ(g.joined(), std::string("turned 340.0\n"));
+    // A turn and a half back.
+    (void)turn(-540.0, 1.0);
+    g.frames(8, 0.125);
+    CHECK_EQ(g.joined(), std::string("turned 160.0\n"));
+    // A replacement starts from the current (normalized) angle; the replaced caller stops.
+    const auto first = turn(720.0, 1.0);
+    g.frames(2, 0.125);
+    near(340.0f); // 160 + 180.
+    const auto second = turn(90.0, 1.0);
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, first));
+    REQUIRE(g.runtime->context().propertyOperations().size() == 1);
+    const auto& angle = std::get<AngleChange>(g.runtime->context().propertyOperations()[0].change);
+    CHECK(std::fabs(angle.start - 340.0) < 1e-3);
+    CHECK(angle.displacement == 90.0);
+    g.frames(4, 0.125);
+    near(25.0f);
+    // set_rotation() ends it where it puts the actor.
+    (void)startOperation(g, "turn_to", {floatArg(5.0)});
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, second));
+    g.frames(8, 0.125);
+    near(5.0f);
+    CHECK(g.joined().empty());
+    // Too many turns: an error, nothing changes; zero seconds turns at once.
+    (void)startOperation(g, "turn_far");
+    CHECK(g.joined().contains("the turn must be finite"));
+    CHECK(g.runtime->context().propertyOperations().empty());
+    (void)turn(-725.0, 0.0);
+    CHECK_EQ(g.joined(), std::string("turned 0.0\n"));
+}
+
+// scale_to() sets the manual scale per axis (perspective stays separate); fade_to() changes only
+// the opacity (a transparent actor is no longer picked, but stays visible); tint_to() rounds each
+// channel from the endpoints, and leaves the light map to the room. The setters end them.
+SCHUIMM_TEST(AnimatedProperties_ScaleFadeAndTintOperations)
+{
+    Game g;
+    writeLayeredGame(g, appearanceOperationScript);
+    room::RoomInstance& room = *g.runtime->activeRoom();
+    const room::RoomObject& oven = *room.object("oven");
+    const room::ActorInstance& cook = *room.actor("cook");
+    // The oven at y 50 has a perspective scale of 0.75 under the manual one.
+    (void)startOperation(g, "stretch_oven", {floatArg(1.0)});
+    g.frames(4, 0.125);
+    checkNear(oven.appearance().scale, {1.5f, 0.75f});
+    checkNear(room.effectiveScale(oven), {1.125f, 0.5625f});
+    g.frames(4, 0.125);
+    CHECK_EQ(g.joined(), std::string("stretched\nvec2(2.0, 0.5)\nvec2(1.5, 0.375)\n"));
+    (void)startOperation(g, "grow_cook");
+    g.frames(4, 0.125);
+    CHECK_EQ(g.joined(), std::string("grown\nvec2(2.0, 2.0)\n"));
+    (void)startOperation(g, "flatten_oven");
+    CHECK(g.joined().contains("scale"));
+    CHECK(g.runtime->context().propertyOperations().empty());
+    const auto stretching = startOperation(g, "stretch_oven", {floatArg(1.0)});
+    g.frames(2, 0.125);
+    (void)startOperation(g, "reset_oven_scale");
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, stretching));
+    CHECK(oven.appearance().scale == (Vec2{1, 1}));
+    // Fading: picked until fully transparent, visible throughout.
+    (void)startOperation(g, "vanish_cook", {floatArg(1.0)});
+    g.frames(4, 0.125);
+    CHECK(std::fabs(cook.appearance().opacity - 0.5f) < 1e-6f);
+    (void)startOperation(g, "cook_picked");
+    CHECK_EQ(g.joined(), std::string("cook picked True\n"));
+    g.frames(4, 0.125);
+    CHECK_EQ(g.joined(), std::string("vanished True\n"));
+    CHECK(cook.appearance().opacity == 0.0f);
+    (void)startOperation(g, "cook_picked");
+    CHECK_EQ(g.joined(), std::string("cook picked False\n"));
+    const auto vanishing = startOperation(g, "vanish_cook", {floatArg(1.0)});
+    (void)startOperation(g, "show_cook");
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, vanishing));
+    g.frames(4, 0.125);
+    CHECK(cook.appearance().opacity == 1.0f);
+    // Tints: each channel rounded (half of 255 is 127.5: 128); eased; exact at the end; the
+    // light map stays selected and applied apart from the tint.
+    const room::SceneryLayer& sky = *room.layer("sky");
+    (void)startOperation(g, "darken_sky", {script::Value::fromInt(0)});
+    g.frames(4, 0.125);
+    CHECK(sky.appearance().tint == 0x808080FFu);
+    (void)startOperation(g, "sky_tint");
+    CHECK_EQ(g.joined(), std::string("#808080 day False\n"));
+    g.frames(4, 0.125);
+    CHECK_EQ(g.joined(), std::string("dark #000000\n"));
+    (void)startOperation(g, "clear_sky");
+    (void)startOperation(g, "darken_sky", {script::Value::fromInt(1)});
+    g.frames(4, 0.125); // 0.5 eased in: 0.25 of the way, 191.25 of 255 left.
+    CHECK(sky.appearance().tint == 0xBFBFBFFFu);
+    const auto darkening = g.runtime->context().propertyOperations().size();
+    CHECK(darkening == 1);
+    (void)startOperation(g, "clear_sky");
+    g.frames(8, 0.125);
+    CHECK(sky.appearance().tint == 0xFFFFFFFFu);
+    CHECK(g.runtime->context().propertyOperations().empty());
+    CHECK(g.joined().empty());
+    (void)startOperation(g, "translucent_sky");
+    CHECK(g.joined().contains("a tint is an opaque colour"));
+    CHECK(g.runtime->context().propertyOperations().empty());
+}
+
+// fade_in(), fade_out() and fade_to() share the interface's one opacity operation: only a
+// fade_out() that completes hides the interface (also at zero seconds); a replaced or cancelled
+// one leaves it shown where it was. set_opacity() ends a fade and keeps the visibility; picking
+// and modality ignore the group opacity.
+SCHUIMM_TEST(Fades_InterfaceOpacityHasOneOwner)
+{
+    Game g;
+    addInterfaceFades(g);
+    REQUIRE(g.runtime->startGame().has_value());
+    InterfaceScene* panel = g.runtime->interfaceScene("panel");
+    REQUIRE(panel != nullptr);
+    const auto near = [&](float expected) { CHECK(std::fabs(panel->opacity() - expected) < 1e-4f); };
+    const auto start = [&](std::string_view f, std::vector<script::Value> arguments) {
+        auto started = g.runtime->start(f, std::move(arguments));
+        REQUIRE(started.has_value());
+        g.frames(1, 0.0);
+        return *started;
+    };
+    const auto seconds = [](double s) { return script::Value::fromFloat(s); };
+    // fade_to() changes the opacity of a shown interface and never its visibility; a transparent
+    // modal interface is still picked and still blocks what lies beneath it.
+    start("pop", {});
+    start("dim", {seconds(0.0), seconds(1.0)});
+    g.frames(4, 0.125);
+    near(0.5f);
+    g.frames(4, 0.125);
+    CHECK_EQ(g.joined(), std::string("dimmed True 0.0\n"));
+    CHECK(panel->visible());
+    start("panel_modal", {});
+    start("picked", {});
+    CHECK_EQ(g.joined(), std::string("picked True\n"));
+    // A fade_out() replaced by a fade_to() never hides: its hide went with it.
+    start("panel_opacity", {seconds(1.0)});
+    const auto out = start("hide", {seconds(1.0)});
+    g.frames(4, 0.125);
+    near(0.5f);
+    start("dim", {seconds(0.25), seconds(1.0)});
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, out));
+    g.frames(10, 0.125);
+    CHECK(panel->visible());
+    near(0.25f);
+    CHECK_EQ(g.joined(), std::string("opacity 1.0\ndimmed True 0.25\n"));
+    // A fade_out() replaced by a fade_in() goes back up from where it is; one whose waiter is
+    // cancelled stops there, shown.
+    const auto out2 = start("hide", {seconds(1.0)});
+    g.frames(2, 0.125);
+    near(0.1875f);
+    start("show", {seconds(1.0)});
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, out2));
+    g.frames(8, 0.125);
+    CHECK_EQ(g.joined(), std::string("shown True\n"));
+    near(1.0f);
+    const auto out3 = start("hide", {seconds(1.0)});
+    g.frames(4, 0.125);
+    CHECK(g.host.scheduler().cancel(out3));
+    g.frames(8, 0.125);
+    CHECK(panel->visible());
+    near(0.5f);
+    CHECK(g.runtime->context().propertyOperations().empty());
+    // set_opacity() ends a fade where it says, keeping the visibility; get_opacity() reads it.
+    const auto out4 = start("hide", {seconds(1.0)});
+    g.frames(2, 0.125);
+    start("panel_opacity", {seconds(0.3)});
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, out4));
+    g.frames(8, 0.125);
+    CHECK(panel->visible());
+    near(0.3f);
+    CHECK_EQ(g.joined(), std::string("opacity 0.30000001192092896\n")); // (a float)
+    // At zero seconds fade_out() hides at once; fade_to(0) does not.
+    start("dim", {seconds(0.0), seconds(0.0)});
+    CHECK(panel->visible());
+    start("hide", {seconds(0.0)});
+    CHECK(!panel->visible());
+    CHECK_EQ(g.joined(), std::string("dimmed True 0.0\nhidden False\n"));
+    // fade_to() on a hidden interface changes its opacity only.
+    start("dim", {seconds(0.5), seconds(0.5)});
+    g.frames(4, 0.125);
+    CHECK(!panel->visible());
+    near(0.5f);
+    CHECK_EQ(g.joined(), std::string("dimmed False 0.5\n"));
+    // Out of range: an error that changes nothing.
+    start("panel_opacity", {seconds(1.5)});
+    CHECK(g.joined().contains("the opacity must be from 0 to 1"));
+    start("dim", {seconds(-0.5), seconds(1.0)});
+    CHECK(g.joined().contains("the opacity must be from 0 to 1"));
+    near(0.5f);
+    CHECK(g.runtime->context().propertyOperations().empty());
+}
+
+// The scene's group opacity and its objects' own opacity combine: the object is drawn at its
+// opacity into the layer, the layer at the scene's onto the screen.
+SCHUIMM_TEST(Fades_SceneAndObjectOpacityCombine)
+{
+    test::FakeRenderer renderer;
+    Game g;
+    addInterfaceFades(g);
+    REQUIRE(g.runtime->startGame().has_value());
+    ResourceCache<Image> images(*g.locator, loadImage);
+    TextureCache textures(renderer, images);
+    for (const auto& [function, level] : {std::pair{"pop", -1.0}, std::pair{"panel_opacity", 0.4}, std::pair{"knob_opacity", 0.5}}) {
+        std::vector<script::Value> arguments;
+        if (level >= 0.0) arguments.push_back(script::Value::fromFloat(level));
+        REQUIRE(g.runtime->start(function, std::move(arguments)).has_value());
+        g.frames(1, 0.0);
+    }
+    REQUIRE(g.runtime->drawInterfaces(renderer, textures).has_value());
+    REQUIRE(renderer.sprites.size() == 3);
+    REQUIRE(renderer.spriteTargets[0] != nullptr);
+    CHECK(std::fabs(renderer.sprites[0].tint.a - 0.5f) < 1e-3f);
+    CHECK(std::fabs(renderer.sprites[1].tint.a - 0.4f) < 1e-3f);
 }

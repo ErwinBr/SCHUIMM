@@ -77,14 +77,16 @@ void AdventureContext::addAppearanceNatives(std::unordered_map<std::string, scri
             return NativeResult::returnValue(read(target->current));
         };
     };
-    // Changes one property of a copy, checks it with `check`, then applies it.
-    const auto setter = [this](bool projection, auto change) {
-        return [this, projection, change](NativeContext&, Arguments a) {
+    // Changes one property of a copy, checks it with `check`, then applies it. Setting an animated
+    // property ends its operation (Adventure.md, "Animated properties").
+    const auto setter = [this](bool projection, auto change, std::optional<AnimatedProperty> animated = std::nullopt) {
+        return [this, projection, change, animated](NativeContext&, Arguments a) {
             auto target = appearanceTarget(a[0], projection);
             if (!target) return error(target.error());
             room::Appearance next = target->current;
             if (auto status = change(next, a[1], *target); !status) return error(status.error());
             if (auto status = target->set(next); !status) return error(status.error());
+            if (animated) cancelPropertyOperation(a[0].asReference(), *animated, "replaced");
             return NativeResult::returnValue();
         };
     };
@@ -101,11 +103,28 @@ void AdventureContext::addAppearanceNatives(std::unordered_map<std::string, scri
         next.zoomFactor = narrow(v.asFloat());
         return room::checkZoomFactor(next.zoomFactor);
     });
-    natives["get_opacity"] = getter(false, [](const room::Appearance& a) { return floatValue(a.opacity); });
-    natives["set_opacity"] = setter(false, [](room::Appearance& next, const Value& v, const AppearanceTarget&) -> Status {
+    const auto entityOpacity = getter(false, [](const room::Appearance& a) { return floatValue(a.opacity); });
+    natives["get_opacity"] = [this, entityOpacity](NativeContext& context, Arguments a) {
+        if (!a[0].is(script::ScriptType::Interface)) return entityOpacity(context, a);
+        auto scene = resolveInterface(a[0]);
+        if (!scene) return error(scene.error());
+        return NativeResult::returnValue(floatValue((*scene)->opacity()));
+    };
+    const auto setEntityOpacity = setter(false, [](room::Appearance& next, const Value& v, const AppearanceTarget&) -> Status {
         next.opacity = narrow(v.asFloat());
         return room::checkOpacity(next.opacity);
-    });
+    }, AnimatedProperty::Opacity);
+    // An interface's group opacity: its visibility stays as it is.
+    natives["set_opacity"] = [this, setEntityOpacity](NativeContext& context, Arguments a) {
+        if (!a[0].is(script::ScriptType::Interface)) return setEntityOpacity(context, a);
+        auto scene = resolveInterface(a[0]);
+        if (!scene) return error(scene.error());
+        const float opacity = narrow(a[1].asFloat());
+        if (auto status = room::checkOpacity(opacity); !status) return error(status.error());
+        (*scene)->setOpacity(opacity);
+        cancelPropertyOperation(a[0].asReference(), AnimatedProperty::Opacity, "replaced");
+        return NativeResult::returnValue();
+    };
     natives["get_tint"] = getter(false, [](const room::Appearance& a) { return Value::fromString(formatColorCode(a.tint)); });
     natives["set_tint"] = setter(false, [](room::Appearance& next, const Value& v, const AppearanceTarget&) -> Status {
         const auto parsed = parseColorCode(v.asString());
@@ -114,7 +133,7 @@ void AdventureContext::addAppearanceNatives(std::unordered_map<std::string, scri
         }
         next.tint = *parsed;
         return room::checkTint(next.tint);
-    });
+    }, AnimatedProperty::Tint);
     natives["get_scale"] = getter(false, [](const room::Appearance& a) {
         return Value::fromVec2(static_cast<double>(a.scale.x), static_cast<double>(a.scale.y));
     });
@@ -122,14 +141,14 @@ void AdventureContext::addAppearanceNatives(std::unordered_map<std::string, scri
     natives["set_scale"] = setter(false, [](room::Appearance& next, const Value& v, const AppearanceTarget&) -> Status {
         next.scale = v.is(script::ScriptType::Vec2) ? Vec2{narrow(v.vec2X()), narrow(v.vec2Y())} : Vec2{narrow(v.asFloat()), narrow(v.asFloat())};
         return room::checkScale(next.scale);
-    });
+    }, AnimatedProperty::Scale);
     natives["get_rotation"] = getter(false, [](const room::Appearance& a) { return floatValue(a.rotation); });
     natives["set_rotation"] = setter(false, [](room::Appearance& next, const Value& v, const AppearanceTarget&) -> Status {
         auto degrees = room::normalizeRotation(narrow(v.asFloat()));
         if (!degrees) return std::unexpected(degrees.error());
         next.rotation = *degrees;
         return {};
-    });
+    }, AnimatedProperty::Rotation);
     const auto flip = [](bool horizontal) {
         return [horizontal](room::Appearance& next, const Value& v, const AppearanceTarget& target) -> Status {
             if (target.text) return makeError(ErrorCode::InvalidArgument, "a text object cannot be flipped (it can be rotated)");

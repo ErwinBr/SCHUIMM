@@ -21,6 +21,13 @@ ctest --preset <configure-preset>-debug -L integration  # needs a desktop sessio
 ctest --preset <configure-preset>-debug -L audio        # needs an audio output device
 ```
 
+The test presets run up to 8 tests at once. Integration and audio tests always run alone (they
+share the desktop session and the sound device). The large `AdventureTests` suite is registered
+as eight CTest tests, `AdventureTests-1` to `AdventureTests-8`, each running every eighth test
+case (`AdventureTests --shard 3/8`; `schuimm_add_test(... SHARDS n)`), so it runs in parallel
+too. Run one case with `AdventureTests <part of its name>`, or all with `AdventureTests`.
+Wall-clock limits in tests are checked only in optimized builds.
+
 The same commands run in CI on every push; see
 [ContinuousIntegration.md](ContinuousIntegration.md).
 

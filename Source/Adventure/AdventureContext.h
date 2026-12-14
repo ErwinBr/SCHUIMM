@@ -375,8 +375,21 @@ private:
     // Starts an operation of `target`'s `property` towards the destination of `change` (its start
     // is read from the target): the whole request is checked first, then the property's operation
     // in progress is replaced ("replaced"). Zero seconds applies the destination at once: null.
+    // `hideOnCompletion` (an interface's opacity only): fade_out() hides the interface when done.
     [[nodiscard]] Result<script::CompletionRef> startPropertyOperation(const script::Value& target, AnimatedProperty property,
-                                                                     PropertyChange change, double seconds, Easing easing);
+                                                                     PropertyChange change, double seconds, Easing easing,
+                                                                     bool hideOnCompletion = false);
+    // The property's value now, as the start of `change`; an error for a property the target lacks.
+    [[nodiscard]] Status readPropertyStart(const OperationTarget& target, const script::Value& targetValue, AnimatedProperty property,
+                                           PropertyChange& change) const;
+    // Sets the property to the operation's value at its elapsed time, through the entity's setters.
+    [[nodiscard]] Status writeProperty(const OperationTarget& target, const PropertyOperation& operation);
+    // fade_in(scene, seconds) / fade_out(scene, seconds) (Adventure.md, "Interface fades"): the
+    // scene's opacity operation. Fading in shows a hidden scene from 0; fading out hides it when
+    // the operation completes. Null when there is nothing to wait for. `seconds` is checked.
+    [[nodiscard]] Result<script::CompletionRef> fadeInterface(const script::Value& scene, bool in, double seconds);
+    // Whether an operation of the target's property is in progress.
+    [[nodiscard]] bool propertyAnimated(script::ObjectRef target, AnimatedProperty property) const noexcept;
     // Ends the operation of this target's property, if there is one (its waiter hears `reason`).
     void cancelPropertyOperation(script::ObjectRef target, AnimatedProperty property, std::string_view reason);
     // Removes the operations `predicate` selects, recording `reason` on each (delivered by publish()).

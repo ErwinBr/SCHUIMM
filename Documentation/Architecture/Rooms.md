@@ -653,6 +653,10 @@ set_flip_x(street_banner, True)
 set_depth(street_tree, 2000)
 ```
 
+Opacity, tint, rotation and manual scale can also change over time (`fade_to`, `tint_to`,
+`rotate`, `scale_to`, [Adventure.md](Adventure.md#animated-properties)); parallax, zoom factor,
+depth and flips change only at once.
+
 ## Light maps
 
 A light map is an RGB image that says how a room is lit at each place: warm light near a

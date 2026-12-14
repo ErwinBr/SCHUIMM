@@ -252,6 +252,9 @@ const script::NativeInterface& adventureInterface()
         add("set_zoom_factor", {Entity, Float}, None, immediate,
             "Sets the zoom factor (0 to 4): the entity is zoomed by the camera zoom to this power. Room entities only.");
         add("get_opacity", {Entity}, Float, immediate, "The entity's opacity, from 0 (transparent) to 1.");
+        add("get_opacity", {Interface}, Float, immediate, "The opacity of the whole interface, from 0 (transparent) to 1.");
+        add("set_opacity", {Interface, Float}, None, immediate,
+            "Sets the opacity of the whole interface (0 to 1), ending a fade; its visibility, picking and modality stay.");
         add("set_opacity", {Entity, Float}, None, immediate,
             "Sets the opacity (0 to 1); visibility is unchanged, a transparent entity is not picked.");
         add("get_tint", {Entity}, String, immediate, "The colour the entity's artwork is multiplied by, as \"#RRGGBB\".");
@@ -356,7 +359,28 @@ const script::NativeInterface& adventureInterface()
                     "Moves the entity in a straight line to this position over this many seconds (evenly): no walking, "
                     "path, facing or animation; an actor stops walking. Waits until it arrives.");
                 add("move_to", {target, Vec2, Float, easing}, None, suspending, "The same, with this easing.");
+                add("fade_to", {target, Float, Float}, None, suspending,
+                    target == Interface ? "Changes the opacity of the whole interface (0 to 1) over this many seconds; "
+                                          "its visibility stays. Waits until it arrives."
+                                        : "Changes the opacity (0 to 1) over this many seconds; visibility and picking rules "
+                                          "stay those of set_opacity. Waits until it arrives.");
+                add("fade_to", {target, Float, Float, easing}, None, suspending, "The same, with this easing.");
             }
+            for (const auto target : {Actor, Object, Layer}) {
+                add("rotate", {target, Float, Float}, None, suspending,
+                    "Turns the artwork by this many degrees (positive: clockwise; 720 is two turns) over this many seconds. "
+                    "Waits until it is done.");
+                add("rotate", {target, Float, Float, easing}, None, suspending, "The same, with this easing.");
+            }
+            for (const auto scale : {Float, Vec2}) {
+                add("scale_to", {Entity, scale, Float}, None, suspending,
+                    "Changes the manual scale (one number for both axes, or x and y; 0.001 to 1000) over this many seconds; "
+                    "perspective scaling stays separate. Waits until it arrives.");
+                add("scale_to", {Entity, scale, Float, easing}, None, suspending, "The same, with this easing.");
+            }
+            add("tint_to", {Entity, String, Float}, None, suspending,
+                "Changes the tint to this colour (\"#RRGGBB\") over this many seconds. Waits until it arrives.");
+            add("tint_to", {Entity, String, Float, easing}, None, suspending, "The same, with this easing.");
             add("move_camera_to", {Vec2, Float}, None, suspending,
                 "Moves the camera to this position over this many seconds (evenly); stops following. Waits until it arrives.");
             add("move_camera_to", {Vec2, Float, easing}, None, suspending, "The same, with this easing.");

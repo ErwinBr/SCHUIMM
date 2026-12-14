@@ -206,8 +206,15 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   with `blocks_picking` can block [picking](Rooms.md#picking-entities) by their sprite alpha.
 * [Parallax and zoom factors](Rooms.md#projection-and-appearance) change only where artwork is
   drawn and picked: an entity's logical position, interaction position, navigation and depth stay
-  in room space, and the camera follows logical positions. Actors and items cannot be rotated or
-  flipped; text objects cannot be flipped. Items have no authored opacity or tint (scripts only).
+  in room space, and the camera follows logical positions. Items cannot be rotated or flipped, and
+  actors are not flipped by scripts (their facing mirrors them); text objects cannot be flipped.
+  Items have no authored opacity or tint (scripts only).
+* [Animated properties](Adventure.md#animated-properties) cover the position, rotation, manual
+  scale, opacity and tint, each along one of four easing curves from its value at the start to
+  one destination: no parallax, zoom factor, depth or flip operations, no paths, curves of the
+  designer's own, delays, loops or sequences (a script waits and starts the next one), no tween
+  objects to keep and restart, and no blending of several operations on one property (the last
+  one wins).
 * [Animation events](Animation.md#animation-events) start handlers without arguments, on actors,
   objects and items only (scenery layers and cursors have no behaviour). At most 1024 events per channel and 4096 in all are delivered per update; the
   rest are dropped with a logged warning. Handlers started by an update run after the coroutines

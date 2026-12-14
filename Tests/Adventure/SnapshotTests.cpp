@@ -299,12 +299,13 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     // position, smoothing, dead zone, movement and zoom) and Milestone 4.10 Part I (animation
     // positions in flicks, no animation clocks), Part II (animation playback channels) and
     // Part III (playback speed, then animation events, talking channels, animated items and
-    // cursors), and Milestone 4.10 Part IV (the manual X/Y scale, animated properties).
-    static_assert(snapshotSchemaVersion == 13u);
-    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u}) {
+    // cursors), and Milestone 4.10 Part IV (the manual X/Y scale, moving, then every animated
+    // property with interface fades among them).
+    static_assert(snapshotSchemaVersion == 14u);
+    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 13)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 14)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -1172,23 +1173,53 @@ SCHUIMM_TEST(Operations_WalksAndInteractionsBelongToTheirActors)
     REQUIRE(w.session->restoreSnapshot(*handling).has_value());
 }
 
+// The interface fade of a snapshot: its opacity operation, or null.
+PropertyOperationRecord* interfaceFade(SessionSnapshot& s)
+{
+    for (PropertyOperationRecord& operation : s.operations.propertyOperations) {
+        if (operation.target.domain == script::snapshot::Domain::Interface &&
+            operation.property == static_cast<std::uint8_t>(AnimatedProperty::Opacity)) {
+            return &operation;
+        }
+    }
+    return nullptr;
+}
+
+// The same, for a snapshot that has one (checked first); GCC sees no null to dereference.
+PropertyOperationRecord& fadeOf(SessionSnapshot& s)
+{
+    static PropertyOperationRecord none;
+    PropertyOperationRecord* fade = interfaceFade(s);
+    return fade != nullptr ? *fade : none;
+}
+
 SCHUIMM_TEST(Operations_FadesMustArrive)
 {
     WorldGame w;
     (void)w.joined();
     w.call("act");
-    // The hud fades out; the room is not faded.
+    // The hud fades out (an interface opacity operation that hides it); the room is not faded.
     auto hud = captureWhen(w, actFrames, [](const SessionSnapshot& s) {
-        return !s.world.interfaces[0].fadeToken.isNull() && s.world.roomFade.token.isNull();
+        return interfaceFade(const_cast<SessionSnapshot&>(s)) != nullptr && s.world.roomFade.token.isNull();
     });
     REQUIRE(hud.has_value());
-    expectRejected(w, *hud, "interface without token", "cannot arrive", [](SessionSnapshot& s) {
-        s.world.interfaces[0].fadeToken = SnapshotReference::null(script::snapshot::Domain::Token);
+    REQUIRE(interfaceFade(*hud) != nullptr);
+    REQUIRE(fadeOf(*hud).hideOnCompletion);
+    expectRejected(w, *hud, "interface fade without token", "null reference", [](SessionSnapshot& s) {
+        fadeOf(s).token = SnapshotReference::null(script::snapshot::Domain::Token);
     });
-    expectRejected(w, *hud, "interface stopped", "cannot arrive", [](SessionSnapshot& s) { s.world.interfaces[0].fadeRate = 0.0; });
-    expectRejected(w, *hud, "interface half way", "fade to 0 or 1", [](SessionSnapshot& s) { s.world.interfaces[0].fadeTarget = 0.5f; });
+    expectRejected(w, *hud, "interface fade half way that hides", "hideOnCompletion", [](SessionSnapshot& s) {
+        std::get<LevelChange>(fadeOf(s).change).destination = 0.5f;
+    });
+    expectRejected(w, *hud, "hidden interface fading out", "hideOnCompletion", [](SessionSnapshot& s) { s.world.interfaces[0].visible = false; });
+    expectRejected(w, *hud, "interface opacity elsewhere", "not where", [](SessionSnapshot& s) {
+        s.world.interfaces[0].opacity = 1.0f - s.world.interfaces[0].opacity * 0.5f;
+    });
+    expectRejected(w, *hud, "interface opacity out of range", "invalid opacity", [](SessionSnapshot& s) {
+        s.world.interfaces[0].opacity = 1.5f;
+    });
     expectRejected(w, *hud, "settled room fade with token", "unfinished fade", [](SessionSnapshot& s) {
-        s.world.roomFade.token = s.world.interfaces[0].fadeToken;
+        s.world.roomFade.token = fadeOf(s).token;
     });
     // The room fades out.
     auto room = captureWhen(w, actFrames, [](const SessionSnapshot& s) { return !s.world.roomFade.token.isNull(); });
@@ -1238,8 +1269,10 @@ SCHUIMM_TEST(Operations_ReplacedOperationsRoundTrip)
             seen.staleRequest |= interaction.arrivalRequest.state == SnapshotReference::State::Stale &&
                                  interaction.handler.state == SnapshotReference::State::Live;
         }
-        const InterfaceRecord& hud = snapshot->world.interfaces[0];
-        seen.fadeAtTarget |= !hud.fadeToken.isNull() && hud.opacity == hud.fadeTarget;
+        if (const PropertyOperationRecord* fade = interfaceFade(*snapshot)) {
+            const auto& change = std::get<LevelChange>(fade->change);
+            seen.fadeAtTarget |= change.start == change.destination && snapshot->world.interfaces[0].opacity == change.destination;
+        }
         seen.recordedFade |= !snapshot->operations.recorded.empty() && !snapshot->world.roomFade.token.isNull();
         const Status restored = w.session->restoreSnapshot(*snapshot);
         if (!restored) std::fprintf(stderr, "frame %d: %s\n", k, restored.error().message.c_str());
@@ -2847,6 +2880,124 @@ SCHUIMM_TEST(AnimatedProperties_EveryTargetRoundTripsAtEveryFrame)
     CHECK(several);
     CHECK(persistent);
     CHECK(walking);
+}
+
+// Rotations (two revolutions while walking, a turn and a half back), scales, fades and tints of
+// room entities and an item, the hud fading out and the panel fading to 0, all at once: every
+// frame round-trips; a restored fade_out() still hides its interface, a restored fade_to(0)
+// does not.
+SCHUIMM_TEST(AnimatedProperties_EveryPropertyRoundTripsAtEveryFrame)
+{
+    constexpr int transformFrames = 20;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call("transform");
+        std::string all;
+        for (const std::string& frame : trace(w, transformFrames)) all += frame;
+        for (const char* line : {"cook turned\n0.0\n", "cook walked\n", "pennant turned\n190.0\n", "mug shaped\n", "mug tinted\n",
+                                 "key dimmed\n", "hud gone\n", "panel dimmed True\n"}) {
+            if (!all.contains(line)) std::fprintf(stderr, "missing: %s\n", line);
+            CHECK(all.contains(line));
+        }
+        CHECK(w.runtime().context().propertyOperations().empty());
+        CHECK(!w.runtime().interfaceScene("hud")->visible());
+        CHECK(w.runtime().interfaceScene("panel")->visible());
+        CHECK(w.runtime().interfaceScene("panel")->opacity() == 0.0f);
+    }
+    bool turning = false;
+    bool hiding = false;
+    bool walking = false;
+    std::size_t most = 0;
+    expectRoundTripsAtEveryFrame("transform", transformFrames, [&](const SessionSnapshot& s) {
+        most = std::max(most, s.operations.propertyOperations.size());
+        for (const PropertyOperationRecord& operation : s.operations.propertyOperations) {
+            if (const auto* angle = std::get_if<AngleChange>(&operation.change)) turning |= std::fabs(angle->displacement) > 360.0;
+            hiding |= operation.hideOnCompletion;
+        }
+        walking |= !s.operations.walks.empty();
+    });
+    CHECK(most >= 7);
+    CHECK(turning);
+    CHECK(hiding);
+    CHECK(walking);
+}
+
+SCHUIMM_TEST(AnimatedProperties_InconsistentAppearanceOperationsAreRejected)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("transform");
+    w.frames(4, 0.1);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    using script::snapshot::Domain;
+    const auto& operations = snapshot->operations.propertyOperations;
+    const auto find = [&](Domain domain, AnimatedProperty property) {
+        const auto found = std::ranges::find_if(operations, [&](const PropertyOperationRecord& o) {
+            return o.target.domain == domain && o.property == static_cast<std::uint8_t>(property);
+        });
+        REQUIRE(found != operations.end());
+        return static_cast<std::size_t>(found - operations.begin());
+    };
+    const std::size_t cookTurn = find(Domain::Actor, AnimatedProperty::Rotation);
+    const std::size_t mugScale = find(Domain::Object, AnimatedProperty::Scale);
+    const std::size_t mugTint = find(Domain::Object, AnimatedProperty::Tint);
+    const std::size_t keyTint = find(Domain::Item, AnimatedProperty::Tint);
+    const auto fade = [&](bool hiding) {
+        const auto found = std::ranges::find_if(operations, [&](const PropertyOperationRecord& o) {
+            return o.target.domain == Domain::Interface && o.hideOnCompletion == hiding;
+        });
+        REQUIRE(found != operations.end());
+        return static_cast<std::size_t>(found - operations.begin());
+    };
+    const std::size_t hudFade = fade(true);
+    const std::size_t panelFade = fade(false);
+    REQUIRE(w.session->validateSnapshot(*snapshot).has_value());
+    const auto op = [](SessionSnapshot& s, std::size_t i) -> PropertyOperationRecord& { return s.operations.propertyOperations[i]; };
+    expectRejected(w, *snapshot, "turned elsewhere", "where the operation puts it", [&](SessionSnapshot& s) {
+        std::get<AngleChange>(op(s, cookTurn).change).start += 5.0;
+    });
+    expectRejected(w, *snapshot, "unnormalized start", "out of range", [&](SessionSnapshot& s) {
+        std::get<AngleChange>(op(s, cookTurn).change).start += 360.0;
+    });
+    expectRejected(w, *snapshot, "too many turns", "out of range", [&](SessionSnapshot& s) {
+        std::get<AngleChange>(op(s, cookTurn).change).displacement = 2e6;
+    });
+    expectRejected(w, *snapshot, "scaled elsewhere", "where the operation puts it", [&](SessionSnapshot& s) {
+        std::get<VectorChange>(op(s, mugScale).change).destination.y = 4.0f;
+    });
+    expectRejected(w, *snapshot, "flat scale", "out of range", [&](SessionSnapshot& s) {
+        std::get<VectorChange>(op(s, mugScale).change).destination.x = 0.0f;
+    });
+    expectRejected(w, *snapshot, "transparent tint", "out of range", [&](SessionSnapshot& s) {
+        std::get<ColorChange>(op(s, mugTint).change).destination &= 0xFFFFFF00u;
+    });
+    expectRejected(w, *snapshot, "tinted elsewhere", "where the operation puts it", [&](SessionSnapshot& s) {
+        std::get<ColorChange>(op(s, mugTint).change).start ^= 0x10000000u;
+    });
+    expectRejected(w, *snapshot, "faded elsewhere", "where the operation puts it", [&](SessionSnapshot& s) {
+        std::get<LevelChange>(op(s, panelFade).change).start = 0.5f;
+    });
+    expectRejected(w, *snapshot, "hiding fade to half", "hideOnCompletion", [&](SessionSnapshot& s) {
+        op(s, panelFade).hideOnCompletion = true;
+        std::get<LevelChange>(op(s, panelFade).change).destination = 0.5f;
+    });
+    expectRejected(w, *snapshot, "item tint hides", "hideOnCompletion", [&](SessionSnapshot& s) { op(s, keyTint).hideOnCompletion = true; });
+    expectRejected(w, *snapshot, "item turning", "rotated", [&](SessionSnapshot& s) {
+        op(s, keyTint).property = static_cast<std::uint8_t>(AnimatedProperty::Rotation);
+        op(s, keyTint).change = AngleChange{0.0, 90.0};
+    });
+    expectRejected(w, *snapshot, "interface tint", "interface has only", [&](SessionSnapshot& s) {
+        op(s, hudFade).property = static_cast<std::uint8_t>(AnimatedProperty::Tint);
+        op(s, hudFade).change = ColorChange{0xFFFFFFFFu, 0xFFFFFFFFu};
+        op(s, hudFade).hideOnCompletion = false;
+    });
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    w.frames(20, 0.1);
+    const std::string text = w.joined();
+    CHECK(text.contains("cook turned\n0.0\n"));
+    CHECK(text.contains("hud gone\n"));
 }
 
 SCHUIMM_TEST(AnimatedProperties_InconsistentOperationsAreRejected)

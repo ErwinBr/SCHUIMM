@@ -36,15 +36,10 @@ public:
     [[nodiscard]] bool visible() const noexcept { return visible_; }
     void setVisible(bool visible) noexcept { visible_ = visible; }
 
-    // Interface fades (Adventure.md, "Interface fades"): the opacity of the whole scene, 0 to 1.
-    // fade(true) shows a hidden scene from 0 and goes to 1; fade(false) goes to 0 and then hides
-    // it. A new fade replaces the one in progress from where it is (its waiter is cancelled into
-    // `recorded`). The completion token, or null when there is nothing to wait for.
+    // The group opacity of the whole scene, 0 to 1 (Adventure.md, "Interface fades"): drawn as one
+    // layer, never used for picking. Its fades are AdventureContext's opacity operations.
     [[nodiscard]] float opacity() const noexcept { return opacity_; }
-    [[nodiscard]] script::CompletionRef fade(bool in, double seconds, std::vector<script::CompletionRef>& recorded);
-    // Ends a fade in progress (its waiter cancelled with `reason`) and restores full opacity.
-    void stopFade(std::string_view reason, std::vector<script::CompletionRef>& recorded);
-    void updateFade(double deltaSeconds, std::vector<script::CompletionRef>& recorded);
+    void setOpacity(float opacity) noexcept { opacity_ = opacity; }
     [[nodiscard]] bool modal() const noexcept { return modal_; }
     void setModal(bool modal) noexcept { modal_ = modal; }
     // Stacking among interfaces ("order"): higher is drawn in front and picked first.
@@ -81,9 +76,6 @@ public:
         std::int64_t order = 0;
         bool pauseable = true;
         float opacity = 1.0f;
-        float fadeTarget = 1.0f;
-        double fadeRate = 0.0;
-        script::CompletionRef fadeToken;
     };
     [[nodiscard]] State captureState() const;
     // Applies a captured state (checked first: nothing changes on failure); the scene is Ready.
@@ -158,9 +150,6 @@ private:
     std::int64_t order_;
     bool pauseable_;
     float opacity_ = 1.0f;
-    float fadeTarget_ = 1.0f;
-    double fadeRate_ = 0.0;
-    script::CompletionRef fadeToken_;
     room::RoomEventSink events_;
     std::vector<room::SceneryLayer> layers_;
     std::vector<room::RoomObject> objects_;

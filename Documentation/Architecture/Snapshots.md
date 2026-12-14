@@ -29,7 +29,7 @@ assets`). There is no migration and no relaxed policy.
 | Component | What it identifies |
 |---|---|
 | game id | the game resource's `"id"` |
-| snapshot schema version | `snapshotSchemaVersion` (13 since Milestone 4.10 Part IV: 7 added playback speed, 8 animation events, 9 the channel of a line's talking animation, 10 animated items, 11 animated cursors, 12 the manual X/Y scale in every appearance, 13 animated properties): the layout of the snapshot records |
+| snapshot schema version | `snapshotSchemaVersion` (14 since Milestone 4.10 Part IV: 7 added playback speed, 8 animation events, 9 the channel of a line's talking animation, 10 animated items, 11 animated cursors, 12 the manual X/Y scale in every appearance, 13 animated properties, 14 every animated property, with interface fades as opacity operations): the layout of the snapshot records |
 | engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
@@ -307,8 +307,9 @@ What is recorded:
   participation (always off in interfaces), and the playback channels. A static layer's (or
   static object's) record has only an unused base channel; one that names an animation, or one
   that names an animation the entity does not have, is rejected.
-* **Interfaces:** id, position, visibility, modality, order, pauseability, opacity, the fade in
-  progress (target, rate, token), the behaviour, the layers and the objects.
+* **Interfaces:** id, position, visibility, modality, order, pauseability, the group opacity
+  (any value from 0 to 1; its fade is an animated property), the behaviour, the layers and the
+  objects.
 * **Items:** name, visibility, interactivity, pauseability, position, opacity, tint and manual scale, the interface they are
   placed in, the behaviour, and an animated item's playback channels (restored onto its
   animations and checked like an object's; present exactly for the animated items); the possessed items in possession order; whether an
@@ -435,11 +436,14 @@ them exactly where they were; nothing is restarted, re-pathed or replayed.
 * **Animation playbacks** (`play_animation`): the actor, object, layer or item, whether the
   animation is persistent (an interface object's or an item's), the channel by name, that channel's playback generation it waits for, and the
   token.
-* **Animated properties** (`move_to`, [Adventure.md](Adventure.md#animated-properties)): the
+* **Animated properties** (`move_to`, `rotate`, `scale_to`, `fade_to`, `tint_to` and an
+  interface's `fade_in` and `fade_out`, [Adventure.md](Adventure.md#animated-properties)): the
   actor, object, layer, item or interface, whether the operation outlives the room (an
   interface's, its children's or an item's), the property, its endpoints (the start, as it was
-  read when the operation began, and the destination), the duration, the elapsed time, the
-  easing, the token, and whether completing hides its interface.
+  read when the operation began, and the destination; for a rotation the start angle and the
+  signed turn, so a restored turn of several revolutions goes on the same way round), the
+  duration, the elapsed time, the easing, the token, and whether completing hides its interface
+  (a `fade_out`).
 * **Speech lines:** the id, the speaker (an entity or the narrator), the text, the time left,
   whether it is timed, the style (font, colours, outline, `show_text`), the voice sound, the
   pause context, the talking animation the line owns (on base the actor's animation selection,
@@ -469,11 +473,15 @@ to its operation the moment it ends, which removes the record), and its token ca
 exactly when that playback's clip does not loop; no playback has two operations; speech line ids
 are unique and below the next id, with one narration line and one line per speaker, a known
 font and colours in range; an animated property's target is a live entity whose persistence
-matches, with one operation per entity and property, endpoints of the property's kind within
-the coordinate range, a duration in (0, 3600], an elapsed time below it, a known easing, no hide
-flag (only an interface's fade hides it), and its entity where the operation puts it at that
-elapsed time (per axis, within float rounding: before the first update that is the start); the
-actor of a position operation is not walking (a walk replaces it the moment it starts);
+matches, with one operation per entity and property, a property the target has (an item is not
+rotated, an interface has only a position and an opacity), endpoints of the property's kind in
+its range (a position within the coordinate range, a normalized start angle and a turn of at
+most ±1048576 degrees, a manual scale, an opacity, an opaque tint), a duration in (0, 3600], an
+elapsed time below it, a known easing, a hide flag only on the opacity operation of a shown
+interface that goes to 0 (a `fade_out`), and its entity where the operation puts it at that
+elapsed time (per axis, within float rounding: before the first update that is the start; a
+rotation compared on the circle, a tint exactly); the actor of a position operation is not
+walking (a walk replaces it the moment it starts);
 recorded tokens are completed and not yet delivered; a save error
 belongs to a live coroutine with no other one and is 1 to 1024 bytes of UTF-8.
 
@@ -482,7 +490,7 @@ waiting for a token nothing will resolve, a walk driving another actor, a fade t
 arrives. A restore refuses these too.
 
 * **Producers.** Every *pending* token has exactly one producer at the boundary: a walk, an
-  interaction, a playback, an animated property, a speech line, a sound waited on, the room fade, an interface fade, or
+  interaction, a playback, an animated property (an interface fade among them), a speech line, a sound waited on, the room fade, or
   a coroutine invocation (its completion: `start_game`, `ready()`, `trigger_event`, an
   interaction's handler). An interaction and its dispatched handler, whose completion is the
   interaction's, count as one. Resolved tokens need no producer: a recorded outcome waits only to
@@ -511,13 +519,12 @@ arrives. A restore refuses these too.
   behaviour instance, with the target's handler of the event as its outermost function (the
   innermost may be anything it calls). It has no approach. A handler that has ended leaves the
   interaction resolved, never pending.
-* **Fades** (the room, interfaces, music voices) **arrive.** A value at its target is settled.
+* **Fades** (the room, music voices) **arrive.** A value at its target is settled.
   Otherwise its rate is at least the distance left divided by the longest fade (3600 seconds):
   every fade starts at distance ÷ duration and only gets closer, so a slower rate (0 included)
   cannot come from the game. Targets are 0 or 1.
   * The room fade moves without a token (a transition's), but a token means it has not arrived.
-  * An interface fade moves only with its pending token. One at its target with a token is
-    accepted: a fade-out of an interface already at opacity 0 completes at the next update.
+  * An interface fade is an animated property, checked as one.
 
 ## Audio
 

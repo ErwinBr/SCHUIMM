@@ -728,7 +728,8 @@ a visible scene first draws. Unified picking uses this same order from front to 
 ### Interface fades
 
 `fade_in(interface, duration)` shows a scene, fading it in from transparent; `fade_out(interface,
-duration)` fades it out and then hides it. Both wait until the fade is done:
+duration)` fades it out and then hides it; `fade_to(interface, opacity, duration)` changes its
+opacity and leaves it shown or hidden. All three wait until the fade is done:
 
 ```python
 func open_pause_menu():
@@ -740,14 +741,24 @@ func open_pause_menu():
 |---|---|---|
 | `fade_in(target: interface, duration: float)` | suspending | shows a hidden scene at once, at opacity 0, and fades it in; a shown scene completes at once |
 | `fade_out(target: interface, duration: float)` | suspending | fades the scene out, then hides it; a hidden scene completes at once |
+| `fade_to(target: interface, opacity: float, duration: float[, easing: Easing])` | suspending | changes the opacity (0 to 1); never shows or hides the scene |
+| `get_opacity(target: interface) -> float` | immediate | the group opacity |
+| `set_opacity(target: interface, opacity: float)` | immediate | sets the group opacity at once; never shows or hides the scene |
 
-* **One fade per scene.** A new fade replaces the one in progress from the current opacity; its
-  duration covers the rest of the way (linear), and the replaced caller is cancelled. A duration
-  of 0 is immediate; a negative one is an error.
-* **`set_visible`** ends a fade (its caller is cancelled) and restores full opacity. Unloading
-  or destroying the scene ends its fade the same way.
-* **Picking ignores opacity:** a fading scene is picked, and modal, like a shown one, until a
-  fade-out hides it. Its scripts and animations keep running.
+* **One owner.** The scene's group opacity has one operation at a time, the scene's opacity
+  operation ("Animated properties"); all three fades start it. A new fade replaces the one in
+  progress from the current opacity; its duration covers the rest of the way, and the replaced
+  caller is cancelled. A duration of 0 is immediate; a negative one is an error.
+* **Only a completed `fade_out` hides.** The hide belongs to the `fade_out` and happens when it
+  completes (at once for a duration of 0). A `fade_out` replaced by another fade, or ended by
+  `set_opacity`, by cancelling its caller or by unloading the scene, never hides it: the scene
+  stays shown at the opacity it reached.
+* **`set_opacity`** ends a fade (its caller is cancelled) and keeps the visibility.
+  **`set_visible`** ends a fade and restores full opacity. When the game session stops for an
+  error, a fading scene is left opaque.
+* **Picking ignores the group opacity:** a scene at any opacity, 0 included, is picked, and
+  modal, like an opaque one while it is shown. Its scripts and animations keep running. The
+  opacity of its objects and layers is their own, and combines with the group's when drawn.
 * **Drawing as one layer.** A scene below full opacity is drawn into a transparent render target
   the size of the virtual screen, which is then put on the screen at the scene's opacity. Its
   overlapping artwork, text and items blend with each other as when it is opaque, and only the
@@ -1569,35 +1580,61 @@ frame, so a snapshot boundary never has an idle pending ([Snapshots.md](Snapshot
 
 ## Animated properties
 
-`move_to` changes a property of an entity over time, the way `move_camera_to` moves the camera.
-It is a timed operation, not an animation resource: it has no clips, frames or events, and it
-does not walk.
+`move_to`, `rotate`, `scale_to`, `fade_to` and `tint_to` change a property of an entity over
+time, the way `move_camera_to` moves the camera. Each is a timed operation, not an animation
+resource: it has no clips, frames or events, and nothing walks. Every function also takes an
+`Easing` as its last argument (`EASE_IN`, `EASE_OUT`, `EASE_IN_OUT`; `LINEAR` without one), and
+each waits until its operation is done.
 
-| Function | Category | Notes |
+| Function | Targets | Changes |
 |---|---|---|
-| `move_to(target, position: vec2, seconds: float)` | suspending | `target` is an actor, object, layer, item or interface; waits until it arrives |
-| `move_to(target, position: vec2, seconds: float, easing: Easing)` | suspending | the same, with this easing |
+| `move_to(target, position: vec2, seconds: float)` | actor, object, layer, item, interface | the position (`set_position`) |
+| `rotate(target, degrees: float, seconds: float)` | actor, object, layer | the rotation, **by** this many degrees (`set_rotation`) |
+| `scale_to(target, scale: float \| vec2, seconds: float)` | actor, object, layer, item | the manual scale, both axes or each (`set_scale`) |
+| `fade_to(target, opacity: float, seconds: float)` | actor, object, layer, item, interface | the opacity (`set_opacity`) |
+| `tint_to(target, color: string, seconds: float)` | actor, object, layer, item | the tint, `"#RRGGBB"` (`set_tint`) |
+
+(Interface objects and layers count as objects and layers. An item is never rotated, and an
+interface as a whole has only a position and a group opacity, "Interface fades".)
+
+**Rotation** is a turn, not a destination: `rotate(cook, 720.0, 2.0)` turns the cook clockwise
+twice in two seconds, `rotate(cook, -90.0, 0.5)` a quarter counterclockwise. The angle runs
+unwrapped from the rotation at the start to start + degrees, and the entity shows it normalized
+(0 up to 360, what `get_rotation` returns): crossing zero is no jump, and a whole number of turns
+ends where it began. A turn is at most ±1048576 degrees.
+
+**Scale** is the manual scale only (0.001 to 1000 per axis): both axes follow the same progress,
+and the perspective scale of a room's scale map multiplies it as always
+(`get_effective_scale`). **Opacity** is from 0 to 1 and changes nothing else: an entity stays
+visible, interactive and animated; as with `set_opacity`, fully transparent artwork is not
+picked. **Tint** is an opaque `"#RRGGBB"`; each channel is rounded from the start and the
+destination at the current progress (never from the previous frame's colour), so it ends
+exactly on the colour. The light map is the room's and stays apart: `get_tint` returns the tint
+alone.
 
 **Values.** The position is the one `set_position` takes: room coordinates for room entities,
 virtual-screen coordinates for an interface (its origin), for its objects and layers and for
-items placed in it. With `t = elapsed / duration`, the position is
+items placed in it. With `t = elapsed / duration`, every value is
 `start + (destination − start) · ease(t)` (the camera's easings, "The camera" above), computed
-in double precision from the position when the operation began, never from the previous
+in double precision from the value when the operation began, never from the previous
 frame's. So the frame rate does not change where the entity is at a given time, and the
 operation ends exactly at the destination, never beyond it.
 
 **Requests.** The duration is from 0 to 3600 seconds. The whole request is checked before
 anything changes: the target must exist (in the active room or a loaded interface, or an
-item), and the destination must be finite and within 1048576 pixels of the origin (the range
-of `set_position`). An invalid request is a script error, and an operation in progress goes
-on. A duration of 0 places the entity at once, like `set_position`, and returns without
-suspending.
+item, of a kind the function takes), and the destination must be valid for its setter (a
+position within 1048576 pixels of the origin, the ranges above). An invalid request is a script
+error, and an operation in progress goes on. A duration of 0 sets the value at once, like the
+setter, and returns without suspending.
 
-**One operation per entity and property.** A new `move_to` of the same entity starts from where
-the entity is and replaces the one in progress; the replaced caller is cancelled ("replaced")
-and does not continue. Cancelling the waiting coroutine stops the entity where it is, and the
-cancellation of a replaced caller never touches its replacement. `set_position` ends the
-operation (its caller is cancelled), and so do the other ways a property is set at once.
+**One operation per entity and property.** An entity can move, turn, scale, fade and change
+colour at once, each with its own duration and easing, while it walks or plays animations on
+any channel. A new operation of the same entity and property starts from the current value and
+replaces the one in progress; the replaced caller is cancelled ("replaced") and does not
+continue. Cancelling the waiting coroutine stops the property where it is, and the cancellation
+of a replaced caller never touches its replacement. The setter of the property
+(`set_position`, `set_rotation`, `set_scale`, `set_opacity`, `set_tint`) ends its operation
+(its caller is cancelled); the others go on.
 
 **Walking.** `move_to` of an actor stops its walk (the walk's caller is cancelled "stopped",
 and so is an approach of `walk_to_entity` or `interact`) and the actor turns idle as after any
@@ -1628,6 +1665,12 @@ Ending the session cancels everything.
 func push_crate():
 	move_to(get_object("crate"), vec2(640, 420), 0.6, Easing.EASE_IN)
 	play_sound("thud")
+
+# A ghost spins twice while it fades, and glows.
+func vanish(ghost: actor):
+	spawn rotate(ghost, 720.0, 1.5, Easing.EASE_IN)
+	spawn tint_to(ghost, "#80FFC0", 0.5)
+	fade_to(ghost, 0.0, 1.5)
 
 func open_menu():
 	set_position(menu, vec2(-300, 0))

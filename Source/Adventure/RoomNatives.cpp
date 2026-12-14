@@ -211,15 +211,12 @@ void AdventureContext::addFadeNatives(std::unordered_map<std::string, script::Na
         return [this, target](NativeContext& context, Arguments a) {
             // fade_in(scene, duration) / fade_out(scene, duration): one interface's opacity.
             if (!context.argumentTypes.empty() && context.argumentTypes[0].kind == script::ScriptType::Interface) {
-                auto scene = resolveInterface(a[0]);
-                if (!scene) return NativeResult::error(scene.error().message);
-                const double seconds = a[1].asFloat();
-                if (!validFadeSeconds(seconds)) {
-                    return NativeResult::error(fadeSecondsError(seconds));
-                }
-                auto token = (*scene)->fade(target <= 0.0f, seconds, recorded_);
-                if (!token) return NativeResult::returnValue();
-                return NativeResult::await(std::move(token), false);
+                // The scene's opacity operation (Adventure.md, "Animated properties"): cancelling
+                // the waiter stops it where it is.
+                auto token = fadeInterface(a[0], target <= 0.0f, a[1].asFloat()); // fade_in: the room fade's target 0.
+                if (!token) return NativeResult::error(token.error().message);
+                if (!*token) return NativeResult::returnValue();
+                return NativeResult::await(std::move(*token), true);
             }
             const TransitionSettings defaults = cursorGame_ != nullptr ? cursorGame_->transition : TransitionSettings{};
             double seconds = static_cast<double>(defaults.duration);

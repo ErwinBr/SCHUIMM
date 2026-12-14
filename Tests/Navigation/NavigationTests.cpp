@@ -77,6 +77,13 @@ std::vector<Polygon> ring()
 
 // --- Vector operations and predicates ---
 
+// Whether this build is optimized (NDEBUG: the Release presets), for wall-clock limits.
+#ifdef NDEBUG
+constexpr bool optimizedBuild = true;
+#else
+constexpr bool optimizedBuild = false;
+#endif
+
 SCHUIMM_TEST(Geometry_VectorOperations)
 {
     CHECK(dot(Vec2{1, 2}, Vec2{3, 4}) == 11.0);
@@ -459,7 +466,9 @@ SCHUIMM_TEST(Navigation_TooManyMeetingPointsFailQuickly)
     CHECK(map.error().code == ErrorCode::InvalidArgument);
     CHECK(map.error().message.find("produce more than 512 navigation corners (polygons overlap in too many places)") !=
           std::string::npos);
-    CHECK(elapsed < std::chrono::seconds(2));
+    // Wall-clock limits hold only in optimized builds: an unoptimized one (MSVC Debug above all)
+    // on a busy machine says nothing about the algorithm.
+    if constexpr (optimizedBuild) CHECK(elapsed < std::chrono::seconds(2));
 }
 
 SCHUIMM_TEST(Navigation_ToleranceCoversFloatRounding)
@@ -488,7 +497,7 @@ SCHUIMM_TEST(Navigation_ABusyValidMapBuildsInReasonableTime)
     REQUIRE(map.has_value());
     std::fprintf(stderr, "    %zu nodes, %zu edges, built in %.2f s\n", (*map)->nodes().size(), (*map)->edges().size(),
                  elapsed);
-    CHECK(elapsed < 20.0);
+    if constexpr (optimizedBuild) CHECK(elapsed < 20.0); // (See above: optimized builds only.)
     const auto path = (*map)->findPath({15, 15}, {875, 875});
     REQUIRE(path.has_value());
     checkPath(**map, *path, {15, 15}, {875, 875});

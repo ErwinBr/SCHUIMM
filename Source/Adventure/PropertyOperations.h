@@ -1,7 +1,8 @@
 #pragma once
 
 // Animated entity properties (Adventure.md, "Animated properties"): timed operations that change
-// one property of one entity or interface over a duration with an easing (move_to). Each entity
+// one property of one entity or interface over a duration with an easing (move_to, rotate,
+// scale_to, fade_to, tint_to, and an interface's fade_in and fade_out). Each entity
 // has at most one operation per property; it lives in AdventureContext, advances once per update
 // (AdventureContext::updatePropertyOperations) and ends through the usual record, deliver,
 // execute steps. The value at any time follows from the start, the destination and the eased
@@ -49,8 +50,13 @@ using PropertyChange = std::variant<VectorChange, AngleChange, LevelChange, Colo
 // Whether `change` holds the kind of endpoints `property` has.
 [[nodiscard]] bool changeFits(AnimatedProperty property, const PropertyChange& change) noexcept;
 
-// The vector at this elapsed time; exactly the destination once the time is up.
+// The value at this elapsed time; exactly the destination once the time is up.
 [[nodiscard]] Vec2 vectorAt(const VectorChange& change, double elapsed, double duration, Easing easing) noexcept;
+// The normalized rotation (0 up to 360) of the unwrapped angle start + displacement · progress.
+[[nodiscard]] float rotationAt(const AngleChange& change, double elapsed, double duration, Easing easing) noexcept;
+[[nodiscard]] float levelAt(const LevelChange& change, double elapsed, double duration, Easing easing) noexcept;
+// Each RGBA channel rounded from its endpoints (never from the previous colour).
+[[nodiscard]] std::uint32_t colorAt(const ColorChange& change, double elapsed, double duration, Easing easing) noexcept;
 
 struct PropertyOperation {
     script::Value target;    // A typed reference: an actor, object, layer, item or interface.
