@@ -4,6 +4,7 @@
 #include "Core/Common/Geometry.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
+#include "Room/ActorLibrary.h"
 #include "Room/ObjectAnimation.h"
 #include "Room/SpeechStyle.h"
 
@@ -40,7 +41,9 @@ struct ItemResource {
 
 [[nodiscard]] Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPath& asset,
                                                     ResourceCache<ImageInfo>& images, room::ActorLibrary& animations);
+// The game's items; their animation resources come from `animationSources` (empty: the JSON
+// loaders; room/ActorLibrary.h).
 [[nodiscard]] Result<std::vector<std::shared_ptr<const ItemResource>>> loadGameItems(
-    const AssetLocator& locator, std::span<const AssetPath> items);
+    const AssetLocator& locator, std::span<const AssetPath> items, room::AnimationSources animationSources = {});
 
 } // namespace schuimm::adventure

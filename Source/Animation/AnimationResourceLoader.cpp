@@ -59,6 +59,7 @@ public:
             SCHUIMM_JSON_TRY(readClip(item.value(), path, clip));
             resource.clips.push_back(std::move(clip));
         }
+        resource.images = sprites_.images();
         return resource;
     }
 

@@ -332,7 +332,8 @@ Result<GameResource> decodeGameResource(std::span<const std::byte> data, std::st
     return json::decodeDocument<GameResource>(decoder, data, [&decoder](const Json& root) { return decoder.decodeRoot(root); });
 }
 
-Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset, ResourceCache<Image>* images)
+Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset, ResourceCache<Image>* images,
+                                      room::AnimationSources animationSources)
 {
     auto bytes = locator.readBytes(asset, maxGameFileBytes);
     if (!bytes) return std::unexpected(bytes.error());
@@ -356,7 +357,7 @@ Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPa
         auto& cursor = game->cursors[i];
         const auto at = element("cursors", i);
         if (cursor.isAnimated()) {
-            if (!animations) animations.emplace(locator);
+            if (!animations) animations.emplace(locator, animationSources);
             auto resource = animations->loadAnimation(*cursor.animation);
             if (!resource) {
                 return makeError(resource.error().code, concat(asset.view(), ": ", at, ".animation: ", resource.error().message));

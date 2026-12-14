@@ -20,8 +20,9 @@ namespace schuimm::room {
 using RoomResourceSource = std::function<Result<RoomResource>(const AssetPath& room)>;
 using InterfaceResourceSource = std::function<Result<InterfaceResource>(const AssetPath& scene)>;
 
-struct ResourceSources {
-    KeyframeClipSource clips;           // Empty: *.clip.json (ActorLibrary.h).
+// The animation sources (spritesheets, animation resources, rigs, keyframe clips: ActorLibrary.h)
+// and the scenes. An ActorLibrary takes the AnimationSources part.
+struct ResourceSources : AnimationSources {
     RoomResourceSource rooms;           // Empty: loadRoomResource (decoded and its assets verified).
     InterfaceResourceSource interfaces; // Empty: loadInterfaceResource.
 

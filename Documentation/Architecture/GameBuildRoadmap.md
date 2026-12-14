@@ -64,12 +64,21 @@ Decisions that carry into Phase 2:
 directory available. Removing an unused asset reference removes its orphaned asset from the
 next successful output. A failed build leaves the last successful output playable.
 
-**Status.** In stages. Stage A (rooms and interfaces) is implemented: `*.room.json` and
-`*.interface.json` compile to typed binary records (`*.roomb`, `*.interfaceb`,
-[ResourceFormats.md](ResourceFormats.md#compiled-rooms-and-interfaces)) through the same cache as
-clips, and the runtime reads them in compiled mode ([Adventure.md](Adventure.md#compiled-resources)).
-Still to come: spritesheets, rigs, sprite animations, actors, items and the game definition; the
-runtime manifest; staging bytecode and media; publishing with orphan removal.
+**Status.** In stages, each read by the runtime in compiled mode
+([Adventure.md](Adventure.md#compiled-resources)):
+- **Stage A** (rooms and interfaces): `*.room.json` and `*.interface.json` compile to typed binary
+  records (`*.roomb`, `*.interfaceb`,
+  [ResourceFormats.md](ResourceFormats.md#compiled-rooms-and-interfaces)) through the same cache
+  as clips.
+- **Stage B** (spritesheets, rigs and sprite animations): `*.sprites.json`, `*.rig.json` and
+  `*.anim.json` compile to `*.spritesb`, `*.rigb` and `*.animb`
+  ([ResourceFormats.md](ResourceFormats.md#compiled-spritesheets-rigs-and-animation-resources)),
+  with resolved sprites and the clip's dependency model. The build now loads every animation
+  resource a scene, an item or a cursor names, and items and cursors load theirs through the same
+  sources.
+
+Still to come: actors, items and the game definition; the runtime manifest; staging bytecode and
+media; publishing with orphan removal.
 
 Decisions so far:
 - **Typed records, not a generic document.** The higher-level resources are stored as the
@@ -82,8 +91,14 @@ Decisions so far:
 - **References stay references.** Records store asset paths and clip names; the runtime resolves
   them through the existing loaders after decoding. Actors, items and cursors follow the same
   rule.
-- **One seam.** `room::ResourceSources` (clips, rooms, interfaces) replaces the clip-only source;
-  later kinds join it.
+- **One seam.** `room::ResourceSources` replaces the clip-only source. It extends
+  `room::AnimationSources` (spritesheets, animation resources, rigs, clips: what an
+  `ActorLibrary` loads) with rooms and interfaces; later kinds join it.
+- **Resolved sprites, stored paths.** Like clips, rigs and animation resources store resolved
+  sprites (image, rectangle, pivot), so they load without sheets or image headers; they keep the
+  paths of the sheets and images they were made from (`AnimationResource::images` is new) for
+  dependencies and the manifest. Derived fields (rig depths and evaluation order, clip lengths
+  and frame starts) are rebuilt on reading, not stored.
 - **Build checks against other files run on every build**, on reused outputs too (rig binding,
   `verifyRoomAssets`, placements). A room depends only on its source bytes.
 - **Shared container.** All compiled formats use the 32-byte header of

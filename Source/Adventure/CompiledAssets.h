@@ -1,26 +1,31 @@
 #pragma once
 
 // The compiled asset cache of the game build (Milestone 5): schuimmc --game ... --compiled-assets
-// DIR converts the game's keyframe clips (*.clip.json -> *.clipb, Animation/KeyframeClipBinary.h),
-// rooms (*.room.json -> *.roomb) and interfaces (*.interface.json -> *.interfaceb, both
-// Room/SceneRecords.h) and keeps one output per logical resource, reused while everything the
-// conversion read stays the same. Tools only (schuimm_game_build): the runtime reads the outputs
+// DIR converts the game's spritesheets (*.sprites.json -> *.spritesb), animation resources
+// (*.anim.json -> *.animb), rigs (*.rig.json -> *.rigb, all three Animation/AnimationRecords.h),
+// keyframe clips (*.clip.json -> *.clipb, Animation/KeyframeClipBinary.h), rooms (*.room.json ->
+// *.roomb) and interfaces (*.interface.json -> *.interfaceb, both Room/SceneRecords.h) and keeps
+// one output per logical resource, reused while everything the conversion read stays the same.
+// The build reaches each resource the way the game does: rooms, interfaces, the actors placed in
+// rooms, and every animation resource a scene, an item or a cursor names. Tools only (schuimm_game_build): the runtime reads the outputs
 // with room::compiledResourceSources and never links this.
 //
-//   DIR/Output/<path>.clipb (.roomb, .interfaceb)  the compiled asset root the runtime reads
+//   DIR/Output/<path>.clipb (.spritesb, ...)       the compiled asset root the runtime reads
 //   DIR/Records/<path>.json.record                  what each output was made from (below)
 //
 // A record holds the reuse key, the SHA-256 of the output and the dependencies the conversion
 // read. The key is the SHA-256 of the kind, its resource compiler version (clipCompilerVersion,
 // ...), its binary format version, the options that affect it (none yet: -O changes only the
-// bytecode), the logical path and the SHA-256 of the source bytes. The dependencies of a clip are
-// each spritesheet it names, by the SHA-256 of the resolved sheet (its pages with their image
-// sizes, and every sprite's page, image, rectangle and pivot: what a baked sprite comes from), and
-// each image it names directly, by its header size: reformatting a sheet changes nothing, moving a
-// rectangle invalidates every clip using that sheet. A room or interface record depends on its
-// source only: it stores paths and names, which the runtime resolves after decoding. What the
-// build checks against other resources runs on every build, on reused outputs too: rig binding
-// for clips (Pose.h), the files a room names (verifyRoomAssets), placements, fonts and scripts.
+// bytecode), the logical path and the SHA-256 of the source bytes. A spritesheet depends on its
+// page images by their header sizes. A rig, animation resource or clip stores resolved sprites, so
+// it depends on each spritesheet it names, by the SHA-256 of the resolved sheet (its pages with
+// their image sizes, and every sprite's page, image, rectangle and pivot: what a resolved sprite
+// comes from), and on each image it names directly, by its header size: reformatting a sheet
+// converts only the sheet (to the same bytes), moving a rectangle invalidates every rig, animation
+// resource and clip using that sheet. A room or interface record depends on its source only: it
+// stores paths and names, which the runtime resolves after decoding. What the build checks against
+// other resources runs on every build, on reused outputs too: rig binding for clips (Pose.h), the
+// files a room names (verifyRoomAssets), placements, fonts and scripts.
 //
 // Loading through sources(): when the record's key, every dependency and the output's digest
 // match, the output is decoded (reused; the JSON decoder is not run). Otherwise the JSON loader
@@ -51,6 +56,9 @@ namespace schuimm::adventure {
 
 // Bump one when its conversion's result changes for the same inputs: every cached output of that
 // kind is then converted again.
+inline constexpr std::uint32_t spriteSheetCompilerVersion = 1;
+inline constexpr std::uint32_t animationCompilerVersion = 1;
+inline constexpr std::uint32_t rigCompilerVersion = 1;
 inline constexpr std::uint32_t clipCompilerVersion = 1;
 inline constexpr std::uint32_t roomCompilerVersion = 1;
 inline constexpr std::uint32_t interfaceCompilerVersion = 1;
@@ -66,8 +74,7 @@ public:
     // `directory` must be absolute; it and its Output and Records folders are created.
     [[nodiscard]] static Result<CompiledAssetCache> open(std::string_view directory);
 
-    // Keyframe clips, rooms and interfaces of `sources` through the cache. The cache must outlive
-    // the sources.
+    // Every compiled kind of `sources` through the cache. The cache must outlive the sources.
     [[nodiscard]] room::ResourceSources sources(const AssetLocator& sources);
 
     [[nodiscard]] const CompiledAssetReport& report() const noexcept { return report_; }

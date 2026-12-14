@@ -5,6 +5,7 @@
 # (Schuimm::ResourceJson) is private.
 add_library(schuimm_animation STATIC
     AnimationPlayer.cpp
+    AnimationRecords.cpp
     AnimationResource.cpp
     AnimationResourceLoader.cpp
     AnimationTime.cpp

@@ -118,8 +118,11 @@ sprites reused within a clip, 15 FPS ending on a longer hold) and
 once; sheets load through the `ActorLibrary`'s spritesheet cache, which shares the image-header
 cache, so a sheet used by several animations is parsed once. `decodeAnimationResource` takes the
 size lookup and the sheet lookup as functions, so tests can supply fakes. A loaded resource lists
-the sheets it uses (`spriteSheets`, sorted, each once) for the compatibility fingerprint
-([Snapshots.md](Snapshots.md)).
+the sheets it uses (`spriteSheets`) and the images its frames name directly (`images`), each
+sorted and once, for the compatibility fingerprint ([Snapshots.md](Snapshots.md)) and the
+compiled resources' dependencies. A [compiled animation resource](Adventure.md#compiled-resources)
+(`*.animb`) decodes into the same resource with its frames resolved, so it loads without its
+sheets or image headers.
 
 ### Pivot convention
 

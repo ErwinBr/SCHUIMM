@@ -172,7 +172,9 @@ are always rejected before playback, never discovered during it.
 A [compiled clip](Adventure.md#compiled-resources) (`*.clipb`) decodes into the same
 `KeyframeClip` and binds the same way, so one binary serves every rig that names the clip. Rigs
 are not part of a compiled clip's reuse key: a rig edit reuses the binary, and binding checks it
-against the new rig on every build and every load.
+against the new rig on every build and every load. A compiled rig (`*.rigb`) decodes into the
+same `Rig`, its sprites resolved; the reader rebuilds node depths and the evaluation order from
+the parents.
 
 ## Pose evaluation
 

@@ -1,7 +1,11 @@
 #include "Adventure/CompiledAssets.h"
 
+#include "Animation/AnimationRecords.h"
+#include "Animation/AnimationResourceLoader.h"
 #include "Animation/KeyframeClipBinary.h"
 #include "Animation/KeyframeClipLoader.h"
+#include "Animation/RigLoader.h"
+#include "Animation/SpriteSheetLoader.h"
 #include "Room/RoomResourceLoader.h"
 #include "Room/SceneRecords.h"
 #include "Core/Common/BinaryIO.h"
@@ -36,8 +40,8 @@ struct CompiledAssetCache::Record {
     };
     Sha256Digest key{};
     Sha256Digest output{};
-    std::vector<Sheet> sheets; // Keyframe clips only.
-    std::vector<Image> images; // Keyframe clips only.
+    std::vector<Sheet> sheets; // Rigs, animation resources and keyframe clips.
+    std::vector<Image> images; // Spritesheets (their pages), rigs, animation resources and keyframe clips.
 };
 
 namespace {
@@ -45,6 +49,14 @@ namespace {
 using Kind = CompiledAssetCache::Kind;
 using Record = CompiledAssetCache::Record;
 
+constexpr Kind sheetKind{"schuimm compiled spritesheet", spriteSheetCompilerVersion,
+                         animation::compiledSpriteSheetFormatMajor, animation::compiledSpriteSheetFormatMinor,
+                         animation::maxCompiledAnimationBytes, "compiled spritesheet"};
+constexpr Kind animationKind{"schuimm compiled animation resource", animationCompilerVersion,
+                             animation::compiledAnimationFormatMajor, animation::compiledAnimationFormatMinor,
+                             animation::maxCompiledAnimationBytes, "compiled animation resource"};
+constexpr Kind rigKind{"schuimm compiled rig", rigCompilerVersion, animation::compiledRigFormatMajor,
+                       animation::compiledRigFormatMinor, animation::maxCompiledAnimationBytes, "compiled rig"};
 constexpr Kind clipKind{"schuimm compiled keyframe clip", clipCompilerVersion, animation::compiledClipFormatMajor,
                         animation::compiledClipFormatMinor, animation::maxCompiledClipBytes, "compiled clip"};
 constexpr Kind roomKind{"schuimm compiled room", roomCompilerVersion, room::compiledRoomFormatMajor,
@@ -170,6 +182,47 @@ std::optional<CompiledAssetCache::Record> decodeRecord(std::span<const std::byte
     return record;
 }
 
+// The dependencies of a resource with resolved sprites: each spritesheet by its resolved digest,
+// each image by its header size.
+Status addSpriteDependencies(room::ActorLibrary& library, std::span<const AssetPath> sheets,
+                             std::span<const AssetPath> images, Record& record)
+{
+    for (const AssetPath& sheetPath : sheets) {
+        auto sheet = library.loadSpriteSheet(sheetPath);
+        if (!sheet) return std::unexpected(sheet.error());
+        record.sheets.push_back({sheetPath, sheetDigest(**sheet)});
+    }
+    for (const AssetPath& image : images) {
+        auto size = library.imageSize(image);
+        if (!size) return std::unexpected(size.error());
+        record.images.push_back({image, *size});
+    }
+    return {};
+}
+
+bool spriteDependenciesCurrent(room::ActorLibrary& library, const Record& record)
+{
+    for (const auto& dependency : record.sheets) {
+        auto sheet = library.loadSpriteSheet(dependency.path);
+        if (!sheet || sheetDigest(**sheet) != dependency.digest) return false;
+    }
+    for (const auto& dependency : record.images) {
+        auto size = library.imageSize(dependency.path);
+        if (!size || size->width != dependency.size.width || size->height != dependency.size.height) return false;
+    }
+    return true;
+}
+
+// The distinct page images of a sheet, sorted.
+std::vector<AssetPath> pageImages(const animation::SpriteSheet& sheet)
+{
+    std::vector<AssetPath> images;
+    for (const auto& page : sheet.pages) images.push_back(page.image);
+    std::sort(images.begin(), images.end());
+    images.erase(std::unique(images.begin(), images.end()), images.end());
+    return images;
+}
+
 Status writeAtomically(const std::string& file, std::span<const std::byte> data)
 {
     if (auto status = fs::createDirectories(path::parent(file)); !status) return status;
@@ -285,42 +338,62 @@ room::ResourceSources CompiledAssetCache::sources(const AssetLocator& sources)
     const auto valid = [](const auto&) -> Status { return {}; };
 
     room::ResourceSources out;
-    out.clips = [this, &sources, valid](const AssetPath& clip, room::ActorLibrary& library) {
-        const animation::ImageSizeFunction imageSize = [&library](const AssetPath& image) { return library.imageSize(image); };
-        const animation::SpriteSheetFunction spriteSheet = [&library](const AssetPath& sheet) {
-            return library.loadSpriteSheet(sheet);
-        };
+    const auto current = [](room::ActorLibrary& library) {
+        return [&library](const Record& record) { return spriteDependenciesCurrent(library, record); };
+    };
+    const auto library = [](room::ActorLibrary& actors) {
+        return std::pair<animation::ImageSizeFunction, animation::SpriteSheetFunction>{
+            [&actors](const AssetPath& image) { return actors.imageSize(image); },
+            [&actors](const AssetPath& sheet) { return actors.loadSpriteSheet(sheet); }};
+    };
+    out.spriteSheets = [this, &sources, valid, current](const AssetPath& sheet, room::ActorLibrary& actors) {
+        const animation::ImageSizeFunction imageSize = [&actors](const AssetPath& image) { return actors.imageSize(image); };
+        return compile<animation::SpriteSheet>(
+            sheetKind, sources, sheet, animation::compiledSpriteSheetPath(sheet), animation::decodeSpriteSheetRecord,
+            [&](std::span<const std::byte> bytes) { return animation::decodeSpriteSheet(bytes, sheet.view(), imageSize); },
+            animation::encodeSpriteSheetRecord,
+            [&actors](const animation::SpriteSheet& value, Record& record) {
+                const std::vector<AssetPath> images = pageImages(value);
+                return addSpriteDependencies(actors, {}, images, record);
+            },
+            current(actors), valid);
+    };
+    out.animations = [this, &sources, valid, current, library](const AssetPath& resource, room::ActorLibrary& actors) {
+        const auto [imageSize, spriteSheet] = library(actors);
+        return compile<animation::AnimationResource>(
+            animationKind, sources, resource, animation::compiledAnimationPath(resource), animation::decodeAnimationRecord,
+            [&](std::span<const std::byte> bytes) {
+                return animation::decodeAnimationResource(bytes, resource.view(), imageSize, spriteSheet);
+            },
+            animation::encodeAnimationRecord,
+            [&actors](const animation::AnimationResource& value, Record& record) {
+                return addSpriteDependencies(actors, value.spriteSheets, value.images, record);
+            },
+            current(actors), valid);
+    };
+    out.rigs = [this, &sources, valid, current, library](const AssetPath& rig, room::ActorLibrary& actors) {
+        const auto [imageSize, spriteSheet] = library(actors);
+        return compile<animation::Rig>(
+            rigKind, sources, rig, animation::compiledRigPath(rig), animation::decodeRigRecord,
+            [&](std::span<const std::byte> bytes) { return animation::decodeRig(bytes, rig.view(), imageSize, spriteSheet); },
+            animation::encodeRigRecord,
+            [&actors](const animation::Rig& value, Record& record) {
+                return addSpriteDependencies(actors, value.spriteSheets, value.images, record);
+            },
+            current(actors), valid);
+    };
+    out.clips = [this, &sources, valid, current, library](const AssetPath& clip, room::ActorLibrary& actors) {
+        const auto [imageSize, spriteSheet] = library(actors);
         return compile<animation::KeyframeClip>(
             clipKind, sources, clip, animation::compiledClipPath(clip), animation::decodeKeyframeClipBinary,
             [&](std::span<const std::byte> bytes) {
                 return animation::decodeKeyframeClip(bytes, clip.view(), imageSize, spriteSheet);
             },
             animation::encodeKeyframeClip,
-            [&library](const animation::KeyframeClip& value, Record& record) -> Status {
-                for (const AssetPath& sheetPath : value.spriteSheets) {
-                    auto sheet = library.loadSpriteSheet(sheetPath);
-                    if (!sheet) return std::unexpected(sheet.error());
-                    record.sheets.push_back({sheetPath, sheetDigest(**sheet)});
-                }
-                for (const AssetPath& image : value.images) {
-                    auto size = library.imageSize(image);
-                    if (!size) return std::unexpected(size.error());
-                    record.images.push_back({image, *size});
-                }
-                return {};
+            [&actors](const animation::KeyframeClip& value, Record& record) {
+                return addSpriteDependencies(actors, value.spriteSheets, value.images, record);
             },
-            [&library](const Record& record) {
-                for (const auto& dependency : record.sheets) {
-                    auto sheet = library.loadSpriteSheet(dependency.path);
-                    if (!sheet || sheetDigest(**sheet) != dependency.digest) return false;
-                }
-                for (const auto& dependency : record.images) {
-                    auto size = library.imageSize(dependency.path);
-                    if (!size || size->width != dependency.size.width || size->height != dependency.size.height) return false;
-                }
-                return true;
-            },
-            valid);
+            current(actors), valid);
     };
     out.rooms = [this, &sources, noDependencies, unchanged](const AssetPath& room) {
         return compile<room::RoomResource>(

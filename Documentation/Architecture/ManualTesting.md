@@ -357,7 +357,8 @@ compares a restored rigged session with an uninterrupted one frame by frame.
 
 ### Compiled resources (Milestone 5, Phases 1 and 2)
 
-The game plays the same with compiled clips, rooms and interfaces
+The game plays the same with compiled clips, spritesheets, rigs, animation resources, rooms and
+interfaces
 ([Adventure.md](Adventure.md#compiled-resources)).
 
 1. Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_ASSETS=ON`, build ActorDemo and start it. The log
@@ -366,16 +367,19 @@ The game plays the same with compiled clips, rooms and interfaces
    events), squash, swap, spin, faces and blink should look as they do with `--json-resources`.
    Visit every room through the doors and the menus: layers, objects, light maps, perspective,
    walkable areas and the interfaces (verb bar, verb coin, inventory, menus, dialogue) should
-   look and behave as in JSON mode.
+   look and behave as in JSON mode. Sprite animations (the walkers, the cook, the fan, the flag,
+   the doors, the busy indicator, the orb item and its cursor) play as in JSON mode.
 3. Save in compiled mode, quit, start with `--json-resources` and load the save (and the other
    way round): both load.
 4. Build again without changes. The schuimmc step prints
-   `compiled resources: 0 converted, 25 reused`. Change one keyframe value in
+   `compiled resources: 0 converted, 43 reused`. Change one keyframe value in
    `Actors/Puppet/wave.clip.json` and build: `1 converted`, and the wave shows the change. Move an
-   object in `Rooms/Hall.room.json`: `1 converted`, and the object moves.
+   object in `Rooms/Hall.room.json`: `1 converted`, and the object moves. Change the `fps` of a
+   clip in `Rooms/Courtyard/fan.anim.json`: `1 converted`, and the fan spins at the new rate.
 5. Start with `--compiled-assets` pointing at an empty directory. Startup fails with
-   `Rooms/Courtyard.room.json: compiled room 'Rooms/Courtyard.roomb' is missing from the compiled
-   assets …` (the first room the game lists).
+   `ActorDemo.game.json: cursors[2].animation: Interface/busy.anim.json: compiled animation
+   resource 'Interface/busy.animb' is missing from the compiled assets …` (the first animated
+   cursor's resource, which the game resource loads first).
 
 ### The hall: speech channels, speed, phase, events, an animated item and cursor (Milestone 4.10 Part III)
 

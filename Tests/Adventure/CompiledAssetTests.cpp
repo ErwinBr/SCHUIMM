@@ -142,9 +142,17 @@ std::vector<std::string> outputFiles(const std::string& cache)
 }
 
 constexpr std::size_t demoClipCount = 11;
+constexpr std::size_t demoSheetCount = 5;
+constexpr std::size_t demoAnimationCount = 12; // Actors, scene objects, interfaces and an item.
+constexpr std::size_t demoRigCount = 1;
 constexpr std::size_t demoRoomCount = 5;
 constexpr std::size_t demoInterfaceCount = 9;
-constexpr std::size_t demoResourceCount = demoClipCount + demoRoomCount + demoInterfaceCount;
+constexpr std::size_t demoResourceCount =
+    demoClipCount + demoSheetCount + demoAnimationCount + demoRigCount + demoRoomCount + demoInterfaceCount;
+// Actors/Puppet: its clips, its rig and its spritesheet.
+constexpr std::size_t puppetOutputCount = demoClipCount + 2;
+const std::string puppetSheet = "Actors/Puppet/puppet.sprites.json";
+const std::string puppetRig = "Actors/Puppet/puppet.rig.json";
 
 std::vector<std::byte> fileBytes(const std::string& file)
 {
@@ -162,9 +170,13 @@ SCHUIMM_TEST(CompiledAssets_RepeatBuildConvertsNothing)
     REQUIRE(first.status.has_value());
     CHECK_EQ(first.report.converted, demoResourceCount);
     CHECK_EQ(first.report.reused, std::size_t{0});
-    CHECK_EQ(outputFiles(scratch.cache).size(), demoClipCount);
+    CHECK_EQ(outputFiles(scratch.cache).size(), puppetOutputCount);
     CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Rooms/Hall.roomb")).has_value());
     CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Interface/VerbBar.interfaceb")).has_value());
+    CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Actors/Puppet/puppet.rigb")).has_value());
+    CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Actors/Cook/cook.spritesb")).has_value());
+    CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Interface/busy.animb")).has_value());
+    CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Items/Orb/orb.animb")).has_value());
     const BuildOutcome second = build(scratch.assets, scratch.cache);
     REQUIRE(second.status.has_value());
     CHECK_EQ(second.report.converted, std::size_t{0});
@@ -201,29 +213,34 @@ SCHUIMM_TEST(CompiledAssets_KeyframeEditConvertsOnlyItsClip)
     }
 }
 
-// A baked rectangle comes from the spritesheet: moving one invalidates the clips using that
-// sheet; reformatting the sheet invalidates nothing.
+// A baked rectangle comes from the spritesheet: moving one converts the sheet and invalidates the
+// rig and clips using it; reformatting the sheet converts it to the same bytes and invalidates
+// nothing else.
 SCHUIMM_TEST(CompiledAssets_SpriteSheetEditInvalidatesTheClipsUsingIt)
 {
     const Scratch scratch("compiled-sheet");
     REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
     const std::string sheet = scratch.asset("Actors/Puppet/puppet.sprites.json");
+    const auto sheetBefore = fileBytes(path::join(scratch.cache, "Output/Actors/Puppet/puppet.spritesb"));
     writeText(sheet, concat("\n  ", readText(sheet), "\n"));
     const BuildOutcome reformatted = build(scratch.assets, scratch.cache);
     REQUIRE(reformatted.status.has_value());
-    CHECK_EQ(reformatted.report.converted, std::size_t{0});
+    CHECK(reformatted.converted == std::set<std::string>{puppetSheet});
+    CHECK(fileBytes(path::join(scratch.cache, "Output/Actors/Puppet/puppet.spritesb")) == sheetBefore);
 
     const auto talkBefore = fs::readFile(scratch.output("talk"));
     edit(sheet, R"("mouth_open": { "page": "face", "source": [20, 0, 6, 6])", R"("mouth_open": { "page": "face", "source": [20, 0, 6, 5])");
     const BuildOutcome moved = build(scratch.assets, scratch.cache);
     REQUIRE(moved.status.has_value());
-    CHECK(moved.converted == puppetClips({"sad", "surprised", "talk", "walk"}));
-    CHECK_EQ(moved.report.reused, demoResourceCount - 4);
+    std::set<std::string> expected = puppetClips({"sad", "surprised", "talk", "walk"});
+    expected.insert({puppetSheet, puppetRig});
+    CHECK(moved.converted == expected);
+    CHECK_EQ(moved.report.reused, demoResourceCount - expected.size());
     CHECK(*fs::readFile(scratch.output("talk")) != *talkBefore);
 }
 
-// Rigs are not clip dependencies: a rig edit reuses every clip, but binding still runs, so a rig
-// without a node a reused clip animates fails the build.
+// Rigs are not clip dependencies: a rig edit converts only the rig and reuses every clip, but
+// binding still runs, so a rig without a node a reused clip animates fails the build.
 SCHUIMM_TEST(CompiledAssets_RigEditReusesClipsAndRevalidatesBinding)
 {
     const Scratch scratch("compiled-rig");
@@ -232,8 +249,8 @@ SCHUIMM_TEST(CompiledAssets_RigEditReusesClipsAndRevalidatesBinding)
     edit(rig, R"("position": [0, -25])", R"("position": [0, -26])");
     const BuildOutcome moved = build(scratch.assets, scratch.cache);
     REQUIRE(moved.status.has_value());
-    CHECK_EQ(moved.report.converted, std::size_t{0});
-    CHECK_EQ(moved.report.reused, demoResourceCount);
+    CHECK(moved.converted == std::set<std::string>{puppetRig});
+    CHECK_EQ(moved.report.reused, demoResourceCount - 1);
 
     std::string text = readText(rig);
     for (auto at = text.find("\"arm_front\""); at != std::string::npos; at = text.find("\"arm_front\"", at)) {
@@ -243,7 +260,7 @@ SCHUIMM_TEST(CompiledAssets_RigEditReusesClipsAndRevalidatesBinding)
     const BuildOutcome renamed = build(scratch.assets, scratch.cache);
     REQUIRE(!renamed.status.has_value());
     CHECK(renamed.status.error().message.find("arm_front") != std::string::npos);
-    CHECK_EQ(renamed.report.converted, std::size_t{0});
+    CHECK(renamed.converted == std::set<std::string>{puppetRig}); // The rig itself is valid.
 }
 
 // A malformed clip reports its logical path and the JSON field; the last good output and its
@@ -311,11 +328,16 @@ SCHUIMM_TEST(CompiledResources_RuntimeClipsLoadAndReportBadBinaries)
     const AssetPath wave = AssetPath::parse("Actors/Puppet/wave.clip.json").value();
 
     room::ActorLibrary fromJson(sources);
-    room::ActorLibrary fromBinary(sources, room::compiledClipSource(compiled));
     const room::ResourceSources compiledSources = room::compiledResourceSources(compiled);
+    room::ActorLibrary fromBinary(sources, compiledSources);
     REQUIRE(fromJson.load(actor).has_value());
     REQUIRE(fromBinary.load(actor).has_value());
     CHECK(**fromBinary.loadKeyframeClip(wave) == **fromJson.loadKeyframeClip(wave));
+    // The rig and its sheet come from their records; compiled sprites read no image header.
+    const AssetPath rig = AssetPath::parse("Actors/Puppet/puppet.rig.json").value();
+    const AssetPath sheet = AssetPath::parse("Actors/Puppet/puppet.sprites.json").value();
+    CHECK(**fromBinary.loadRig(rig) == **fromJson.loadRig(rig));
+    CHECK(**fromBinary.loadSpriteSheet(sheet) == **fromJson.loadSpriteSheet(sheet));
 
     const auto jsonManifest = buildGameManifest(sources, gamePath);
     const auto binaryManifest = buildGameManifest(sources, gamePath, compiledSources);
@@ -326,7 +348,7 @@ SCHUIMM_TEST(CompiledResources_RuntimeClipsLoadAndReportBadBinaries)
     CHECK_EQ(jsonManifest->entries.size(), binaryManifest->entries.size());
 
     const auto loadWave = [&]() {
-        room::ActorLibrary library(sources, room::compiledClipSource(compiled));
+        room::ActorLibrary library(sources, room::compiledResourceSources(compiled));
         return library.loadKeyframeClip(wave);
     };
     const auto bytes = fs::readFile(scratch.output("wave"));
@@ -406,6 +428,43 @@ SCHUIMM_TEST(CompiledAssets_RoomAndInterfaceEdits)
 }
 
 // Two rooms whose compiled files would be the same file.
+// Animation resources: an edit converts only that resource; an image it names directly is a
+// dependency by its header size, so a resized image converts it again (here to the same bytes:
+// every rectangle is explicit), and one too small for a rectangle fails the build.
+SCHUIMM_TEST(CompiledAssets_AnimationResourceEdits)
+{
+    const Scratch scratch("compiled-animations");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    const std::string fan = scratch.asset("Rooms/Courtyard/fan.anim.json");
+    const std::string fanOutput = path::join(scratch.cache, "Output/Rooms/Courtyard/fan.animb");
+    const std::vector<std::byte> before = fileBytes(fanOutput);
+
+    edit(fan, R"("fps": 15)", R"("fps": 16)");
+    const BuildOutcome faster = build(scratch.assets, scratch.cache);
+    REQUIRE(faster.status.has_value());
+    CHECK(faster.converted == std::set<std::string>({"Rooms/Courtyard/fan.anim.json"}));
+    CHECK_EQ(faster.report.reused, demoResourceCount - 1);
+    CHECK(fileBytes(fanOutput) != before);
+    edit(fan, R"("fps": 16)", R"("fps": 15)");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    CHECK(fileBytes(fanOutput) == before);
+
+    // A larger image: the dependency changed, the rectangles still fit.
+    const std::string image = scratch.asset("Rooms/Courtyard/fan.png");
+    REQUIRE(fs::writeFile(image, fileBytes(scratch.asset("Rooms/Courtyard/background.png"))).has_value());
+    const BuildOutcome resized = build(scratch.assets, scratch.cache);
+    REQUIRE(resized.status.has_value());
+    CHECK(resized.converted == std::set<std::string>({"Rooms/Courtyard/fan.anim.json"}));
+    CHECK(fileBytes(fanOutput) == before);
+
+    // A smaller one: the JSON loader rejects the rectangle, and the last output stays.
+    REQUIRE(fs::writeFile(image, fileBytes(scratch.asset("Actors/Puppet/puppet_face.png"))).has_value());
+    const BuildOutcome tooSmall = build(scratch.assets, scratch.cache);
+    REQUIRE(!tooSmall.status.has_value());
+    CHECK(tooSmall.status.error().message.find("Rooms/Courtyard/fan.anim.json: clips.idle.frames[0].source") != std::string::npos);
+    CHECK(fileBytes(fanOutput) == before);
+}
+
 SCHUIMM_TEST(CompiledAssets_RejectsTwoSourcesForOneOutput)
 {
     const Scratch scratch("compiled-collision");

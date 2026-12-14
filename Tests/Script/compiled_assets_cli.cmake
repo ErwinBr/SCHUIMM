@@ -1,6 +1,6 @@
 # The game build's compiled resources through schuimmc (CompiledAssets.h): a first build into an
-# empty cache converts every keyframe clip, room and interface, a repeat build converts none, and a
-# second clean cache gets byte-identical outputs. Run with -DSCHUIMMC=<schuimmc> -DASSETS=<asset root> -DWORK=<scratch>.
+# empty cache converts every spritesheet, animation resource, rig, keyframe clip, room and
+# interface, a repeat build converts none, and a second clean cache gets byte-identical outputs. Run with -DSCHUIMMC=<schuimmc> -DASSETS=<asset root> -DWORK=<scratch>.
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 
@@ -26,12 +26,13 @@ endif()
 compile_game("${WORK}/B" clean)
 
 file(GLOB_RECURSE outputs RELATIVE "${WORK}/A/Output" "${WORK}/A/Output/*.clipb" "${WORK}/A/Output/*.roomb"
-     "${WORK}/A/Output/*.interfaceb")
+     "${WORK}/A/Output/*.interfaceb" "${WORK}/A/Output/*.spritesb" "${WORK}/A/Output/*.rigb"
+     "${WORK}/A/Output/*.animb")
 list(LENGTH outputs count)
 if(NOT count EQUAL resource_count)
     message(FATAL_ERROR "expected ${resource_count} outputs, found ${count}")
 endif()
-foreach(kind clipb roomb interfaceb)
+foreach(kind clipb roomb interfaceb spritesb rigb animb)
     file(GLOB_RECURSE of_kind "${WORK}/A/Output/*.${kind}")
     if(NOT of_kind)
         message(FATAL_ERROR "no *.${kind} outputs")

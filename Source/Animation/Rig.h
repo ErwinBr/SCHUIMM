@@ -86,6 +86,8 @@ struct NodeValues {
     bool flipX = false;
     bool flipY = false;
     int drawOrder = 0;
+
+    friend bool operator==(const NodeValues&, const NodeValues&) = default;
 };
 
 struct RigNode {
@@ -102,6 +104,8 @@ struct RigNode {
         values.sprite = restSprite ? &*restSprite : nullptr;
         return values;
     }
+
+    friend bool operator==(const RigNode&, const RigNode&) = default;
 };
 
 struct Rig {
@@ -113,6 +117,8 @@ struct Rig {
     std::vector<AssetPath> images;       // Images it names directly, sorted, without repeats.
 
     [[nodiscard]] std::optional<std::size_t> findNode(std::string_view name) const noexcept;
+
+    friend bool operator==(const Rig&, const Rig&) = default;
 };
 
 } // namespace schuimm::animation

@@ -28,6 +28,7 @@
 #include "Core/Common/Geometry.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
+#include "Room/ActorLibrary.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -143,8 +144,10 @@ struct GameResource {
 // Reads and decodes `asset` (at most 1 MiB), validates cursor image data and hotspot bounds,
 // resolves animated cursors' clips (CursorDefinition::resolved), and
 // loads every font file once to check that it is a supported font (TrueType or OpenType).
-// A supplied image cache shares the decoded assets with the caller.
+// A supplied image cache shares the decoded assets with the caller; animated cursors' resources
+// come from `animationSources` (empty: the JSON loaders; room/ActorLibrary.h).
 [[nodiscard]] Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset,
-                                                    ResourceCache<Image>* images = nullptr);
+                                                    ResourceCache<Image>* images = nullptr,
+                                                    room::AnimationSources animationSources = {});
 
 } // namespace schuimm::adventure

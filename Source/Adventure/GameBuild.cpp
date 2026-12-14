@@ -280,7 +280,7 @@ Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources&
 
 Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game, room::ResourceSources sources)
 {
-    auto resource = loadGameResource(locator, game);
+    auto resource = loadGameResource(locator, game, nullptr, sources);
     if (!resource) return std::unexpected(resource.error());
     GameSources out{std::move(*resource), {}, {}, {}};
 
@@ -346,7 +346,7 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
         }
         out.rooms.push_back(std::move(gameRoom));
     }
-    auto items = loadGameItems(locator, out.game.items);
+    auto items = loadGameItems(locator, out.game.items, sources);
     if (!items) return makeError(items.error().code, concat(gameName, ": ", items.error().message));
     out.items = std::move(*items);
     for (std::size_t i = 0; i < out.items.size(); ++i) {
@@ -364,6 +364,35 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
             if (auto status = add(*script, script::ScriptRole::Interface, std::string(out.game.interfaces[i].view())); !status) {
                 return std::unexpected(status.error());
             }
+        }
+    }
+    // The animation resources of every scene's layers and objects, as the runtime loads them when
+    // the room or interface is shown (with compiled assets, this compiles them).
+    const auto loadAnimations = [&](const auto& scene, std::string_view where) -> Status {
+        const auto load = [&](const std::optional<room::ObjectAnimationConfig>& animation, std::string_view kind,
+                              std::size_t i) -> Status {
+            if (!animation) return {};
+            for (const auto& [name, path] : animation->resources) {
+                if (auto loaded = actors.loadAnimation(path); !loaded) {
+                    return makeError(loaded.error().code, concat(where, ": ", kind, "[", i, "].animation: ", loaded.error().message));
+                }
+            }
+            return {};
+        };
+        for (std::size_t i = 0; i < scene.layers.size(); ++i) {
+            if (auto status = load(scene.layers[i].animation, "layers", i); !status) return status;
+        }
+        for (std::size_t i = 0; i < scene.objects.size(); ++i) {
+            if (auto status = load(scene.objects[i].animation, "objects", i); !status) return status;
+        }
+        return {};
+    };
+    for (const GameRoom& gameRoom : out.rooms) {
+        if (auto status = loadAnimations(*gameRoom.resource, gameRoom.path.view()); !status) return std::unexpected(status.error());
+    }
+    for (std::size_t i = 0; i < out.interfaces.size(); ++i) {
+        if (auto status = loadAnimations(*out.interfaces[i].resource, out.game.interfaces[i].view()); !status) {
+            return std::unexpected(status.error());
         }
     }
     // Text objects name the game's fonts.

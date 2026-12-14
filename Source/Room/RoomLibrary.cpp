@@ -14,7 +14,7 @@ RoomLibrary::RoomLibrary(const AssetLocator& locator, std::shared_ptr<const scri
     , program_(std::move(program))
     , sources_(std::move(sources))
     , resources_(locator, [this](const AssetLocator& l, const AssetPath& room) { return sources_.loadRoom(l, room); })
-    , actors_(locator, sources_.clips)
+    , actors_(locator, static_cast<const AnimationSources&>(sources_))
 {
 }
 

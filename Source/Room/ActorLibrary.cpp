@@ -11,25 +11,28 @@
 
 namespace schuimm::room {
 
-ActorLibrary::ActorLibrary(const AssetLocator& locator, KeyframeClipSource clips)
-    : clipSource_(std::move(clips))
+ActorLibrary::ActorLibrary(const AssetLocator& locator, AnimationSources sources)
+    : sources_(std::move(sources))
     , images_(locator, loadImageInfo)
     , spriteSheets_(locator,
-                    [this](const AssetLocator& l, const AssetPath& asset) {
+                    [this](const AssetLocator& l, const AssetPath& asset) -> Result<animation::SpriteSheet> {
+                        if (sources_.spriteSheets) return sources_.spriteSheets(asset, *this);
                         return animation::loadSpriteSheet(l, asset, images_);
                     })
     , animations_(locator,
-                  [this](const AssetLocator& l, const AssetPath& asset) {
+                  [this](const AssetLocator& l, const AssetPath& asset) -> Result<animation::AnimationResource> {
+                      if (sources_.animations) return sources_.animations(asset, *this);
                       return animation::loadAnimationResource(
                           l, asset, images_, [this](const AssetPath& sheet) { return loadSpriteSheet(sheet); });
                   })
     , rigs_(locator,
-            [this](const AssetLocator& l, const AssetPath& asset) {
+            [this](const AssetLocator& l, const AssetPath& asset) -> Result<animation::Rig> {
+                if (sources_.rigs) return sources_.rigs(asset, *this);
                 return animation::loadRig(l, asset, images_, [this](const AssetPath& sheet) { return loadSpriteSheet(sheet); });
             })
     , keyframeClips_(locator,
                      [this](const AssetLocator& l, const AssetPath& asset) -> Result<animation::KeyframeClip> {
-                         if (clipSource_) return clipSource_(asset, *this);
+                         if (sources_.clips) return sources_.clips(asset, *this);
                          return animation::loadKeyframeClip(l, asset, images_,
                                                             [this](const AssetPath& sheet) { return loadSpriteSheet(sheet); });
                      })

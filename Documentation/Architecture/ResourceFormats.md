@@ -250,7 +250,7 @@ deterministic.
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 4 | magic: `"SCKC"` (keyframe clip), `"SCRM"` (room), `"SCIF"` (interface) |
+| 0 | 4 | magic: `"SCKC"` (keyframe clip), `"SCSS"` (spritesheet), `"SCRG"` (rig), `"SCAN"` (animation resource), `"SCRM"` (room), `"SCIF"` (interface) |
 | 4 | 2 | format major (1) |
 | 6 | 2 | format minor (0) |
 | 8 | 4 | flags (0) |
@@ -290,6 +290,35 @@ The reader checks the content against the limits the JSON loader enforces:
 
 An error reads `<logical clip path>: compiled clip: <reason>`. A sprite is stored resolved, so a
 compiled clip needs no spritesheet or image header to load.
+
+### Compiled spritesheets, rigs and animation resources
+
+`*.sprites.json` compiles to `*.spritesb`, `*.rig.json` to `*.rigb` and `*.anim.json` to `*.animb`
+(`Animation/AnimationRecords.h`), format 1.0 each. Each is a typed record (the field types of
+[the next section](#compiled-rooms-and-interfaces)) of the `SpriteSheet`, `Rig` or
+`AnimationResource` the JSON loader returns, with every sprite resolved. A resolved sprite is its
+image path, its source rectangle (x, y, width, height as `i32`, inside 0 to 16384, width and
+height at least 1) and its pivot (a point).
+
+- A **spritesheet** is its `pages` (name, image, size: the image header's width and height,
+  sorted by name) and its `sprites` (name, page index, resolved sprite, sorted by name). Grids
+  are already expanded into named sprites.
+- A **rig** is its `nodes` in declaration order (name; optional parent as a node index; optional
+  resolved rest sprite; the rest pose: position, rotation, scale, opacity, tint as three factors,
+  visible, flip_x, flip_y, draw_order), then the sorted paths of the spritesheets and images it
+  was made from. Node depths and the evaluation order are not stored: the reader rebuilds them
+  from the parents.
+- An **animation resource** is its `clips` (name, fps, loop, frames as resolved sprite and hold,
+  events as frame and name; sorted by name), then the sorted paths of the spritesheets and images
+  it was made from. A clip's length and frame starts are not stored: the reader rebuilds them
+  from the holds.
+
+The sheet and image paths are kept for the game build's dependencies and for the content
+manifest; loading the record reads neither. After reading, the reader checks sorted unique names,
+page indices, that each sheet sprite uses its page's image and lies inside the page, unique node
+names, parents without cycles within the depth limit (64), clip lengths (at most 2^20 timeline
+frames), and event frames and order. An error reads
+`<logical path>: compiled rig: nodes[2].rest.opacity: <reason>`.
 
 ### Compiled rooms and interfaces
 

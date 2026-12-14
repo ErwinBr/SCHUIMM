@@ -1,5 +1,6 @@
 #include "Room/CompiledResources.h"
 
+#include "Animation/AnimationRecords.h"
 #include "Animation/KeyframeClipBinary.h"
 #include "Core/Common/StringBuilder.h"
 #include "Room/SceneRecords.h"
@@ -38,18 +39,26 @@ auto readCompiled(const AssetLocator& compiled, const AssetPath& source, const R
 
 } // namespace
 
-KeyframeClipSource compiledClipSource(AssetLocator compiled)
-{
-    return [compiled = std::move(compiled)](const AssetPath& clip, ActorLibrary&) {
-        return readCompiled(compiled, clip, animation::compiledClipPath(clip), animation::maxCompiledClipBytes,
-                            "compiled clip", "*.clip.json", animation::decodeKeyframeClipBinary);
-    };
-}
-
 ResourceSources compiledResourceSources(AssetLocator compiled)
 {
     ResourceSources sources;
-    sources.clips = compiledClipSource(compiled);
+    sources.spriteSheets = [compiled](const AssetPath& sheet, ActorLibrary&) {
+        return readCompiled(compiled, sheet, animation::compiledSpriteSheetPath(sheet), animation::maxCompiledAnimationBytes,
+                            "compiled spritesheet", "JSON", animation::decodeSpriteSheetRecord);
+    };
+    sources.animations = [compiled](const AssetPath& resource, ActorLibrary&) {
+        return readCompiled(compiled, resource, animation::compiledAnimationPath(resource),
+                            animation::maxCompiledAnimationBytes, "compiled animation resource", "JSON",
+                            animation::decodeAnimationRecord);
+    };
+    sources.rigs = [compiled](const AssetPath& rig, ActorLibrary&) {
+        return readCompiled(compiled, rig, animation::compiledRigPath(rig), animation::maxCompiledAnimationBytes,
+                            "compiled rig", "JSON", animation::decodeRigRecord);
+    };
+    sources.clips = [compiled](const AssetPath& clip, ActorLibrary&) {
+        return readCompiled(compiled, clip, animation::compiledClipPath(clip), animation::maxCompiledClipBytes,
+                            "compiled clip", "*.clip.json", animation::decodeKeyframeClipBinary);
+    };
     sources.rooms = [compiled](const AssetPath& room) {
         return readCompiled(compiled, room, compiledRoomPath(room), maxCompiledSceneBytes, "compiled room", "JSON",
                             decodeRoomRecord);

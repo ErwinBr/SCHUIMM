@@ -59,6 +59,7 @@ struct AnimationClip {
 struct AnimationResource {
     std::vector<AnimationClip> clips;      // Sorted by name; names are unique.
     std::vector<AssetPath> spriteSheets;   // The sheets it references, sorted, without repeats.
+    std::vector<AssetPath> images;         // Images its frames name directly, sorted, without repeats.
 
     [[nodiscard]] std::optional<std::size_t> findClip(std::string_view name) const noexcept;
 

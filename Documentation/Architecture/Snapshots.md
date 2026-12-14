@@ -73,8 +73,9 @@ missing or broken referenced resource is an error.
 The game's raw bytes are hashed, not a canonical form of the JSON: reformatting a resource is a
 change. A future DevKit can supply the manifest instead of walking the resources.
 
-With [compiled resources](Adventure.md#compiled-resources), the manifest reads each clip, room
-and interface from its binary to find what it references. It still hashes the authored file at
+With [compiled resources](Adventure.md#compiled-resources), the manifest reads each compiled
+resource (spritesheet, animation resource, rig, clip, room, interface) from its binary to find
+what it references. It still hashes the authored file at
 the resource's logical path, so the fingerprints are the same in both modes and a save moves
 freely between them. It still walks and hashes the authored tree; a build-time runtime manifest is
 Phase 2 of the [game build roadmap](GameBuildRoadmap.md).

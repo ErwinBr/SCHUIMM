@@ -125,12 +125,12 @@ See [Text.md](Text.md).
   Symbolic links inside the root are followed.
 * No packed asset archives, hot reloading or asset database; the asset path is the resource's
   identity.
-* Compiled assets (GameBuildRoadmap.md, Phase 1 and Phase 2 stage A) cover keyframe clips, rooms
-  and interfaces.
-  * Spritesheets, rigs, animation resources, actors, items and the game resource are still
-    decoded from JSON at run time.
-  * Clips are compiled only when the game build reaches them through a rigged actor placed in a
-    listed room.
+* Compiled assets (GameBuildRoadmap.md, Phase 1 and Phase 2 stages A and B) cover keyframe
+  clips, spritesheets, rigs, animation resources, rooms and interfaces.
+  * Actors, items and the game resource are still decoded from JSON at run time.
+  * Resources are compiled only when the game build reaches them: through a listed room or
+    interface, an actor placed in a listed room, an item or a cursor. An animation resource only a
+    script names (none can yet) would be missing in compiled mode.
   * Outputs of resources the game no longer uses stay in the cache directory; nothing publishes
     or prunes a complete output.
   * In compiled mode the content manifest still walks the authored tree and hashes the source

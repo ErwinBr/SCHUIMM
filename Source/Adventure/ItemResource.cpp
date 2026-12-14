@@ -123,10 +123,11 @@ Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPa
 }
 
 Result<std::vector<std::shared_ptr<const ItemResource>>> loadGameItems(const AssetLocator& locator,
-                                                                      std::span<const AssetPath> items)
+                                                                      std::span<const AssetPath> items,
+                                                                      room::AnimationSources animationSources)
 {
     ResourceCache<ImageInfo> images(locator, loadImageInfo);
-    room::ActorLibrary animations(locator);
+    room::ActorLibrary animations(locator, std::move(animationSources));
     std::map<std::string_view, std::size_t, std::less<>> ids;
     std::vector<std::shared_ptr<const ItemResource>> resources;
     resources.reserve(items.size());

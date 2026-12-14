@@ -11,9 +11,10 @@
 // binds the clips it names to its rig (Pose.h). Resources stay cached until unloadAll(); live actors keep what they use alive
 // regardless.
 //
-// Keyframe clips come from a KeyframeClipSource: by default the JSON loader (*.clip.json); the
-// runtime can read compiled clips instead (CompiledResources.h) and the game build its clip cache
-// (Adventure/CompiledAssets.h). Either way a clip is named by its logical *.clip.json path.
+// Spritesheets, animation resources, rigs and keyframe clips come from AnimationSources: by
+// default the JSON loaders; the runtime can read compiled resources instead (CompiledResources.h)
+// and the game build its compiled asset cache (Adventure/CompiledAssets.h). Either way a resource
+// is named by its logical *.json path.
 
 #include "Animation/AnimationResource.h"
 #include "Animation/KeyframeClip.h"
@@ -34,15 +35,28 @@ namespace schuimm::room {
 
 class ActorLibrary;
 
-// Produces the keyframe clip at a logical *.clip.json path. `library` gives access to the
-// library's spritesheet and image-header caches (what a clip depends on).
+// Each produces the resource at a logical *.json path. `library` gives access to the library's
+// spritesheet and image-header caches (what the JSON loaders read).
+using SpriteSheetSource =
+    std::function<Result<animation::SpriteSheet>(const AssetPath& sheet, ActorLibrary& library)>;
+using AnimationResourceSource =
+    std::function<Result<animation::AnimationResource>(const AssetPath& resource, ActorLibrary& library)>;
+using RigSource = std::function<Result<animation::Rig>(const AssetPath& rig, ActorLibrary& library)>;
 using KeyframeClipSource =
     std::function<Result<animation::KeyframeClip>(const AssetPath& clip, ActorLibrary& library)>;
 
+// An empty source means the JSON loader of its kind.
+struct AnimationSources {
+    SpriteSheetSource spriteSheets;      // *.sprites.json
+    AnimationResourceSource animations; // *.anim.json
+    RigSource rigs;                      // *.rig.json
+    KeyframeClipSource clips;            // *.clip.json
+};
+
 class ActorLibrary {
 public:
-    // `locator` must outlive the library. An empty `clips` decodes *.clip.json files.
-    explicit ActorLibrary(const AssetLocator& locator, KeyframeClipSource clips = {});
+    // `locator` must outlive the library.
+    explicit ActorLibrary(const AssetLocator& locator, AnimationSources sources = {});
     ActorLibrary(const ActorLibrary&) = delete;
     ActorLibrary& operator=(const ActorLibrary&) = delete;
 
@@ -67,7 +81,7 @@ public:
     [[nodiscard]] std::size_t keyframeClipCount() const noexcept { return keyframeClips_.size(); }
 
 private:
-    KeyframeClipSource clipSource_;
+    AnimationSources sources_;
     ResourceCache<ImageInfo> images_;
     ResourceCache<animation::SpriteSheet> spriteSheets_;
     ResourceCache<animation::AnimationResource> animations_;
