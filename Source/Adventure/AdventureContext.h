@@ -40,6 +40,7 @@
 //              waiter never stops the animation (others may watch it).
 
 #include "Adventure/AdventureInput.h"
+#include "Adventure/PropertyOperations.h"
 #include "Core/Common/Easing.h"
 #include "Core/Common/Error.h"
 #include "Core/Image/Image.h"
@@ -326,6 +327,13 @@ public:
     // the room moved its actors and before publish(); not while the room is frozen).
     void updateCamera(double deltaSeconds);
 
+    // Animated properties (PropertyOperations.h, Adventure.md "Animated properties"): the
+    // operations in progress, at most one per entity and property.
+    [[nodiscard]] const std::vector<PropertyOperation>& propertyOperations() const noexcept { return propertyOperations_; }
+    // Advances each operation whose target is not frozen (AdventureRuntime::update, after the
+    // room moved its actors and before the camera and publish()); a completed one is recorded.
+    void updatePropertyOperations(double deltaSeconds);
+
     // What change_room() asks for besides the room (unset: the game's "transition" settings).
     struct TransitionOptions {
         std::optional<TransitionEffect> effect;
@@ -356,6 +364,27 @@ private:
     [[nodiscard]] Result<script::CompletionRef> moveCamera(Vec2 destination, double seconds, Easing easing);
     [[nodiscard]] Result<script::CompletionRef> zoomCamera(float zoom, double seconds, Easing easing);
     void abandonCameraOperation(const script::CompletionToken* identity);
+    void addOperationNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
+    // What an operation acts on: an entity, or an interface (`entity` empty, `scene` set).
+    struct OperationTarget {
+        Entity entity;
+        InterfaceScene* scene = nullptr; // Only for an interface itself.
+    };
+    [[nodiscard]] Result<OperationTarget> resolveOperationTarget(const script::Value& target) const;
+    [[nodiscard]] bool operationFrozen(const OperationTarget& target) const;
+    // Starts an operation of `target`'s `property` towards the destination of `change` (its start
+    // is read from the target): the whole request is checked first, then the property's operation
+    // in progress is replaced ("replaced"). Zero seconds applies the destination at once: null.
+    [[nodiscard]] Result<script::CompletionRef> startPropertyOperation(const script::Value& target, AnimatedProperty property,
+                                                                     PropertyChange change, double seconds, Easing easing);
+    // Ends the operation of this target's property, if there is one (its waiter hears `reason`).
+    void cancelPropertyOperation(script::ObjectRef target, AnimatedProperty property, std::string_view reason);
+    // Removes the operations `predicate` selects, recording `reason` on each (delivered by publish()).
+    void cancelPropertyOperationsWhere(const std::function<bool(const PropertyOperation&)>& predicate, std::string_view reason);
+    // The waiter was cancelled: its operation stops where it is.
+    void abandonPropertyOperation(const script::CompletionToken* identity);
+    // A walk of the actor starts (walk_to, force_walk_to, an approach): it replaces move_to().
+    void walkStarted(const room::ActorInstance& actor);
     void addPauseNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addCaptureNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
     void addImageNatives(std::unordered_map<std::string, script::NativeImplementation>& natives);
@@ -596,6 +625,7 @@ private:
     std::vector<Walk> walks_;
     std::vector<Interaction> interactions_;
     std::vector<Playback> playbacks_;
+    std::vector<PropertyOperation> propertyOperations_;
     std::vector<script::CompletionRef> recorded_; // Ended, waiting for publish() to deliver.
     // Animation events (Adventure.md, "Animation events") reached in this update, in the order
     // they happened, waiting for publish() to start their handlers: empty between frames.

@@ -2,8 +2,8 @@
 
 // Easing curves: map normalized progress t in [0, 1] to eased progress in [0, 1]. Each curve
 // starts exactly at 0, ends exactly at 1, is continuous and increases monotonically (no
-// overshoot). Used by timed operations (scripted camera movement and zoom) on the elapsed
-// fraction of their duration, never on frame counts.
+// overshoot). Used by timed operations (scripted camera movement and zoom, animated entity
+// properties) on the elapsed fraction of their duration, never on frame counts.
 
 #include <cmath>
 #include <cstdint>
@@ -34,6 +34,27 @@ inline constexpr std::uint8_t easingCount = 4;
     case Easing::EaseInOut: return t < 0.5 ? 2.0 * t * t : 1.0 - 2.0 * u * u;
     }
     return t;
+}
+
+// The eased progress of an operation at this elapsed time: exactly 1 once the time is up.
+[[nodiscard]] inline double easedProgress(Easing easing, double elapsed, double duration) noexcept
+{
+    if (!(elapsed < duration)) return 1.0;
+    return ease(easing, elapsed / duration);
+}
+
+// The value at this eased progress, in double precision; exactly the destination at the end
+// (never an overshoot from rounding).
+[[nodiscard]] inline double interpolate(double start, double destination, double progress) noexcept
+{
+    if (progress >= 1.0) return destination;
+    return start + (destination - start) * progress;
+}
+
+[[nodiscard]] inline float interpolate(float start, float destination, double progress) noexcept
+{
+    if (progress >= 1.0) return destination;
+    return static_cast<float>(interpolate(static_cast<double>(start), static_cast<double>(destination), progress));
 }
 
 } // namespace schuimm

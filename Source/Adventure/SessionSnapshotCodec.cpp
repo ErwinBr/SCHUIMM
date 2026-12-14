@@ -562,6 +562,33 @@ void encodeOperations(ByteWriter& out, const OperationsSnapshot& operations)
         o.u64(playback.generation);
         encodeReference(o, playback.token);
     });
+    encodeVector(out, operations.propertyOperations, [](ByteWriter& o, const PropertyOperationRecord& operation) {
+        encodeReference(o, operation.target);
+        o.boolean(operation.persistent);
+        o.u8(operation.property);
+        o.u8(static_cast<std::uint8_t>(operation.change.index()));
+        std::visit([&o](const auto& change) {
+            using Change = std::decay_t<decltype(change)>;
+            if constexpr (std::is_same_v<Change, VectorChange>) {
+                encodeVec2(o, change.start);
+                encodeVec2(o, change.destination);
+            } else if constexpr (std::is_same_v<Change, AngleChange>) {
+                o.f64(change.start);
+                o.f64(change.displacement);
+            } else if constexpr (std::is_same_v<Change, LevelChange>) {
+                o.f32(change.start);
+                o.f32(change.destination);
+            } else {
+                o.u32(change.start);
+                o.u32(change.destination);
+            }
+        }, operation.change);
+        o.f64(operation.duration);
+        o.f64(operation.elapsed);
+        o.u8(operation.easing);
+        encodeReference(o, operation.token);
+        o.boolean(operation.hideOnCompletion);
+    });
     encodeVector(out, operations.speech, [](ByteWriter& o, const SpeechLineRecord& line) {
         o.u64(line.id);
         encodeValue(o, line.speaker);
@@ -620,6 +647,45 @@ bool decodeOperations(SnapshotDecoder& in, OperationsSnapshot& operations)
                             return decodeReference(d, playback.entity) && d.boolean(playback.persistent, "a persistence flag") &&
                                    d.string(playback.channel, "a playback channel") &&
                                    d.u64(playback.generation, "a playback generation") && decodeReference(d, playback.token);
+                        }) &&
+           decodeVector(in, operations.propertyOperations, maxRecordsPerDomain, 30, recordCost, "property operations",
+                        [](SnapshotDecoder& d, PropertyOperationRecord& operation) {
+                            std::uint8_t kind = 0;
+                            if (!decodeReference(d, operation.target) || !d.boolean(operation.persistent, "a persistence flag") ||
+                                !d.u8(operation.property, "an animated property") || !d.u8(kind, "a kind of change")) {
+                                return false;
+                            }
+                            bool ok = false;
+                            switch (kind) {
+                            case 0: {
+                                VectorChange change;
+                                ok = decodeVec2(d, change.start, "a start") && decodeVec2(d, change.destination, "a destination");
+                                operation.change = change;
+                                break;
+                            }
+                            case 1: {
+                                AngleChange change;
+                                ok = d.f64(change.start, "a start angle") && d.f64(change.displacement, "a displacement");
+                                operation.change = change;
+                                break;
+                            }
+                            case 2: {
+                                LevelChange change;
+                                ok = d.f32(change.start, "a start level") && d.f32(change.destination, "a destination level");
+                                operation.change = change;
+                                break;
+                            }
+                            case 3: {
+                                ColorChange change;
+                                ok = d.u32(change.start, "a start colour") && d.u32(change.destination, "a destination colour");
+                                operation.change = change;
+                                break;
+                            }
+                            default: return d.fail("an unknown kind of change");
+                            }
+                            return ok && d.f64(operation.duration, "a duration") && d.f64(operation.elapsed, "an elapsed time") &&
+                                   d.u8(operation.easing, "an easing") && decodeReference(d, operation.token) &&
+                                   d.boolean(operation.hideOnCompletion, "a hide flag");
                         }) &&
            decodeVector(in, operations.speech, maxRecordsPerDomain, 60, recordCost, "speech lines",
                         [](SnapshotDecoder& d, SpeechLineRecord& line) {

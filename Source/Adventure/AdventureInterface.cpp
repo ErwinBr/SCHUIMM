@@ -350,6 +350,13 @@ const script::NativeInterface& adventureInterface()
         {
             const NativeType easing(Enum, "Easing");
             const auto suspending = NativeCategory::Suspending;
+            // Animated properties (Adventure.md, "Animated properties").
+            for (const auto target : {Entity, Interface}) {
+                add("move_to", {target, Vec2, Float}, None, suspending,
+                    "Moves the entity in a straight line to this position over this many seconds (evenly): no walking, "
+                    "path, facing or animation; an actor stops walking. Waits until it arrives.");
+                add("move_to", {target, Vec2, Float, easing}, None, suspending, "The same, with this easing.");
+            }
             add("move_camera_to", {Vec2, Float}, None, suspending,
                 "Moves the camera to this position over this many seconds (evenly); stops following. Waits until it arrives.");
             add("move_camera_to", {Vec2, Float, easing}, None, suspending, "The same, with this easing.");

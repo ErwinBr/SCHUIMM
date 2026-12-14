@@ -534,6 +534,15 @@ void AdventureContext::forgetScene(InterfaceScene& scene, std::string_view reaso
         recorded_.push_back(std::move(it->token));
         it = playbacks_.erase(it);
     }
+    // The scene's, its children's, and the positions of the items placed in it (they go back to
+    // the origin when the scene detaches them).
+    cancelPropertyOperationsWhere([&](const PropertyOperation& operation) {
+        const script::ObjectRef target = operation.target.asReference();
+        if (ofScene(target)) return true;
+        if (operation.property != AnimatedProperty::Position || !operation.target.is(script::ScriptType::Item)) return false;
+        const ItemInstance* item = inventory_ != nullptr ? inventory_->find(target) : nullptr;
+        return item != nullptr && item->scene == scene.handle();
+    }, reason);
     if (inventory_ != nullptr) inventory_->detachScene(scene.handle());
 }
 

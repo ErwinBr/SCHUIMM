@@ -49,13 +49,6 @@ bool validDeadZone(double half) noexcept
     return std::isfinite(half) && half >= 0.0 && half <= static_cast<double>(room::maxCameraDeadZone);
 }
 
-// The interpolated value at this eased progress; exactly the destination at the end.
-float interpolate(float start, float destination, double progress) noexcept
-{
-    if (progress >= 1.0) return destination;
-    return static_cast<float>(static_cast<double>(start) + (static_cast<double>(destination) - static_cast<double>(start)) * progress);
-}
-
 } // namespace
 
 float cameraZoomAt(float start, float destination, double elapsed, double duration, Easing easing) noexcept

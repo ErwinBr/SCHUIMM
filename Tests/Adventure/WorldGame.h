@@ -612,6 +612,45 @@ func reframe():
 	print("reframed")
 	print(get_camera_position())
 
+# Animated properties: a room object, a layer, an actor (then a walk replacing a second move), an
+# interface, one of its objects and an item placed in it, each with its own easing.
+func glide():
+	spawn glide_mug()
+	spawn glide_hud()
+	spawn glide_cook()
+	move_to(get_layer("pennant"), vec2(440, 60), 0.8, Easing.EASE_OUT)
+	print("pennant moved")
+
+func glide_mug():
+	move_to(get_object("mug"), vec2(150, 90), 1.0, Easing.EASE_IN_OUT)
+	print("mug moved")
+	print(get_position(get_object("mug")))
+
+func glide_hud():
+	var hud: interface = get_interface("hud")
+	set_interface(get_item("key"), hud)
+	spawn glide_key()
+	move_to(hud, vec2(30, 40), 0.6)
+	move_to(get_interface_object(hud, "button"), vec2(5, 6), 0.4, Easing.EASE_IN)
+	print("hud moved")
+
+func glide_key():
+	move_to(get_item("key"), vec2(12, 8), 0.5)
+	print("key moved")
+
+func glide_cook():
+	var chef: actor = get_actor("cook")
+	move_to(chef, vec2(200, 150), 1.2, Easing.EASE_IN)
+	print("cook moved")
+	spawn slide_cook()
+	wait(0.3)
+	walk_to(chef, vec2(220, 160))
+	print("cook walked")
+
+func slide_cook():
+	move_to(get_actor("cook"), vec2(260, 150), 1.0)
+	print("never: the walk replaced the slide")
+
 func show_hud():
 	fade_in(get_interface("hud"), 0.5)
 	print("hud shown")
@@ -904,7 +943,8 @@ inline std::string describe(WorldGame& w)
         for (const char* id : {"hud", "panel", "note"}) {
             if (InterfaceScene* candidate = runtime.interfaceScene(id); candidate != nullptr && candidate->handle() == item.scene) scene = candidate;
         }
-        text += concat("item ", item.resource->id, " '", item.name, "' visible ", item.visible, " pauseable ", item.pauseable,
+        text += concat("item ", item.resource->id, " '", item.name, "' ", item.position.x, ",", item.position.y, " visible ",
+                       item.visible, " pauseable ", item.pauseable,
                        describeAppearance(item.appearance),
                        " scene ", scene != nullptr ? scene->id() : std::string("-"), "\n");
         if (item.isAnimated()) text += concat("  animation ", describeChannels(item.animation.channels()), "\n");
@@ -929,6 +969,15 @@ inline std::string describe(WorldGame& w)
         const auto& zoom = *direction.zoom;
         text += concat("  camera zoom ", zoom.start, " -> ", zoom.destination, " ", zoom.elapsed, "/", zoom.duration, " easing ",
                        static_cast<int>(zoom.easing), "\n");
+    }
+    for (const PropertyOperation& operation : context.propertyOperations()) {
+        text += concat("  animated ", animatedPropertyName(operation.property), " persistent ", operation.persistent, " ",
+                       operation.elapsed, "/", operation.duration, " easing ", static_cast<int>(operation.easing), " hide ",
+                       operation.hideOnCompletion);
+        if (const auto* vector = std::get_if<VectorChange>(&operation.change)) {
+            text += concat(" ", vector->start.x, ",", vector->start.y, " -> ", vector->destination.x, ",", vector->destination.y);
+        }
+        text += "\n";
     }
     const ItemInstance* cursorItem = inventory.find(context.cursorItem());
     text += concat("cursor item ", cursorItem != nullptr ? cursorItem->resource->id : std::string("-"), "\n");

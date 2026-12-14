@@ -11051,3 +11051,343 @@ func there_and_back():
         CHECK_EQ(g.joined(), std::string("back\n"));
     }
 }
+
+// --- Animated properties (Adventure.md, "Animated properties") ---------------------------------
+
+namespace {
+
+constexpr std::string_view operationScript = R"(func slide(kind: int, seconds: float):
+	var mug: object = get_object("mug")
+	set_position(mug, vec2(50, 50))
+	if kind == 0:
+		move_to(mug, vec2(150, 250), seconds)
+	if kind == 1:
+		move_to(mug, vec2(150, 250), seconds, Easing.EASE_IN)
+	if kind == 2:
+		move_to(mug, vec2(150, 250), seconds, Easing.EASE_OUT)
+	if kind == 3:
+		move_to(mug, vec2(150, 250), seconds, Easing.EASE_IN_OUT)
+	if kind == 4:
+		move_to(mug, vec2(150, 250), seconds, Easing.LINEAR)
+	print("slid")
+	print(get_position(mug))
+
+func slide_to(to: vec2, seconds: float):
+	move_to(get_object("mug"), to, seconds)
+	print("arrived")
+	print(get_position(get_object("mug")))
+
+func place_mug(at: vec2):
+	set_position(get_object("mug"), at)
+
+func bad(kind: int):
+	var mug: object = get_object("mug")
+	if kind == 0:
+		move_to(mug, vec2(0, 0), -1.0)
+	if kind == 1:
+		move_to(mug, vec2(0, 0), 3600.5)
+	if kind == 2:
+		move_to(mug, vec2(2000000, 0), 1.0)
+	if kind == 3:
+		move_to(get_actor("nobody"), vec2(0, 0), 1.0)
+
+func cook_walk(to: vec2):
+	walk_to(get_actor("cook"), to)
+	print("walked")
+
+func cook_force(to: vec2):
+	force_walk_to(get_actor("cook"), to)
+	print("forced")
+
+func cook_slide(to: vec2, seconds: float):
+	move_to(get_actor("cook"), to, seconds)
+	print("cook slid")
+
+func mug_unpauseable():
+	set_pauseable(get_object("mug"), False)
+)";
+
+Vec2 mugPosition(Game& g)
+{
+    const room::RoomObject* mug = g.runtime->activeRoom()->object("mug");
+    REQUIRE(mug != nullptr);
+    return mug->position();
+}
+
+script::CoroutineHandle startOperation(Game& g, std::string_view function, std::vector<script::Value> arguments = {})
+{
+    auto started = g.runtime->start(function, std::move(arguments));
+    if (!started) std::fprintf(stderr, "%s\n", started.error().message.c_str());
+    REQUIRE(started.has_value());
+    g.frames(1, 0.0);
+    return *started;
+}
+
+script::Value floatArg(double v) { return script::Value::fromFloat(v); }
+
+} // namespace
+
+// Each easing puts the entity at its curve's value of the elapsed fraction, whatever the steps;
+// the operation ends exactly on the destination, and the caller continues then.
+SCHUIMM_TEST(AnimatedProperties_MoveToFollowsItsEasingAndArrivesExactly)
+{
+    Game g(operationScript);
+    g.enter("Rooms/Kitchen.room.json");
+    (void)g.joined();
+    const auto expectAt = [&](double progress) {
+        checkNear(mugPosition(g), {static_cast<float>(50.0 + 100.0 * progress), static_cast<float>(50.0 + 200.0 * progress)});
+    };
+    for (const auto& [kind, easing] : {std::pair{0, Easing::Linear}, std::pair{1, Easing::EaseIn}, std::pair{2, Easing::EaseOut},
+                                       std::pair{3, Easing::EaseInOut}, std::pair{4, Easing::Linear}}) {
+        (void)startOperation(g, "slide", {script::Value::fromInt(kind), floatArg(1.0)});
+        expectAt(0.0);
+        REQUIRE(g.runtime->context().propertyOperations().size() == 1);
+        CHECK(g.runtime->context().propertyOperations()[0].easing == easing);
+        // Steps of 1/8 s add up exactly (ten steps of 0.1 s fall just short of a second).
+        g.frames(3, 0.125);
+        expectAt(ease(easing, 0.375));
+        g.frames(3, 0.125);
+        expectAt(ease(easing, 0.75));
+        CHECK(g.joined().empty());
+        g.frames(2, 0.125);
+        CHECK(mugPosition(g) == (Vec2{150, 250}));
+        CHECK_EQ(g.joined(), std::string("slid\nvec2(150.0, 250.0)\n"));
+        CHECK(g.runtime->context().propertyOperations().empty());
+    }
+    // Irregular steps reach the same values; a long last step ends exactly on the destination.
+    (void)startOperation(g, "slide", {script::Value::fromInt(3), floatArg(2.0)});
+    for (const double step : {0.37, 0.01, 0.25, 0.0, 0.42}) g.frames(1, step);
+    expectAt(ease(Easing::EaseInOut, 1.05 / 2.0));
+    g.frames(1, 5.0);
+    CHECK(mugPosition(g) == (Vec2{150, 250}));
+    CHECK_EQ(g.joined(), std::string("slid\nvec2(150.0, 250.0)\n"));
+    // A tiny duration ends in the next update; the longest is accepted; zero applies at once
+    // (the caller does not wait at all).
+    (void)startOperation(g, "slide", {script::Value::fromInt(0), floatArg(1e-6)});
+    CHECK(g.joined().empty());
+    g.frames(1, 0.1);
+    CHECK_EQ(g.joined(), std::string("slid\nvec2(150.0, 250.0)\n"));
+    (void)startOperation(g, "slide", {script::Value::fromInt(0), floatArg(3600.0)});
+    g.frames(1, 36.0);
+    expectAt(0.01);
+    (void)startOperation(g, "slide", {script::Value::fromInt(0), floatArg(0.0)});
+    CHECK_EQ(g.joined(), std::string("slid\nvec2(150.0, 250.0)\n"));
+    CHECK(g.runtime->context().propertyOperations().empty());
+}
+
+// A new request replaces the operation from where it is (its caller does not continue); the
+// replaced caller's cancellation never touches the replacement; cancelling the waiter stops the
+// entity where it is; set_position() ends the operation; an invalid request changes nothing.
+SCHUIMM_TEST(AnimatedProperties_ReplacementCancellationAndInvalidRequests)
+{
+    Game g(operationScript);
+    g.enter("Rooms/Kitchen.room.json");
+    (void)g.joined();
+    const auto vec = [](float x, float y) { return vec2Arg({x, y}); };
+    (void)startOperation(g, "place_mug", {vec(50, 50)});
+    const auto first = startOperation(g, "slide_to", {vec(150, 50), floatArg(1.0)});
+    g.frames(4, 0.125);
+    checkNear(mugPosition(g), {100, 50});
+    const auto second = startOperation(g, "slide_to", {vec(100, 150), floatArg(1.0)});
+    g.frames(1, 0.0); // The replaced caller hears it at the next publish().
+    CHECK(cancelled(g, first));
+    REQUIRE(g.runtime->context().propertyOperations().size() == 1);
+    const auto& change = std::get<VectorChange>(g.runtime->context().propertyOperations()[0].change);
+    CHECK(change.start == (Vec2{100, 50}));
+    CHECK(g.host.scheduler().cancel(first) == false); // Already over: nothing to abandon.
+    g.frames(4, 0.125);
+    checkNear(mugPosition(g), {100, 100});
+    // Cancelling the waiter: the mug stays where it is.
+    CHECK(g.host.scheduler().cancel(second));
+    g.frames(3, 0.1);
+    checkNear(mugPosition(g), {100, 100});
+    CHECK(g.runtime->context().propertyOperations().empty());
+    CHECK(g.joined().empty());
+    // set_position() ends it.
+    const auto third = startOperation(g, "slide_to", {vec(300, 300), floatArg(1.0)});
+    g.frames(2, 0.125);
+    (void)startOperation(g, "place_mug", {vec(10, 10)});
+    g.frames(5, 0.125);
+    CHECK(mugPosition(g) == (Vec2{10, 10}));
+    CHECK(cancelled(g, third));
+    CHECK(g.joined().empty());
+    // Invalid requests fail without touching the operation in progress.
+    (void)startOperation(g, "slide_to", {vec(110, 10), floatArg(1.0)});
+    g.frames(2, 0.125);
+    for (int kind = 0; kind < 4; ++kind) {
+        (void)startOperation(g, "bad", {script::Value::fromInt(kind)});
+        CHECK(g.joined().contains("move_to"));
+        REQUIRE(g.runtime->context().propertyOperations().size() == 1);
+    }
+    checkNear(mugPosition(g), {35, 10});
+    g.frames(6, 0.125);
+    CHECK_EQ(g.joined(), std::string("arrived\nvec2(110.0, 10.0)\n"));
+}
+
+// move_to() stops a walk and does not walk: no path, facing or walk animation; a walk replaces
+// a move_to() from where the actor is.
+SCHUIMM_TEST(AnimatedProperties_MoveToAndWalkingReplaceEachOther)
+{
+    Game g(operationScript);
+    g.enter("Rooms/Kitchen.room.json");
+    (void)g.joined();
+    room::ActorInstance& cook = *g.runtime->activeRoom()->actor("cook");
+    const auto vec = [](float x, float y) { return vec2Arg({x, y}); };
+    const auto walk = startOperation(g, "cook_walk", {vec(300, 100)});
+    g.frames(2, 0.1);
+    REQUIRE(cook.isWalking());
+    const room::Facing facing = cook.facing();
+    const Vec2 stopped = cook.position();
+    const auto slide = startOperation(g, "cook_slide", {vec(stopped.x, 250), floatArg(1.0)});
+    CHECK(!cook.isWalking());
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, walk));
+    CHECK_EQ(clipOf(cook), std::string("idle"));
+    g.frames(5, 0.1);
+    checkNear(cook.position(), {stopped.x, stopped.y + (250.0f - stopped.y) * 0.5f});
+    CHECK(cook.facing() == facing);
+    CHECK(!cook.isWalking());
+    CHECK_EQ(clipOf(cook), std::string("idle"));
+    // A walk takes over from where the actor is.
+    const Vec2 between = cook.position();
+    const auto walked = startOperation(g, "cook_walk", {vec(between.x + 50, between.y)});
+    CHECK(g.runtime->context().propertyOperations().empty());
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, slide));
+    CHECK(g.runtime->context().propertyOperations().empty());
+    g.frames(10, 0.1);
+    CHECK(cook.position() == (Vec2{between.x + 50, between.y}));
+    CHECK_EQ(g.joined(), std::string("walked\n"));
+    (void)walked;
+    // A forced walk too; and a walk to where the actor already is.
+    const auto slid = startOperation(g, "cook_slide", {vec(100, 100), floatArg(1.0)});
+    g.frames(2, 0.1);
+    (void)startOperation(g, "cook_force", {vec(cook.position().x, cook.position().y - 20)});
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, slid));
+    g.frames(5, 0.1);
+    CHECK_EQ(g.joined(), std::string("forced\n"));
+    const auto again = startOperation(g, "cook_slide", {vec(100, 100), floatArg(1.0)});
+    g.frames(2, 0.1);
+    (void)startOperation(g, "cook_walk", {vec(cook.position().x, cook.position().y)});
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, again));
+    CHECK(g.runtime->context().propertyOperations().empty());
+    CHECK_EQ(g.joined(), std::string("walked\n"));
+    // The straight line ignores the walkable area: anywhere within the coordinate range.
+    (void)startOperation(g, "cook_slide", {vec(-40, 900), floatArg(0.5)});
+    g.frames(5, 0.1);
+    CHECK(cook.position() == (Vec2{-40, 900}));
+    CHECK_EQ(g.joined(), std::string("cook slid\n"));
+}
+
+namespace {
+
+// The kitchen game with a persistent "panel" (a knob object), a temporary "note" and an item.
+void addAnimatedInterfaces(Game& g)
+{
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","visible":true,"order":1,
+        "objects":[{"id":"knob","position":[10,10],"sprite":"Art/sheet.png"}]})");
+    g.write("UI/Note.interface.json", R"({"version":1,"id":"note","visible":true})");
+    g.write("Items/Key.item.json", R"({"version":1,"id":"key","sprite":"Art/sheet.png"})");
+    g.write("Game.game.json", gameWithSettings(R"("interfaces": ["UI/Panel.interface.json", "UI/Note.interface.json"],
+        "items": ["Items/Key.item.json"])"));
+    g.write("Scripts/Interface.sch", concat(interfaceScript, operationScript, R"(
+func slide_panel(to: vec2, seconds: float):
+	move_to(get_interface("panel"), to, seconds)
+	print("panel slid")
+
+func slide_knob(to: vec2, seconds: float):
+	move_to(get_interface_object(get_interface("panel"), "knob"), to, seconds, Easing.EASE_OUT)
+	print("knob slid")
+
+func slide_key(seconds: float):
+	load_interface("note")
+	set_interface(get_item("key"), note)
+	move_to(get_item("key"), vec2(40, 30), seconds)
+	print("never: the note went")
+
+func drop_note():
+	unload_interface(note)
+	print("note gone")
+
+func slide_mug(seconds: float):
+	move_to(get_object("mug"), vec2(250, 50), seconds)
+	print("mug slid")
+
+func leave():
+	change_room(garden, Transition.IMMEDIATE)
+)"));
+    g.build();
+    g.newSession();
+}
+
+} // namespace
+
+// Interfaces, their objects and items move like room entities; each operation freezes with its
+// target (not with its caller); operations end with their entities: the room's when it is left,
+// an interface's and its items' when it is unloaded; persistent ones go on.
+SCHUIMM_TEST(AnimatedProperties_InterfacesPauseAndLifetime)
+{
+    Game g;
+    addAnimatedInterfaces(g);
+    REQUIRE(g.runtime->startGame().has_value());
+    g.enter("Rooms/Kitchen.room.json");
+    g.frames(1, 0.0);
+    (void)g.joined();
+    InterfaceScene* panel = g.runtime->interfaceScene("panel");
+    REQUIRE(panel != nullptr);
+    const room::RoomObject* knob = panel->object("knob");
+    REQUIRE(knob != nullptr);
+    const auto vec = [](float x, float y) { return vec2Arg({x, y}); };
+    (void)startOperation(g, "slide_panel", {vec(100, 50), floatArg(1.0)});
+    (void)startOperation(g, "slide_knob", {vec(30, 10), floatArg(1.0)});
+    g.frames(5, 0.1);
+    checkNear(panel->position(), {50, 25});
+    checkNear(knob->position(), {25, 10});
+    // Paused: the pauseable panel and knob wait; the unpauseable mug goes on and ends, and its
+    // (pauseable) caller continues once the game resumes.
+    (void)startOperation(g, "mug_unpauseable");
+    (void)startOperation(g, "place_mug", {vec(50, 50)});
+    (void)startOperation(g, "slide_to", {vec(150, 50), floatArg(0.5)});
+    g.runtime->context().setGamePaused(true);
+    g.frames(6, 0.1);
+    checkNear(panel->position(), {50, 25});
+    checkNear(knob->position(), {25, 10});
+    CHECK(mugPosition(g) == (Vec2{150, 50}));
+    CHECK(g.joined().empty());
+    g.runtime->context().setGamePaused(false);
+    g.frames(1, 0.1);
+    CHECK_EQ(g.joined(), std::string("arrived\nvec2(150.0, 50.0)\n"));
+    checkNear(panel->position(), {60, 30});
+    // Leaving the room ends the mug's operation ("destroyed": its caller does not continue);
+    // the panel's goes on in the next room.
+    (void)startOperation(g, "slide_mug", {floatArg(1.0)});
+    g.frames(1, 0.1);
+    REQUIRE(g.runtime->context().propertyOperations().size() == 3);
+    (void)startOperation(g, "leave");
+    g.frames(2, 0.1);
+    CHECK_EQ(g.runtime->activeRoom()->resource().id, std::string("garden"));
+    CHECK(g.runtime->context().propertyOperations().size() == 2);
+    g.frames(5, 0.1);
+    CHECK(panel->position() == (Vec2{100, 50}));
+    CHECK(knob->position() == (Vec2{30, 10}));
+    const std::string slid = g.joined();
+    CHECK(slid.contains("panel slid\nknob slid\n"));
+    CHECK(!slid.contains("mug slid"));
+    // Unloading an interface ends the operations of the items placed in it (they return to the
+    // origin) without their callers continuing.
+    (void)startOperation(g, "slide_key", {floatArg(1.0)});
+    g.frames(3, 0.1);
+    const ItemInstance* key = nullptr;
+    for (const ItemInstance& item : g.runtime->inventory().items()) {
+        if (item.resource->id == "key") key = &item;
+    }
+    REQUIRE(key != nullptr);
+    checkNear(key->position, {12, 9});
+    (void)startOperation(g, "drop_note");
+    g.frames(3, 0.1);
+    CHECK(key->position == (Vec2{0, 0}));
+    CHECK(g.runtime->context().propertyOperations().empty());
+    CHECK_EQ(g.joined(), std::string("note gone\n"));
+}

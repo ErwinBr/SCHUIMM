@@ -121,6 +121,13 @@ void AdventureContext::cancelAll(const std::string& reason, bool includeInterfac
     });
     playbacks.insert(playbacks.end(), std::make_move_iterator(firstCancelled), std::make_move_iterator(playbacks_.end()));
     playbacks_.erase(firstCancelled, playbacks_.end());
+    // Animated properties end with their entities: an interface's, its children's and the items'
+    // outlive the room.
+    std::vector<PropertyOperation> operations;
+    auto firstEnded = std::stable_partition(propertyOperations_.begin(), propertyOperations_.end(),
+                                            [includeInterfaces](const PropertyOperation& o) { return o.persistent && !includeInterfaces; });
+    operations.insert(operations.end(), std::make_move_iterator(firstEnded), std::make_move_iterator(propertyOperations_.end()));
+    propertyOperations_.erase(firstEnded, propertyOperations_.end());
     // Captures belong to the session: they end with it (a restart, quit or failure).
     if (includeInterfaces) {
         for (CaptureRequest& request : captures_) {
@@ -140,6 +147,7 @@ void AdventureContext::cancelAll(const std::string& reason, bool includeInterfac
     recorded_.clear();
     for (Walk& walk : walks) walk.token->recordCancelled(reason);
     for (Playback& playback : playbacks) playback.token->recordCancelled(reason);
+    for (PropertyOperation& operation : operations) operation.token->recordCancelled(reason);
     for (Interaction& interaction : interactions) interaction.completion->recordCancelled(reason);
     for (const Interaction& interaction : interactions) {
         if (interaction.handler.isValid()) interaction.scheduler->cancel(interaction.handler);
@@ -148,6 +156,7 @@ void AdventureContext::cancelAll(const std::string& reason, bool includeInterfac
     // Safe to notify now: rooms are only attached, detached and destroyed between frames.
     for (Walk& walk : walks) walk.token->deliver();
     for (Playback& playback : playbacks) playback.token->deliver();
+    for (PropertyOperation& operation : operations) operation.token->deliver();
     for (script::CompletionRef& token : recorded) token->deliver();
 }
 
@@ -500,6 +509,7 @@ NativeResult AdventureContext::walkTo(const Value& actorValue, const Value& dest
     // Scripts always walk to the nearest reachable point; a rejected request changes nothing.
     auto request = room_->walkTo(actor, *destination, navigation::DestinationPolicy::NearestReachable);
     if (!request) return failure(request.error());
+    walkStarted(actor);
     if (request->completed) return NativeResult::returnValue(); // Already there.
     return NativeResult::await(watchWalk(actor, request->id), true);
 }
@@ -514,6 +524,7 @@ NativeResult AdventureContext::forceWalkTo(const Value& actorValue, const Value&
     // A straight line, wherever it leads; a rejected request changes nothing.
     auto request = room_->forceWalk(actor, *destination);
     if (!request) return failure(request.error());
+    walkStarted(actor);
     if (request->completed) return NativeResult::returnValue(); // Already there.
     return NativeResult::await(watchWalk(actor, request->id), true);
 }
@@ -570,6 +581,7 @@ Result<script::CompletionRef> AdventureContext::startApproach(room::ActorInstanc
     if (pose.position) {
         auto request = room_->walkTo(actor, *pose.position);
         if (!request) return std::unexpected(request.error());
+        walkStarted(actor);
         if (!request->completed) return watchWalk(actor, request->id, target, playerInteraction);
     }
     if (pose.direction) {
@@ -626,6 +638,7 @@ void AdventureContext::refreshApproaches(bool confirmArrivals)
                 auto replanned = actor->isWalking() ? room_->replanWalk(*actor, walk.request, *pose.position)
                                                     : room_->walkTo(*actor, *pose.position);
                 if (replanned) {
+                    walkStarted(*actor);
                     walk.request = replanned->id;
                 } else {
                     status = std::unexpected(replanned.error());
@@ -761,6 +774,7 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
     addRoomNatives(natives);
     addFadeNatives(natives);
     addCameraNatives(natives);
+    addOperationNatives(natives);
     addInterfaceNatives(natives);
     addPauseNatives(natives);
     addCaptureNatives(natives);
@@ -953,7 +967,9 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
             const auto scene = resolveInterface(a[0]);
             if (!scene) return failure(scene.error());
             const auto status = (*scene)->setPosition(*position);
-            return status ? NativeResult::returnValue() : failure(status.error());
+            if (!status) return failure(status.error());
+            cancelPropertyOperation(a[0].asReference(), AnimatedProperty::Position, "replaced");
+            return NativeResult::returnValue();
         }
         auto e = resolve(a[0], true);
         if (!e) return failure(e.error());
@@ -962,12 +978,16 @@ std::unordered_map<std::string, script::NativeImplementation> AdventureContext::
                 return NativeResult::error("item position exceeds the coordinate range");
             }
             e->item->position = *position;
+            cancelPropertyOperation(a[0].asReference(), AnimatedProperty::Position, "replaced");
             return NativeResult::returnValue();
         }
         const Status status = e->actor != nullptr ? e->actor->setPosition(*position)
                             : e->layer != nullptr ? e->layer->setPosition(*position)
                                                   : e->object->setPosition(*position);
-        return status ? NativeResult::returnValue() : failure(status.error());
+        if (!status) return failure(status.error());
+        // An explicit position ends the position's operation (move_to).
+        cancelPropertyOperation(a[0].asReference(), AnimatedProperty::Position, "replaced");
+        return NativeResult::returnValue();
     };
     natives["is_visible"] = [this](NativeContext&, Arguments a) {
         if (a[0].is(script::ScriptType::Interface)) {

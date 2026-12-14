@@ -299,12 +299,12 @@ SCHUIMM_TEST(Compatibility_EveryComponentMustMatch)
     // position, smoothing, dead zone, movement and zoom) and Milestone 4.10 Part I (animation
     // positions in flicks, no animation clocks), Part II (animation playback channels) and
     // Part III (playback speed, then animation events, talking channels, animated items and
-    // cursors), and Milestone 4.10 Part IV (the manual X/Y scale).
-    static_assert(snapshotSchemaVersion == 12u);
-    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u}) {
+    // cursors), and Milestone 4.10 Part IV (the manual X/Y scale, animated properties).
+    static_assert(snapshotSchemaVersion == 13u);
+    for (const std::uint32_t old : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u}) {
         other = current;
         other.schemaVersion = old;
-        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 12)")));
+        CHECK(rejects(other, concat("snapshot schema (", old, ", engine reads 13)")));
     }
     other = current;
     other.engineVersion += 1;
@@ -343,11 +343,11 @@ SCHUIMM_TEST(World_ARestoredSessionContinuesWhereItWasCaptured)
     CHECK(before.contains("object mug") && before.contains("rotation 330 flips 10"));
     CHECK(before.contains("look 0.25,0.5 zoom 0.5"));
     CHECK(before.contains("opacity 0.75 tint 4286611711")); // cook_2: #FF8080.
-    CHECK(before.contains("item key 'Brass key' visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5"));
+    CHECK(before.contains("item key 'Brass key' 0,0 visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5"));
     CHECK(before.contains("tint 16711935 scale 3,1 rotation 15")); // hud_frame: #00FF00.
     // Part IV: manual X/Y scales.
     CHECK(before.contains("tint 4286611711 scale 1.25,0.75 rotation 340")); // cook_2, turned.
-    CHECK(before.contains("item key 'Brass key' visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5 tint 4294967295 scale 0.5,2"));
+    CHECK(before.contains("item key 'Brass key' 0,0 visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5 tint 4294967295 scale 0.5,2"));
     CHECK(before.contains("zoom 0.5 opacity 1 tint 4294967295 scale 2,2")); // The backdrop.
     CHECK(fenceDepth(w) == 3.0f * room::maxEntityDepth); // A depth line moved past 2^20 after set_depth.
     // Part II: the alternate light map and changed participation (the authored ones: day, cook
@@ -2811,4 +2811,116 @@ func hold_everything():
         }
         CHECK(w.errors.empty());
     }
+}
+
+// --- Animated properties (Adventure.md, "Animated properties") ---------------------------------
+
+// A layer, a room object, an actor (whose second move a walk replaces), an interface, one of its
+// objects and an item placed in it, each moved with its own easing: every frame round-trips, and
+// the waiters resume when (and only when) their operations complete.
+SCHUIMM_TEST(AnimatedProperties_EveryTargetRoundTripsAtEveryFrame)
+{
+    constexpr int glideFrames = 26;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call("glide");
+        std::string all;
+        for (const std::string& frame : trace(w, glideFrames)) all += frame;
+        CHECK(all.contains("pennant moved\n"));
+        CHECK(all.contains("mug moved\nvec2(150.0, 90.0)\n"));
+        CHECK(all.contains("key moved\n"));
+        CHECK(all.contains("hud moved\n"));
+        CHECK(all.contains("cook moved\n"));
+        CHECK(all.contains("cook walked\n"));
+        CHECK(!all.contains("never"));
+        CHECK(w.runtime().context().propertyOperations().empty());
+    }
+    bool several = false;
+    bool persistent = false;
+    bool walking = false;
+    expectRoundTripsAtEveryFrame("glide", glideFrames, [&](const SessionSnapshot& s) {
+        several |= s.operations.propertyOperations.size() >= 5;
+        for (const PropertyOperationRecord& operation : s.operations.propertyOperations) persistent |= operation.persistent;
+        walking |= !s.operations.walks.empty();
+    });
+    CHECK(several);
+    CHECK(persistent);
+    CHECK(walking);
+}
+
+SCHUIMM_TEST(AnimatedProperties_InconsistentOperationsAreRejected)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("glide");
+    w.frames(3, 0.1);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    using script::snapshot::Domain;
+    const auto& operations = snapshot->operations.propertyOperations;
+    REQUIRE(operations.size() >= 5);
+    const auto find = [&](Domain domain) {
+        const auto found = std::ranges::find_if(operations, [domain](const PropertyOperationRecord& o) { return o.target.domain == domain; });
+        REQUIRE(found != operations.end());
+        return static_cast<std::size_t>(found - operations.begin());
+    };
+    const std::size_t mug = find(Domain::Object);
+    const std::size_t hud = find(Domain::Interface);
+    const std::size_t cook = find(Domain::Actor);
+    REQUIRE(operations[mug].elapsed > 0.0);
+    REQUIRE(w.session->validateSnapshot(*snapshot).has_value());
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    expectRejected(w, *snapshot, "duplicate", "second operation", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations.push_back(s.operations.propertyOperations[mug]);
+    });
+    expectRejected(w, *snapshot, "domain", "target", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations[mug].target = SnapshotReference::live(Domain::Sound, 0);
+    });
+    expectRejected(w, *snapshot, "persistent", "persistent", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations[hud].persistent = false;
+    });
+    expectRejected(w, *snapshot, "room entity persistent", "persistent", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations[mug].persistent = true;
+    });
+    expectRejected(w, *snapshot, "property", "property", [&](SessionSnapshot& s) { s.operations.propertyOperations[mug].property = 9; });
+    expectRejected(w, *snapshot, "kind of change", "change", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations[mug].change = AngleChange{0.0, 90.0};
+    });
+    expectRejected(w, *snapshot, "zero duration", "duration", [&](SessionSnapshot& s) { s.operations.propertyOperations[mug].duration = 0.0; });
+    expectRejected(w, *snapshot, "long duration", "duration", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations[mug].duration = 3600.5;
+    });
+    expectRejected(w, *snapshot, "elapsed", "elapsed", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations[hud].elapsed = s.operations.propertyOperations[hud].duration;
+    });
+    expectRejected(w, *snapshot, "nan elapsed", "elapsed", [&](SessionSnapshot& s) { s.operations.propertyOperations[hud].elapsed = nan; });
+    expectRejected(w, *snapshot, "easing", "easing", [&](SessionSnapshot& s) { s.operations.propertyOperations[cook].easing = 4; });
+    expectRejected(w, *snapshot, "hide", "hideOnCompletion", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations[hud].hideOnCompletion = true;
+    });
+    expectRejected(w, *snapshot, "destination", "change", [&](SessionSnapshot& s) {
+        std::get<VectorChange>(s.operations.propertyOperations[cook].change).destination.x = 2e6f;
+    });
+    expectRejected(w, *snapshot, "off its curve", "where the operation puts it", [&](SessionSnapshot& s) {
+        std::get<VectorChange>(s.operations.propertyOperations[mug].change).start.x += 1.0f;
+    });
+    expectRejected(w, *snapshot, "another easing", "where the operation puts it", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations[mug].easing = static_cast<std::uint8_t>(Easing::Linear);
+    });
+    expectRejected(w, *snapshot, "moved", "where the operation puts it", [&](SessionSnapshot& s) {
+        s.world.interfaces[s.operations.propertyOperations[hud].target.id].position.y += 0.5f;
+    });
+    expectRejected(w, *snapshot, "no token", "token", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations[cook].token = SnapshotReference::null(Domain::Token);
+    });
+    expectRejected(w, *snapshot, "shared token", "token", [&](SessionSnapshot& s) {
+        s.operations.propertyOperations[cook].token = s.operations.propertyOperations[mug].token;
+    });
+    // The game still restores the valid snapshot and finishes.
+    REQUIRE(w.session->restoreSnapshot(*snapshot).has_value());
+    w.frames(26, 0.1);
+    const std::string text = w.joined();
+    CHECK(text.contains("mug moved\nvec2(150.0, 90.0)\n"));
+    CHECK(text.contains("cook walked\n"));
 }

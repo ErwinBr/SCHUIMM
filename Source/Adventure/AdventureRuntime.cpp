@@ -649,6 +649,9 @@ void AdventureRuntime::update(double deltaSeconds)
     const bool roomFrozen = context().frozen(context().roomPauseKey());
     context().prepareApproaches();
     if (room_) room_->update(deltaSeconds, paused);
+    // Animated properties once the actors walked (a walk started by a script already replaced a
+    // move_to()), before the camera follows and anything is drawn or picked.
+    context().updatePropertyOperations(deltaSeconds);
     // Continuous walking (Adventure.md): an actor that arrived keeps its walk clip until the
     // scripts resumed by the arrival had their turn in this frame; whatever they did not replace
     // with another walk or animation turns idle then, before the frame is drawn. Queued in every

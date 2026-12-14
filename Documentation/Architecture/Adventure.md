@@ -1567,6 +1567,74 @@ themselves is settled before drawing too: for example, a zero-distance `walk_to`
 `force_walk_to` while the actor walks completes at once. The callback has run by the end of the
 frame, so a snapshot boundary never has an idle pending ([Snapshots.md](Snapshots.md)).
 
+## Animated properties
+
+`move_to` changes a property of an entity over time, the way `move_camera_to` moves the camera.
+It is a timed operation, not an animation resource: it has no clips, frames or events, and it
+does not walk.
+
+| Function | Category | Notes |
+|---|---|---|
+| `move_to(target, position: vec2, seconds: float)` | suspending | `target` is an actor, object, layer, item or interface; waits until it arrives |
+| `move_to(target, position: vec2, seconds: float, easing: Easing)` | suspending | the same, with this easing |
+
+**Values.** The position is the one `set_position` takes: room coordinates for room entities,
+virtual-screen coordinates for an interface (its origin), for its objects and layers and for
+items placed in it. With `t = elapsed / duration`, the position is
+`start + (destination − start) · ease(t)` (the camera's easings, "The camera" above), computed
+in double precision from the position when the operation began, never from the previous
+frame's. So the frame rate does not change where the entity is at a given time, and the
+operation ends exactly at the destination, never beyond it.
+
+**Requests.** The duration is from 0 to 3600 seconds. The whole request is checked before
+anything changes: the target must exist (in the active room or a loaded interface, or an
+item), and the destination must be finite and within 1048576 pixels of the origin (the range
+of `set_position`). An invalid request is a script error, and an operation in progress goes
+on. A duration of 0 places the entity at once, like `set_position`, and returns without
+suspending.
+
+**One operation per entity and property.** A new `move_to` of the same entity starts from where
+the entity is and replaces the one in progress; the replaced caller is cancelled ("replaced")
+and does not continue. Cancelling the waiting coroutine stops the entity where it is, and the
+cancellation of a replaced caller never touches its replacement. `set_position` ends the
+operation (its caller is cancelled), and so do the other ways a property is set at once.
+
+**Walking.** `move_to` of an actor stops its walk (the walk's caller is cancelled "stopped",
+and so is an approach of `walk_to_entity` or `interact`) and the actor turns idle as after any
+stopped walk. During the operation, the actor's facing and animation stay as they are: it
+slides in a straight line, through obstacles and outside the walkable area if the destination
+is there, and nothing is navigated. A walk that starts (`walk_to`, `force_walk_to`,
+`walk_to_entity`, an interaction's approach, or an approach replanned for a moving target)
+replaces the operation ("replaced") and walks from where the actor is. Depth lines move with
+their layers; an explicit depth stays.
+
+**Each update**, after the room moved its actors and before the camera follows them, each
+operation advances by the frame's time, unless its target is frozen: a pauseable entity or
+interface stops while the game is paused, and no time is counted, so nothing catches up after
+the resume. The operation follows its target, not its caller: an unpauseable target goes on
+(and can complete) while its paused caller waits, and the caller continues after the resume.
+`pause_animation` has no effect on operations. A completed operation's caller continues in the
+same frame, as with the other operations (record, deliver, execute).
+
+**Ending with the entity.** Leaving the room (a transition, entering a room, restarting, ending
+the session) cancels the operations of the room's actors, objects and layers ("destroyed");
+operations of interfaces, their objects and layers, and items go on in the next room. Unloading
+an interface cancels its operations and those of its objects and layers, and the operations
+of the items placed in it (those return to the origin when the interface detaches them).
+Ending the session cancels everything.
+
+```python
+# A crate slides off a ledge while the hero waits; the menu slides in.
+func push_crate():
+	move_to(get_object("crate"), vec2(640, 420), 0.6, Easing.EASE_IN)
+	play_sound("thud")
+
+func open_menu():
+	set_position(menu, vec2(-300, 0))
+	set_visible(menu, True)
+	move_to(menu, vec2(0, 0), 0.4, Easing.EASE_OUT)
+```
+
 ## Animation operations
 
 `play_animation(target, name)` changes the logical animation on base, and

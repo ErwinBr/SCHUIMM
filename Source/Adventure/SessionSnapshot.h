@@ -9,6 +9,7 @@
 // (Stage B, Script/Runtime/ScriptSnapshot.h) and the world (Stage C).
 
 #include "Adventure/GameManifest.h"
+#include "Adventure/PropertyOperations.h"
 #include "Audio/Mixer.h"
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
@@ -34,8 +35,9 @@ namespace schuimm::adventure {
 // Milestone 4.10 Part I (animation positions in flicks of timeline frames, no animation clocks);
 // 6: Part II (animation playback channels, operations per channel); 7, 8, 9: Part III (playback
 // speed; pending start events; the channel of a line's talking animation); 10: animated items;
-// 11: animated cursors; 12: Part IV (the manual X/Y scale in every appearance).
-inline constexpr std::uint32_t snapshotSchemaVersion = 12;
+// 11: animated cursors; 12: Part IV (the manual X/Y scale in every appearance); 13: animated
+// properties (move_to).
+inline constexpr std::uint32_t snapshotSchemaVersion = 13;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
 inline constexpr std::uint32_t engineCompatibilityVersion = 1;
@@ -282,6 +284,20 @@ struct PlaybackRecord {
     SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);
 };
 
+// An animated property in progress (PropertyOperations.h): it goes on from its saved progress
+// along the same curve.
+struct PropertyOperationRecord {
+    SnapshotReference target;     // A live actor, object, layer, item or interface.
+    bool persistent = false;      // An interface's, its children's or an item's: it outlives the room.
+    std::uint8_t property = 0;    // AnimatedProperty.
+    PropertyChange change;        // The property's kind of endpoints.
+    double duration = 0.0;        // Positive, at most maxOperationSeconds.
+    double elapsed = 0.0;         // Below the duration.
+    std::uint8_t easing = 0;      // Easing.
+    SnapshotReference token = SnapshotReference::null(script::snapshot::Domain::Token);
+    bool hideOnCompletion = false; // An interface's fade_out().
+};
+
 // A line being said (say()). Its look and timing were fixed when it started.
 struct SpeechLineRecord {
     std::uint64_t id = 0;
@@ -314,6 +330,7 @@ struct OperationsSnapshot {
     std::vector<WalkRecord> walks;
     std::vector<InteractionRecord> interactions;
     std::vector<PlaybackRecord> playbacks;
+    std::vector<PropertyOperationRecord> propertyOperations;
     std::vector<SpeechLineRecord> speech;
     std::uint64_t nextSpeechLine = 1;
     // Outcomes recorded during the last script update, delivered at the next update, in order.

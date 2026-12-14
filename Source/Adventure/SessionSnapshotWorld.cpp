@@ -627,6 +627,23 @@ Result<SessionSnapshot> AdventureRuntime::captureWith(const script::CompletionTo
         }
         operations.playbacks.push_back(std::move(record));
     }
+    for (const PropertyOperation& operation : context.propertyOperations_) {
+        auto operationToken = token(operation.token);
+        if (!operationToken) return std::unexpected(operationToken.error());
+        const auto domain = snap::referenceDomain(operation.target.type());
+        if (!domain) return makeError(ErrorCode::InvalidState, "an animated property of something that is not an entity");
+        PropertyOperationRecord record;
+        record.target = mapper.entity(*domain, operation.target.asReference());
+        record.persistent = operation.persistent;
+        record.property = static_cast<std::uint8_t>(operation.property);
+        record.change = operation.change;
+        record.duration = operation.duration;
+        record.elapsed = operation.elapsed;
+        record.easing = static_cast<std::uint8_t>(operation.easing);
+        record.token = *operationToken;
+        record.hideOnCompletion = operation.hideOnCompletion;
+        operations.propertyOperations.push_back(std::move(record));
+    }
     for (const auto& line : context.speech_) {
         SpeechLineRecord record;
         record.id = line.id;
@@ -1290,7 +1307,7 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
     // producer. An interaction and its dispatched handler, whose invocation completion it is,
     // count as one.
     enum class Producer : std::uint8_t { Walk, Interaction, Playback, Speech, Sound, RoomFade, InterfaceFade, Invocation, CameraMove,
-                                         CameraZoom };
+                                         CameraZoom, PropertyOperation };
     struct Produced {
         Producer kind;
         std::size_t index;
@@ -1430,6 +1447,84 @@ Status AdventureRuntime::validateOperations(const SessionSnapshot& snapshot, con
         if (auto status = reference(playback.token, Domain::Token, false, name, "token"); !status) return status;
         if (playback.token.state != Reference::State::Live) return fail(name, "token", "must be an operation");
         if (auto status = ownToken(playback.token, name, Producer::Playback, i); !status) return status;
+    }
+    // Animated properties: one operation per live entity and property, along its curve.
+    std::vector<const LayerRecord*> layers;
+    if (world.room) {
+        for (const LayerRecord& layer : world.room->layers) layers.push_back(&layer);
+    }
+    for (const InterfaceRecord& scene : world.interfaces) {
+        for (const LayerRecord& layer : scene.layers) layers.push_back(&layer);
+    }
+    std::set<std::tuple<Domain, SnapshotId, std::uint8_t>> animated;
+    for (std::size_t i = 0; i < operations.propertyOperations.size(); ++i) {
+        const PropertyOperationRecord& operation = operations.propertyOperations[i];
+        const std::string name = concat("property operation ", i);
+        const Domain domain = operation.target.domain;
+        if (domain != Domain::Actor && domain != Domain::Object && domain != Domain::Layer && domain != Domain::Item &&
+            domain != Domain::Interface) {
+            return fail(name, "target", "not an actor, object, layer, item or interface");
+        }
+        if (auto status = reference(operation.target, domain, false, name, "target"); !status) return status;
+        // Operations end with their entities, so their targets are live.
+        if (operation.target.state != Reference::State::Live) return fail(name, "target", "must be a live entity");
+        const SnapshotId id = operation.target.id;
+        const std::size_t inRoom = !world.room              ? 0
+                                   : domain == Domain::Object ? world.room->objects.size()
+                                   : domain == Domain::Layer  ? world.room->layers.size()
+                                                              : world.room->actors.size();
+        const bool persistent = domain == Domain::Item || domain == Domain::Interface ||
+                                ((domain == Domain::Object || domain == Domain::Layer) && id >= inRoom);
+        if (operation.persistent != persistent) return fail(name, "persistent", "does not match the entity");
+        if (operation.property >= animatedPropertyCount) return fail(name, "property", "unknown property");
+        const auto property = static_cast<AnimatedProperty>(operation.property);
+        if (!changeFits(property, operation.change)) return fail(name, "change", "does not fit the property");
+        if (!animated.insert({domain, id, operation.property}).second) {
+            return fail(name, "property", "a second operation of the same entity and property");
+        }
+        if (!std::isfinite(operation.duration) || !(operation.duration > 0.0) || operation.duration > maxOperationSeconds) {
+            return fail(name, "duration", "out of range");
+        }
+        if (!std::isfinite(operation.elapsed) || operation.elapsed < 0.0 || !(operation.elapsed < operation.duration)) {
+            return fail(name, "elapsed", "must be less than the duration");
+        }
+        if (!validEasing(operation.easing)) return fail(name, "easing", "unknown easing");
+        if (operation.hideOnCompletion) return fail(name, "hideOnCompletion", "only an interface's fade hides it");
+        if (auto status = pendingToken(operation.token, name, "token"); !status) return status;
+        if (auto status = ownToken(operation.token, name, Producer::PropertyOperation, i); !status) return status;
+        const auto interpolated = [](float saved, float expected, float start, float destination) {
+            return std::fabs(static_cast<double>(saved) - static_cast<double>(expected)) <=
+                   interpolationTolerance(saved, expected, start, destination);
+        };
+        switch (property) {
+        case AnimatedProperty::Position: {
+            const auto& change = std::get<VectorChange>(operation.change);
+            if (!point(change.start) || !point(change.destination)) return fail(name, "change", "out of range");
+            Vec2 saved;
+            switch (domain) {
+            case Domain::Actor: {
+                const room::ActorInstance::State& actor = world.room->actors[id].state;
+                // A walk replaces move_to() the moment it starts.
+                if (actor.movement.status == room::MovementStatus::Moving) return fail(name, "target", "the actor is walking");
+                saved = actor.position;
+                break;
+            }
+            case Domain::Object: saved = objects[id]->state.position; break;
+            case Domain::Layer: saved = layers[id]->state.position; break;
+            case Domain::Item: saved = world.items[id].position; break;
+            default: saved = world.interfaces[id].position; break;
+            }
+            // Each update sets the value of its elapsed time; before the first, the entity is at
+            // the start, read from it (and only set_position, which ends the operation, moves it).
+            const Vec2 expected = vectorAt(change, operation.elapsed, operation.duration, static_cast<Easing>(operation.easing));
+            if (!interpolated(saved.x, expected.x, change.start.x, change.destination.x) ||
+                !interpolated(saved.y, expected.y, change.start.y, change.destination.y)) {
+                return fail(name, "elapsed", "the entity is not where the operation puts it");
+            }
+            break;
+        }
+        default: return fail(name, "property", concat("the ", animatedPropertyName(property), " is not animated"));
+        }
     }
     std::set<std::uint64_t> lines;
     std::set<std::tuple<Domain, Reference::State, SnapshotId>> speakers;
@@ -1990,6 +2085,23 @@ Status AdventureRuntime::applySnapshot(const SessionSnapshot& snapshot)
         }
         context.playbacks_.push_back({*entity, record.entity.domain == Domain::Actor, record.persistent, channel,
                                       record.generation, std::move(*token)});
+    }
+    for (const PropertyOperationRecord& record : operations.propertyOperations) {
+        auto target = mapper.handle(record.target, record.target.domain);
+        auto token = restore.token(record.token);
+        if (!target || !token) return makeError(ErrorCode::InvalidData, "an animated property cannot be restored");
+        script::Value value;
+        switch (record.target.domain) {
+        case Domain::Actor: value = script::Value::fromActor(*target); break;
+        case Domain::Object: value = script::Value::fromObject(*target); break;
+        case Domain::Layer: value = script::Value::fromLayer(*target); break;
+        case Domain::Item: value = script::Value::fromItem(*target); break;
+        default: value = script::Value::fromInterface(*target); break;
+        }
+        (*token)->setAbandonHandler([&context, identity = token->get()] { context.abandonPropertyOperation(identity); });
+        context.propertyOperations_.push_back({std::move(value), record.persistent, static_cast<AnimatedProperty>(record.property),
+                                               record.change, record.duration, record.elapsed, static_cast<Easing>(record.easing),
+                                               std::move(*token), record.hideOnCompletion});
     }
     for (const SpeechLineRecord& record : operations.speech) {
         AdventureContext::SpeechLine line;
