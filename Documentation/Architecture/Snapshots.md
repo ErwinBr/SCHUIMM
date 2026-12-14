@@ -30,7 +30,7 @@ assets`). There is no migration and no relaxed policy.
 |---|---|
 | game id | the game resource's `"id"` |
 | snapshot schema version | `snapshotSchemaVersion` (14 since Milestone 4.10 Part IV: 7 added playback speed, 8 animation events, 9 the channel of a line's talking animation, 10 animated items, 11 animated cursors, 12 the manual X/Y scale in every appearance, 13 animated properties, 14 every animated property, with interface fades as opacity operations): the layout of the snapshot records |
-| engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently |
+| engine compatibility version | `engineCompatibilityVersion`: raised by hand when the engine interprets the same content or state differently (2 since Milestone 4.10 Part IV: animated progress and colours computed bit-identically on every build) |
 | native API | SHA-256 of `NativeRegistry::describeApi()`: every native function's signature and category, every engine enum with its members, the external resolver types; sorted, so registration order does not matter |
 | compiled program | SHA-256 of the `.schb` without its compiler version (header bytes 12–15, informational) and its CRC (bytes 28–31) |
 | authored resources | SHA-256 over the game's JSON resources |

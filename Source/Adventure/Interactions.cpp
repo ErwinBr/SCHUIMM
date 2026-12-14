@@ -66,7 +66,8 @@ void AdventureContext::cancelInteractions(script::ObjectRef actor, InteractionSe
     std::vector<script::CompletionRef> selected;
     for (const Interaction& interaction : interactions_) {
         if (interaction.actor == actor && interaction.completion->isPending() &&
-            (selection == InteractionSelection::AllForActor || !interaction.handler.isValid())) {
+            (selection == InteractionSelection::AllForActor ||
+             (!interaction.handler.isValid() && (selection == InteractionSelection::PendingForActor || interaction.roomTarget)))) {
             selected.push_back(interaction.completion);
         }
     }

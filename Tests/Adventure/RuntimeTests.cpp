@@ -2318,6 +2318,85 @@ func standalone_and_probe():
     CHECK_EQ(g.joined(), std::string("False\nFalse\n"));
 }
 
+// move_to() takes the actor's position: it ends a pending interaction with a room target in
+// either phase, also one that arrived in this update and waits for its handler to be dispatched
+// (its request and position still match then); never a handler that runs, never an interaction
+// with an interface object or an item.
+SCHUIMM_TEST(Runtime_MoveToEndsPendingSpatialInteractions)
+{
+    Game g(R"(func act():
+	interact(get_actor("cook"), get_object("oven"), "simmer")
+	print("act returned")
+
+func glide_at_arrival():
+	wait(3.9)
+	print(is_approaching(get_actor("cook")))
+	move_to(get_actor("cook"), vec2(100, 200), 1.0)
+	print("glided")
+
+func glide():
+	move_to(get_actor("cook"), vec2(100, 200), 1.0)
+	print("glided")
+
+func click():
+	print(interact(get_actor("cook"), get_interface_object(get_interface("panel"), "button"), "click"))
+)");
+    g.write("Game.game.json", gameWithSettings(R"("interfaces":["UI/Panel.interface.json"])"));
+    g.write("UI/Panel.interface.json", R"({"version":1,"persistent":true,"id":"panel","script":"UI/Panel.sch",
+               "objects":[{"id":"button","position":[0,0]}]})");
+    g.write("UI/Panel.sch", R"(object button:
+	func click():
+		print("clicked")
+)");
+    g.build();
+    g.newSession();
+
+    // Arrived in this update, the handler not dispatched yet: the move ends the interaction.
+    enterApproachRoom(g);
+    auto* actor = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(actor != nullptr);
+    REQUIRE(g.runtime->start("act").has_value());
+    REQUIRE(g.runtime->start("glide_at_arrival").has_value());
+    g.frames(1, 0.0);
+    g.frames(1, 4.0); // The approach arrives and the wait ends in the same update.
+    CHECK_EQ(g.joined(), std::string("True\n"));
+    CHECK(!actor->isWalking());
+    g.frames(2, 0.5);
+    CHECK((actor->position() == Vec2{100, 200}));
+    CHECK_EQ(g.joined(), std::string("glided\n")); // simmer never ran, and act was cancelled.
+
+    // During the approach.
+    enterApproachRoom(g);
+    actor = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(g.runtime->start("act").has_value());
+    g.frames(1, 0.0);
+    REQUIRE(actor->isWalking());
+    REQUIRE(g.runtime->start("glide").has_value());
+    g.frames(1, 0.0);
+    CHECK(!actor->isWalking());
+    g.frames(3, 0.5);
+    CHECK((actor->position() == Vec2{100, 200}));
+    CHECK_EQ(g.joined(), std::string("glided\n"));
+
+    // A handler that runs goes on.
+    enterApproachRoom(g);
+    actor = g.runtime->activeRoom()->actor("cook");
+    REQUIRE(g.runtime->start("act").has_value());
+    g.frames(1, 0.0);
+    g.frames(1, 4.0);
+    g.frames(1, 0.0);
+    CHECK_EQ(g.joined(), std::string("vec2(360.0, 100.0)\n"));
+    REQUIRE(g.runtime->start("glide").has_value());
+    g.frames(3, 0.5);
+    CHECK_EQ(g.joined(), std::string("1\nact returned\nglided\n"));
+
+    // An interaction with an interface object waits for no position: the move leaves it.
+    REQUIRE(g.runtime->start("click").has_value());
+    REQUIRE(g.runtime->start("glide").has_value());
+    g.frames(3, 0.5);
+    CHECK_EQ(g.joined(), std::string("clicked\nTrue\nglided\n"));
+}
+
 SCHUIMM_TEST(Runtime_InteractionRoomReplacementCancelsBothPhases)
 {
     Game g(R"(func act():
@@ -11590,14 +11669,15 @@ SCHUIMM_TEST(AnimatedProperties_ScaleFadeAndTintOperations)
     CHECK(cancelled(g, vanishing));
     g.frames(4, 0.125);
     CHECK(cook.appearance().opacity == 1.0f);
-    // Tints: each channel rounded (half of 255 is 127.5: 128); eased; exact at the end; the
+    // Tints: each channel rounded (from 255 to 0, half way is 127.5: a half rounds away from the
+    // start, 127); eased; exact at the end; the
     // light map stays selected and applied apart from the tint.
     const room::SceneryLayer& sky = *room.layer("sky");
     (void)startOperation(g, "darken_sky", {script::Value::fromInt(0)});
     g.frames(4, 0.125);
-    CHECK(sky.appearance().tint == 0x808080FFu);
+    CHECK(sky.appearance().tint == 0x7F7F7FFFu);
     (void)startOperation(g, "sky_tint");
-    CHECK_EQ(g.joined(), std::string("#808080 day False\n"));
+    CHECK_EQ(g.joined(), std::string("#7F7F7F day False\n"));
     g.frames(4, 0.125);
     CHECK_EQ(g.joined(), std::string("dark #000000\n"));
     (void)startOperation(g, "clear_sky");
@@ -11699,6 +11779,39 @@ SCHUIMM_TEST(Fades_InterfaceOpacityHasOneOwner)
     CHECK(!panel->visible());
     near(0.5f);
     CHECK_EQ(g.joined(), std::string("dimmed False 0.5\n"));
+    // fade_out() on a hidden interface: nothing while its opacity rests; while a fade_to()
+    // changes it, the fade_out() replaces it and takes the opacity to 0, keeping it hidden.
+    start("hide", {seconds(1.0)});
+    CHECK(g.runtime->context().propertyOperations().empty());
+    near(0.5f);
+    CHECK_EQ(g.joined(), std::string("hidden False\n"));
+    const auto brighten = start("dim", {seconds(1.0), seconds(5.0)});
+    g.frames(8, 0.125);
+    near(0.6f);
+    start("hide", {seconds(0.0)});
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, brighten));
+    CHECK(!panel->visible());
+    near(0.0f);
+    g.frames(8, 0.125);
+    near(0.0f);
+    CHECK(g.runtime->context().propertyOperations().empty());
+    CHECK_EQ(g.joined(), std::string("hidden False\n"));
+    start("panel_opacity", {seconds(0.5)});
+    const auto brighten2 = start("dim", {seconds(1.0), seconds(5.0)});
+    g.frames(8, 0.125);
+    start("hide", {seconds(1.0)});
+    g.frames(1, 0.0);
+    CHECK(cancelled(g, brighten2));
+    g.frames(4, 0.125);
+    near(0.3f); // From 0.6 halfway to 0.
+    g.frames(4, 0.125);
+    near(0.0f);
+    CHECK(!panel->visible());
+    CHECK(g.runtime->context().propertyOperations().empty());
+    CHECK_EQ(g.joined(), std::string("opacity 0.5\nhidden False\n"));
+    start("panel_opacity", {seconds(0.5)});
+    CHECK_EQ(g.joined(), std::string("opacity 0.5\n"));
     // Out of range: an error that changes nothing.
     start("panel_opacity", {seconds(1.5)});
     CHECK(g.joined().contains("the opacity must be from 0 to 1"));

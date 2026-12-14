@@ -610,7 +610,8 @@ picked where it is drawn, animation frames included.
 **Speech** stands above the speaker as it is drawn: an offset is projected through the
 speaker's own projection (scaled per axis with the speaker's effective scale, never turned or
 mirrored), the automatic position is the top centre of its projected artwork. The text itself is
-not scaled.
+not scaled. Turned artwork is boxed after turning: a rig every part's turned corners, a hit
+area its turned corners or points; the composition of depth lines uses the same bounds.
 
 **Interface scenes** have no camera: their layers and objects can be scaled, turned, mirrored
 and coloured, their items scaled and coloured (about the hotspot, also as the cursor item);

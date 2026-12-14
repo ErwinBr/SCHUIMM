@@ -650,22 +650,28 @@ std::optional<RectF> unite(const std::optional<RectF>& a, const std::optional<Re
     return RectF{left, top, right - left, bottom - top};
 }
 
-// The room-space bounds of a custom hit area at `origin`, scaled per axis by `scale`.
-RectF areaBounds(const HitArea& area, Vec2 origin, Vec2 scale)
+// The bounds of a custom hit area under `transform`: the box of its transformed corners (a
+// polygon's points), so a turned area is bounded as tightly as it is drawn.
+RectF areaBounds(const HitArea& area, const Transform2D& transform)
 {
+    std::vector<Vec2> corners;
     if (const auto* rectangle = std::get_if<RectF>(&area)) {
-        return {origin.x + rectangle->x * scale.x, origin.y + rectangle->y * scale.y, rectangle->width * scale.x,
-                rectangle->height * scale.y};
+        const float right = rectangle->x + rectangle->width;
+        const float bottom = rectangle->y + rectangle->height;
+        corners = {{rectangle->x, rectangle->y}, {right, rectangle->y}, {right, bottom}, {rectangle->x, bottom}};
+    } else {
+        corners = std::get<std::vector<Vec2>>(area);
     }
-    const auto& points = std::get<std::vector<Vec2>>(area);
-    Vec2 low = points.front();
-    Vec2 high = points.front();
-    for (const Vec2 point : points) {
-        low = {std::min(low.x, point.x), std::min(low.y, point.y)};
-        high = {std::max(high.x, point.x), std::max(high.y, point.y)};
+    Vec2 low = transform.apply(corners.front());
+    Vec2 high = low;
+    for (const Vec2 corner : corners) {
+        const Vec2 p = transform.apply(corner);
+        low = {std::min(low.x, p.x), std::min(low.y, p.y)};
+        high = {std::max(high.x, p.x), std::max(high.y, p.y)};
     }
-    return {origin.x + low.x * scale.x, origin.y + low.y * scale.y, (high.x - low.x) * scale.x, (high.y - low.y) * scale.y};
+    return {low.x, low.y, high.x - low.x, high.y - low.y};
 }
+
 
 const char* kindName(RoomDrawKind kind) noexcept
 {
@@ -747,19 +753,13 @@ std::optional<RectF> RoomInstance::compositionBounds(const ScenePlacement& item,
         if (object.showsText()) artwork = objectTextBounds(object);
         else if (const auto sprite = spriteFor(item)) artwork = sprite->destination;
         if (transparent && (artwork || object.showsText())) return std::nullopt;
-        const auto areaRect = area ? std::optional<RectF>(transformedBounds(objectAreaTransform(object, effectiveScale(object)),
-                                                                            areaBounds(*area, {}, Vec2{1.0f, 1.0f})))
+        const auto areaRect = area ? std::optional<RectF>(areaBounds(*area, toScreen * objectAreaTransform(object, effectiveScale(object))))
                                    : std::nullopt;
-        return transformed(toScreen, unite(artwork, areaRect));
+        return unite(transformed(toScreen, artwork), areaRect);
     }
     case RoomDrawKind::Actor: {
         if (transparent) return std::nullopt;
-        const ActorInstance& actor = *actors_[item.index];
-        const auto& placement = resource().actors[item.index];
-        const auto& area = placement.hitArea ? placement.hitArea : room_.actors[item.index]->hitArea;
-        return transformed(toScreen, unite(artworkBounds(actor), area ? std::optional<RectF>(areaBounds(*area, actor.position(),
-                                                                                                      actor.effectiveScale()))
-                                                                      : std::nullopt));
+        return screenFootprint(*actors_[item.index], view);
     }
     case RoomDrawKind::Item: return std::nullopt;
     }
@@ -994,11 +994,39 @@ Vec2 RoomInstance::effectiveScale(const SceneryLayer& layer) const noexcept
     return timesPerspective(layer.appearance().scale, layer.perspectiveScaling() ? perspective_.scale(layer.position()) : 1.0f);
 }
 
+std::optional<RectF> RoomInstance::turnedArtworkBounds(const ActorInstance& actor) const
+{
+    // Turned about the ground point like the drawing. A rig is boxed after turning, part by part
+    // (Pose::bounds of every sprite corner under the whole transform): boxing it first and
+    // turning the box would be larger at any angle that is not a right angle. The projection
+    // that follows has no rotation, so the box stays tight.
+    const Appearance& a = actor.appearance();
+    const Transform2D turn = rotationAbout(actor.position(), a.rotation);
+    if (actor.isRigged()) return actor.pose().bounds(turn * actor.rigTransform());
+    return transformed(turn, artworkBounds(actor)); // One rectangle: its turned box is exact.
+}
+
 std::optional<RectF> RoomInstance::artworkScreenBounds(const ActorInstance& actor, const SceneView& view) const
 {
-    // Turned about the ground point like the drawing (the whole actor, rig included).
+    return transformed(projectionOf(actor.appearance(), view), turnedArtworkBounds(actor));
+}
+
+std::optional<RectF> RoomInstance::screenFootprint(const ActorInstance& actor, const SceneView& view) const
+{
+    // The turned artwork and the turned hit area, each boxed after turning (a box turned after
+    // boxing would be larger at any angle that is not a right angle).
+    const auto index = static_cast<std::size_t>(std::ranges::find_if(actors_, [&](const auto& a) { return a.get() == &actor; }) -
+                                                actors_.begin());
+    if (index >= actors_.size()) return std::nullopt;
+    const auto& placement = resource().actors[index];
+    const auto& area = placement.hitArea ? placement.hitArea : room_.actors[index]->hitArea;
     const Appearance& a = actor.appearance();
-    return transformed(projectionOf(a, view) * rotationAbout(actor.position(), a.rotation), artworkBounds(actor));
+    const Vec2 scale = actor.effectiveScale();
+    const auto areaRect = area ? std::optional<RectF>(areaBounds(*area, projectionOf(a, view) * rotationAbout(actor.position(), a.rotation) *
+                                                                             Transform2D::translation(actor.position()) *
+                                                                             Transform2D::scaling(scale.x, scale.y)))
+                               : std::nullopt;
+    return unite(artworkScreenBounds(actor, view), areaRect);
 }
 
 std::optional<RectF> RoomInstance::artworkScreenBounds(const RoomObject& object, const SceneView& view) const

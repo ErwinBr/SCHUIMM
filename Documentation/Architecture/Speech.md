@@ -226,7 +226,9 @@ Every frame, a line's **anchor** is found in virtual-screen coordinates:
 Room positions go through the camera, and a room speaker's offset and artwork through its own
 projection (parallax and zoom factor, [Rooms.md](Rooms.md#projection-and-appearance)); an offset
 is never turned or mirrored with the artwork, while the automatic position stands above the
-artwork as it is drawn, turned (actors included). The text itself always stays upright. Interface objects and items use their scene's screen
+artwork as it is drawn, turned (actors included): the box of the turned artwork itself, a rig
+part by part, so a turned rig's line stands just above its highest turned part, not above a
+turned box of the whole rig. The text itself always stays upright. Interface objects and items use their scene's screen
 position. An item that is in no visible scene, and a line without a speaker, stand at the default
 narration point: the screen centre, one third down.
 

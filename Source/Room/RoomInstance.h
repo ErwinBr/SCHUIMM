@@ -444,6 +444,9 @@ public:
     // applied; conservative), and the projection of its room position; for speech.
     [[nodiscard]] std::optional<RectF> artworkScreenBounds(const ActorInstance& actor, const SceneView& view) const;
     [[nodiscard]] std::optional<RectF> artworkScreenBounds(const RoomObject& object, const SceneView& view) const;
+    // The screen rectangle an actor of this room takes in scene composition (depth lines): its
+    // turned artwork and its turned hit area, each boxed after turning. Null for another room's.
+    [[nodiscard]] std::optional<RectF> screenFootprint(const ActorInstance& actor, const SceneView& view) const;
     [[nodiscard]] static Transform2D projectionOf(const Appearance& appearance, const SceneView& view) noexcept
     {
         return sceneProjection(view, appearance.parallax, appearance.zoomFactor);
@@ -535,6 +538,8 @@ public:
     // The room rectangle an actor's current frame, or an object's sprite, frame or text, covers;
     // nullopt for an entity without artwork (speech places itself above it, Speech.md).
     [[nodiscard]] std::optional<RectF> artworkBounds(const ActorInstance& actor) const;
+    // The room-space bounds of an actor's artwork turned by its rotation (before projection).
+    [[nodiscard]] std::optional<RectF> turnedArtworkBounds(const ActorInstance& actor) const;
     [[nodiscard]] std::optional<RectF> artworkBounds(const RoomObject& object) const;
     // An object's artwork as drawn: scaled by its perspective about its position, then mirrored.
     [[nodiscard]] std::optional<RoomSprite> objectSprite(const RoomObject& object) const;

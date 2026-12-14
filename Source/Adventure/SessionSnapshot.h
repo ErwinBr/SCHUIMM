@@ -40,7 +40,9 @@ namespace schuimm::adventure {
 inline constexpr std::uint32_t snapshotSchemaVersion = 14;
 // The engine's semantic compatibility version: raised by hand when the engine starts to
 // interpret the same content or state differently (Snapshots.md, "Compatibility").
-inline constexpr std::uint32_t engineCompatibilityVersion = 1;
+// 2: eased progress and colour channels computed bit-identically on every build (std::fma,
+// integer channels), so a saved tint in the middle of a tint_to() can differ by one step.
+inline constexpr std::uint32_t engineCompatibilityVersion = 2;
 
 // What a snapshot was made for. Every component must match for a restore.
 struct SnapshotCompatibility {

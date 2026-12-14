@@ -555,7 +555,9 @@ private:
         script::CoroutineHandle handler; // Valid once the event invocation is dispatched.
         bool dispatchQueued = false;
     };
-    enum class InteractionSelection { PendingForActor, AllForActor };
+    // PendingForActor: not yet dispatched; PendingSpatialForActor: likewise, but only with a room
+    // target (approaching, or arrived and waiting for its handler); AllForActor: running too.
+    enum class InteractionSelection { PendingForActor, PendingSpatialForActor, AllForActor };
     struct Playback {
         script::ObjectRef entity;
         bool actor = false;

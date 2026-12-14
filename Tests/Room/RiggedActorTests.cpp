@@ -1133,6 +1133,77 @@ Vec2 turned90(Vec2 anchor, Vec2 local) { return {anchor.x - local.y, anchor.y + 
 
 } // namespace
 
+// A rig is bounded as it is drawn when it turns: every part's corners turned, then boxed. Two thin
+// parts far apart on a diagonal leave the corners of the rig's own box empty, so turning that box
+// instead would give a much larger rectangle (automatic speech would stand too high). A turned
+// polygon hit area is bounded by its turned points likewise.
+SCHUIMM_TEST(ActorRotation_TurnedRigsAreBoundedByTheirTurnedParts)
+{
+    RigScene scene;
+    scene.write("spread.rig.json", R"({ "version": 1, "nodes": [
+        { "name": "root" },
+        { "name": "low", "parent": "root", "position": [-40, 0], "sprite": { "image": "body.png", "pivot": [2, 8] } },
+        { "name": "high", "parent": "root", "position": [40, -40], "sprite": { "image": "body.png", "pivot": [2, 8] } } ] })");
+    scene.write("still.clip.json", R"({ "version": 1, "fps": 10, "length": 10, "loop": true, "tracks": [
+        { "node": "root", "property": "position", "keyframes": [ { "frame": 0, "value": [0, 0] } ] } ] })");
+    scene.write("spread.actor.json", R"({ "version": 1, "id": "spread", "rig": "spread.rig.json",
+        "animations": { "idle": { "any": { "clip": "still.clip.json" } } },
+        "default_animation": "idle", "default_facing": "south" })");
+    scene.write("test.room.json", R"({ "version": 1, "id": "test", "size": { "width": 400, "height": 400 },
+        "actors": [
+          { "id": "spread", "actor": "spread.actor.json", "position": [200, 200] },
+          { "id": "fenced", "actor": "spread.actor.json", "position": [100, 300],
+            "hit_area": { "type": "polygon", "points": [[-30, -2], [30, -2], [30, 2], [-30, 2]] } } ] })");
+    auto room = scene.create();
+    ActorInstance& spread = actorOf(*room, "spread");
+    const SceneView view{{400, 400}, {200, 200}, 1.0f, false}; // Room and screen coincide.
+    // The parts' corners relative to the ground point: x [-42, -38] y [-8, 0], x [38, 42] y [-48, -40].
+    const std::vector<Vec2> corners{{-42, -8}, {-38, -8}, {-38, 0}, {-42, 0}, {38, -48}, {42, -48}, {42, -40}, {38, -40}};
+    const auto turnedBox = [](const std::vector<Vec2>& points, Vec2 anchor, float degrees) {
+        const double radians = static_cast<double>(degrees) * 3.14159265358979323846 / 180.0;
+        const auto c = static_cast<float>(std::cos(radians));
+        const auto s = static_cast<float>(std::sin(radians));
+        Vec2 low{1e9f, 1e9f};
+        Vec2 high{-1e9f, -1e9f};
+        for (const Vec2 p : points) {
+            const Vec2 q{anchor.x + p.x * c - p.y * s, anchor.y + p.x * s + p.y * c};
+            low = {std::min(low.x, q.x), std::min(low.y, q.y)};
+            high = {std::max(high.x, q.x), std::max(high.y, q.y)};
+        }
+        return RectF{low.x, low.y, high.x - low.x, high.y - low.y};
+    };
+    // Unturned: the rig's own box.
+    CHECK(sameRect(room->artworkScreenBounds(spread, view), {158, 152, 84, 48}));
+    const std::vector<Vec2> rigBox{{-42, -48}, {42, -48}, {42, 0}, {-42, 0}};
+    for (const float degrees : {30.0f, 45.0f, 300.0f}) {
+        Appearance a = spread.appearance();
+        a.rotation = degrees;
+        REQUIRE(spread.setAppearance(a).has_value());
+        const auto bounds = room->artworkScreenBounds(spread, view);
+        CHECK(sameRect(bounds, turnedBox(corners, {200, 200}, degrees)));
+        // Strictly inside the turned box of the whole rig.
+        const RectF loose = turnedBox(rigBox, {200, 200}, degrees);
+        REQUIRE(bounds.has_value());
+        CHECK(bounds->width * bounds->height < loose.width * loose.height - 100.0f);
+        // Composition bounds agree (no hit area).
+        CHECK(sameRect(room->screenFootprint(spread, view), *bounds));
+    }
+
+    // A thin polygon area turned 45 degrees: its turned points, not its turned box.
+    ActorInstance& fenced = actorOf(*room, "fenced");
+    Appearance a = fenced.appearance();
+    a.rotation = 45.0f;
+    REQUIRE(fenced.setAppearance(a).has_value());
+    const RectF area = turnedBox({{-30, -2}, {30, -2}, {30, 2}, {-30, 2}}, {100, 300}, 45.0f);
+    const auto artwork = room->artworkScreenBounds(fenced, view);
+    REQUIRE(artwork.has_value());
+    const float left = std::min(area.x, artwork->x);
+    const float top = std::min(area.y, artwork->y);
+    const float right = std::max(area.x + area.width, artwork->x + artwork->width);
+    const float bottom = std::max(area.y + area.height, artwork->y + artwork->height);
+    CHECK(sameRect(room->screenFootprint(fenced, view), {left, top, right - left, bottom - top}));
+}
+
 SCHUIMM_TEST(ActorRotation_TurnsDrawingPickingAndBoundsAboutTheGroundPoint)
 {
     RigScene scene;

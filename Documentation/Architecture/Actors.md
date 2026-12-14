@@ -523,8 +523,9 @@ never taken with an idle pending.
 
 `move_to(actor, position, seconds)` slides an actor in a straight line over a duration, with an
 easing ([Adventure.md](Adventure.md#animated-properties)). It is not a walk: no path, no
-walkable area, no facing and no walk animation. It stops a walk in progress, and a walk that
-starts replaces it from where the actor is. Use it for being pushed, falling or carried; use
+walkable area, no facing and no walk animation. It stops a walk in progress and ends an
+interaction that has not started its handler (approaching, or arrived), and a walk that starts
+replaces it from where the actor is. Use it for being pushed, falling or carried; use
 `walk_to` or `force_walk_to` for walking.
 
 The actor's other animated properties go on while it walks or slides: `rotate` turns the whole

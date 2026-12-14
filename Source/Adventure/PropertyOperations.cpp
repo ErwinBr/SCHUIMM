@@ -102,10 +102,9 @@ std::uint32_t colorAt(const ColorChange& change, double elapsed, double duration
     if (progress >= 1.0) return change.destination;
     std::uint32_t color = 0;
     for (const int shift : {24, 16, 8, 0}) {
-        const double from = static_cast<double>((change.start >> shift) & 0xFFu);
-        const double to = static_cast<double>((change.destination >> shift) & 0xFFu);
-        const double channel = std::clamp(std::round(from + (to - from) * progress), 0.0, 255.0);
-        color |= static_cast<std::uint32_t>(channel) << shift;
+        const auto from = static_cast<std::uint8_t>((change.start >> shift) & 0xFFu);
+        const auto to = static_cast<std::uint8_t>((change.destination >> shift) & 0xFFu);
+        color |= std::uint32_t{interpolateChannel(from, to, progress)} << shift;
     }
     return color;
 }
@@ -258,8 +257,13 @@ Result<script::CompletionRef> AdventureContext::startPropertyOperation(const Val
     const script::ObjectRef handle = targetValue.asReference();
     cancelPropertyOperation(handle, property, "replaced");
     // Moving an actor stops its walk, and an approach waiting to confirm its arrival with it.
+    // It also ends an interaction with a room target that has not reached its handler: one still
+    // approaching, and one that arrived and waits for its dispatch (its request and position
+    // still match until the move advances). A running handler and an interaction with an
+    // interface object or an item go on.
     if (property == AnimatedProperty::Position && target->entity.actor != nullptr) {
         room::ActorInstance& actor = *target->entity.actor;
+        cancelInteractions(actor.handle(), InteractionSelection::PendingSpatialForActor, "stopped");
         actor.stopWalking();
         for (std::size_t i = walks_.size(); i-- > 0;) {
             if (walks_[i].actor != actor.handle()) continue;
@@ -308,7 +312,14 @@ Result<script::CompletionRef> AdventureContext::fadeInterface(const Value& scene
     InterfaceScene& interface = **scene;
     const bool fading = propertyAnimated(interface.handle(), AnimatedProperty::Opacity);
     if (in && interface.visible() && interface.opacity() >= 1.0f && !fading) return script::CompletionRef{}; // Shown already.
-    if (!in && !interface.visible()) return script::CompletionRef{};                                     // Hidden already.
+    if (!in && !interface.visible()) {
+        // Hidden already: nothing to do, unless a fade_to() changes its opacity. Then the last
+        // request wins: the opacity goes to 0 like fade_to(0), and the scene stays hidden (there
+        // is nothing to hide on completion).
+        if (!fading) return script::CompletionRef{};
+        return startPropertyOperation(sceneValue, AnimatedProperty::Opacity, LevelChange{0.0f, 0.0f}, seconds, Easing::Linear,
+                                      false);
+    }
     if (in && !interface.visible()) {
         // Shown from transparent (a fade_to() of the hidden scene gives way).
         cancelPropertyOperation(interface.handle(), AnimatedProperty::Opacity, "replaced");

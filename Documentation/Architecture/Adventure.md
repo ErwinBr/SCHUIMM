@@ -740,7 +740,7 @@ func open_pause_menu():
 | Function | Category | Notes |
 |---|---|---|
 | `fade_in(target: interface, duration: float)` | suspending | shows a hidden scene at once, at opacity 0, and fades it in; a shown scene completes at once |
-| `fade_out(target: interface, duration: float)` | suspending | fades the scene out, then hides it; a hidden scene completes at once |
+| `fade_out(target: interface, duration: float)` | suspending | fades the scene out, then hides it; a hidden scene completes at once, unless a `fade_to` is changing its opacity (below) |
 | `fade_to(target: interface, opacity: float, duration: float[, easing: Easing])` | suspending | changes the opacity (0 to 1); never shows or hides the scene |
 | `get_opacity(target: interface) -> float` | immediate | the group opacity |
 | `set_opacity(target: interface, opacity: float)` | immediate | sets the group opacity at once; never shows or hides the scene |
@@ -753,6 +753,10 @@ func open_pause_menu():
   completes (at once for a duration of 0). A `fade_out` replaced by another fade, or ended by
   `set_opacity`, by cancelling its caller or by unloading the scene, never hides it: the scene
   stays shown at the opacity it reached.
+* **A hidden scene.** `fade_out` on a hidden scene whose opacity rests does nothing (the opacity
+  stays). While a `fade_to` changes a hidden scene's opacity, the last request wins: `fade_out`
+  replaces it (its caller is cancelled) and takes the opacity to 0 over the duration, like
+  `fade_to(scene, 0, duration)`; the scene stays hidden.
 * **`set_opacity`** ends a fade (its caller is cancelled) and keeps the visibility.
   **`set_visible`** ends a fade and restores full opacity. When the game session stops for an
   error, a fading scene is left opaque.
@@ -1609,7 +1613,10 @@ and the perspective scale of a room's scale map multiplies it as always
 visible, interactive and animated; as with `set_opacity`, fully transparent artwork is not
 picked. **Tint** is an opaque `"#RRGGBB"`; each channel is rounded from the start and the
 destination at the current progress (never from the previous frame's colour), so it ends
-exactly on the colour. The light map is the room's and stays apart: `get_tint` returns the tint
+exactly on the colour. The rounding is in integers: the progress as a 32-bit fraction
+`P = floor(progress · 2³²)`, the channel `from ± round(|to − from| · P / 2³²)` with halves away
+from the start, so rising and falling channels round alike, and every build gives the same
+colour (`#030303` to `#000000`, five sixths of the way: `#010101`). The light map is the room's and stays apart: `get_tint` returns the tint
 alone.
 
 **Values.** The position is the one `set_position` takes: room coordinates for room entities,
@@ -1617,7 +1624,9 @@ virtual-screen coordinates for an interface (its origin), for its objects and la
 items placed in it. With `t = elapsed / duration`, every value is
 `start + (destination − start) · ease(t)` (the camera's easings, "The camera" above), computed
 in double precision from the value when the operation began, never from the previous
-frame's. So the frame rate does not change where the entity is at a given time, and the
+frame's. Each product that meets a sum, in the easing and here, is one fused multiply-add
+(`std::fma`, correctly rounded everywhere), so every compiler and processor computes the same
+bits and a save restores on any platform. So the frame rate does not change where the entity is at a given time, and the
 operation ends exactly at the destination, never beyond it.
 
 **Requests.** The duration is from 0 to 3600 seconds. The whole request is checked before
@@ -1637,8 +1646,11 @@ of a replaced caller never touches its replacement. The setter of the property
 (its caller is cancelled); the others go on.
 
 **Walking.** `move_to` of an actor stops its walk (the walk's caller is cancelled "stopped",
-and so is an approach of `walk_to_entity` or `interact`) and the actor turns idle as after any
-stopped walk. During the operation, the actor's facing and animation stay as they are: it
+and so is an approach of `walk_to_entity`) and the actor turns idle as after any stopped walk.
+It also ends ("stopped") every interaction of the actor with a room target that has not reached
+its handler: one still approaching, and one that arrived and waits for its handler to start
+(even in the same update). A handler that already runs goes on, and so does an interaction with
+an interface object or an item, which waits for no position. During the operation, the actor's facing and animation stay as they are: it
 slides in a straight line, through obstacles and outside the walkable area if the destination
 is there, and nothing is navigated. A walk that starts (`walk_to`, `force_walk_to`,
 `walk_to_entity`, an interaction's approach, or an approach replanned for a moving target)

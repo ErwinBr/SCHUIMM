@@ -2952,6 +2952,39 @@ SCHUIMM_TEST(AnimatedProperties_SecondThoughtsRoundTripAtEveryFrame)
 // A restored operation ends as the original would: replaced by a new one or by a setter, its
 // caller cancelled (the restored abandon handler stops it where it is, and a fade_out() never
 // hides), or completed once.
+// A tint saved where its rounding is closest to a half (the review's case: #030303 to #000000,
+// five sixths of the way) restores and validates: every build computes the same colour.
+SCHUIMM_TEST(AnimatedProperties_ATintAtARoundingBoundaryRoundTrips)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("darken_cook");
+    room::ActorInstance& cook = *w.runtime().activeRoom()->actor("cook");
+    w.frames(1, 0.0); // The spawned operation starts.
+    w.frames(40, 0.125); // 5 of 6 seconds, exactly.
+    CHECK_EQ(cook.appearance().tint, 0x010101FFu);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    auto decoded = decodeSessionSnapshot(encodeSessionSnapshot(*snapshot));
+    REQUIRE(decoded.has_value());
+    REQUIRE(w.session->restoreSnapshot(*decoded).has_value());
+    room::ActorInstance& restored = *w.runtime().activeRoom()->actor("cook");
+    CHECK_EQ(restored.appearance().tint, 0x010101FFu);
+    w.frames(8, 0.125);
+    CHECK_EQ(restored.appearance().tint, 0x000000FFu);
+    w.frames(4, 0.125);
+    CHECK(w.runtime().context().propertyOperations().empty());
+    CHECK(w.joined().contains("cook dark\n"));
+    // One step either way is not where the operation puts it.
+    for (const std::uint32_t tint : {0x000000FFu, 0x020202FFu}) {
+        expectRejected(w, *snapshot, "tint one step off", "elapsed", [tint](SessionSnapshot& s) {
+            for (auto& actor : s.world.room->actors) {
+                if (actor.id == "cook") actor.state.appearance.tint = tint;
+            }
+        });
+    }
+}
+
 SCHUIMM_TEST(AnimatedProperties_RestoredOperationsEndLikeTheirOriginals)
 {
     WorldGame w;

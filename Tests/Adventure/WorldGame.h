@@ -728,6 +728,14 @@ func tint_pennant():
 	tint_to(get_layer("pennant"), "#0000FF", 1.0)
 	print("never: the pennant was set")
 
+func darken_cook():
+	set_tint(get_actor("cook"), "#030303")
+	spawn darken_cook_slowly()
+
+func darken_cook_slowly():
+	tint_to(get_actor("cook"), "#000000", 6.0)
+	print("cook dark")
+
 func show_hud():
 	fade_in(get_interface("hud"), 0.5)
 	print("hud shown")
