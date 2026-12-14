@@ -2,6 +2,8 @@
 
 #include "Animation/KeyframeClipBinary.h"
 #include "Animation/KeyframeClipLoader.h"
+#include "Room/RoomResourceLoader.h"
+#include "Room/SceneRecords.h"
 #include "Core/Common/BinaryIO.h"
 #include "Core/Common/Sha256.h"
 #include "Core/Common/StringBuilder.h"
@@ -14,32 +16,49 @@
 
 namespace schuimm::adventure {
 
-namespace {
-
-constexpr char recordMagic[4] = {'S', 'C', 'K', 'R'};
-constexpr std::uint16_t recordVersion = 1;
-constexpr std::uint64_t maxClipSourceBytes = 16u << 20;
-constexpr std::uint64_t maxRecordBytes = 16u << 20;
-constexpr std::size_t maxRecordPathBytes = 4096;
-// The options that change a converted clip. None yet: -O0/-O1 change the bytecode only.
-constexpr std::string_view clipOptions = "";
-
-struct SheetDependency {
-    AssetPath path;
-    Sha256Digest digest{};
+struct CompiledAssetCache::Kind {
+    std::string_view label; // In the reuse key: "schuimm compiled keyframe clip", ...
+    std::uint32_t compilerVersion;
+    std::uint16_t formatMajor;
+    std::uint16_t formatMinor;
+    std::uint64_t maxOutputBytes;
+    std::string_view what; // In messages: "compiled clip", ...
 };
 
-struct ImageDependency {
-    AssetPath path;
-    Extent2D size{};
-};
-
-struct Record {
+struct CompiledAssetCache::Record {
+    struct Sheet {
+        AssetPath path;
+        Sha256Digest digest{};
+    };
+    struct Image {
+        AssetPath path;
+        Extent2D size{};
+    };
     Sha256Digest key{};
     Sha256Digest output{};
-    std::vector<SheetDependency> sheets;
-    std::vector<ImageDependency> images;
+    std::vector<Sheet> sheets; // Keyframe clips only.
+    std::vector<Image> images; // Keyframe clips only.
 };
+
+namespace {
+
+using Kind = CompiledAssetCache::Kind;
+using Record = CompiledAssetCache::Record;
+
+constexpr Kind clipKind{"schuimm compiled keyframe clip", clipCompilerVersion, animation::compiledClipFormatMajor,
+                        animation::compiledClipFormatMinor, animation::maxCompiledClipBytes, "compiled clip"};
+constexpr Kind roomKind{"schuimm compiled room", roomCompilerVersion, room::compiledRoomFormatMajor,
+                        room::compiledRoomFormatMinor, room::maxCompiledSceneBytes, "compiled room"};
+constexpr Kind interfaceKind{"schuimm compiled interface", interfaceCompilerVersion, room::compiledInterfaceFormatMajor,
+                             room::compiledInterfaceFormatMinor, room::maxCompiledSceneBytes, "compiled interface"};
+
+constexpr char recordMagic[4] = {'S', 'C', 'A', 'R'};
+constexpr std::uint16_t recordVersion = 1;
+constexpr std::uint64_t maxSourceBytes = 16u << 20;
+constexpr std::uint64_t maxRecordBytes = 16u << 20;
+constexpr std::size_t maxRecordPathBytes = 4096;
+// The options that change a converted resource. None yet: -O0/-O1 change the bytecode only.
+constexpr std::string_view resourceOptions = "";
 
 void writeDigest(ByteWriter& out, const Sha256Digest& digest)
 {
@@ -54,16 +73,16 @@ bool readDigest(ByteReader& in, Sha256Digest& digest)
     return true;
 }
 
-Sha256Digest reuseKey(const AssetPath& clip, std::span<const std::byte> source)
+Sha256Digest reuseKey(const Kind& kind, const AssetPath& source, std::span<const std::byte> bytes)
 {
     ByteWriter key;
-    key.string("schuimm compiled keyframe clip");
-    key.u32(clipCompilerVersion);
-    key.u16(animation::compiledClipFormatMajor);
-    key.u16(animation::compiledClipFormatMinor);
-    key.string(clipOptions);
-    key.string(clip.view());
-    writeDigest(key, Sha256::of(source));
+    key.string(kind.label);
+    key.u32(kind.compilerVersion);
+    key.u16(kind.formatMajor);
+    key.u16(kind.formatMinor);
+    key.string(resourceOptions);
+    key.string(source.view());
+    writeDigest(key, Sha256::of(bytes));
     return Sha256::of(std::span<const std::byte>(key.data()));
 }
 
@@ -94,7 +113,7 @@ Sha256Digest sheetDigest(const animation::SpriteSheet& sheet)
     return Sha256::of(std::span<const std::byte>(out.data()));
 }
 
-std::vector<std::byte> encodeRecord(const Record& record)
+std::vector<std::byte> encodeRecord(const CompiledAssetCache::Record& record)
 {
     ByteWriter out;
     for (const char c : recordMagic) out.u8(static_cast<std::uint8_t>(c));
@@ -102,12 +121,12 @@ std::vector<std::byte> encodeRecord(const Record& record)
     writeDigest(out, record.key);
     writeDigest(out, record.output);
     out.u32(static_cast<std::uint32_t>(record.sheets.size()));
-    for (const SheetDependency& sheet : record.sheets) {
+    for (const auto& sheet : record.sheets) {
         out.string(sheet.path.view());
         writeDigest(out, sheet.digest);
     }
     out.u32(static_cast<std::uint32_t>(record.images.size()));
-    for (const ImageDependency& image : record.images) {
+    for (const auto& image : record.images) {
         out.string(image.path.view());
         out.i32(image.size.width);
         out.i32(image.size.height);
@@ -116,7 +135,7 @@ std::vector<std::byte> encodeRecord(const Record& record)
 }
 
 // Nothing for a damaged or foreign record: the clip is then simply converted again.
-std::optional<Record> decodeRecord(std::span<const std::byte> data)
+std::optional<CompiledAssetCache::Record> decodeRecord(std::span<const std::byte> data)
 {
     ByteReader in(data);
     for (const char c : recordMagic) {
@@ -124,7 +143,7 @@ std::optional<Record> decodeRecord(std::span<const std::byte> data)
         if (!in.u8(byte) || byte != static_cast<std::uint8_t>(c)) return std::nullopt;
     }
     std::uint16_t version = 0;
-    Record record;
+    CompiledAssetCache::Record record;
     if (!in.u16(version) || version != recordVersion || !readDigest(in, record.key) || !readDigest(in, record.output)) {
         return std::nullopt;
     }
@@ -183,84 +202,140 @@ Result<CompiledAssetCache> CompiledAssetCache::open(std::string_view directory)
     return cache;
 }
 
-room::KeyframeClipSource CompiledAssetCache::clipSource(const AssetLocator& sources)
+void CompiledAssetCache::count(const AssetPath& source, bool converted)
 {
-    return [this, &sources](const AssetPath& clip, room::ActorLibrary& library) { return load(sources, clip, library); };
+    if (!counted_.insert(source).second) return;
+    if (converted) {
+        ++report_.converted;
+        report_.convertedAssets.push_back(source);
+    } else {
+        ++report_.reused;
+    }
 }
 
-Result<animation::KeyframeClip> CompiledAssetCache::load(const AssetLocator& sources, const AssetPath& clip,
-                                                         room::ActorLibrary& library)
+// decode(bytes) -> Result<T>: the output; convert(bytes) -> Result<T>: the JSON loader;
+// encode(T) -> bytes; dependencies(T, Record&) -> Status: what the conversion read;
+// current(const Record&) -> bool: whether those dependencies are unchanged; validate(T) -> Status:
+// the build's checks against other files, on reused and converted resources alike (before
+// anything is written).
+template <class T, class Decode, class Convert, class Encode, class Dependencies, class Current, class Validate>
+Result<T> CompiledAssetCache::compile(const Kind& kind, const AssetLocator& sources, const AssetPath& source,
+                                      const Result<AssetPath>& output, Decode decode, Convert convert, Encode encode,
+                                      Dependencies dependencies, Current current, Validate validate)
 {
-    auto outputPath = animation::compiledClipPath(clip);
-    if (!outputPath) return std::unexpected(outputPath.error());
-    const std::string outputFile = path::join(output_, outputPath->view());
-    const std::string recordFile = path::join(records_, concat(clip.view(), ".record"));
+    if (!output) return std::unexpected(output.error());
+    if (const auto [claimed, inserted] = outputs_.try_emplace(*output, source); !inserted && claimed->second != source) {
+        return makeError(ErrorCode::InvalidData, concat(source.view(), ": its ", kind.what, " '", output->view(),
+                                                        "' is also the compiled file of '", claimed->second.view(),
+                                                        "'; rename one of them"));
+    }
+    const std::string outputFile = path::join(output_, output->view());
+    const std::string recordFile = path::join(records_, concat(source.view(), ".record"));
 
-    auto source = sources.readBytes(clip, maxClipSourceBytes);
-    if (!source) return std::unexpected(source.error());
-    const Sha256Digest key = reuseKey(clip, *source);
+    auto bytes = sources.readBytes(source, maxSourceBytes);
+    if (!bytes) return std::unexpected(bytes.error());
+    const Sha256Digest key = reuseKey(kind, source, *bytes);
 
     // Reuse: the same key, the same dependencies and an intact output.
-    const auto reuse = [&]() -> std::optional<animation::KeyframeClip> {
+    const auto reuse = [&]() -> std::optional<T> {
         auto recordBytes = fs::readFile(recordFile, maxRecordBytes);
         if (!recordBytes) return std::nullopt;
         const auto record = decodeRecord(*recordBytes);
-        if (!record || record->key != key) return std::nullopt;
-        for (const SheetDependency& dependency : record->sheets) {
-            auto sheet = library.loadSpriteSheet(dependency.path);
-            if (!sheet || sheetDigest(**sheet) != dependency.digest) return std::nullopt;
-        }
-        for (const ImageDependency& dependency : record->images) {
-            auto size = library.imageSize(dependency.path);
-            if (!size || size->width != dependency.size.width || size->height != dependency.size.height) return std::nullopt;
-        }
-        auto output = fs::readFile(outputFile, animation::maxCompiledClipBytes);
-        if (!output || Sha256::of(std::span<const std::byte>(*output)) != record->output) return std::nullopt;
-        auto decoded = animation::decodeKeyframeClipBinary(*output, clip.view());
+        if (!record || record->key != key || !current(*record)) return std::nullopt;
+        auto stored = fs::readFile(outputFile, kind.maxOutputBytes);
+        if (!stored || Sha256::of(std::span<const std::byte>(*stored)) != record->output) return std::nullopt;
+        auto decoded = decode(std::span<const std::byte>(*stored), source.view());
         if (!decoded) return std::nullopt;
         return std::move(*decoded);
     };
     if (auto reused = reuse()) {
-        ++report_.reused;
+        if (auto status = validate(*reused); !status) return std::unexpected(status.error());
+        count(source, false);
         return std::move(*reused);
     }
 
     // Convert: the JSON loader validates and reports source fields.
-    const animation::ImageSizeFunction imageSize = [&library](const AssetPath& image) { return library.imageSize(image); };
-    const animation::SpriteSheetFunction spriteSheet = [&library](const AssetPath& sheet) {
-        return library.loadSpriteSheet(sheet);
-    };
-    auto clipData = animation::decodeKeyframeClip(*source, clip.view(), imageSize, spriteSheet);
-    if (!clipData) return std::unexpected(clipData.error());
-    const std::vector<std::byte> encoded = animation::encodeKeyframeClip(*clipData);
-    if (auto check = animation::decodeKeyframeClipBinary(encoded, clip.view()); !check || *check != *clipData) {
+    auto value = convert(std::span<const std::byte>(*bytes));
+    if (!value) return std::unexpected(value.error());
+    if (auto status = validate(*value); !status) return std::unexpected(status.error());
+    const std::vector<std::byte> encoded = encode(*value);
+    if (auto check = decode(std::span<const std::byte>(encoded), source.view()); !check || !(*check == *value)) {
         return makeError(ErrorCode::InvalidState,
-                         concat(clip.view(), ": the compiled clip does not decode to the same clip",
+                         concat(source.view(), ": the ", kind.what, " does not decode to the same resource",
                                 check ? "" : concat(" (", check.error().message, ")")));
     }
-
     Record record;
     record.key = key;
     record.output = Sha256::of(std::span<const std::byte>(encoded));
-    for (const AssetPath& sheetPath : clipData->spriteSheets) {
-        auto sheet = library.loadSpriteSheet(sheetPath);
-        if (!sheet) return std::unexpected(sheet.error());
-        record.sheets.push_back({sheetPath, sheetDigest(**sheet)});
-    }
-    for (const AssetPath& image : clipData->images) {
-        auto size = library.imageSize(image);
-        if (!size) return std::unexpected(size.error());
-        record.images.push_back({image, *size});
-    }
+    if (auto status = dependencies(*value, record); !status) return std::unexpected(status.error());
     if (auto status = writeAtomically(outputFile, encoded); !status) {
-        return makeError(status.error().code, concat(clip.view(), ": writing the compiled clip: ", status.error().message));
+        return makeError(status.error().code, concat(source.view(), ": writing the ", kind.what, ": ", status.error().message));
     }
     if (auto status = writeAtomically(recordFile, encodeRecord(record)); !status) {
-        return makeError(status.error().code, concat(clip.view(), ": writing its cache record: ", status.error().message));
+        return makeError(status.error().code, concat(source.view(), ": writing its cache record: ", status.error().message));
     }
-    ++report_.converted;
-    report_.convertedClips.push_back(clip);
-    return std::move(*clipData);
+    count(source, true);
+    return value;
+}
+
+room::ResourceSources CompiledAssetCache::sources(const AssetLocator& sources)
+{
+    const auto noDependencies = [](const auto&, Record&) -> Status { return {}; };
+    const auto unchanged = [](const Record&) { return true; };
+    const auto valid = [](const auto&) -> Status { return {}; };
+
+    room::ResourceSources out;
+    out.clips = [this, &sources, valid](const AssetPath& clip, room::ActorLibrary& library) {
+        const animation::ImageSizeFunction imageSize = [&library](const AssetPath& image) { return library.imageSize(image); };
+        const animation::SpriteSheetFunction spriteSheet = [&library](const AssetPath& sheet) {
+            return library.loadSpriteSheet(sheet);
+        };
+        return compile<animation::KeyframeClip>(
+            clipKind, sources, clip, animation::compiledClipPath(clip), animation::decodeKeyframeClipBinary,
+            [&](std::span<const std::byte> bytes) {
+                return animation::decodeKeyframeClip(bytes, clip.view(), imageSize, spriteSheet);
+            },
+            animation::encodeKeyframeClip,
+            [&library](const animation::KeyframeClip& value, Record& record) -> Status {
+                for (const AssetPath& sheetPath : value.spriteSheets) {
+                    auto sheet = library.loadSpriteSheet(sheetPath);
+                    if (!sheet) return std::unexpected(sheet.error());
+                    record.sheets.push_back({sheetPath, sheetDigest(**sheet)});
+                }
+                for (const AssetPath& image : value.images) {
+                    auto size = library.imageSize(image);
+                    if (!size) return std::unexpected(size.error());
+                    record.images.push_back({image, *size});
+                }
+                return {};
+            },
+            [&library](const Record& record) {
+                for (const auto& dependency : record.sheets) {
+                    auto sheet = library.loadSpriteSheet(dependency.path);
+                    if (!sheet || sheetDigest(**sheet) != dependency.digest) return false;
+                }
+                for (const auto& dependency : record.images) {
+                    auto size = library.imageSize(dependency.path);
+                    if (!size || size->width != dependency.size.width || size->height != dependency.size.height) return false;
+                }
+                return true;
+            },
+            valid);
+    };
+    out.rooms = [this, &sources, noDependencies, unchanged](const AssetPath& room) {
+        return compile<room::RoomResource>(
+            roomKind, sources, room, room::compiledRoomPath(room), room::decodeRoomRecord,
+            [&room](std::span<const std::byte> bytes) { return room::decodeRoomResource(bytes, room.view()); },
+            room::encodeRoomRecord, noDependencies, unchanged,
+            [&](const room::RoomResource& value) { return room::verifyRoomAssets(value, sources, room.view()); });
+    };
+    out.interfaces = [this, &sources, noDependencies, unchanged, valid](const AssetPath& scene) {
+        return compile<room::InterfaceResource>(
+            interfaceKind, sources, scene, room::compiledInterfacePath(scene), room::decodeInterfaceRecord,
+            [&scene](std::span<const std::byte> bytes) { return room::decodeInterfaceResource(bytes, scene.view()); },
+            room::encodeInterfaceRecord, noDependencies, unchanged, valid);
+    };
+    return out;
 }
 
 } // namespace schuimm::adventure

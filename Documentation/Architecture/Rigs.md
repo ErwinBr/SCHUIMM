@@ -169,7 +169,7 @@ Actors/Puppet/wave.clip.json: tracks[0].node: rig 'puppet' has no node 'hed' (th
 Property kinds and values are checked when the clip is loaded, so an incompatible rig and clip
 are always rejected before playback, never discovered during it.
 
-A [compiled clip](Adventure.md#compiled-keyframe-clips) (`*.clipb`) decodes into the same
+A [compiled clip](Adventure.md#compiled-resources) (`*.clipb`) decodes into the same
 `KeyframeClip` and binds the same way, so one binary serves every rig that names the clip. Rigs
 are not part of a compiled clip's reuse key: a rig edit reuses the binary, and binding checks it
 against the new rig on every build and every load.

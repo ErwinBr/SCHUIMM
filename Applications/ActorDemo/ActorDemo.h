@@ -34,10 +34,10 @@ struct Options {
     bool audio = true;        // --no-audio: no output device (sounds run silently).
     std::string assetRoot;
     // --compiled-assets: the compiled asset root (schuimmc --game ... --compiled-assets DIR wrote
-    // DIR/Output); keyframe clips then load from it. Default: a deployed "CompiledAssets" next to
-    // the asset root, if any. --json-clips: always the *.clip.json files.
+    // DIR/Output); keyframe clips, rooms and interfaces then load from it. Default: a deployed
+    // "CompiledAssets" next to the asset root, if any. --json-resources: always the JSON files.
     std::string compiledRoot;
-    bool jsonClips = false;
+    bool jsonResources = false;
     std::string screenshotPath; // With frames: the last frame as a PPM image.
     std::string saveDirectory;  // --save-dir: where the game's saves go (default: the user's data directory).
     std::string loadSave;       // --load: a save to load right after starting (as after a relaunch).

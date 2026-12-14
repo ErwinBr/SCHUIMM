@@ -31,6 +31,7 @@
 #include "Animation/KeyframeClip.h"
 #include "Core/Common/Error.h"
 #include "Resource/AssetPath.h"
+#include "Resource/CompiledResource.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -42,7 +43,7 @@ namespace schuimm::animation {
 
 inline constexpr std::uint16_t compiledClipFormatMajor = 1;
 inline constexpr std::uint16_t compiledClipFormatMinor = 0;
-inline constexpr std::size_t compiledClipHeaderSize = 32;
+inline constexpr std::size_t compiledClipHeaderSize = compiledResourceHeaderSize;
 inline constexpr std::uint64_t maxCompiledClipBytes = 16u << 20;
 
 // The bytes of `clip`, which must be valid (as the JSON loader returns it).

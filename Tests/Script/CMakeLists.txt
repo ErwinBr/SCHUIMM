@@ -66,12 +66,12 @@ if(TARGET schuimmc AND TARGET schuimm-run)
     set_tests_properties(ScriptCompilerGameCli PROPERTIES LABELS unit
         PASS_REGULAR_EXPRESSION "s[0-9] actor \"Actors/Walker/walker.sch\".*s[0-9] room \"Rooms/Courtyard/Courtyard.sch\"")
     # The game build with compiled keyframe clips: reuse and determinism across runs.
-    add_test(NAME ScriptCompilerCompiledClipsCli
+    add_test(NAME ScriptCompilerCompiledAssetsCli
         COMMAND "${CMAKE_COMMAND}" -DSCHUIMMC=$<TARGET_FILE:schuimmc>
                 "-DASSETS=${PROJECT_SOURCE_DIR}/Applications/ActorDemo/Assets"
-                "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/compiled-clips-cli/$<CONFIG>"
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/compiled_clips_cli.cmake")
-    set_tests_properties(ScriptCompilerCompiledClipsCli PROPERTIES LABELS unit)
+                "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/compiled-assets-cli/$<CONFIG>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/compiled_assets_cli.cmake")
+    set_tests_properties(ScriptCompilerCompiledAssetsCli PROPERTIES LABELS unit)
     add_test(NAME ScriptCompilerCompiledAssetsNeedsGame
         COMMAND schuimmc "${PROJECT_SOURCE_DIR}/Tests/Script/Data/objects.sch" --compiled-assets "${CMAKE_CURRENT_BINARY_DIR}/unused")
     set_tests_properties(ScriptCompilerCompiledAssetsNeedsGame PROPERTIES LABELS unit WILL_FAIL TRUE)

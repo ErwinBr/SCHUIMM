@@ -2,9 +2,9 @@
 
 #include "Animation/AnimationResource.h"
 #include "Core/Common/BinaryIO.h"
-#include "Core/Common/Crc32.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Image/Image.h"
+#include "Resource/CompiledResource.h"
 #include "Resource/Json/JsonDecoder.h"
 
 #include <algorithm>
@@ -17,7 +17,8 @@ namespace schuimm::animation {
 
 namespace {
 
-constexpr char magic[4] = {'S', 'C', 'K', 'C'};
+constexpr CompiledFormat clipFormat{{'S', 'C', 'K', 'C'}, compiledClipFormatMajor, compiledClipFormatMinor,
+                                     maxCompiledClipBytes, "compiled clip"};
 constexpr std::size_t maxPathBytes = 4096;
 constexpr std::size_t maxNodeNameBytes = 256;
 
@@ -260,30 +261,12 @@ private:
     std::string_view source_;
 };
 
-std::uint16_t loadU16(std::span<const std::byte> data, std::size_t at)
-{
-    return static_cast<std::uint16_t>(static_cast<unsigned>(data[at]) | (static_cast<unsigned>(data[at + 1]) << 8));
-}
-
-std::uint32_t loadU32(std::span<const std::byte> data, std::size_t at)
-{
-    std::uint32_t value = 0;
-    for (std::size_t i = 0; i < 4; ++i) value |= static_cast<std::uint32_t>(data[at + i]) << (8 * i);
-    return value;
-}
-
 } // namespace
 
 std::vector<std::byte> encodeKeyframeClip(const KeyframeClip& clip)
 {
     ByteWriter out;
-    for (const char c : magic) out.u8(static_cast<std::uint8_t>(c));
-    out.u16(compiledClipFormatMajor);
-    out.u16(compiledClipFormatMinor);
-    out.u32(0); // Flags.
-    out.u32(0); // File size, patched below.
-    out.u32(0); // CRC-32, patched below.
-    for (int i = 0; i < 12; ++i) out.u8(0);
+    beginCompiledResource(out, clipFormat);
 
     out.u32(clip.fps);
     out.u32(clip.length);
@@ -318,50 +301,19 @@ std::vector<std::byte> encodeKeyframeClip(const KeyframeClip& clip)
         out.u32(event.frame);
         out.string(event.name);
     }
-    out.patchU32(12, static_cast<std::uint32_t>(out.size()));
-    out.patchU32(16, crc32(std::span<const std::byte>(out.data()).subspan(compiledClipHeaderSize)));
-    return out.take();
+    return finishCompiledResource(std::move(out));
 }
 
 Result<KeyframeClip> decodeKeyframeClipBinary(std::span<const std::byte> data, std::string_view sourceName)
 {
-    const auto fail = [&](ErrorCode code, std::string reason) {
-        return std::unexpected(Error{code, concat(sourceName, ": compiled clip: ", reason)});
-    };
-    if (data.size() < compiledClipHeaderSize) return fail(ErrorCode::InvalidData, concat("truncated header (", data.size(), " bytes)"));
-    if (!std::equal(std::begin(magic), std::end(magic), data.begin(),
-                    [](char c, std::byte b) { return static_cast<std::byte>(c) == b; })) {
-        return fail(ErrorCode::InvalidData, "not a compiled clip (wrong magic)");
-    }
-    const std::uint16_t major = loadU16(data, 4);
-    const std::uint16_t minor = loadU16(data, 6);
-    if (major != compiledClipFormatMajor || minor > compiledClipFormatMinor) {
-        return fail(ErrorCode::Unsupported,
-                    concat("format ", major, ".", minor, " is not supported (this engine reads ", compiledClipFormatMajor,
-                           ".0 to ", compiledClipFormatMajor, ".", compiledClipFormatMinor,
-                           "); rebuild the game's compiled assets with schuimmc --game ... --compiled-assets"));
-    }
-    if (loadU32(data, 8) != 0) return fail(ErrorCode::InvalidData, "unknown flags");
-    if (loadU32(data, 12) != data.size()) {
-        return fail(ErrorCode::InvalidData, concat("declared size ", loadU32(data, 12), " does not match the file size ", data.size()));
-    }
-    if (data.size() > maxCompiledClipBytes) return fail(ErrorCode::InvalidData, "file too large");
-    for (std::size_t i = 20; i < compiledClipHeaderSize; ++i) {
-        if (data[i] != std::byte{0}) return fail(ErrorCode::InvalidData, "reserved header bytes are not zero");
-    }
-    const auto body = data.subspan(compiledClipHeaderSize);
-    if (crc32(body) != loadU32(data, 16)) return fail(ErrorCode::InvalidData, "checksum mismatch (the file is damaged)");
-    return Reader(body, sourceName).read();
+    auto body = openCompiledResource(data, clipFormat, sourceName);
+    if (!body) return std::unexpected(body.error());
+    return Reader(*body, sourceName).read();
 }
 
 Result<AssetPath> compiledClipPath(const AssetPath& clip)
 {
-    constexpr std::string_view suffix = ".clip.json";
-    const std::string_view text = clip.view();
-    if (text.size() <= suffix.size() || text.substr(text.size() - suffix.size()) != suffix) {
-        return makeError(ErrorCode::InvalidArgument, concat("'", text, "' is not a keyframe clip (*.clip.json)"));
-    }
-    return AssetPath::parse(concat(text.substr(0, text.size() - suffix.size()), ".clipb"));
+    return compiledResourcePath(clip, ".clip.json", ".clipb", "a keyframe clip");
 }
 
 } // namespace schuimm::animation

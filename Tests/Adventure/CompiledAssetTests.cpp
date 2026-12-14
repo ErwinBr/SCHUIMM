@@ -1,19 +1,25 @@
-// The compiled asset cache of the game build (CompiledAssets.h) and compiled clips at run time
-// (Room/CompiledClips.h), on a scratch copy of the ActorDemo assets: what a repeat build reuses,
-// what an edit invalidates, what a failure keeps, and how the runtime reports bad binaries.
+// The compiled asset cache of the game build (CompiledAssets.h) and compiled resources at run time
+// (Room/CompiledResources.h), on a scratch copy of the ActorDemo assets: what a repeat build
+// reuses, what an edit invalidates, what a failure keeps, and how the runtime reports bad
+// binaries.
 
 #include "TestFramework.h"
 
 #include "Adventure/CompiledAssets.h"
 #include "Adventure/GameBuild.h"
 #include "Adventure/GameManifest.h"
+#include "Adventure/GameSession.h"
 #include "Animation/KeyframeClipBinary.h"
 #include "Core/Common/StringBuilder.h"
+#include "Core/Image/Image.h"
+#include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
 #include "Room/ActorLibrary.h"
-#include "Room/CompiledClips.h"
+#include "Room/CompiledResources.h"
+#include "Room/RoomResourceLoader.h"
 #include "Script/Bytecode/BytecodeWriter.h"
+#include "Script/Runtime/ScriptHost.h"
 #include "TestAssets.h"
 
 #include <algorithm>
@@ -115,7 +121,7 @@ BuildOutcome build(const std::string& assets, const std::string& cache)
         outcome.status = makeError(ErrorCode::InvalidData, "script errors");
     }
     outcome.report = opened->report();
-    for (const AssetPath& clip : outcome.report.convertedClips) outcome.converted.insert(clip.string());
+    for (const AssetPath& asset : outcome.report.convertedAssets) outcome.converted.insert(asset.string());
     return outcome;
 }
 
@@ -136,6 +142,16 @@ std::vector<std::string> outputFiles(const std::string& cache)
 }
 
 constexpr std::size_t demoClipCount = 11;
+constexpr std::size_t demoRoomCount = 5;
+constexpr std::size_t demoInterfaceCount = 9;
+constexpr std::size_t demoResourceCount = demoClipCount + demoRoomCount + demoInterfaceCount;
+
+std::vector<std::byte> fileBytes(const std::string& file)
+{
+    auto bytes = fs::readFile(file);
+    REQUIRE(bytes.has_value());
+    return std::move(*bytes);
+}
 
 } // namespace
 
@@ -144,13 +160,15 @@ SCHUIMM_TEST(CompiledAssets_RepeatBuildConvertsNothing)
     const Scratch scratch("compiled-repeat");
     const BuildOutcome first = build(scratch.assets, scratch.cache);
     REQUIRE(first.status.has_value());
-    CHECK_EQ(first.report.converted, demoClipCount);
+    CHECK_EQ(first.report.converted, demoResourceCount);
     CHECK_EQ(first.report.reused, std::size_t{0});
     CHECK_EQ(outputFiles(scratch.cache).size(), demoClipCount);
+    CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Rooms/Hall.roomb")).has_value());
+    CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Interface/VerbBar.interfaceb")).has_value());
     const BuildOutcome second = build(scratch.assets, scratch.cache);
     REQUIRE(second.status.has_value());
     CHECK_EQ(second.report.converted, std::size_t{0});
-    CHECK_EQ(second.report.reused, demoClipCount);
+    CHECK_EQ(second.report.reused, demoResourceCount);
 }
 
 // Editing one keyframe converts that clip only; a clean build of the edited game gives the same
@@ -165,13 +183,13 @@ SCHUIMM_TEST(CompiledAssets_KeyframeEditConvertsOnlyItsClip)
     const BuildOutcome edited = build(scratch.assets, scratch.cache);
     REQUIRE(edited.status.has_value());
     CHECK(edited.converted == puppetClips({"wave"}));
-    CHECK_EQ(edited.report.reused, demoClipCount - 1);
+    CHECK_EQ(edited.report.reused, demoResourceCount - 1);
     CHECK(*fs::readFile(scratch.output("wave")) != *before);
 
     const std::string clean = path::join(scratch.root, "Clean");
     const BuildOutcome cleanBuild = build(scratch.assets, clean);
     REQUIRE(cleanBuild.status.has_value());
-    CHECK_EQ(cleanBuild.report.converted, demoClipCount);
+    CHECK_EQ(cleanBuild.report.converted, demoResourceCount);
     const auto names = outputFiles(scratch.cache);
     CHECK(names == outputFiles(clean));
     for (const std::string& name : names) {
@@ -200,7 +218,7 @@ SCHUIMM_TEST(CompiledAssets_SpriteSheetEditInvalidatesTheClipsUsingIt)
     const BuildOutcome moved = build(scratch.assets, scratch.cache);
     REQUIRE(moved.status.has_value());
     CHECK(moved.converted == puppetClips({"sad", "surprised", "talk", "walk"}));
-    CHECK_EQ(moved.report.reused, demoClipCount - 4);
+    CHECK_EQ(moved.report.reused, demoResourceCount - 4);
     CHECK(*fs::readFile(scratch.output("talk")) != *talkBefore);
 }
 
@@ -215,7 +233,7 @@ SCHUIMM_TEST(CompiledAssets_RigEditReusesClipsAndRevalidatesBinding)
     const BuildOutcome moved = build(scratch.assets, scratch.cache);
     REQUIRE(moved.status.has_value());
     CHECK_EQ(moved.report.converted, std::size_t{0});
-    CHECK_EQ(moved.report.reused, demoClipCount);
+    CHECK_EQ(moved.report.reused, demoResourceCount);
 
     std::string text = readText(rig);
     for (auto at = text.find("\"arm_front\""); at != std::string::npos; at = text.find("\"arm_front\"", at)) {
@@ -271,9 +289,10 @@ SCHUIMM_TEST(CompiledAssets_DamagedCacheEntriesAreConvertedAgain)
     CHECK(animation::decodeKeyframeClipBinary(*fs::readFile(scratch.output("wave")), "wave").has_value());
 }
 
-// The runtime's compiled clips: the same actors load, the manifest keeps the source fingerprints,
-// and missing, damaged and unsupported binaries are errors that name the clip.
-SCHUIMM_TEST(CompiledClips_RuntimeSourceLoadsAndReportsBadBinaries)
+// The runtime's compiled clips: the same actors load, the manifest (reading compiled rooms and
+// interfaces too) keeps the source fingerprints, and missing, damaged and unsupported binaries are
+// errors that name the clip.
+SCHUIMM_TEST(CompiledResources_RuntimeClipsLoadAndReportBadBinaries)
 {
     const Scratch scratch("compiled-runtime");
     REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
@@ -293,12 +312,13 @@ SCHUIMM_TEST(CompiledClips_RuntimeSourceLoadsAndReportsBadBinaries)
 
     room::ActorLibrary fromJson(sources);
     room::ActorLibrary fromBinary(sources, room::compiledClipSource(compiled));
+    const room::ResourceSources compiledSources = room::compiledResourceSources(compiled);
     REQUIRE(fromJson.load(actor).has_value());
     REQUIRE(fromBinary.load(actor).has_value());
     CHECK(**fromBinary.loadKeyframeClip(wave) == **fromJson.loadKeyframeClip(wave));
 
     const auto jsonManifest = buildGameManifest(sources, gamePath);
-    const auto binaryManifest = buildGameManifest(sources, gamePath, room::compiledClipSource(compiled));
+    const auto binaryManifest = buildGameManifest(sources, gamePath, compiledSources);
     REQUIRE(jsonManifest.has_value());
     REQUIRE(binaryManifest.has_value());
     CHECK(jsonManifest->fingerprints.resources == binaryManifest->fingerprints.resources);
@@ -333,6 +353,214 @@ SCHUIMM_TEST(CompiledClips_RuntimeSourceLoadsAndReportsBadBinaries)
     REQUIRE(!unsupported.has_value());
     CHECK(unsupported.error().code == ErrorCode::Unsupported);
     CHECK(unsupported.error().message.find("format 9.0 is not supported") != std::string::npos);
+}
+
+// Rooms and interfaces: an edit converts only that resource; a malformed one reports its field and
+// keeps the last output; the files a reused room names are still checked.
+SCHUIMM_TEST(CompiledAssets_RoomAndInterfaceEdits)
+{
+    const Scratch scratch("compiled-rooms");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    const std::string hall = scratch.asset("Rooms/Hall.room.json");
+    const std::string hallOutput = path::join(scratch.cache, "Output/Rooms/Hall.roomb");
+    const std::string hallRecord = path::join(scratch.cache, "Records/Rooms/Hall.room.json.record");
+    const std::vector<std::byte> output = fileBytes(hallOutput);
+    const std::vector<std::byte> record = fileBytes(hallRecord);
+
+    edit(hall, R"("position": [320, 300], "facing": "south")", R"("position": [321, 300], "facing": "south")");
+    const BuildOutcome moved = build(scratch.assets, scratch.cache);
+    REQUIRE(moved.status.has_value());
+    CHECK(moved.converted == std::set<std::string>({"Rooms/Hall.room.json"}));
+    CHECK_EQ(moved.report.reused, demoResourceCount - 1);
+    const std::vector<std::byte> movedOutput = fileBytes(hallOutput);
+    CHECK(movedOutput != output);
+
+    // Reformatting an interface converts it again (its source bytes are the key) to the same bytes.
+    const std::string notice = path::join(scratch.cache, "Output/Interface/Notice.interfaceb");
+    const std::vector<std::byte> noticeBefore = fileBytes(notice);
+    edit(scratch.asset("Interface/Notice.interface.json"), R"("id": "notice")", R"("id":  "notice")");
+    const BuildOutcome spaced = build(scratch.assets, scratch.cache);
+    REQUIRE(spaced.status.has_value());
+    CHECK(spaced.converted == std::set<std::string>({"Interface/Notice.interface.json"}));
+    CHECK(fileBytes(notice) == noticeBefore);
+
+    const std::vector<std::byte> movedRecord = fileBytes(hallRecord);
+    edit(hall, R"("facing": "south")", R"("facing": "sideways")");
+    const BuildOutcome broken = build(scratch.assets, scratch.cache);
+    REQUIRE(!broken.status.has_value());
+    std::printf("    %s\n", broken.status.error().message.c_str());
+    CHECK(broken.status.error().message.find("Rooms/Hall.room.json: actors[0].facing: unknown facing 'sideways'") !=
+          std::string::npos);
+    CHECK(fileBytes(hallOutput) == movedOutput);
+    CHECK(fileBytes(hallRecord) == movedRecord);
+    edit(hall, R"("facing": "sideways")", R"("facing": "south")");
+    const BuildOutcome fixed = build(scratch.assets, scratch.cache);
+    REQUIRE(fixed.status.has_value());
+    CHECK_EQ(fixed.report.converted, std::size_t{0});
+
+    // A reused room whose sprite is gone fails the build like a converted one.
+    REQUIRE(fs::remove(scratch.asset("Rooms/Hall/background.png")).has_value());
+    const BuildOutcome missing = build(scratch.assets, scratch.cache);
+    REQUIRE(!missing.status.has_value());
+    CHECK(missing.status.error().message.find("Rooms/Hall.room.json: layers[0].sprite") != std::string::npos);
+}
+
+// Two rooms whose compiled files would be the same file.
+SCHUIMM_TEST(CompiledAssets_RejectsTwoSourcesForOneOutput)
+{
+    const Scratch scratch("compiled-collision");
+    writeText(scratch.asset("Rooms/Hall.json"), readText(scratch.asset("Rooms/Hall.room.json")));
+    edit(scratch.asset("ActorDemo.game.json"), R"("Rooms/Hall.room.json",)", R"("Rooms/Hall.room.json", "Rooms/Hall.json",)");
+    const BuildOutcome collided = build(scratch.assets, scratch.cache);
+    REQUIRE(!collided.status.has_value());
+    CHECK(collided.status.error().message.find("is also the compiled file of 'Rooms/Hall.room.json'") != std::string::npos);
+}
+
+// Compiled rooms and interfaces at run time: the same resources as the JSON, and a missing binary
+// names the room and the expected file.
+SCHUIMM_TEST(CompiledResources_RuntimeRoomsAndInterfaces)
+{
+    const Scratch scratch("compiled-runtime-rooms");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    const AssetLocator sources = AssetLocator::create(scratch.assets).value();
+    const AssetLocator compiled = AssetLocator::create(path::join(scratch.cache, "Output")).value();
+    const room::ResourceSources fromBinary = room::compiledResourceSources(compiled);
+    for (const char* name : {"Rooms/Courtyard.room.json", "Rooms/Hall.room.json", "Rooms/Garden.room.json",
+                             "Rooms/Kitchen.room.json", "Rooms/Street.room.json"}) {
+        const AssetPath room = AssetPath::parse(name).value();
+        auto json = room::loadRoomResource(sources, room);
+        auto binary = fromBinary.loadRoom(sources, room);
+        REQUIRE(json.has_value());
+        REQUIRE(binary.has_value());
+        CHECK(*json == *binary);
+    }
+    const AssetPath menu = AssetPath::parse("Interface/MainMenu.interface.json").value();
+    auto jsonMenu = room::loadInterfaceResource(sources, menu);
+    auto binaryMenu = fromBinary.loadInterface(sources, menu);
+    REQUIRE(jsonMenu.has_value());
+    REQUIRE(binaryMenu.has_value());
+    CHECK(*jsonMenu == *binaryMenu);
+
+    REQUIRE(fs::remove(path::join(scratch.cache, "Output/Rooms/Garden.roomb")).has_value());
+    auto missing = fromBinary.loadRoom(sources, AssetPath::parse("Rooms/Garden.room.json").value());
+    REQUIRE(!missing.has_value());
+    CHECK(missing.error().code == ErrorCode::NotFound);
+    CHECK(missing.error().message.find("Rooms/Garden.room.json: compiled room 'Rooms/Garden.roomb' is missing") != std::string::npos);
+
+    std::vector<std::byte> damaged = fileBytes(path::join(scratch.cache, "Output/Interface/MainMenu.interfaceb"));
+    damaged.back() ^= std::byte{1};
+    REQUIRE(fs::writeFile(path::join(scratch.cache, "Output/Interface/MainMenu.interfaceb"), damaged).has_value());
+    auto corrupt = fromBinary.loadInterface(sources, menu);
+    REQUIRE(!corrupt.has_value());
+    CHECK(corrupt.error().message.find("Interface/MainMenu.interface.json: compiled interface: checksum mismatch") !=
+          std::string::npos);
+}
+
+// The demo game in compiled mode, headless: a GameSession reads its rooms, interfaces and clips
+// from the compiled root, enters every room with the same resources as the JSON, keeps the
+// source fingerprints, and restores a save made in it in the JSON mode and the other way round.
+SCHUIMM_TEST(CompiledResources_DemoSessionChangesRoomsAndRestoresSaves)
+{
+    const Scratch scratch("compiled-session");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    const AssetLocator sources = AssetLocator::create(scratch.assets).value();
+    {
+        auto built = compileGame(sources, gamePath);
+        REQUIRE(built.has_value() && (*built)->result.success);
+        const auto program = script::writeBytecode((*built)->result.module);
+        REQUIRE(program.has_value());
+        REQUIRE(fs::createDirectories(scratch.asset("Scripts")).has_value());
+        REQUIRE(fs::writeFile(scratch.asset("Scripts/ActorDemo.schb"), *program).has_value());
+    }
+    const AssetLocator compiled = AssetLocator::create(path::join(scratch.cache, "Output")).value();
+    const std::string saves = path::join(scratch.root, "Saves");
+    const double dt = 1.0 / 60.0;
+    const Image blank = Image::create({640, 360}).value();
+
+    struct Running {
+        Logger logger{LogLevel::Off};
+        script::ScriptHost host{logger};
+        std::optional<AdventureNatives> natives;
+        std::unique_ptr<GameSession> session;
+    };
+    const auto start = [&](const AssetLocator* compiledRoot) -> Result<std::unique_ptr<Running>> {
+        auto running = std::make_unique<Running>();
+        auto natives = AdventureNatives::bind(running->host.natives());
+        REQUIRE(natives.has_value());
+        running->natives.emplace(std::move(*natives));
+        auto created = GameSession::create({.host = &running->host, .natives = &*running->natives, .assets = &sources,
+                                            .compiledAssets = compiledRoot, .game = gamePath,
+                                            .presentation = {.virtualResolution = {640, 360}}, .saveDirectory = saves});
+        if (!created) return std::unexpected(created.error());
+        running->session = std::move(*created);
+        return running;
+    };
+    const auto frames = [&](Running& r, int count) {
+        for (int i = 0; i < count; ++i) {
+            r.session->update(dt);
+            r.host.update(dt);
+            r.session->runtime().context().completeCaptures(blank);
+        }
+    };
+    const auto settle = [&](Running& r) {
+        for (int i = 0; i < 600 && r.session->snapshotIneligibility(); ++i) frames(r, 1);
+        REQUIRE(!r.session->snapshotIneligibility().has_value());
+    };
+    const auto roomId = [](Running& r) {
+        const auto* active = r.session->runtime().activeRoom();
+        return active != nullptr ? active->resource().id : std::string();
+    };
+
+    auto json = start(nullptr);
+    REQUIRE(json.has_value());
+    auto binary = start(&compiled);
+    if (!binary) std::printf("    %s\n", binary.error().message.c_str());
+    REQUIRE(binary.has_value());
+    CHECK((*binary)->session->snapshotCompatibility() == (*json)->session->snapshotCompatibility());
+    frames(**binary, 2);
+    CHECK((*binary)->session->runtime().interfaceScene("verb_bar") != nullptr);
+
+    for (const char* name : {"Rooms/Courtyard.room.json", "Rooms/Hall.room.json", "Rooms/Garden.room.json",
+                             "Rooms/Kitchen.room.json", "Rooms/Street.room.json"}) {
+        const AssetPath room = AssetPath::parse(name).value();
+        auto entered = (*binary)->session->runtime().enterRoom(room);
+        if (!entered) std::printf("    %s\n", entered.error().message.c_str());
+        REQUIRE(entered.has_value());
+        frames(**binary, 30);
+        const auto* active = (*binary)->session->runtime().activeRoom();
+        REQUIRE(active != nullptr);
+        CHECK(active->resource() == room::loadRoomResource(sources, room).value());
+    }
+
+    // A save made in compiled mode loads in JSON mode, and one made in JSON mode in compiled mode.
+    REQUIRE((*binary)->session->runtime().enterRoom(AssetPath::parse("Rooms/Hall.room.json").value()).has_value());
+    settle(**binary);
+    REQUIRE((*binary)->session->writeSave("from_compiled", "From compiled").has_value());
+    REQUIRE((*json)->session->runtime().enterRoom(AssetPath::parse("Rooms/Garden.room.json").value()).has_value());
+    settle(**json);
+    REQUIRE((*json)->session->writeSave("from_json", "From JSON").has_value());
+
+    auto loaded = (*json)->session->loadSave("from_compiled");
+    if (!loaded) std::printf("    %s\n", loaded.error().message.c_str());
+    REQUIRE(loaded.has_value());
+    frames(**json, 2);
+    CHECK_EQ(roomId(**json), std::string("hall"));
+    loaded = (*binary)->session->loadSave("from_json");
+    if (!loaded) std::printf("    %s\n", loaded.error().message.c_str());
+    REQUIRE(loaded.has_value());
+    frames(**binary, 2);
+    CHECK_EQ(roomId(**binary), std::string("garden"));
+    (*json)->host.stopAll();
+    (*binary)->host.stopAll();
+    json->reset();
+    binary->reset();
+
+    // Every room is read at start (the room registry): a missing compiled room fails the start.
+    REQUIRE(fs::remove(path::join(scratch.cache, "Output/Rooms/Street.roomb")).has_value());
+    auto incomplete = start(&compiled);
+    REQUIRE(!incomplete.has_value());
+    CHECK(incomplete.error().message.find("Rooms/Street.room.json: compiled room 'Rooms/Street.roomb' is missing") !=
+          std::string::npos);
 }
 
 SCHUIMM_TEST(CompiledAssets_RejectsARelativeDirectory)

@@ -27,6 +27,8 @@
 #include <map>
 #include <optional>
 #include <span>
+#include "Core/Common/Identifier.h"
+
 #include <string>
 #include <string_view>
 #include <utility>
@@ -49,7 +51,7 @@ inline constexpr double maxCoordinate = 1048576.0;
 // "an object", "a string", "the number 3", ...
 [[nodiscard]] std::string describeValue(const Json& value);
 
-[[nodiscard]] bool isValidIdentifier(std::string_view text) noexcept;
+using ::schuimm::isValidIdentifier; // Core/Common/Identifier.h
 
 class Decoder {
 public:

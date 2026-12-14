@@ -30,9 +30,11 @@ constexpr const char* usage =
     "  --auto          start the game's auto_tour() (a scripted tour of the game)\n"
     "  --assets PATH   asset root (default: next to the executable)\n"
     "  --compiled-assets PATH\n"
-    "                  compiled asset root: keyframe clips load from it (default: a\n"
-    "                  deployed CompiledAssets next to the asset root, if any)\n"
-    "  --json-clips    load the *.clip.json files even if compiled clips are deployed\n"
+    "                  compiled asset root: keyframe clips, rooms and interfaces load\n"
+    "                  from it (default: a deployed CompiledAssets next to the asset\n"
+    "                  root, if any)\n"
+    "  --json-resources\n"
+    "                  load the JSON files even if compiled resources are deployed\n"
     "  --screenshot F  with --frames: save the last frame as a PPM image\n"
     "  --no-audio      run without opening an audio device\n"
     "  --save-dir PATH where the game's saves go (default: the user's data directory)\n"
@@ -50,8 +52,8 @@ Result<actordemo::Options> parseOptions(int argc, char** argv)
             options.automatic = true;
         } else if (argument == "--no-audio") {
             options.audio = false;
-        } else if (argument == "--json-clips") {
-            options.jsonClips = true;
+        } else if (argument == "--json-resources") {
+            options.jsonResources = true;
         } else if (argument == "--compiled-assets" && i + 1 < argc) {
             options.compiledRoot = argv[++i];
         } else if ((argument == "--save-dir" || argument == "--load") && i + 1 < argc) {
@@ -107,11 +109,11 @@ int main(int argc, char** argv)
         logger.error("ActorDemo", concat("Assets not found: ", describe(assets.error())));
         return 1;
     }
-    // Compiled keyframe clips: explicit, or deployed next to the asset root by a build with
-    // SCHUIMM_ACTORDEMO_COMPILED_CLIPS (never looked up in the working directory).
+    // Compiled resources: explicit, or deployed next to the asset root by a build with
+    // SCHUIMM_ACTORDEMO_COMPILED_ASSETS (never looked up in the working directory).
     std::optional<AssetLocator> compiled;
-    if (!options->compiledRoot.empty() && options->jsonClips) {
-        std::fprintf(stderr, "--compiled-assets and --json-clips exclude each other\n\n%s", usage);
+    if (!options->compiledRoot.empty() && options->jsonResources) {
+        std::fprintf(stderr, "--compiled-assets and --json-resources exclude each other\n\n%s", usage);
         return 2;
     }
     if (!options->compiledRoot.empty()) {
@@ -121,7 +123,7 @@ int main(int argc, char** argv)
             return 1;
         }
         compiled = std::move(*locator);
-    } else if (!options->jsonClips) {
+    } else if (!options->jsonResources) {
         const std::string deployed = path::join(path::parent(assets->root()), "CompiledAssets");
         if (auto info = fs::fileInfo(deployed); info && info->type == fs::FileType::Directory) {
             if (auto locator = AssetLocator::create(deployed)) compiled = std::move(*locator);

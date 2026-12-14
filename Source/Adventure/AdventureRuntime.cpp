@@ -38,13 +38,13 @@ Result<AdventureNatives> AdventureNatives::bind(script::NativeRegistry& registry
 
 AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& natives, const AssetLocator& locator,
                                    GameResource game, std::shared_ptr<const script::Program> program,
-                                   InputFunctions inputFunctions, room::KeyframeClipSource clips)
+                                   InputFunctions inputFunctions, room::ResourceSources sources)
     : host_(host)
     , natives_(natives)
     , game_(std::move(game))
     , program_(program)
     , globals_(script::GlobalState::create(program))
-    , library_(locator, std::move(program), std::move(clips))
+    , library_(locator, std::move(program), std::move(sources))
     , owner_(host.createOwner())
     , inventory_(host, owner_)
     , inputFunctions_(std::move(inputFunctions))
@@ -54,7 +54,7 @@ AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& n
 Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::ScriptHost& host, AdventureNatives& natives,
                                                                    const AssetLocator& locator, const AssetPath& game,
                                                                    Camera2D* camera, ResourceCache<Image>* images,
-                                                                   AudioDevice* audio, room::KeyframeClipSource clips)
+                                                                   AudioDevice* audio, room::ResourceSources sources)
 {
     if (natives.inSession()) {
         return makeError(ErrorCode::InvalidState, "another adventure game session is running");
@@ -85,7 +85,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     if (!items) return makeError(items.error().code, concat(game.view(), ": ", items.error().message));
     std::unique_ptr<AdventureRuntime> runtime(
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions),
-                             std::move(clips)));
+                             sources));
     runtime->fonts_ = std::move(*fonts);
     runtime->audio_ = std::make_unique<GameAudio>(locator, runtime->game_.audio, audio, &host.logger());
     runtime->music_ = std::make_unique<MusicPlayer>(*runtime->audio_);
@@ -129,7 +129,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     // from an earlier session never resolves).
     natives.context().rooms_.clear();
     for (const AssetPath& path : runtime->game_.rooms) {
-        auto roomResource = room::loadRoomResource(locator, path);
+        auto roomResource = sources.loadRoom(locator, path);
         if (!roomResource) return makeError(roomResource.error().code, concat(game.view(), ": ", roomResource.error().message));
         natives.context().rooms_.push_back({roomResource->id, path, script::allocateEntityHandle()});
     }

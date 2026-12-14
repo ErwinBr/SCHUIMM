@@ -9,11 +9,12 @@
 namespace schuimm::room {
 
 RoomLibrary::RoomLibrary(const AssetLocator& locator, std::shared_ptr<const script::Program> program,
-                         KeyframeClipSource clips)
+                         ResourceSources sources)
     : locator_(locator)
     , program_(std::move(program))
-    , resources_(locator, loadRoomResource)
-    , actors_(locator, std::move(clips))
+    , sources_(std::move(sources))
+    , resources_(locator, [this](const AssetLocator& l, const AssetPath& room) { return sources_.loadRoom(l, room); })
+    , actors_(locator, sources_.clips)
 {
 }
 
@@ -107,7 +108,7 @@ Result<std::vector<LoadedInterface>> RoomLibrary::loadInterfaces(std::span<const
     std::vector<LoadedInterface> scenes;
     std::map<std::string, AssetPath, std::less<>> ids;
     for (const auto& path : paths) {
-        auto resource = loadInterfaceResource(locator_, path);
+        auto resource = sources_.loadInterface(locator_, path);
         if (!resource) return std::unexpected(resource.error());
         const auto [previous, inserted] = ids.try_emplace(resource->id, path);
         if (!inserted) {

@@ -242,16 +242,15 @@ Increment their format versions when incompatible binary or execution-contract c
 Reject incompatible generated artifacts and regenerate them from their source files. Do not
 implement support for historical binary formats during pre-release development.
 
-### Compiled keyframe clips
-
-The game build can convert `*.clip.json` into `*.clipb` ([Adventure.md](Adventure.md#compiled-keyframe-clips),
-`Animation/KeyframeClipBinary.h`). The binary is written field by field and never dumps a
-structure. Integers are little-endian, floats are IEEE 754 bit patterns, and a string is a `u32`
-byte length followed by UTF-8. The writer is deterministic.
+The game build's compiled resources ([Adventure.md](Adventure.md#compiled-resources)) share one
+container (`Resource/CompiledResource.h`): a 32-byte header, then the format's body. A binary is
+written field by field and never dumps a structure. Integers are little-endian, floats are
+IEEE 754 bit patterns, and a string is a `u32` byte length followed by UTF-8. Writers are
+deterministic.
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 4 | magic `"SCKC"` |
+| 0 | 4 | magic: `"SCKC"` (keyframe clip), `"SCRM"` (room), `"SCIF"` (interface) |
 | 4 | 2 | format major (1) |
 | 6 | 2 | format minor (0) |
 | 8 | 4 | flags (0) |
@@ -259,7 +258,14 @@ byte length followed by UTF-8. The writer is deterministic.
 | 16 | 4 | CRC-32 (IEEE, as zlib) of bytes 32 … end |
 | 20 | 12 | reserved (0) |
 
-The body follows the header, in this order:
+A reader accepts its format's major version with a minor up to its own; anything else is
+`Unsupported` with a rebuild hint. It checks the magic, flags, reserved bytes, size and checksum
+before the body.
+
+### Compiled keyframe clips
+
+`*.clip.json` compiles to `*.clipb` (`Animation/KeyframeClipBinary.h`), format 1.0. The body
+follows the header, in this order:
 1. `fps u32`, `length u32`, `loop u8`.
 2. Sprites: a count, then for each one the image path, the source rectangle (x, y, width,
    height as `i32`) and the pivot (x, y as `f32`).
@@ -274,9 +280,7 @@ The body follows the header, in this order:
 4. Spritesheet paths, then image paths. Each list is a count and sorted strings.
 5. Events: a count, then `frame u32` and the name for each.
 
-The reader accepts format 1.0 only, that is, the same major version and no newer minor;
-anything else is `Unsupported`. It checks the magic, flags, reserved bytes, size and checksum.
-It then checks the content against the limits the JSON loader enforces:
+The reader checks the content against the limits the JSON loader enforces:
 - fps, length, and the track, keyframe, event and sprite counts;
 - strictly increasing keyframe frames within the length;
 - enum ranges, and discrete properties only stepping;
@@ -286,6 +290,50 @@ It then checks the content against the limits the JSON loader enforces:
 
 An error reads `<logical clip path>: compiled clip: <reason>`. A sprite is stored resolved, so a
 compiled clip needs no spritesheet or image header to load.
+
+### Compiled rooms and interfaces
+
+`*.room.json` compiles to `*.roomb` and `*.interface.json` to `*.interfaceb`
+(`Room/SceneRecords.h`), format 1.0 each. The body is a typed record of the `RoomResource` or
+`InterfaceResource` the JSON loader returns: the validated, normalized definition, with defaults
+applied, so the runtime reads the result of the loader's work instead of repeating it. Each
+record type describes its fields once, in a function template run by both the writer and the
+reader (`Resource/RecordIO.h`); field names exist only in the reader's messages and follow the
+authored properties.
+
+| Field type | Encoding |
+|---|---|
+| boolean | `u8`, 0 or 1 |
+| integer | its own width: `i32` (sizes, outline widths), `u32` (colours `0xRRGGBBAA`), `i64` (interface order) |
+| number | `f32`, finite, within the property's range |
+| point | 2 × `f32`, each finite and within ±2^20 |
+| string, identifier, asset path | `u32` length + UTF-8; identifiers and asset paths are validated |
+| enumerator | `u8` (facing, alignment, `on_finish`, scale map and region types, hit area kind) |
+| optional | `u8` presence (0 or 1), then the value |
+| list | `u32` count, then the elements in authored order |
+| map | `u32` count, then (identifier key, value) in strictly increasing key order |
+
+A room is: `id`; `size` (width, height); `camera` (position, zoom, smoothing, dead zone);
+optional `script`; `pauseable`; `layers`; `objects`; optional `scale_map` (type, points, optional
+image, min and max scale); `light_maps`; optional `light_map`; walkable areas (id, points);
+`regions` (id, type, then the rectangle or the points); `actors` (each placement with its
+optional overrides). An interface is: `id`; optional `script`; `position`; `visible`; `modal`;
+`persistent`; `order`; `pauseable`; `layers`; `objects`. Rooms and interfaces share the codecs of
+scenery layers, objects, appearance, text, speech styles, hit areas, interaction points and
+animation configurations.
+
+Optional values stay optional: an object or layer without `pauseable` is stored without it and
+still follows its room or interface at run time, and an actor placement's unset overrides still
+come from its actor resource.
+
+After reading, the reader checks the rules across fields that the runtime relies on: unique ids
+(layers and objects share one namespace; walkable areas, regions and placements have their own),
+one kind of artwork per layer or object, animation references and channel names, depth lines,
+appearance capabilities (no flipped text, no parallax in interfaces), polygon shapes, scale maps,
+the selected light map, and the room-only properties of interface items. An error reads
+`<logical path>: compiled room: <field>: <reason>`, for example
+`Rooms/Hall.room.json: compiled room: objects[1].id: duplicate id 'door'`. Authoring diagnostics
+(unknown properties, wrong JSON types, colour codes) stay with the JSON loader.
 
 ### Stable release
 

@@ -14,6 +14,7 @@
 #include "Room/EnvironmentMap.h"
 #include "Room/InterfaceResource.h"
 #include "Room/ObjectAnimation.h"
+#include "Room/ResourceSources.h"
 #include "Room/RoomResource.h"
 #include "Script/Runtime/Program.h"
 #include "Script/Runtime/ScriptHost.h"
@@ -73,12 +74,13 @@ struct LoadedRoom {
 // rooms' and actors' scripts are behaviours of `program`, the game's one compiled program
 // (loaded and linked by the caller, e.g. AdventureRuntime); a library without a program loads
 // only rooms and actors without scripts. `locator` must outlive the library. Unloading drops the
-// library's references only: instances keep what they use. `clips` is where the actor library
-// takes keyframe clips from (ActorLibrary.h; empty: the *.clip.json files).
+// library's references only: instances keep what they use. `sources` is where rooms,
+// interfaces and (through the actor library) keyframe clips come from (ResourceSources.h; empty
+// sources: the JSON files).
 class RoomLibrary {
 public:
     explicit RoomLibrary(const AssetLocator& locator, std::shared_ptr<const script::Program> program = {},
-                         KeyframeClipSource clips = {});
+                         ResourceSources sources = {});
 
     RoomLibrary(const RoomLibrary&) = delete;
     RoomLibrary& operator=(const RoomLibrary&) = delete;
@@ -116,6 +118,7 @@ private:
     std::map<AssetPath, std::weak_ptr<const AlphaMask>> alphaMasks_;
     std::map<std::pair<AssetPath, EnvironmentMap::Channels>, std::weak_ptr<const EnvironmentMap>> environmentMaps_;
     std::shared_ptr<const script::Program> program_;
+    ResourceSources sources_;
     ResourceCache<RoomResource> resources_;
     std::map<AssetPath, std::shared_ptr<const navigation::NavigationMap>> navigation_;
     ActorLibrary actors_;

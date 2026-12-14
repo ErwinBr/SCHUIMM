@@ -12,7 +12,9 @@ add_library(schuimm_resource STATIC
     Image/ImageDecoder.cpp
     Image/ImageLoader.cpp
     Image/PngDecoder.cpp
-    Image/PngEncoder.cpp)
+    Image/PngEncoder.cpp
+    CompiledResource.cpp
+    RecordIO.cpp)
 add_library(Schuimm::Resource ALIAS schuimm_resource)
 target_link_libraries(schuimm_resource
     PUBLIC Schuimm::Core Schuimm::FileSystem

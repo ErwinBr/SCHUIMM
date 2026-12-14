@@ -355,20 +355,27 @@ folder>` starts from that save. `Adventure_TheDemoPuppetIsDrawnAndPickedAsItsPar
 the two pages and the picking of the raised hand; `Animation_RestoredRigChannelsMatchUninterruptedPlayback`
 compares a restored rigged session with an uninterrupted one frame by frame.
 
-### Compiled keyframe clips (Milestone 5, Phase 1)
+### Compiled resources (Milestone 5, Phases 1 and 2)
 
-The hall's puppet plays the same with compiled clips ([Adventure.md](Adventure.md#compiled-keyframe-clips)).
+The game plays the same with compiled clips, rooms and interfaces
+([Adventure.md](Adventure.md#compiled-resources)).
 
-1. Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_CLIPS=ON`, build ActorDemo and start it. The log
-   shows `Game session started in … ms (keyframe clips: compiled, …/CompiledAssets)`.
+1. Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_ASSETS=ON`, build ActorDemo and start it. The log
+   shows `Game session started in … ms (resources: compiled, …/CompiledAssets)`.
 2. Repeat the hall checks above. The idle sway, walk, wave (with its `wave_peak` and `wave_done`
-   events), squash, swap, spin, faces and blink should look as they do with `--json-clips`.
-3. Build again without changes. The schuimmc step prints `clips: 0 converted, 11 reused`.
-   Change one keyframe value in `Actors/Puppet/wave.clip.json` and build: `1 converted`, and the
-   wave shows the change.
-4. Start with `--compiled-assets` pointing at an empty directory. Startup fails with
-   `Actors/Puppet/blink.clip.json: compiled clip 'Actors/Puppet/blink.clipb' is missing from the
-   compiled assets …`.
+   events), squash, swap, spin, faces and blink should look as they do with `--json-resources`.
+   Visit every room through the doors and the menus: layers, objects, light maps, perspective,
+   walkable areas and the interfaces (verb bar, verb coin, inventory, menus, dialogue) should
+   look and behave as in JSON mode.
+3. Save in compiled mode, quit, start with `--json-resources` and load the save (and the other
+   way round): both load.
+4. Build again without changes. The schuimmc step prints
+   `compiled resources: 0 converted, 25 reused`. Change one keyframe value in
+   `Actors/Puppet/wave.clip.json` and build: `1 converted`, and the wave shows the change. Move an
+   object in `Rooms/Hall.room.json`: `1 converted`, and the object moves.
+5. Start with `--compiled-assets` pointing at an empty directory. Startup fails with
+   `Rooms/Courtyard.room.json: compiled room 'Rooms/Courtyard.roomb' is missing from the compiled
+   assets …` (the first room the game lists).
 
 ### The hall: speech channels, speed, phase, events, an animated item and cursor (Milestone 4.10 Part III)
 

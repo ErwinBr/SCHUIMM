@@ -12,7 +12,7 @@
 // regardless.
 //
 // Keyframe clips come from a KeyframeClipSource: by default the JSON loader (*.clip.json); the
-// runtime can read compiled clips instead (CompiledClips.h) and the game build its clip cache
+// runtime can read compiled clips instead (CompiledResources.h) and the game build its clip cache
 // (Adventure/CompiledAssets.h). Either way a clip is named by its logical *.clip.json path.
 
 #include "Animation/AnimationResource.h"

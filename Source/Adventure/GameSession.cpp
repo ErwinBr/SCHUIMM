@@ -7,7 +7,7 @@
 #include "Resource/Image/ImageEncoder.h"
 #include "RoomGraphics/RoomRenderer.h"
 #include "RoomGraphics/RoomTextures.h"
-#include "Room/CompiledClips.h"
+#include "Room/CompiledResources.h"
 
 #include <chrono>
 
@@ -16,10 +16,10 @@ namespace schuimm::adventure {
 namespace {
 constexpr const char* category = "GameSession";
 
-room::KeyframeClipSource clipSource(const GameSessionEnvironment& environment)
+room::ResourceSources resourceSources(const GameSessionEnvironment& environment)
 {
     if (environment.compiledAssets == nullptr) return {};
-    return room::compiledClipSource(*environment.compiledAssets);
+    return room::compiledResourceSources(*environment.compiledAssets);
 }
 } // namespace
 
@@ -42,7 +42,7 @@ Result<std::unique_ptr<GameSession>> GameSession::create(GameSessionEnvironment 
         !environment.game) {
         return makeError(ErrorCode::InvalidArgument, "a game session needs a script host, natives, assets and a game");
     }
-    auto manifest = buildGameManifest(*environment.assets, *environment.game, clipSource(environment));
+    auto manifest = buildGameManifest(*environment.assets, *environment.game, resourceSources(environment));
     if (!manifest) return std::unexpected(manifest.error());
     if (environment.saveDirectory && !path::isAbsolute(*environment.saveDirectory)) {
         return makeError(ErrorCode::InvalidArgument, concat("the save directory '", *environment.saveDirectory, "' is not an absolute path"));
@@ -76,7 +76,7 @@ Status GameSession::startRuntime()
     const GameSessionEnvironment& e = environment_;
     if (!e.presentation.virtualResolution.isEmpty()) camera_.setViewport(e.presentation.virtualResolution);
     auto created = AdventureRuntime::create(*e.host, *e.natives, *e.assets, *e.game, &camera_, e.images, e.audio,
-                                            clipSource(e));
+                                            resourceSources(e));
     if (!created) return std::unexpected(created.error());
     runtime_ = std::move(*created);
     runtime_->context().setSaves(saves_ ? &*saves_ : nullptr, savesUnavailable_);

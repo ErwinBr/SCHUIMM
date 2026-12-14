@@ -466,93 +466,116 @@ ActorDemo does it at build time (`Applications/ActorDemo/CMakeLists.txt`). A fut
 `compileGame(locator, game)` the same way and gets the program and the diagnostics with their
 files.
 
-### Compiled keyframe clips
+### Compiled resources
 
-Phase 1 of the [game build roadmap](GameBuildRoadmap.md) adds an opt-in compiled asset output.
-For now it covers keyframe clips (`*.clip.json`) only:
+The [game build roadmap](GameBuildRoadmap.md) adds an opt-in compiled asset output. It covers
+keyframe clips (`*.clip.json`, Phase 1), rooms (`*.room.json`) and interfaces
+(`*.interface.json`) so far (Phase 2, stage A):
 
 ```bash
 schuimmc --game Game.game.json --assets /abs/Assets -o Game.schb --compiled-assets /abs/Build/CompiledAssets
 ```
 
-Running it prints `clips: N converted, M reused -> /abs/Build/CompiledAssets/Output`, and
-`--list-converted` names each clip converted in the run. The game build converts every clip
-that discovery loads, which means the clips of the rigged actors placed in the game's rooms. The
-cache is `Adventure/CompiledAssets.h`, part of the tools-only `schuimm_game_build` library. The
-script compiler and the runtime don't depend on it.
+Running it prints `compiled resources: N converted, M reused -> /abs/Build/CompiledAssets/Output`,
+and `--list-converted` names each resource converted in the run. The game build compiles what
+discovery loads: every room and interface the game resource lists, and the clips of the rigged
+actors placed in those rooms. The cache is `Adventure/CompiledAssets.h`, part of the tools-only
+`schuimm_game_build` library. The script compiler and the runtime don't depend on it.
 
 | Path | Contents |
 |---|---|
-| `DIR/Output/<path>.clipb` | the compiled asset root the runtime reads, one binary per logical clip (`Actors/Hero/walk.clip.json` → `Actors/Hero/walk.clipb`; layout in [ResourceFormats.md](ResourceFormats.md#compiled-keyframe-clips)) |
-| `DIR/Records/<path>.clip.json.record` | what that output was made from |
+| `DIR/Output/<path>.clipb`, `.roomb`, `.interfaceb` | the compiled asset root the runtime reads, one binary per logical resource (`Actors/Hero/walk.clip.json` → `Actors/Hero/walk.clipb`, `Rooms/Hall.room.json` → `Rooms/Hall.roomb`, `UI/Menu.interface.json` → `UI/Menu.interfaceb`; layouts in [ResourceFormats.md](ResourceFormats.md#generated-binary-formats)) |
+| `DIR/Records/<path>.json.record` | what that output was made from |
 
-**Reuse.** A clip is reused only when all of these still match:
-- the **key**: the SHA-256 of the resource compiler version (`clipCompilerVersion`), the binary
-  format version, the options that affect clips, the logical path and the source bytes. No
-  option affects clips yet; `-O0`/`-O1` only change the bytecode.
-- every **dependency** the conversion read:
-  - each spritesheet the clip names, as the SHA-256 of the resolved sheet (pages with their
-    image sizes, and every sprite's page, image, rectangle and pivot);
+A room listed as `X.json` (without `.room`) compiles to `X.roomb` too. Two sources with the same
+compiled file are an error that names both.
+
+**What is stored.** A compiled clip holds the decoded clip with its sprites already resolved. A
+compiled room or interface is a typed record of the resource the JSON loader returns: defaults
+applied, values normalized (a rotation of -90 is stored as 270), omissions that mean something
+kept (an object without `pauseable` still follows its room or interface), collections in their
+authored order. It stores asset paths and clip and animation names as written; the runtime
+resolves them through its loaders after decoding, as for a JSON room.
+
+**Reuse.** A resource is reused only when all of these still match:
+- the **key**: the SHA-256 of the kind, its resource compiler version (`clipCompilerVersion`,
+  `roomCompilerVersion`, `interfaceCompilerVersion`), its binary format version, the options
+  that affect it, the logical path and the source bytes. No option affects them yet;
+  `-O0`/`-O1` only change the bytecode.
+- every **dependency** the conversion read. A room or interface has none besides its source. A
+  clip has:
+  - each spritesheet it names, as the SHA-256 of the resolved sheet (pages with their image
+    sizes, and every sprite's page, image, rectangle and pivot);
   - each image it names directly, as its header size.
 - the SHA-256 of the output file.
 
-When everything matches, the build decodes the binary and the JSON clip decoder never runs.
-Discovery's checks still run on the decoded clip. Rig binding is one of them, because rigs are
-not clip dependencies: a rig edit reuses every clip, but a rig that loses a node a clip animates
-still fails the build. Reformatting a sheet invalidates nothing. Moving one rectangle converts
-every clip that uses that sheet again.
+When everything matches, the build decodes the binary and the JSON decoder never runs. The
+build's checks against other files still run on the decoded resource, so they never go stale:
+- rig binding for clips. Rigs are not clip dependencies: a rig edit reuses every clip, but a rig
+  that loses a node a clip animates still fails the build.
+- for rooms, that every file the room names exists (`verifyRoomAssets`), and the placements
+  against their actor resources;
+- fonts, scripts and ids across the game.
+
+Reformatting a sheet invalidates nothing; moving one rectangle converts every clip that uses that
+sheet again. Reformatting a room or interface converts it again (its source bytes changed), to
+the same output bytes.
 
 **Conversion.** Anything else runs the JSON loader. Its errors name the logical path and the
 field, the same as without the cache:
 
 ```text
 Rooms/Hall.room.json: actors[3] ('puppet'): Actors/Puppet/puppet.actor.json: animations.wave.any.clip: Actors/Puppet/wave.clip.json: tracks[0].keyframes[1].frame: must be an integer from 0 to 48, found -3
+ActorDemo.game.json: Rooms/Hall.room.json: actors[0].facing: unknown facing 'sideways' (north, north_east, ...)
 ```
 
-- **Failure.** The build fails, and the clip's previous output and record stay unchanged.
+- **Failure.** The build fails, and the resource's previous output and record stay unchanged.
 - **Success.** The new output is written, then its record, each atomically. An interrupted build
   shows up as a mismatch next time, never as a wrong reuse.
-- **Self-check.** Each conversion also confirms that the binary decodes back to the same clip.
+- **Self-check.** Each conversion also confirms that the binary decodes back to the same resource.
 - **Determinism.** Equal inputs give byte-identical outputs, in a clean build and in an
   incremental one.
-- **Damage.** A damaged output or record is never reused; the clip is converted again.
+- **Damage.** A damaged output or record is never reused; the resource is converted again.
 
-**At run time.** `GameSessionEnvironment::compiledAssets` (a locator over `DIR/Output`) sets
-the actor library's clip source to `room::compiledClipSource`, both for room loading and for the
-content manifest. The binaries decode into the same `KeyframeClip`, and binding to each rig is
-unchanged.
+**At run time.** `GameSessionEnvironment::compiledAssets` (a locator over `DIR/Output`) makes the
+session read clips, rooms and interfaces through `room::compiledResourceSources`, for room
+loading, the room registry and the content manifest. The binaries decode into the same
+`KeyframeClip`, `RoomResource` and `InterfaceResource`; binding a clip to each rig is unchanged.
+A compiled room's referenced files are not checked again when it loads (the build did that); a
+missing one is reported when the room loads it.
 
-There is no fallback to the JSON. A missing binary is `NotFound` and names the clip, the
-expected file and the compiled root. A damaged one is `InvalidData` (checksum, bounds or
-truncation). One of another format version is `Unsupported`. Each message ends with a rebuild
-hint:
+There is no fallback to the JSON. A missing binary is `NotFound` and names the resource, the
+expected file and the compiled root. A damaged one is `InvalidData` (checksum, bounds,
+truncation, or a value or combination the JSON loader never returns, with its field). One of
+another format version is `Unsupported`. Each message ends with a rebuild hint:
 
 ```text
 Actors/Puppet/puppet.actor.json: animations.blink.any.clip: Actors/Puppet/blink.clip.json: compiled clip 'Actors/Puppet/blink.clipb' is missing from the compiled assets '/…/CompiledAssets'; rebuild them with schuimmc --game ... --compiled-assets, or run with the *.clip.json files instead
+Rooms/Garden.room.json: compiled room 'Rooms/Garden.roomb' is missing from the compiled assets '/…/CompiledAssets'; rebuild them with schuimmc --game ... --compiled-assets, or run with the JSON files instead
 ```
 
-The save fingerprints stay source-based: the manifest still hashes each clip's `*.clip.json`
+The save fingerprints stay source-based: the manifest still hashes each resource's authored file
 ([Snapshots.md](Snapshots.md#the-content-manifest)). Saves move freely between the JSON and the
 compiled mode.
 
-**ActorDemo.** Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_CLIPS=ON`. The game build then
-caches clips in `<build>/Applications/ActorDemo/CompiledAssets/<config>`, and the deployment
-copies `Output/` to `CompiledAssets` next to `Assets` (in the macOS bundle,
+**ActorDemo.** Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_ASSETS=ON`. The game build then
+caches the compiled resources in `<build>/Applications/ActorDemo/CompiledAssets/<config>`, and
+the deployment copies `Output/` to `CompiledAssets` next to `Assets` (in the macOS bundle,
 `Contents/Resources/CompiledAssets`). When ActorDemo finds that directory, it uses it.
 
 - `--compiled-assets PATH` names another compiled root.
-- `--json-clips` ignores a deployed one.
-- The log line `Game session started in … ms (keyframe clips: compiled, …)` shows the mode.
+- `--json-resources` ignores a deployed one.
+- The log line `Game session started in … ms (resources: compiled, …)` shows the mode.
 
-With the option off, the default, ActorDemo loads the `*.clip.json` files as before.
+With the option off, the default, ActorDemo loads the JSON files as before.
 
 ```bash
-cmake --preset macos-clang -DSCHUIMM_ACTORDEMO_COMPILED_CLIPS=ON
+cmake --preset macos-clang -DSCHUIMM_ACTORDEMO_COMPILED_ASSETS=ON
 cmake --build --preset macos-clang-release --target ActorDemo
 ```
 
-Outputs of clips the game no longer uses stay in the cache. Publishing a complete output
-directory belongs to Phase 2 ([KnownLimitations.md](KnownLimitations.md#resources-and-assets)).
+Outputs of resources the game no longer uses stay in the cache. Publishing a complete output
+directory is a later stage of Phase 2 ([KnownLimitations.md](KnownLimitations.md#resources-and-assets)).
 
 ## Entity references
 

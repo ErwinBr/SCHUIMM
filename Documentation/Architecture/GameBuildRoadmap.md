@@ -32,7 +32,7 @@ the JSON path.
 
 **Status.** Implemented. `schuimmc --game … --compiled-assets DIR` converts clips into
 `DIR/Output/*.clipb` with a record per clip in `DIR/Records`, and ActorDemo runs them with
-`-DSCHUIMM_ACTORDEMO_COMPILED_CLIPS=ON` ([Adventure.md](Adventure.md#compiled-keyframe-clips),
+`-DSCHUIMM_ACTORDEMO_COMPILED_ASSETS=ON` ([Adventure.md](Adventure.md#compiled-resources),
 [ResourceFormats.md](ResourceFormats.md#compiled-keyframe-clips)).
 
 Decisions that carry into Phase 2:
@@ -63,6 +63,33 @@ Decisions that carry into Phase 2:
 **Acceptance.** ActorDemo starts, changes rooms and restores a save with only the generated
 directory available. Removing an unused asset reference removes its orphaned asset from the
 next successful output. A failed build leaves the last successful output playable.
+
+**Status.** In stages. Stage A (rooms and interfaces) is implemented: `*.room.json` and
+`*.interface.json` compile to typed binary records (`*.roomb`, `*.interfaceb`,
+[ResourceFormats.md](ResourceFormats.md#compiled-rooms-and-interfaces)) through the same cache as
+clips, and the runtime reads them in compiled mode ([Adventure.md](Adventure.md#compiled-resources)).
+Still to come: spritesheets, rigs, sprite animations, actors, items and the game definition; the
+runtime manifest; staging bytecode and media; publishing with orphan removal.
+
+Decisions so far:
+- **Typed records, not a generic document.** The higher-level resources are stored as the
+  validated, normalized definitions the JSON loaders produce, field by field, so the runtime
+  skips the JSON tree, the schema walk and the defaults. Each record type describes its fields
+  once, as a template over a shared writer and reader (`Resource/RecordIO.h`); rooms and
+  interfaces share the scene codecs (layers, objects, appearance, text, speech, hit areas,
+  animation configurations). Authoring diagnostics stay in the JSON path; the reader checks
+  counts, lengths, enumerators and ranges as it reads and the cross-field rules after.
+- **References stay references.** Records store asset paths and clip names; the runtime resolves
+  them through the existing loaders after decoding. Actors, items and cursors follow the same
+  rule.
+- **One seam.** `room::ResourceSources` (clips, rooms, interfaces) replaces the clip-only source;
+  later kinds join it.
+- **Build checks against other files run on every build**, on reused outputs too (rig binding,
+  `verifyRoomAssets`, placements). A room depends only on its source bytes.
+- **Shared container.** All compiled formats use the 32-byte header of
+  `Resource/CompiledResource.h` with their own magic and version.
+- **Names.** The ActorDemo option is now `SCHUIMM_ACTORDEMO_COMPILED_ASSETS`, its flag
+  `--json-resources`, and schuimmc prints `compiled resources: N converted, M reused`.
 
 ## Phase 3. Package one portable game file
 

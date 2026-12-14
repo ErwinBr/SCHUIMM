@@ -33,15 +33,15 @@ else()
     set(actor_demo_compiled_destination "$<TARGET_FILE_DIR:ActorDemo>/CompiledAssets")
 endif()
 
-# Compiled keyframe clips (GameBuildRoadmap.md, Phase 1), opt-in: the game build also converts
-# the clips into a cache per configuration (one output per clip, reused while its inputs are
-# unchanged), and the output is deployed as CompiledAssets next to Assets, where ActorDemo finds
-# it. Off: ActorDemo loads the *.clip.json files, as before.
-option(SCHUIMM_ACTORDEMO_COMPILED_CLIPS "Build and deploy ActorDemo with compiled keyframe clips" OFF)
+# Compiled resources (GameBuildRoadmap.md, Phases 1 and 2), opt-in: the game build also compiles
+# the keyframe clips, rooms and interfaces into a cache per configuration (one output per
+# resource, reused while its inputs are unchanged), and the output is deployed as CompiledAssets
+# next to Assets, where ActorDemo finds it. Off: ActorDemo loads the JSON files, as before.
+option(SCHUIMM_ACTORDEMO_COMPILED_ASSETS "Build and deploy ActorDemo with compiled resources" OFF)
 set(actor_demo_compiled_cache "${CMAKE_CURRENT_BINARY_DIR}/CompiledAssets/$<CONFIG>")
 set(actor_demo_compile_clips)
 set(actor_demo_deploy_clips)
-if(SCHUIMM_ACTORDEMO_COMPILED_CLIPS)
+if(SCHUIMM_ACTORDEMO_COMPILED_ASSETS)
     set(actor_demo_compile_clips --compiled-assets "${actor_demo_compiled_cache}")
     set(actor_demo_deploy_clips
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${actor_demo_compiled_cache}/Output" "${actor_demo_compiled_destination}")

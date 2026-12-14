@@ -70,11 +70,11 @@ struct GameSources {
 // Errors: the locator's for a missing resource or source, the loaders' for an invalid one, and
 // InvalidData for a source used in two roles or for two entities with the same id. Authored ids
 // are unique in the whole game; the only exception is a recurring actor: placements in several
-// rooms with the same id and the same actor resource are one identity. `clips`: where the actors'
-// keyframe clips come from (empty: the *.clip.json files; a CompiledAssetCache's clipSource
-// converts or reuses them, and the rig binding checks run on what it returns).
+// rooms with the same id and the same actor resource are one identity. `sources`: where the rooms,
+// interfaces and keyframe clips come from (empty: the JSON files; a CompiledAssetCache's sources
+// convert or reuse them, and every check of the build runs on what they return).
 [[nodiscard]] Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game,
-                                                      room::KeyframeClipSource clips = {});
+                                                      room::ResourceSources sources = {});
 
 struct GameBuild {
     GameSources sources;

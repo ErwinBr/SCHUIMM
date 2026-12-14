@@ -88,15 +88,15 @@ public:
     // loads the program with `host` (whose registry `natives` was bound to) and initialises the
     // global variables. No room is active yet. Errors: the loaders' and Program::load's;
     // InvalidState if another session uses `natives`. `host`, `locator`, `natives` and `camera`
-    // (may be null: the camera natives then fail) must outlive the runtime. `clips`: where the
-    // keyframe clips come from (empty: the *.clip.json files; room::compiledClipSource for
-    // compiled clips).
+    // (may be null: the camera natives then fail) must outlive the runtime. `sources`: where the
+    // rooms, interfaces and keyframe clips come from (empty: the JSON files;
+    // room::compiledResourceSources for compiled resources).
     [[nodiscard]] static Result<std::unique_ptr<AdventureRuntime>> create(script::ScriptHost& host, AdventureNatives& natives,
                                                                           const AssetLocator& locator, const AssetPath& game,
                                                                           Camera2D* camera = nullptr,
                                                                           ResourceCache<Image>* images = nullptr,
                                                                           AudioDevice* audio = nullptr,
-                                                                          room::KeyframeClipSource clips = {});
+                                                                          room::ResourceSources sources = {});
     ~AdventureRuntime();
     AdventureRuntime(const AdventureRuntime&) = delete;
     AdventureRuntime& operator=(const AdventureRuntime&) = delete;
@@ -242,7 +242,7 @@ private:
     using InputFunctions = std::array<std::optional<std::uint32_t>, static_cast<std::size_t>(InputHandler::Count)>;
     AdventureRuntime(script::ScriptHost& host, AdventureNatives& natives, const AssetLocator& locator, GameResource game,
                      std::shared_ptr<const script::Program> program, InputFunctions inputFunctions,
-                     room::KeyframeClipSource clips);
+                     room::ResourceSources sources);
 
     void queueInput(InputHandler handler, std::vector<script::Value> arguments);
 

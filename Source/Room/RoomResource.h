@@ -19,6 +19,7 @@
 #include "Room/SpeechStyle.h"
 #include "Room/TextAppearance.h"
 
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <optional>
@@ -31,6 +32,11 @@ namespace schuimm::room {
 // The room resource format version this engine reads (the only one: formats are provisional
 // before release, see Documentation/Architecture/ResourceFormats.md).
 inline constexpr int roomResourceVersion = 1;
+
+// Limits of a room or interface resource, enforced by the JSON loader and the compiled reader.
+inline constexpr int maxRoomSize = 65536;            // Pixels, per side.
+inline constexpr std::size_t maxSceneryLayers = 4096; // Per room or interface.
+inline constexpr std::size_t maxLightMaps = 64;       // Per room.
 
 // A logical animation of a room object: one clip of one of its animation resources. Objects
 // have no facings, so there are no directional variants.

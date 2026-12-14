@@ -4,7 +4,10 @@
 #include "Resource/AssetLocator.h"
 #include "Room/RoomResource.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
+#include <string_view>
 
 namespace schuimm::script { struct Module; }
 
@@ -23,8 +26,13 @@ struct InterfaceResource {
     bool pauseable = true; // Whether the interface freezes while the game is paused.
     std::vector<SceneryLayerDefinition> layers;
     std::vector<RoomObjectDefinition> objects;
+
+    friend bool operator==(const InterfaceResource&, const InterfaceResource&) = default;
 };
 
+// Parses and validates an interface resource (*.interface.json); errors "<sourceName>: <field>: ...".
+[[nodiscard]] Result<InterfaceResource> decodeInterfaceResource(std::span<const std::byte> data, std::string_view sourceName);
+// Reads `path` (at most 16 MiB) and decodes it.
 [[nodiscard]] Result<InterfaceResource> loadInterfaceResource(const AssetLocator& locator, const AssetPath& path);
 
 [[nodiscard]] Status validateInterfaceScript(const InterfaceResource& scene, const script::Module& program);

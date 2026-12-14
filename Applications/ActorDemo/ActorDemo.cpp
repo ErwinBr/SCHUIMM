@@ -122,7 +122,7 @@ Status ActorDemoListener::createSession(Application& app)
     if (!session) return std::unexpected(session.error());
     const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started);
     app.logger().info(category, concat("Game session started in ", static_cast<long long>(elapsed.count() * 1000.0) / 1000.0,
-                                       " ms (keyframe clips: ", compiled_ ? concat("compiled, ", compiled_->root()) : std::string("JSON"), ")"));
+                                       " ms (resources: ", compiled_ ? concat("compiled, ", compiled_->root()) : std::string("JSON"), ")"));
     session_ = std::move(*session);
     return {};
 }

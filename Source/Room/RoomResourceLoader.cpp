@@ -32,10 +32,7 @@ using json::Json;
 using json::element;
 using json::member;
 
-constexpr int maxRoomSize = 65536;
 constexpr std::uint64_t maxRoomFileBytes = 16u << 20;
-constexpr std::size_t maxSceneryLayers = 4096;
-constexpr std::size_t maxLightMaps = 64;
 
 class Decoder : public json::Decoder {
 public:
@@ -803,14 +800,19 @@ Result<RoomResource> loadRoomResource(const AssetLocator& locator, const AssetPa
     return room;
 }
 
+Result<InterfaceResource> decodeInterfaceResource(std::span<const std::byte> data, std::string_view sourceName)
+{
+    const Decoder decoder(sourceName);
+    return json::decodeDocument<InterfaceResource>(decoder, data, [&decoder](const Json& root) {
+        return decoder.decodeInterface(root);
+    });
+}
+
 Result<InterfaceResource> loadInterfaceResource(const AssetLocator& locator, const AssetPath& path)
 {
     auto bytes = locator.readBytes(path, maxRoomFileBytes);
     if (!bytes) return std::unexpected(bytes.error());
-    const Decoder decoder(path.view());
-    return json::decodeDocument<InterfaceResource>(decoder, *bytes, [&decoder](const Json& root) {
-        return decoder.decodeInterface(root);
-    });
+    return decodeInterfaceResource(*bytes, path.view());
 }
 
 } // namespace schuimm::room

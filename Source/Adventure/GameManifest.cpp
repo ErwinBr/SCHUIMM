@@ -149,11 +149,11 @@ Sha256Digest programFingerprint(std::span<const std::byte> bytecode) noexcept
     return hash.finish();
 }
 
-Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetPath& game, room::KeyframeClipSource clips)
+Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetPath& game, room::ResourceSources sources)
 {
     auto resource = loadGameResource(locator, game);
     if (!resource) return std::unexpected(resource.error());
-    Collector collector(locator, std::move(clips));
+    Collector collector(locator, sources.clips);
     collector.add(game, ManifestRole::Resource);
     collector.add(resource->program, ManifestRole::Program);
     for (const auto& cursor : resource->cursors) {
@@ -166,7 +166,7 @@ Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetP
     for (const auto& font : resource->fonts) collector.add(font.file, ManifestRole::Media);
     for (const auto& audio : resource->audio) collector.add(audio.file, ManifestRole::Media);
     for (const AssetPath& roomPath : resource->rooms) {
-        auto room = room::loadRoomResource(locator, roomPath);
+        auto room = sources.loadRoom(locator, roomPath);
         if (!room) return std::unexpected(room.error());
         collector.add(roomPath, ManifestRole::Resource);
         if (auto status = collector.scene(room->layers, room->objects); !status) return std::unexpected(status.error());
@@ -178,7 +178,7 @@ Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetP
         if (room->scaleMap && room->scaleMap->image) collector.add(*room->scaleMap->image, ManifestRole::Media);
     }
     for (const AssetPath& interfacePath : resource->interfaces) {
-        auto scene = room::loadInterfaceResource(locator, interfacePath);
+        auto scene = sources.loadInterface(locator, interfacePath);
         if (!scene) return std::unexpected(scene.error());
         collector.add(interfacePath, ManifestRole::Resource);
         if (auto status = collector.scene(scene->layers, scene->objects); !status) return std::unexpected(status.error());

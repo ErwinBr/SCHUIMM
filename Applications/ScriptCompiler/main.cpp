@@ -4,8 +4,9 @@
 //   schuimmc [options] --global a.sch --room b.sch ...  several scripts into one program
 //   schuimmc [options] --game G.game.json --assets DIR   a whole game, sources found through its
 //                                                       resources (the game build, GameBuild.h)
-//   ... --game ... --compiled-assets DIR                 also converts the game's keyframe clips
-//                                                       into DIR (CompiledAssets.h)
+//   ... --game ... --compiled-assets DIR                 also compiles the game's keyframe clips,
+//                                                       rooms and interfaces into DIR
+//                                                       (CompiledAssets.h)
 //
 // Exit codes: 0 success, 1 compile errors or I/O failure, 2 invalid command line.
 
@@ -56,11 +57,11 @@ constexpr const char* usage =
     "  --assets DIR   The asset root of --game: an absolute path (the engine never\n"
     "                 resolves paths against the current directory)\n"
     "  --compiled-assets DIR\n"
-    "                 With --game: also compile the game's keyframe clips (*.clip.json)\n"
-    "                 into DIR (absolute), reusing each clip whose inputs are unchanged;\n"
-    "                 the runtime reads DIR/Output\n"
+    "                 With --game: also compile the game's keyframe clips, rooms and\n"
+    "                 interfaces into DIR (absolute), reusing each one whose inputs are\n"
+    "                 unchanged; the runtime reads DIR/Output\n"
     "  --list-converted\n"
-    "                 With --compiled-assets: list each clip converted in this run\n"
+    "                 With --compiled-assets: list each resource converted in this run\n"
     "  --source-root DIR\n"
     "                 Name each source by its path relative to DIR, as resources refer\n"
     "                 to it (default: the path as given)\n"
@@ -328,9 +329,9 @@ int main(int argc, char** argv)
     if (compiledAssets) {
         const adventure::CompiledAssetReport& report = compiledAssets->report();
         if (options.listConverted) {
-            for (const AssetPath& clip : report.convertedClips) std::printf("converted %s\n", clip.string().c_str());
+            for (const AssetPath& asset : report.convertedAssets) std::printf("converted %s\n", asset.string().c_str());
         }
-        std::printf("clips: %zu converted, %zu reused -> %s\n", report.converted, report.reused,
+        std::printf("compiled resources: %zu converted, %zu reused -> %s\n", report.converted, report.reused,
                     compiledAssets->outputDirectory().c_str());
     }
     if (!options.output.empty()) {
