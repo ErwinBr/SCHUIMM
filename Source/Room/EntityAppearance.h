@@ -3,8 +3,9 @@
 // How a room or interface entity's artwork is shown, apart from its artwork and position
 // (Rooms.md, "Projection and appearance"): its projection (parallax, zoom factor; room entities),
 // its colour (opacity, tint; every entity), and its artwork transform (the manual X/Y scale:
-// every entity; rotation: actors, objects and layers; flipping: objects and layers). One representation for actors, objects, layers and items; which fields an
-// entity may change is its capability (AppearanceCapabilities). Changing appearance never moves
+// every entity; rotation: actors, objects and layers; flipping: objects and layers). One
+// representation for actors, objects, layers and items; which fields an entity may change is its
+// capability (AppearanceCapabilities). Changing appearance never moves
 // the entity's logical position, interaction position or depth line.
 
 #include "Core/Common/Error.h"

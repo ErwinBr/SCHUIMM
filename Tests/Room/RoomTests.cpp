@@ -1108,8 +1108,11 @@ SCHUIMM_TEST(RoomLoader_ReadsAndValidatesAppearance)
                     j["objects"][1] = {{"id", "sign"}, {"position", {0, 0}}, {"text", {{"font", "main"}}}, {"flip_x", true}};
                 }), "objects[1].flip_x: a text object cannot be flipped");
     CHECK_ERROR(mutated([](Json& j) {
-                    j["actors"] = {{{"id", "g"}, {"actor", "Actors/ghost.actor.json"}, {"position", {1, 1}}, {"rotation", 10}}};
-                }), "actors[0].rotation: unknown property");
+                    j["actors"] = {{{"id", "g"}, {"actor", "Actors/ghost.actor.json"}, {"position", {1, 1}}, {"flip_x", true}}};
+                }), "actors[0].flip_x: unknown property");
+    CHECK_ERROR(mutated([](Json& j) {
+                    j["actors"] = {{{"id", "g"}, {"actor", "Actors/ghost.actor.json"}, {"position", {1, 1}}, {"rotation", 2e6}}};
+                }), "actors[0].rotation:");
 }
 
 SCHUIMM_TEST(RoomLoader_ValidatesObjectInteractionPositionsAndDirections)

@@ -346,7 +346,7 @@ SCHUIMM_TEST(World_ARestoredSessionContinuesWhereItWasCaptured)
     CHECK(before.contains("item key 'Brass key' visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5"));
     CHECK(before.contains("tint 16711935 scale 3,1 rotation 15")); // hud_frame: #00FF00.
     // Part IV: manual X/Y scales.
-    CHECK(before.contains("tint 4286611711 scale 1.25,0.75"));
+    CHECK(before.contains("tint 4286611711 scale 1.25,0.75 rotation 340")); // cook_2, turned.
     CHECK(before.contains("item key 'Brass key' visible 1 pauseable 1 look 1,1 zoom 1 opacity 0.5 tint 4294967295 scale 0.5,2"));
     CHECK(before.contains("zoom 0.5 opacity 1 tint 4294967295 scale 2,2")); // The backdrop.
     CHECK(fenceDepth(w) == 3.0f * room::maxEntityDepth); // A depth line moved past 2^20 after set_depth.
@@ -477,7 +477,7 @@ SCHUIMM_TEST(World_RejectedSnapshotsChangeNothing)
     });
     rejects("unnormalized rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].state.appearance.rotation = 360.0f; });
     rejects("translucent tint", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->objects[0].state.appearance.tint = 0xFFFFFF00u; });
-    rejects("actor rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.appearance.rotation = 10.0f; });
+    rejects("unnormalized actor rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.appearance.rotation = -10.0f; });
     rejects("actor flip", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.room->actors[1].state.appearance.flipX = true; });
     rejects("interface parallax", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.interfaces[0].layers[0].state.appearance.zoomFactor = 0.5f; });
     rejects("item rotation", ErrorCode::InvalidData, [](SessionSnapshot& s) { s.world.items[0].appearance.rotation = 90.0f; });

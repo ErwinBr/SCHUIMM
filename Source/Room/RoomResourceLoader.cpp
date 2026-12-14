@@ -643,7 +643,7 @@ private:
         SCHUIMM_JSON_TRY(onlyKnown(value, path,
                                    {"id", "name", "actor", "position", "facing", "animation", "scale", "visible", "walk_speed",
                                     "interactive", "hit_area", "depth", "parallax", "zoom_factor", "opacity", "tint",
-                                    "light_map_enabled"}));
+                                    "rotation", "light_map_enabled"}));
         std::string id;
         SCHUIMM_JSON_TRY(readUniqueIdentifier(value, path, ids, id));
         const Json* field = nullptr;
@@ -675,7 +675,9 @@ private:
             SCHUIMM_JSON_TRY(readManualScale(*this, *scale, member(path, "scale"), placement.scale.emplace()));
         }
         SCHUIMM_JSON_TRY(readDepth(value, path, false, placement.depth, nullptr));
-        SCHUIMM_JSON_TRY(readAppearance(value, path, {.projection = true}, false, false, false, placement.appearance));
+        // An actor's (ActorInstance::appearanceCapabilities): projected and turned, never flipped by hand.
+        SCHUIMM_JSON_TRY(readAppearance(value, path, {.projection = true, .rotation = true}, false, false, false,
+                                        placement.appearance));
         if (const Json* speed = optional(value, "walk_speed")) {
             float stored = 1.0f;
             SCHUIMM_JSON_TRY(readFloatInRange(*speed, member(path, "walk_speed"), minWalkSpeed, maxWalkSpeed, stored));

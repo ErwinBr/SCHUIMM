@@ -260,6 +260,11 @@ What it does not change:
 - Frame changes never move the actor, even when frames differ in size or pivot.
 - The **scale** scales the artwork around the ground point, each axis on its own. It is the
   manual scale times the room's perspective scale ([Perspective](#perspective)).
+- The **rotation** turns the whole actor (sprite or rig) clockwise about the ground point, after
+  mirroring and scaling. It is a drawing property only: the position, facing, walking and its
+  path, the depth and the interaction points stay as they are. An authored hit area turns and
+  scales with it (never with the mirroring or the rig's pose); picking, composition bounds and
+  automatic speech placement use the turned artwork. Speech text stays upright.
 
 **Handles:**
 - Room objects and actors take handles from one process-wide counter
@@ -296,7 +301,8 @@ A room resource lists its actors in an optional `actors` array ([Rooms.md](Rooms
 | `visible` | boolean | default `true` |
 | `depth` | number | a fixed [depth](Rooms.md#depth) in place of the ground y; within ±1,048,576 |
 | `parallax`, `zoom_factor` | `[x, y]`, number | how the actor follows the camera ([Projection and appearance](Rooms.md#projection-and-appearance)); default `[1, 1]` and 1 |
-| `opacity`, `tint` | number, `"#RRGGBB"` | default 1 and `"#FFFFFF"`; actors are never rotated or flipped by hand |
+| `opacity`, `tint` | number, `"#RRGGBB"` | default 1 and `"#FFFFFF"` |
+| `rotation` | number | degrees clockwise about the ground point, default 0; within ±1,048,576, stored normalized to 0 up to 360. Actors are never flipped by hand |
 | `walk_speed` | number | overrides the resource's `movement.speed` for this actor (it must be able to walk) |
 | `interactive` | boolean | overrides the actor resource's initial interactivity |
 | `hit_area` | object | overrides the actor resource's area for this placement |

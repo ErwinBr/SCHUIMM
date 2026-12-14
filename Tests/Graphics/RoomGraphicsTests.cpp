@@ -536,6 +536,22 @@ SCHUIMM_TEST(RoomGraphics_PreparesAndDrawsRiggedActors)
     CHECK_NEAR(body.tint.a, 0.5, 1e-4);
     CHECK_NEAR(hat.tint.a, 0.5, 1e-4);
     CHECK_NEAR(hat.tint.r, 128.0 / 255.0, 1e-4);
+    // Milestone 4.10 Part IV: the whole rig turns about the ground point (40, 60); the body's
+    // corner (-4, -4) from it comes to (4, -4).
+    ActorInstance* blob = instance->actor("blob");
+    REQUIRE(blob != nullptr);
+    Appearance turned = blob->appearance();
+    turned.rotation = 90.0f;
+    REQUIRE(blob->setAppearance(turned).has_value());
+    renderer.sprites.clear();
+    REQUIRE(drawRoom(renderer, instance->drawList(), *prepared).has_value());
+    REQUIRE(renderer.sprites.size() == 2);
+    REQUIRE(renderer.sprites[1].transform.has_value());
+    const Vec2 turnedCorner = renderer.sprites[1].transform->apply({0, 0});
+    CHECK_NEAR(turnedCorner.x, 44, 1e-4);
+    CHECK_NEAR(turnedCorner.y, 56, 1e-4);
+    turned.rotation = 0.0f;
+    REQUIRE(blob->setAppearance(turned).has_value());
     // Half way through the clip the hat switches to a sprite only the clip names.
     instance->update(0.5);
     renderer.sprites.clear();

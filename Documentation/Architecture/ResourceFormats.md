@@ -177,7 +177,7 @@ Room objects and layers may add `depth` and `depth_line`, and actor placements `
 place them in the room's [depth order](Rooms.md#depth); interface scenes reject these keys.
 Objects and layers also take `parallax`, `zoom_factor` (rooms only), `opacity`, `tint`,
 `scale`, `rotation`, `flip_x` and `flip_y`, actor placements `parallax`, `zoom_factor`, `opacity`,
-`tint` and `scale` ([Projection and appearance](Rooms.md#projection-and-appearance)). A `scale`
+`tint`, `scale` and `rotation` ([Projection and appearance](Rooms.md#projection-and-appearance)). A `scale`
 is a number for both axes or `[x, y]`, each axis from 0.001 to 1000; an actor placement's
 overrides the actor resource's `default_scale`.
 

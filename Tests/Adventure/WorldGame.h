@@ -357,6 +357,7 @@ func mutate(shown: image):
 	set_tint(get_interface_layer(get_interface("hud"), "hud_frame"), "#00FF00")
 	set_rotation(get_interface_layer(get_interface("hud"), "hud_frame"), 15.0)
 	set_scale(get_actor("cook_2"), vec2(1.25, 0.75))
+	set_rotation(get_actor("cook_2"), -20.0)
 	set_scale(backdrop, 2)
 	set_scale(get_item("key"), vec2(0.5, 2))
 	set_scale(get_interface_layer(get_interface("hud"), "hud_frame"), vec2(3, 1))

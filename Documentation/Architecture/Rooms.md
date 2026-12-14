@@ -565,9 +565,10 @@ screen            = (room − ce)·ez + v/2       (the translation rounded with 
   parallax is drawn away from where it walks and is approached, which is the designer's choice.
   The camera follows an actor's logical position.
 
-**Artwork transform.** Objects and layers can be turned and mirrored; actors and items cannot
-(actors mirror by their directional animation; the compiler rejects `set_rotation(hero, 45.0)`
-for an `actor`):
+**Artwork transform.** Objects and layers can be turned and mirrored. Actors can be turned as a
+whole (sprite or rig) but not mirrored by hand: they mirror by their directional animation.
+Items are neither turned nor mirrored (the compiler rejects `set_rotation(key, 45.0)` for an
+`item` and `set_flip_x(hero, True)` for an `actor`):
 
 - `flip_x`/`flip_y` mirror the artwork around its anchor (the position: the sprite pivot or
   frame pivot), so it does not jump; an animation frame's own mirroring is combined with it

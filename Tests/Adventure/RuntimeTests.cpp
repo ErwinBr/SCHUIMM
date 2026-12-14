@@ -6052,6 +6052,16 @@ func unscaled():
 	set_scale(cook, 1.0)
 	clear_speech_offset(cook)
 
+func turned():
+	set_rotation(cook, 90.0)
+
+func turned_offset():
+	set_speech_offset(cook, vec2(0, -20))
+
+func unturned():
+	set_rotation(cook, 0.0)
+	clear_speech_offset(cook)
+
 func anchored():
 	set_speech_position(cook, vec2(300, 200), SpeechSpace.SCREEN)
 	set_narration_position(vec2(100, 300), SpeechSpace.ROOM)
@@ -6104,6 +6114,19 @@ func long_line():
     CHECK(std::fabs(find("Hello.").y + find("Hello.").height - 60.0f) < 1.0f); // 100 - 20 x 2.
     CHECK(find("Hello.").width == width);
     g.start("unscaled");
+    // A turned speaker: above its turned artwork (16 x 32 from (100, 100) turned clockwise is
+    // x 100 to 132, y 92 to 108); the text stays upright and keeps its size.
+    g.start("turned");
+    RectF turned = find("Hello.");
+    CHECK(std::fabs(turned.x + turned.width * 0.5f - 116.0f) < 1.0f);
+    CHECK(std::fabs(turned.y + turned.height - 86.0f) < 1.0f);
+    CHECK(turned.width == width);
+    // An explicit offset is never turned: straight above the feet.
+    g.start("turned_offset");
+    turned = find("Hello.");
+    CHECK(std::fabs(turned.x + turned.width * 0.5f - 100.0f) < 1.0f);
+    CHECK(std::fabs(turned.y + turned.height - 80.0f) < 1.0f);
+    g.start("unturned");
     // Explicit positions.
     g.start("anchored");
     cook = find("Hello.");
@@ -9254,6 +9277,22 @@ func probe_manual_scale():
 	print(get_effective_scale(get_object("oven")))
 	print(get_scale(get_object("oven")))
 
+func probe_actor_rotation():
+	var cook: actor = get_actor("cook")
+	var depth: float = get_depth(cook)
+	set_rotation(cook, -45.0)
+	print(get_rotation(cook))
+	set_rotation(cook, 720.0 + 30.0)
+	print(get_rotation(cook))
+	print(get_depth(cook) == depth)
+	walk_to(cook, vec2(250, 100))
+	print(get_position(cook))
+	print(get_direction(cook))
+	print(get_rotation(cook))
+
+func infinite_actor_rotation():
+	set_rotation(get_actor("cook"), 1.0e300)
+
 func zero_scale():
 	set_scale(sky, 0.0)
 
@@ -9506,6 +9545,22 @@ SCHUIMM_TEST(Layers_AppearanceNativesCheckValuesAndCapabilities)
         CHECK(text.contains(failure.message));
     }
     CHECK(sky->appearance().opacity == 1.0f); // Failed changes change nothing.
+}
+
+SCHUIMM_TEST(Appearance_ActorsTurnWithoutChangingWhereTheyAreOrGo)
+{
+    Game g;
+    writeLayeredGame(g);
+    room::ActorInstance& cook = *g.runtime->activeRoom()->actor("cook");
+    REQUIRE(cook.setPosition({100, 100}).has_value());
+    REQUIRE(g.runtime->start("probe_actor_rotation").has_value());
+    g.frames(600, 1.0 / 60.0);
+    // Normalized; walking, its facing and the depth are those of an unturned actor.
+    CHECK_EQ(g.joined(), std::string("315.0\n30.0\nTrue\nvec2(250.0, 100.0)\nDirection.EAST\n30.0\n"));
+    REQUIRE(g.runtime->start("infinite_actor_rotation").has_value());
+    g.frames();
+    CHECK(g.joined().contains("the rotation must be finite"));
+    CHECK(cook.appearance().rotation == 30.0f); // Unchanged.
 }
 
 SCHUIMM_TEST(Appearance_ManualScaleNativesCoverEveryEntity)

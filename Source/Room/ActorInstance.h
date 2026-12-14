@@ -130,9 +130,10 @@ public:
     // set_depth) that moving keeps. Actors have no depth lines.
     [[nodiscard]] float depth() const noexcept { return depth_.reference(false, position_.y); }
     [[nodiscard]] Status setDepth(float depth) { return depth_.set(depth, false, position_.y, concat("actor '", id_, "'")); }
-    // Projection and appearance (EntityAppearance.h): parallax, zoom factor, opacity, tint and
-    // the manual scale; actors are never flipped by hand (their animation mirrors them). The
-    // setter checks (InvalidArgument, nothing changes).
+    // Projection and appearance (EntityAppearance.h): parallax, zoom factor, opacity, tint, the
+    // manual scale and a whole-actor rotation about the ground point (drawing only: position,
+    // facing, navigation, depth and interaction points never turn); actors are never flipped by
+    // hand (their animation mirrors them). The setter checks (InvalidArgument, nothing changes).
     [[nodiscard]] const Appearance& appearance() const noexcept { return appearance_; }
     [[nodiscard]] Status setAppearance(const Appearance& appearance)
     {
@@ -142,7 +143,7 @@ public:
         appearance_ = appearance;
         return {};
     }
-    [[nodiscard]] static AppearanceCapabilities appearanceCapabilities() noexcept { return {.projection = true}; }
+    [[nodiscard]] static AppearanceCapabilities appearanceCapabilities() noexcept { return {.projection = true, .rotation = true}; }
 
     // Scale: effective = manual x perspective, per axis. The manual scale is the actor's own
     // (Appearance::scale); the perspective scale comes from the room's scale map at the actor's

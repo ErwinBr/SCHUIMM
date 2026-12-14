@@ -256,9 +256,12 @@ const script::NativeInterface& adventureInterface()
             "Sets the opacity (0 to 1); visibility is unchanged, a transparent entity is not picked.");
         add("get_tint", {Entity}, String, immediate, "The colour the entity's artwork is multiplied by, as \"#RRGGBB\".");
         add("set_tint", {Entity, String}, None, immediate, "Tints the entity's artwork (\"#RRGGBB\"; \"#FFFFFF\" for none).");
-        for (const auto target : {Object, Layer}) {
+        for (const auto target : {Actor, Object, Layer}) {
             add("get_rotation", {target}, Float, immediate, "The rotation in degrees clockwise, from 0 up to 360.");
-            add("set_rotation", {target, Float}, None, immediate, "Turns the artwork clockwise around its anchor (degrees).");
+            add("set_rotation", {target, Float}, None, immediate,
+                "Turns the artwork clockwise around its anchor (degrees): an actor's ground point, never its position, facing or path.");
+        }
+        for (const auto target : {Object, Layer}) {
             add("is_flipped_x", {target}, Bool, immediate, "Whether the artwork is mirrored horizontally.");
             add("set_flip_x", {target, Bool}, None, immediate, "Mirrors the artwork horizontally around its anchor.");
             add("is_flipped_y", {target}, Bool, immediate, "Whether the artwork is mirrored vertically.");

@@ -1116,3 +1116,98 @@ SCHUIMM_TEST(RiggedActor_PreservePhaseEdgesAndWhatItLeavesAlone)
         room->setEventListener(nullptr);
     }
 }
+
+// --- Whole-actor rotation (Rooms.md, "Projection and appearance") --------------------------------
+
+namespace {
+
+// A sprite actor: one frame of body.png (4 x 8, pivot at its bottom centre).
+constexpr std::string_view stickAnimation = R"({ "version": 1, "clips": {
+  "stand": { "fps": 10, "loop": true, "frames": [ { "image": "body.png", "source": [0, 0, 4, 8], "pivot": [2, 8], "hold": 1 } ] } } })";
+constexpr std::string_view stickActor = R"({ "version": 1, "id": "stick", "animation_resources": { "main": "stick.anim.json" },
+    "animations": { "idle": { "any": { "resource": "main", "clip": "stand" } } },
+    "default_animation": "idle", "default_facing": "south" })";
+
+// Turning by 90 degrees clockwise about `anchor` (screen y points down).
+Vec2 turned90(Vec2 anchor, Vec2 local) { return {anchor.x - local.y, anchor.y + local.x}; }
+
+} // namespace
+
+SCHUIMM_TEST(ActorRotation_TurnsDrawingPickingAndBoundsAboutTheGroundPoint)
+{
+    RigScene scene;
+    scene.write("stick.anim.json", stickAnimation);
+    scene.write("stick.actor.json", stickActor);
+    scene.write("test.room.json", R"({ "version": 1, "id": "test", "size": { "width": 200, "height": 200 },
+        "actors": [
+          { "id": "stick", "actor": "stick.actor.json", "position": [100, 100], "rotation": -270 },
+          { "id": "puppet", "actor": "puppet.actor.json", "position": [50, 100] },
+          { "id": "boxed", "actor": "puppet.actor.json", "position": [150, 50],
+            "hit_area": { "type": "rectangle", "position": [-10, -2], "size": [4, 2] } } ] })");
+    auto room = scene.create();
+    ActorInstance& stick = actorOf(*room, "stick");
+    const SceneView view{{200, 200}, {100, 100}, 1.0f, false}; // Room and screen coincide.
+    // The placement's rotation, normalized; nothing logical changes.
+    CHECK(stick.appearance().rotation == 90.0f);
+    CHECK((stick.position() == Vec2{100, 100}));
+    CHECK(stick.facing() == Facing::South);
+    CHECK(stick.depth() == 100.0f);
+    // Drawn turned about the ground point: x [100, 108], y [98, 102].
+    const RoomDrawList list = room->drawList(view);
+    const RoomDrawItem* drawnStick = nullptr;
+    for (const RoomDrawItem& item : list.items) {
+        if (item.kind == RoomDrawKind::Actor && &room->actors()[item.index] == &stick) drawnStick = &item;
+    }
+    REQUIRE(drawnStick != nullptr);
+    CHECK(drawnStick->rotation == 90.0f);
+    CHECK((drawnStick->anchor == Vec2{100, 100}));
+    CHECK(sameRect(room->artworkScreenBounds(stick, view), {100, 98, 8, 4}));
+    CHECK(room->entityAt(turned90({100, 100}, {1, -6}), view).asObject() == stick.handle());
+    CHECK(room->entityAt({99, 95}, view).asObject().isNull()); // Where the unturned artwork was.
+    // Crossing zero either way.
+    Appearance a = stick.appearance();
+    a.rotation = *normalizeRotation(-10.0f);
+    REQUIRE(stick.setAppearance(a).has_value());
+    CHECK(stick.appearance().rotation == 350.0f);
+    a.rotation = *normalizeRotation(370.0f);
+    REQUIRE(stick.setAppearance(a).has_value());
+    CHECK(stick.appearance().rotation == 10.0f);
+
+    // A rig turns as a whole: its pose and part transforms stay as they are.
+    ActorInstance& puppet = actorOf(*room, "puppet");
+    const auto before = room->drawList(view);
+    a = puppet.appearance();
+    a.rotation = 90.0f;
+    REQUIRE(puppet.setAppearance(a).has_value());
+    const auto after = room->drawList(view);
+    const auto partsOf = [&](const RoomDrawList& l) {
+        for (const RoomDrawItem& item : l.items) {
+            if (item.kind == RoomDrawKind::Actor && &room->actors()[item.index] == &puppet) return item.parts;
+        }
+        return std::vector<RoomSprite>{};
+    };
+    const auto partsBefore = partsOf(before);
+    const auto partsAfter = partsOf(after);
+    REQUIRE(partsBefore.size() == 2);
+    REQUIRE(partsAfter.size() == 2);
+    for (std::size_t i = 0; i < 2; ++i) CHECK(*partsBefore[i].transform == *partsAfter[i].transform);
+    // Local bounds x [-2, 7], y [-8, 0], turned: x [0, 8], y [-2, 7] from (50, 100).
+    CHECK(sameRect(room->artworkScreenBounds(puppet, view), {50, 98, 8, 9}));
+    CHECK(room->entityAt(turned90({50, 100}, {1, -4}), view).asObject() == puppet.handle()); // The body.
+    CHECK(room->entityAt(turned90({50, 100}, {6, -3}), view).asObject() == puppet.handle()); // The arm.
+    CHECK(room->entityAt({56, 97}, view).asObject().isNull()); // The unturned arm.
+
+    // An authored hit area turns and scales (per axis) with the whole actor: x [140, 144] and
+    // y [48, 50] become x [150, 152], y [40, 44] at 90 degrees.
+    ActorInstance& boxed = actorOf(*room, "boxed");
+    a = boxed.appearance();
+    a.rotation = 90.0f;
+    REQUIRE(boxed.setAppearance(a).has_value());
+    CHECK(room->entityAt({151, 42}, view).asObject() == boxed.handle());
+    CHECK(room->entityAt({142, 49}, view).asObject().isNull());
+    REQUIRE(boxed.setScale({2.0f, 1.0f}).has_value()); // x [-20, -12] before turning.
+    CHECK(room->entityAt({151, 35}, view).asObject() == boxed.handle());
+    CHECK(room->entityAt({151, 42}, view).asObject().isNull());
+    // Its depth is untouched.
+    CHECK(boxed.depth() == 50.0f);
+}

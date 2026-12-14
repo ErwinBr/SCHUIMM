@@ -996,7 +996,9 @@ Vec2 RoomInstance::effectiveScale(const SceneryLayer& layer) const noexcept
 
 std::optional<RectF> RoomInstance::artworkScreenBounds(const ActorInstance& actor, const SceneView& view) const
 {
-    return transformed(projectionOf(actor.appearance(), view), artworkBounds(actor));
+    // Turned about the ground point like the drawing (the whole actor, rig included).
+    const Appearance& a = actor.appearance();
+    return transformed(projectionOf(a, view) * rotationAbout(actor.position(), a.rotation), artworkBounds(actor));
 }
 
 std::optional<RectF> RoomInstance::artworkScreenBounds(const RoomObject& object, const SceneView& view) const

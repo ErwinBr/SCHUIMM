@@ -289,7 +289,7 @@ What is recorded:
   and previous room and the entry object. Map images are never stored: they belong to the
   resource, whose media the compatibility check covers.
 * **Actors:** name, position, facing, visibility, interactivity, pauseability,
-  perspective scaling, walk speed, light map participation, the depth if fixed, the appearance (its manual X/Y scale included; never a rotation or flip), the playback channels
+  perspective scaling, walk speed, light map participation, the depth if fixed, the appearance (its manual X/Y scale and rotation included; never a flip), the playback channels
   ([below](#animation-playback)) and base's animation selection, the movement
   (status, request, requested and resolved destinations, the path, the next waypoint, the
   distance travelled along its segment and the mode: navigated or forced), and the behaviour. Each channel's flip and clip are derived again from its animation and the facing.
