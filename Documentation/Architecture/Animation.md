@@ -420,6 +420,17 @@ request on base still stops the walk, as before.)
 
 Game pause freezes every channel of a pauseable entity; `pause_animation` pauses one channel.
 
+### Animation versus animated properties
+
+Animation plays authored frames or rig clips; an animated property operation (`move_to`,
+`rotate`, `scale_to`, `fade_to`, `tint_to`, [Adventure.md](Adventure.md#animated-properties))
+changes one property of the entity over time by script. They are independent: an actor can walk
+on base and wave on a gesture channel while it turns twice and fades, and the clips keep their
+own frame time. `pause_animation` and `set_animation_speed` act on playbacks only; an operation
+goes on through them, and a playback goes on while operations run. Game pause freezes both for a
+pauseable entity. A rig clip's node rotation and the actor's rotation add up on screen
+([Rigs.md](Rigs.md#placement-in-the-room)).
+
 ### Reports and saving
 
 Each channel reports its own playback ends with the channel's index

@@ -176,7 +176,9 @@ Four rooms with actors:
   ([Courtyard.sch](Applications/ActorDemo/Assets/Rooms/Courtyard/Courtyard.sch)) drives the
   gardener's rounds. With P it runs a demonstration of the adventure API (spawned and cancelled
   coroutines, implicitly awaited walks, animation operations, camera), and F uses the fan.
-- **The hall and the garden:** they share one walker resource and one lamp resource.
+- **The hall and the garden:** they share one walker resource and one lamp resource. The hall
+  also has a rigged puppet, and with G it turns, stretches, slides, fades and tints actors at
+  once (animated properties: `move_to`, `rotate`, `scale_to`, `fade_to`, `tint_to`).
 - **The kitchen:** a cook to talk to, in both conversation styles of
   [Conversations.md](Documentation/Architecture/Conversations.md): outlined, coloured and voiced
   speech, a talking animation, a dialogue interface of text objects, a radio with concurrent and

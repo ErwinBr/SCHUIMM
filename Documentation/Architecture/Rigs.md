@@ -203,7 +203,8 @@ spriteTransform = world · translate(−pivot)
 The whole chain, outermost first, is:
 
 1. room or camera projection (when drawn in a room);
-2. actor-level transform: ground point, effective scale, directional mirroring;
+2. actor-level transform: ground point, effective scale (per axis), directional mirroring, then
+   the actor's rotation about the ground point;
 3. the node's ancestors, root first;
 4. the node's own local transform;
 5. the sprite's pivot offset.
@@ -304,6 +305,14 @@ most 16 (the channel limit), so a frame allocates nothing once the pose's buffer
 ground point, scaled per axis by its effective scale (manual and perspective scale), and mirrored
 horizontally when **base's** directional mapping has `flip_x`. The room's projection and the
 actor's rotation, tint, opacity and light apply on top, as for every actor.
+
+**The whole rig turns and scales as one.** `set_rotation`, `set_scale` and their animated forms
+(`rotate`, `scale_to`, [Adventure.md](Adventure.md#animated-properties)) act on the actor, not
+on nodes: every node turns about the ground point and stretches along the actor's own axes, and
+the clips go on posing the nodes inside that frame. A node's own rotation track and the actor's
+rotation add up on screen but never meet in the data; the actor's authored hit area turns and
+scales with it, never with the pose. Mirroring comes before the rotation, so a rig facing west
+turns the same way on screen as one facing east.
 
 **Actor-wide mirroring versus node mirroring.** All channels animate node properties within one
 rig coordinate system, so which way the whole actor faces is decided by base alone: an overlay

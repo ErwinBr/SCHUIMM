@@ -3,6 +3,7 @@
   "id": "coins",
   "name": "0 coins",
   "sprite": "Items/coins.png",
+  "scale": [1.25, 1.0],
   "hotspot": [
     12,
     12

@@ -401,6 +401,44 @@ saving and loading in the middle, and checks the results with `check()` (`Script
 each prints `tour: ok, ...`, and a failed one prints `tour: CHECK FAILED, ...`, which fails
 the `ActorDemoSmoke` and `ActorDemoRelaunch` tests.
 
+### Animated properties: scale, rotation and timed operations (Milestone 4.10 Part IV)
+
+Part IV's additions are in the hall (**G**, **V**), the street (**,**), the pause menu and the
+coins. Watch for steady, continuous motion: no jumps at the ends, no snapping back.
+
+1. **Everything at once in the hall.** **G** runs `demonstrate_transforms()`: the visitor (a
+   sprite walker) slides across and back with `move_to` while it turns two whole turns
+   (`rotate` by 720, eased in and out) and stretches wide and flat (`scale_to` a `vec2`), then
+   shrinks back to its default scale of 2; the puppet (a rig) turns 25 degrees one way, 50 the
+   other and back, while it blinks and whatever else it does goes on (try **G** during **U**:
+   it walks, waves, talks and turns at once); the left guard slides across and back while it
+   waves, without walking; the right guard fades almost out and back (`fade_to`); the right lamp
+   glows orange and returns to white (`tint_to`). Each prints `hall: ...` when it ends, with
+   rotation 0, opacity 1 and tint `#FFFFFF` exactly.
+2. **Picking turned artwork.** With **Look**, during **G**, hover the puppet: only its painted
+   pixels count, turned with it; its hit area turns and scales with the actor, never with the
+   pose.
+3. **Ending an operation early.** **V** in the middle of **G** sets everything back at once:
+   each setter ends its property's operation, and the waiting coroutines stop (no `hall: ...`
+   end messages). **G** twice quickly replaces each operation from where it is: no jump.
+4. **The street (,).** The ghost stretches while it walks its rounds, and the scale map still
+   makes it bigger nearer the bottom (manual and perspective scale multiply); the visitor's tint
+   turns rose and back while the light map lights it as before (**1**, **2**, **3** during it);
+   the plank slides along the cobbles, its perspective scale following; the inn sign turns once;
+   the fog fades out and in. `street: the transforms ended` follows after two seconds.
+5. **The pause menu.** **Esc** during **,** in the street: the menu slides down into place while
+   it fades in, its panel, title and buttons fading as one picture (no lighter overlaps). Behind
+   it the street stops: the sign stays where it was turned. **Esc** again: the menu slides up
+   while it fades out, and the street's operations go on from where they stopped.
+6. **A scaled item.** The coins are 1.25 times as wide as they are high (`"scale"` in
+   `Items/Coins.item.json`), in the bag and as the cursor (centred on the hotspot).
+7. **Saving all of it.** F5 in the middle of **G** (or **,**), then F9: every operation goes on
+   where it was and ends exactly; quit and load the quicksave in a new process: the same.
+
+The tour checks this: `hall_tour()` saves and loads in the middle of **G** and checks every
+property afterwards; `tour_steps()` saves in the middle of **,** in the street, runs it again
+under the pause menu, and checks that the sign waited and that the menu slid into place.
+
 ### Saving and loading
 
 Everything here except Shift+F5/Shift+F9 is ActorDemo's own policy, written in

@@ -65,9 +65,15 @@ func go_through(door: object, target: room, entry: string, line: string):
 # walks, animations, speech, sounds and room scripts wait, while the music, the beacon in the
 # courtyard (not pauseable) and the menu itself go on. Restart and Quit need no resume. The
 # game is pictured before the menu shows: a save made from the menu gets that picture.
+#
+# The menu slides down into place while it fades in, and back up while it fades out: two
+# animated properties of the interface at once (move_to, fade_in). Its panel, title and buttons
+# overlap, and fade as one picture. The menu is not pauseable, so it moves during the pause,
+# while the room's pauseable entities and their operations wait behind it.
 func toggle_pause_menu():
 	if is_valid(pause_menu):
 		resume_game()
+		spawn slide_pause_menu(vec2(200, 35))
 		fade_out(pause_menu, 0.2)
 		unload_interface(pause_menu)
 	else:
@@ -75,7 +81,14 @@ func toggle_pause_menu():
 		play_sound("clang")
 		menu_preview = capture_thumbnail()
 		load_interface("pause_menu")
+		set_position(pause_menu, vec2(200, 35))
+		spawn slide_pause_menu(vec2(200, 75))
 		fade_in(pause_menu, 0.2)
+
+
+func slide_pause_menu(to: vec2):
+	if is_valid(pause_menu):
+		move_to(pause_menu, to, 0.2, Easing.EASE_OUT)
 
 
 # I (and Shift+I for a 96 x 96 box): a thumbnail of the game as it is now, without the cursor,
@@ -174,6 +187,11 @@ func tour_steps():
 	# and of the camera cinematic: following the courier while zooming in (both continue).
 	street_key(Key.DIGIT_3)
 	street_key(Key.DIGIT_9)
+	# Animated properties too: the save keeps them half way.
+	var sign_rotation: float = get_rotation(inn_sign)
+	var ghost_size: vec2 = get_scale(ghost)
+	street_transforms_done = 0
+	street_key(Key.COMMA)
 	# The busy cursor (an animated cursor) is saved turning; the orb comes along from the hall.
 	toggle_busy_cursor()
 	wait(0.8)
@@ -188,15 +206,30 @@ func tour_steps():
 	# The loaded cinematic finishes (about 3.7 s are left): it zooms out while it moves, then
 	# follows the visitor.
 	wait(4.5)
-	toggle_pause_menu()
-	# The busy cursor turns on behind the menu while the game is paused.
+	check(street_transforms_done == 5, "the street's transforms ended after loading: " + str(street_transforms_done))
+	check(get_rotation(inn_sign) == sign_rotation, "the inn sign turned once, to where it was")
+	check(get_scale(ghost) == ghost_size, "the ghost is its own size again")
+	# Again, and the pause menu comes in the middle of it: the street's operations wait.
+	street_key(Key.COMMA)
 	wait(0.5)
+	toggle_pause_menu()
+	var paused_rotation: float = get_rotation(inn_sign)
+	wait(0.3)
+	# (The host's relaunch every few seconds restores the game unpaused, as every load does; the
+	# sign must wait only while the game is still paused.)
+	check(not is_game_paused() or get_rotation(inn_sign) == paused_rotation, "the inn sign waits under the pause menu")
+	# The busy cursor turns on behind the menu while the game is paused.
+	wait(0.2)
 	show_preview(0, 0)
 	wait(0.5)
 	show_preview(96, 96)
 	wait(0.5)
 	close_preview()
+	check(get_position(pause_menu) == vec2(200, 75), "the pause menu slid into place during the pause")
 	toggle_pause_menu()
+	wait(2.0)
+	check(street_transforms_done == 10, "the street's transforms ended after the pause: " + str(street_transforms_done))
+	check(get_rotation(inn_sign) == sign_rotation, "the inn sign turned once more, to where it was")
 	toggle_busy_cursor()
 	check(get_cursor() != "busy", "the busy cursor is put away")
 	print("tour: done")

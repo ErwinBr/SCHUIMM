@@ -24,6 +24,12 @@
 # (a sound). The left one keeps its step when it turns (preserve_phase); the right one starts
 # each direction's clip over.
 #   O the orb: into the inventory, then "activate" (waited for; its last frame flashes)
+#   G animated properties, all at once (demonstrate_transforms): the visitor slides across and
+#     back (it has no walk: move_to) while it turns twice and stretches; the puppet turns to and fro while it blinks (and
+#     whatever else it does: the rig keeps animating, and its hit area turns with it); the left guard slides
+#     across while it waves (move_to: no walking); the right one fades out and back; the right
+#     lamp glows orange and white again. The tour saves in the middle of it.
+#   V everything of G back at once (the setters end the operations)
 # Click the puppet with Look: only its painted pixels count, wherever its arms are.
 
 var gesture_paused: bool = False
@@ -35,6 +41,7 @@ var strider_plain_task: coroutine
 var striders_walking: bool = False
 var strider_steps: int = 0
 var strider_plain_steps: int = 0
+var transforms_done: int = 0
 
 
 # Normal, half, double, normal again.
@@ -145,6 +152,82 @@ func orb_activate():
 	play_animation(orb, "glow")
 
 
+# G: every animated property at once, each in its own coroutine.
+func demonstrate_transforms():
+	spawn visitor_turns()
+	spawn puppet_turns()
+	spawn guard_slides()
+	spawn guard_fades()
+	spawn lamp_glows()
+
+
+func visitor_turns():
+	spawn visitor_walks()
+	spawn visitor_stretches()
+	rotate(visitor, 720.0, 2.4, Easing.EASE_IN_OUT)
+	scale_to(visitor, 2.0, 0.4)  # The walker's default scale.
+	move_to(visitor, vec2(320, 300), 0.8, Easing.EASE_IN_OUT)
+	transform_done("the visitor turned twice, rotation " + str(get_rotation(visitor)))
+
+
+func visitor_walks():
+	move_to(visitor, vec2(440, 300), 1.2, Easing.EASE_IN_OUT)
+
+
+func visitor_stretches():
+	scale_to(visitor, vec2(2.6, 1.6), 1.0, Easing.EASE_OUT)
+
+
+func puppet_turns():
+	rotate(puppet, -25.0, 0.6, Easing.EASE_OUT)
+	rotate(puppet, 50.0, 1.0, Easing.EASE_IN_OUT)
+	rotate(puppet, -25.0, 0.6, Easing.EASE_IN)
+	transform_done("the puppet turned back, rotation " + str(get_rotation(puppet)))
+
+
+func guard_slides():
+	play_animation(guard_01, "wave")
+	move_to(guard_01, vec2(300, 230), 1.2, Easing.EASE_IN_OUT)
+	move_to(guard_01, vec2(180, 230), 1.2, Easing.EASE_IN_OUT)
+	play_animation(guard_01, "idle")
+	transform_done("the guard slid back")
+
+
+func guard_fades():
+	fade_to(guard_02, 0.15, 1.0)
+	fade_to(guard_02, 1.0, 1.0, Easing.EASE_IN)
+	transform_done("the guard is back, opacity " + str(get_opacity(guard_02)))
+
+
+func lamp_glows():
+	tint_to(lamp_right, "#FFA040", 1.2, Easing.EASE_OUT)
+	tint_to(lamp_right, "#FFFFFF", 1.2)
+	transform_done("the lamp glows white, tint " + get_tint(lamp_right))
+
+
+func transform_done(what: string):
+	transforms_done += 1
+	print("hall: " + what)
+
+
+# V: back at once; each setter ends its property's operation (the waiters are cancelled).
+func reset_transforms():
+	set_rotation(visitor, 0.0)
+	set_scale(visitor, 2.0)
+	set_rotation(puppet, 0.0)
+	set_position(guard_01, vec2(180, 230))
+	play_animation(guard_01, "idle")
+	set_opacity(guard_02, 1.0)
+	set_tint(lamp_right, "#FFFFFF")
+
+
+func describe_transforms() -> string:
+	var text = "visitor rotation " + str(get_rotation(visitor)) + " scale " + vec2_text(get_scale(visitor))
+	text += ", puppet rotation " + str(get_rotation(puppet))
+	text += ", guard at " + vec2_text(get_position(guard_01)) + " opacity " + str(get_opacity(guard_02))
+	return text + ", lamp " + get_tint(lamp_right)
+
+
 # The hall's keys. Returns whether the key was one of them (only while in the hall).
 func hall_key(key: Key) -> bool:
 	if not is_valid(puppet):
@@ -208,6 +291,14 @@ func hall_key(key: Key) -> bool:
 		print("hall: " + describe_striders())
 	elif key == Key.O:
 		orb_key()
+	elif key == Key.G:
+		demonstrate_transforms()
+		print("hall: transforms, " + describe_transforms())
+		return True
+	elif key == Key.V:
+		reset_transforms()
+		print("hall: transforms reset, " + describe_transforms())
+		return True
 	elif key == Key.DIGIT_0:
 		cancel(puppet_stroll_task)
 		stop_walking(puppet)
@@ -248,10 +339,14 @@ func hall_tour():
 	hall_key(Key.U)
 	hall_key(Key.DIGIT_7)
 	hall_key(Key.L)
+	transforms_done = 0
+	hall_key(Key.G)
 	wait(0.6)
 	print("tour: before saving, " + describe_puppet())
+	print("tour: before saving, " + describe_transforms())
 	save_and_load("tour_hall", "Tour: the hall")
 	print("tour: after loading, " + describe_puppet())
+	print("tour: after loading, " + describe_transforms())
 	print("tour: after loading, " + describe_striders() + ", orb " + describe_orb())
 	check(get_animation(puppet, "speech") == "talk", "the puppet talks on its speech channel after loading")
 	var speeds_kept: bool = get_animation_speed(puppet) == 0.5 and get_animation_speed(puppet, "gesture") == 2.0
@@ -267,6 +362,14 @@ func hall_tour():
 	check(wave_peaks >= 1 and waves_done >= 1, "the wave's events arrived (peak and endpoint)")
 	check(strider_steps > 0 and strider_plain_steps > 0, "both striders stepped")
 	check(orb_flashes == 1 and is_visible(orb), "the orb flashed once and is shown again")
+	# The operations went on after loading and ended exactly: two whole turns, there and back.
+	wait(2.0)
+	print("tour: hall, " + describe_transforms())
+	check(transforms_done == 5, "the five transform demonstrations ended: " + str(transforms_done))
+	check(get_rotation(visitor) == 0.0 and get_scale(visitor) == vec2(2, 2), "the visitor turned twice and is its size again")
+	check(get_rotation(puppet) == 0.0 and get_position(guard_01) == vec2(180, 230), "the puppet and the guard are back")
+	check(get_opacity(guard_02) == 1.0 and get_tint(lamp_right) == "#FFFFFF", "the guard and the lamp are as they were")
+	hall_key(Key.V)
 	hall_key(Key.W)
 
 
@@ -281,3 +384,4 @@ room:
 	func ready():
 		rooms_entered += 1
 		print("hall: 1 wave, 2 bow, 3 squash, 4 swap arms, 5 spin, 6 face, 7 pause blink, 8 pause gesture, 9 stroll, U all at once, 0 reset, L line, H/J speed, W striders, D their speed, O orb")
+		print("hall: G turn, scale, slide, fade and tint at once, V back")

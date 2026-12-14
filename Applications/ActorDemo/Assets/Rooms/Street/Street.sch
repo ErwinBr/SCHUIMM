@@ -19,6 +19,13 @@
 # the smoothing; V glides along the street and back with the next easing; 9 is a short cinematic:
 # the camera follows the courier while it zooms in, then moves and zooms out at the same time,
 # then follows the visitor again. The tour saves in the middle of it.
+#
+# Animated properties (, : street_transforms): the ghost stretches wide and flat while it walks
+# its rounds, and the scale map still scales it as it goes (the manual scale and the perspective
+# multiply); the visitor's tint turns rose and back while the light map lights it as before; the
+# plank slides along the cobbles and back, its perspective following; the inn sign turns once;
+# the fog fades out and in. The tour saves in the middle of it, and pauses in the middle of it
+# again: under the pause menu everything of the street waits.
 
 var street_coins_taken: bool = False
 var street_zoomed: bool = False
@@ -32,6 +39,7 @@ var courier_task: coroutine
 var camera_preset: int = 3   # The room's own: smoothing and a dead zone.
 var camera_easing: int = 0
 var camera_task: coroutine
+var street_transforms_done: int = 0
 
 
 # The ghost's rounds: behind the stall, then in front of it, crossing its depth line both ways.
@@ -169,6 +177,53 @@ func describe_street() -> string:
 	return text
 
 
+func street_transforms():
+	spawn ghost_stretches()
+	spawn visitor_blushes()
+	spawn plank_slides()
+	spawn sign_turns()
+	spawn fog_fades()
+
+
+func ghost_stretches():
+	var size: vec2 = get_scale(ghost)
+	scale_to(ghost, vec2(size.x * 1.4, size.y * 0.7), 1.0, Easing.EASE_OUT)
+	scale_to(ghost, size, 1.0, Easing.EASE_IN)
+	street_transform_done()
+
+
+func visitor_blushes():
+	var tint: string = get_tint(visitor)
+	tint_to(visitor, "#FF8098", 0.8)
+	tint_to(visitor, tint, 0.8)
+	street_transform_done()
+
+
+func plank_slides():
+	var at: vec2 = get_position(street_plank)
+	move_to(street_plank, at + vec2(160, 0), 1.0, Easing.EASE_IN_OUT)
+	move_to(street_plank, at, 1.0, Easing.EASE_IN_OUT)
+	street_transform_done()
+
+
+func sign_turns():
+	rotate(inn_sign, 360.0, 2.0, Easing.EASE_IN_OUT)
+	street_transform_done()
+
+
+func fog_fades():
+	var opacity: float = get_opacity(street_fog)
+	fade_to(street_fog, 0.0, 0.8)
+	fade_to(street_fog, opacity, 0.8)
+	street_transform_done()
+
+
+func street_transform_done():
+	street_transforms_done += 1
+	if street_transforms_done % 5 == 0:
+		print("street: the transforms ended, " + describe_street())
+
+
 # The street's keys. Returns whether the key was one of them (only while in the street).
 func street_key(key: Key) -> bool:
 	if not is_valid(market_stall):
@@ -265,6 +320,8 @@ func street_key(key: Key) -> bool:
 		camera_easing = (camera_easing + 1) % 4
 	elif key == Key.DIGIT_9:
 		start_camera_task(spawn cinematic())
+	elif key == Key.COMMA:
+		street_transforms()
 	else:
 		return False
 	print("street: " + describe_street())
@@ -286,6 +343,7 @@ room:
 		print("street: U zoom, H stall, J tree, L fog, O mountains, Y sign, W flips, D flag")
 		print("street: 1 day, 2 dusk, 3 night, 0 no light, 4 sign light, 5 visitor light, 6 plank perspective, 7 tint, 8 courier")
 		print("street: G camera following, - and = smoothing, V camera glide, 9 cinematic")
+		print("street: , stretch, tint, slide, turn and fade at once")
 		spawn haunt(ghost)
 		if touring:
 			smoke()
