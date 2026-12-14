@@ -23,6 +23,7 @@
 #include "Core/Common/Sha256.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
+#include "Room/ActorLibrary.h"
 
 #include <cstddef>
 #include <span>
@@ -52,8 +53,12 @@ struct GameManifest {
 };
 
 // Reads the game resource and everything it references with the engine's own loaders (a broken
-// resource fails), then hashes every file once. The locator's or loaders' errors.
-[[nodiscard]] Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetPath& game);
+// resource fails), then hashes every file once. The locator's or loaders' errors. `clips` is
+// where keyframe clips are read from to find what they reference (empty: the *.clip.json files);
+// either way each clip's entry hashes its authored *.clip.json, so compiled clips keep the
+// fingerprints of their sources.
+[[nodiscard]] Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetPath& game,
+                                                     room::KeyframeClipSource clips = {});
 
 // The program fingerprint of .schb bytes (see above). Bytes shorter than the header are hashed
 // as they are (the program loader rejects them anyway).

@@ -355,6 +355,21 @@ folder>` starts from that save. `Adventure_TheDemoPuppetIsDrawnAndPickedAsItsPar
 the two pages and the picking of the raised hand; `Animation_RestoredRigChannelsMatchUninterruptedPlayback`
 compares a restored rigged session with an uninterrupted one frame by frame.
 
+### Compiled keyframe clips (Milestone 5, Phase 1)
+
+The hall's puppet plays the same with compiled clips ([Adventure.md](Adventure.md#compiled-keyframe-clips)).
+
+1. Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_CLIPS=ON`, build ActorDemo and start it. The log
+   shows `Game session started in … ms (keyframe clips: compiled, …/CompiledAssets)`.
+2. Repeat the hall checks above. The idle sway, walk, wave (with its `wave_peak` and `wave_done`
+   events), squash, swap, spin, faces and blink should look as they do with `--json-clips`.
+3. Build again without changes. The schuimmc step prints `clips: 0 converted, 11 reused`.
+   Change one keyframe value in `Actors/Puppet/wave.clip.json` and build: `1 converted`, and the
+   wave shows the change.
+4. Start with `--compiled-assets` pointing at an empty directory. Startup fails with
+   `Actors/Puppet/blink.clip.json: compiled clip 'Actors/Puppet/blink.clipb' is missing from the
+   compiled assets …`.
+
 ### The hall: speech channels, speed, phase, events, an animated item and cursor (Milestone 4.10 Part III)
 
 Part III's additions, mostly in the hall (`Rooms/Hall/Hall.sch`; the help line lists the keys).

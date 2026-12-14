@@ -10,6 +10,7 @@ add_library(schuimm_animation STATIC
     AnimationTime.cpp
     ClipEventDecoder.cpp
     KeyframeClip.cpp
+    KeyframeClipBinary.cpp
     KeyframeClipLoader.cpp
     NodeValueDecoder.cpp
     Pose.cpp

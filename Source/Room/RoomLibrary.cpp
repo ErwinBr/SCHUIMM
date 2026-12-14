@@ -8,11 +8,12 @@
 
 namespace schuimm::room {
 
-RoomLibrary::RoomLibrary(const AssetLocator& locator, std::shared_ptr<const script::Program> program)
+RoomLibrary::RoomLibrary(const AssetLocator& locator, std::shared_ptr<const script::Program> program,
+                         KeyframeClipSource clips)
     : locator_(locator)
     , program_(std::move(program))
     , resources_(locator, loadRoomResource)
-    , actors_(locator)
+    , actors_(locator, std::move(clips))
 {
 }
 

@@ -5,7 +5,7 @@
 #include "Core/Common/StringBuilder.h"
 #include "Script/Bytecode/BytecodeFormat.h"
 #include "Core/Text/Utf8.h"
-#include "Script/Bytecode/Crc32.h"
+#include "Core/Common/Crc32.h"
 
 #include <algorithm>
 #include <array>

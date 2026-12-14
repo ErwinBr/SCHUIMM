@@ -3,7 +3,7 @@
 #include "Core/Common/BinaryIO.h"
 #include "Core/Common/StringBuilder.h"
 #include "Script/Bytecode/BytecodeFormat.h"
-#include "Script/Bytecode/Crc32.h"
+#include "Core/Common/Crc32.h"
 
 #include <cstring>
 #include <limits>

@@ -1,8 +1,8 @@
-#include "Script/Bytecode/Crc32.h"
+#include "Core/Common/Crc32.h"
 
 #include <array>
 
-namespace schuimm::script {
+namespace schuimm {
 
 namespace {
 constexpr std::array<std::uint32_t, 256> makeTable() noexcept
@@ -29,4 +29,4 @@ std::uint32_t crc32(std::span<const std::byte> data) noexcept
     return crc ^ 0xFFFFFFFFu;
 }
 
-} // namespace schuimm::script
+} // namespace schuimm

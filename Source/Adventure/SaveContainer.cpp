@@ -6,7 +6,7 @@
 #include "Core/Common/StringBuilder.h"
 #include "Core/Text/Utf8.h"
 #include "Resource/Image/ImageDecoder.h"
-#include "Script/Bytecode/Crc32.h"
+#include "Core/Common/Crc32.h"
 
 #include <zlib.h>
 
@@ -24,7 +24,7 @@ constexpr std::size_t inflateChunk = 1u << 20;
 
 std::unexpected<Error> damaged(std::string_view message) { return makeError(ErrorCode::InvalidData, concat("save file damaged: ", message)); }
 
-std::uint32_t crcOf(std::span<const std::byte> bytes) { return script::crc32(bytes); }
+std::uint32_t crcOf(std::span<const std::byte> bytes) { return schuimm::crc32(bytes); }
 
 bool fitsAfter(std::uint64_t offset, std::uint64_t length, std::uint64_t fileSize) noexcept
 {

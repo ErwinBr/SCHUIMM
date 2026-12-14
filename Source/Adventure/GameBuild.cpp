@@ -278,7 +278,7 @@ Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources&
 
 } // namespace
 
-Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game)
+Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game, room::KeyframeClipSource clips)
 {
     auto resource = loadGameResource(locator, game);
     if (!resource) return std::unexpected(resource.error());
@@ -311,7 +311,7 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
     for (const AssetPath& script : out.game.globalScripts) {
         if (auto status = add(script, script::ScriptRole::Global, gameName); !status) return std::unexpected(status.error());
     }
-    room::RoomLibrary assets(locator);
+    room::RoomLibrary assets(locator, {}, std::move(clips));
     auto& actors = assets.actors();
     for (const AssetPath& roomPath : out.game.rooms) {
         auto room = room::loadRoomResource(locator, roomPath);
@@ -426,9 +426,11 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
     return out;
 }
 
-Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, const AssetPath& game, bool optimize)
+Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, const AssetPath& game, bool optimize,
+                                               CompiledAssetCache* compiledAssets)
 {
-    auto sources = discoverGameSources(locator, game);
+    auto sources = discoverGameSources(locator, game,
+                                       compiledAssets != nullptr ? compiledAssets->clipSource(locator) : room::KeyframeClipSource{});
     if (!sources) return std::unexpected(sources.error());
     auto build = std::unique_ptr<GameBuild>(new GameBuild{std::move(*sources), {}});
     script::CompileOptions options;

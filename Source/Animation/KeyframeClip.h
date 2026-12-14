@@ -18,6 +18,9 @@
 //
 // A clip names nodes; binding it to a rig (Pose.h) resolves the names to node indices once and
 // rejects a clip that names a node the rig does not have. Documentation/Architecture/Rigs.md.
+//
+// The game build can also compile a clip into a binary (*.clipb, KeyframeClipBinary.h) that
+// decodes into the same KeyframeClip; binding is the same either way.
 
 #include "Animation/ClipEvent.h"
 #include "Animation/Rig.h"

@@ -125,6 +125,16 @@ See [Text.md](Text.md).
   Symbolic links inside the root are followed.
 * No packed asset archives, hot reloading or asset database; the asset path is the resource's
   identity.
+* Compiled assets (GameBuildRoadmap.md, Phase 1) cover keyframe clips only.
+  * Spritesheets, rigs, animation resources and the other resources are still decoded from
+    JSON at run time.
+  * Clips are compiled only when the game build reaches them through a rigged actor placed in a
+    listed room.
+  * Outputs of clips the game no longer uses stay in the cache directory; nothing publishes or
+    prunes a complete output.
+  * In compiled mode the content manifest still walks the authored tree and hashes the source
+    files, so the `*.clip.json` files must still be present.
+  * Compiled clips run from a directory only; there is no archive.
 * The file system layer passes relative paths to the OS unchanged, so they resolve against the
   current directory. Engine code uses absolute paths (`AssetLocator` always does).
 * `ResourceCache` releases a resource only when its last holder lets go (shared ownership);

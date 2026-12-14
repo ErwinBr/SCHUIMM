@@ -140,6 +140,10 @@ on the platform, graphics and audio *interfaces*, which in turn depend on `schui
 * The script libraries depend on `schuimm_core` only. The compiler is used by the `schuimmc`
   tool, the game build (`schuimm_game_build`, on top of the compiler and the resource loaders)
   and the tests; the game links the runtime and loads its precompiled program.
+* Compiled assets follow the same split. The game build's cache (`Adventure/CompiledAssets.h`,
+  in `schuimm_game_build`) converts keyframe clips into binaries. The runtime reads them with
+  `Animation/KeyframeClipBinary.h` and `Room/CompiledClips.h` and never links the build. The
+  formats sit in the animation layer, which has no dependency on scripts or the compiler.
 * `schuimm_adventure` holds the adventure API, the game session (`AdventureRuntime`) and its
   host (`GameSession`).
   It uses the renderer and window interfaces for software cursors, with the same texture cache

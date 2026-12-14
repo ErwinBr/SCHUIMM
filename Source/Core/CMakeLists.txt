@@ -2,6 +2,7 @@ add_library(schuimm_core STATIC
     Audio/SoundData.cpp
     Common/Assert.cpp
     Common/BinaryIO.cpp
+    Common/Crc32.cpp
     Common/Error.cpp
     Common/GeometryPredicates.cpp
     Common/Sha256.cpp

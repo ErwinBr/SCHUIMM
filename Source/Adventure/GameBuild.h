@@ -30,6 +30,7 @@
 // The library depends on the compiler and the resource loaders, never on graphics, audio or a
 // live game; the compiler library itself depends on none of those.
 
+#include "Adventure/CompiledAssets.h"
 #include "Adventure/GameResource.h"
 #include "Adventure/ItemResource.h"
 #include "Core/Common/Error.h"
@@ -69,8 +70,11 @@ struct GameSources {
 // Errors: the locator's for a missing resource or source, the loaders' for an invalid one, and
 // InvalidData for a source used in two roles or for two entities with the same id. Authored ids
 // are unique in the whole game; the only exception is a recurring actor: placements in several
-// rooms with the same id and the same actor resource are one identity.
-[[nodiscard]] Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game);
+// rooms with the same id and the same actor resource are one identity. `clips`: where the actors'
+// keyframe clips come from (empty: the *.clip.json files; a CompiledAssetCache's clipSource
+// converts or reuses them, and the rig binding checks run on what it returns).
+[[nodiscard]] Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game,
+                                                      room::KeyframeClipSource clips = {});
 
 struct GameBuild {
     GameSources sources;
@@ -79,8 +83,11 @@ struct GameBuild {
 
 // Discovery, compilation and the relationship checks (steps 1 to 3). An Error for a discovery
 // failure; compile and relationship errors are diagnostics in result (formatDiagnostics(result)
-// prints them with their files), and result.success is false then.
+// prints them with their files), and result.success is false then. With `compiledAssets`, the
+// game's keyframe clips are converted or reused through that cache (CompiledAssets.h; its
+// report() counts them) and a clip that does not convert is a discovery failure.
 [[nodiscard]] Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, const AssetPath& game,
-                                                             bool optimize = true);
+                                                             bool optimize = true,
+                                                             CompiledAssetCache* compiledAssets = nullptr);
 
 } // namespace schuimm::adventure

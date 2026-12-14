@@ -10,6 +10,10 @@
 // header, so loading cannot recurse. Keyframe clips are cached unbound: each rigged actor resource
 // binds the clips it names to its rig (Pose.h). Resources stay cached until unloadAll(); live actors keep what they use alive
 // regardless.
+//
+// Keyframe clips come from a KeyframeClipSource: by default the JSON loader (*.clip.json); the
+// runtime can read compiled clips instead (CompiledClips.h) and the game build its clip cache
+// (Adventure/CompiledAssets.h). Either way a clip is named by its logical *.clip.json path.
 
 #include "Animation/AnimationResource.h"
 #include "Animation/KeyframeClip.h"
@@ -23,14 +27,22 @@
 #include "Room/ActorResource.h"
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 
 namespace schuimm::room {
 
+class ActorLibrary;
+
+// Produces the keyframe clip at a logical *.clip.json path. `library` gives access to the
+// library's spritesheet and image-header caches (what a clip depends on).
+using KeyframeClipSource =
+    std::function<Result<animation::KeyframeClip>(const AssetPath& clip, ActorLibrary& library)>;
+
 class ActorLibrary {
 public:
-    // `locator` must outlive the library.
-    explicit ActorLibrary(const AssetLocator& locator);
+    // `locator` must outlive the library. An empty `clips` decodes *.clip.json files.
+    explicit ActorLibrary(const AssetLocator& locator, KeyframeClipSource clips = {});
     ActorLibrary(const ActorLibrary&) = delete;
     ActorLibrary& operator=(const ActorLibrary&) = delete;
 
@@ -55,6 +67,7 @@ public:
     [[nodiscard]] std::size_t keyframeClipCount() const noexcept { return keyframeClips_.size(); }
 
 private:
+    KeyframeClipSource clipSource_;
     ResourceCache<ImageInfo> images_;
     ResourceCache<animation::SpriteSheet> spriteSheets_;
     ResourceCache<animation::AnimationResource> animations_;

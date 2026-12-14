@@ -7,10 +7,13 @@
 #include "Resource/Image/ImageLoader.h"
 #include "Room/ActorResourceLoader.h"
 
+#include <utility>
+
 namespace schuimm::room {
 
-ActorLibrary::ActorLibrary(const AssetLocator& locator)
-    : images_(locator, loadImageInfo)
+ActorLibrary::ActorLibrary(const AssetLocator& locator, KeyframeClipSource clips)
+    : clipSource_(std::move(clips))
+    , images_(locator, loadImageInfo)
     , spriteSheets_(locator,
                     [this](const AssetLocator& l, const AssetPath& asset) {
                         return animation::loadSpriteSheet(l, asset, images_);
@@ -25,7 +28,8 @@ ActorLibrary::ActorLibrary(const AssetLocator& locator)
                 return animation::loadRig(l, asset, images_, [this](const AssetPath& sheet) { return loadSpriteSheet(sheet); });
             })
     , keyframeClips_(locator,
-                     [this](const AssetLocator& l, const AssetPath& asset) {
+                     [this](const AssetLocator& l, const AssetPath& asset) -> Result<animation::KeyframeClip> {
+                         if (clipSource_) return clipSource_(asset, *this);
                          return animation::loadKeyframeClip(l, asset, images_,
                                                             [this](const AssetPath& sheet) { return loadSpriteSheet(sheet); });
                      })

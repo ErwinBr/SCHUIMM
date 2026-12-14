@@ -242,6 +242,51 @@ Increment their format versions when incompatible binary or execution-contract c
 Reject incompatible generated artifacts and regenerate them from their source files. Do not
 implement support for historical binary formats during pre-release development.
 
+### Compiled keyframe clips
+
+The game build can convert `*.clip.json` into `*.clipb` ([Adventure.md](Adventure.md#compiled-keyframe-clips),
+`Animation/KeyframeClipBinary.h`). The binary is written field by field and never dumps a
+structure. Integers are little-endian, floats are IEEE 754 bit patterns, and a string is a `u32`
+byte length followed by UTF-8. The writer is deterministic.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | magic `"SCKC"` |
+| 4 | 2 | format major (1) |
+| 6 | 2 | format minor (0) |
+| 8 | 4 | flags (0) |
+| 12 | 4 | file size (equals the actual size; at most 16 MiB) |
+| 16 | 4 | CRC-32 (IEEE, as zlib) of bytes 32 … end |
+| 20 | 12 | reserved (0) |
+
+The body follows the header, in this order:
+1. `fps u32`, `length u32`, `loop u8`.
+2. Sprites: a count, then for each one the image path, the source rectangle (x, y, width,
+   height as `i32`) and the pivot (x, y as `f32`).
+3. Tracks: a count, then for each track the node name, the property (`u8`, in `NodeProperty`
+   order), a keyframe count and the keyframes. Each keyframe is `frame u32` and
+   `interpolation u8` (`Interpolation` order), followed by only the value fields its property
+   uses:
+   - sprite, visible, flip_x, flip_y, draw_order: `i32`;
+   - position, scale: 2 × `f32`;
+   - rotation, opacity: `f32`;
+   - tint: 3 × `f32`.
+4. Spritesheet paths, then image paths. Each list is a count and sorted strings.
+5. Events: a count, then `frame u32` and the name for each.
+
+The reader accepts format 1.0 only, that is, the same major version and no newer minor;
+anything else is `Unsupported`. It checks the magic, flags, reserved bytes, size and checksum.
+It then checks the content against the limits the JSON loader enforces:
+- fps, length, and the track, keyframe, event and sprite counts;
+- strictly increasing keyframe frames within the length;
+- enum ranges, and discrete properties only stepping;
+- value ranges, sprite indices, and unique node/property pairs;
+- identifiers, asset paths, and event order and frames;
+- no trailing bytes.
+
+An error reads `<logical clip path>: compiled clip: <reason>`. A sprite is stored resolved, so a
+compiled clip needs no spritesheet or image header to load.
+
 ### Stable release
 
 A formal backwards compatibility and resource migration policy will be established when SCHUIMM's

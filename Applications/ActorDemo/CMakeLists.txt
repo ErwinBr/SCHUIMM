@@ -23,12 +23,28 @@ if(APPLE)
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
     set(actor_demo_asset_destination "$<TARGET_BUNDLE_CONTENT_DIR:ActorDemo>/Resources/Assets")
+    set(actor_demo_compiled_destination "$<TARGET_BUNDLE_CONTENT_DIR:ActorDemo>/Resources/CompiledAssets")
 else()
     # Its own directory (bin/ActorDemo/<config>): the asset root is "Assets" next to the
     # executable, and EngineDemo deploys its own Assets next to itself in bin/<config>. Sharing
     # that directory would let each demo's deployment replace the other's assets.
     set_target_properties(ActorDemo PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/ActorDemo")
     set(actor_demo_asset_destination "$<TARGET_FILE_DIR:ActorDemo>/Assets")
+    set(actor_demo_compiled_destination "$<TARGET_FILE_DIR:ActorDemo>/CompiledAssets")
+endif()
+
+# Compiled keyframe clips (GameBuildRoadmap.md, Phase 1), opt-in: the game build also converts
+# the clips into a cache per configuration (one output per clip, reused while its inputs are
+# unchanged), and the output is deployed as CompiledAssets next to Assets, where ActorDemo finds
+# it. Off: ActorDemo loads the *.clip.json files, as before.
+option(SCHUIMM_ACTORDEMO_COMPILED_CLIPS "Build and deploy ActorDemo with compiled keyframe clips" OFF)
+set(actor_demo_compiled_cache "${CMAKE_CURRENT_BINARY_DIR}/CompiledAssets/$<CONFIG>")
+set(actor_demo_compile_clips)
+set(actor_demo_deploy_clips)
+if(SCHUIMM_ACTORDEMO_COMPILED_CLIPS)
+    set(actor_demo_compile_clips --compiled-assets "${actor_demo_compiled_cache}")
+    set(actor_demo_deploy_clips
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${actor_demo_compiled_cache}/Output" "${actor_demo_compiled_destination}")
 endif()
 
 # The game's scripts, compiled with schuimmc at build time into one program: the game resource
@@ -42,7 +58,7 @@ file(GLOB_RECURSE actor_demo_script_inputs CONFIGURE_DEPENDS
 add_custom_command(
     OUTPUT "${actor_demo_program}"
     COMMAND "$<TARGET_FILE:schuimmc>" --game ActorDemo.game.json --assets "${CMAKE_CURRENT_SOURCE_DIR}/Assets"
-            -o "${actor_demo_program}" --verify
+            -o "${actor_demo_program}" --verify ${actor_demo_compile_clips}
     DEPENDS ${actor_demo_script_inputs} schuimmc
     COMMENT "Compiling the ActorDemo game scripts"
     VERBATIM)
@@ -52,7 +68,7 @@ set_property(TARGET ActorDemo APPEND PROPERTY LINK_DEPENDS "${actor_demo_program
 
 # Deploy the assets where the executable looks for them, replaced on every build.
 add_custom_command(TARGET ActorDemo POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${actor_demo_asset_destination}"
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${actor_demo_asset_destination}" "${actor_demo_compiled_destination}"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Assets" "${actor_demo_asset_destination}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${actor_demo_asset_destination}/Scripts"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${actor_demo_program}"
@@ -60,6 +76,7 @@ add_custom_command(TARGET ActorDemo POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/LocalAssets
             -DDESTINATION=${actor_demo_asset_destination}
             -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/deploy_local_assets.cmake"
+    ${actor_demo_deploy_clips}
     COMMENT "Deploying ActorDemo assets and compiled scripts"
     VERBATIM)
 

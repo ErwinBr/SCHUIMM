@@ -20,9 +20,9 @@ constexpr std::uint64_t maxHashedFileBytes = 1ull << 30;
 
 class Collector {
 public:
-    Collector(const AssetLocator& locator)
+    Collector(const AssetLocator& locator, room::KeyframeClipSource clips)
         : locator_(locator)
-        , actors_(locator)
+        , actors_(locator, std::move(clips))
     {
     }
 
@@ -149,11 +149,11 @@ Sha256Digest programFingerprint(std::span<const std::byte> bytecode) noexcept
     return hash.finish();
 }
 
-Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetPath& game)
+Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetPath& game, room::KeyframeClipSource clips)
 {
     auto resource = loadGameResource(locator, game);
     if (!resource) return std::unexpected(resource.error());
-    Collector collector(locator);
+    Collector collector(locator, std::move(clips));
     collector.add(game, ManifestRole::Resource);
     collector.add(resource->program, ManifestRole::Program);
     for (const auto& cursor : resource->cursors) {

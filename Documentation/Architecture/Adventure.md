@@ -466,6 +466,94 @@ ActorDemo does it at build time (`Applications/ActorDemo/CMakeLists.txt`). A fut
 `compileGame(locator, game)` the same way and gets the program and the diagnostics with their
 files.
 
+### Compiled keyframe clips
+
+Phase 1 of the [game build roadmap](GameBuildRoadmap.md) adds an opt-in compiled asset output.
+For now it covers keyframe clips (`*.clip.json`) only:
+
+```bash
+schuimmc --game Game.game.json --assets /abs/Assets -o Game.schb --compiled-assets /abs/Build/CompiledAssets
+```
+
+Running it prints `clips: N converted, M reused -> /abs/Build/CompiledAssets/Output`, and
+`--list-converted` names each clip converted in the run. The game build converts every clip
+that discovery loads, which means the clips of the rigged actors placed in the game's rooms. The
+cache is `Adventure/CompiledAssets.h`, part of the tools-only `schuimm_game_build` library. The
+script compiler and the runtime don't depend on it.
+
+| Path | Contents |
+|---|---|
+| `DIR/Output/<path>.clipb` | the compiled asset root the runtime reads, one binary per logical clip (`Actors/Hero/walk.clip.json` → `Actors/Hero/walk.clipb`; layout in [ResourceFormats.md](ResourceFormats.md#compiled-keyframe-clips)) |
+| `DIR/Records/<path>.clip.json.record` | what that output was made from |
+
+**Reuse.** A clip is reused only when all of these still match:
+- the **key**: the SHA-256 of the resource compiler version (`clipCompilerVersion`), the binary
+  format version, the options that affect clips, the logical path and the source bytes. No
+  option affects clips yet; `-O0`/`-O1` only change the bytecode.
+- every **dependency** the conversion read:
+  - each spritesheet the clip names, as the SHA-256 of the resolved sheet (pages with their
+    image sizes, and every sprite's page, image, rectangle and pivot);
+  - each image it names directly, as its header size.
+- the SHA-256 of the output file.
+
+When everything matches, the build decodes the binary and the JSON clip decoder never runs.
+Discovery's checks still run on the decoded clip. Rig binding is one of them, because rigs are
+not clip dependencies: a rig edit reuses every clip, but a rig that loses a node a clip animates
+still fails the build. Reformatting a sheet invalidates nothing. Moving one rectangle converts
+every clip that uses that sheet again.
+
+**Conversion.** Anything else runs the JSON loader. Its errors name the logical path and the
+field, the same as without the cache:
+
+```text
+Rooms/Hall.room.json: actors[3] ('puppet'): Actors/Puppet/puppet.actor.json: animations.wave.any.clip: Actors/Puppet/wave.clip.json: tracks[0].keyframes[1].frame: must be an integer from 0 to 48, found -3
+```
+
+- **Failure.** The build fails, and the clip's previous output and record stay unchanged.
+- **Success.** The new output is written, then its record, each atomically. An interrupted build
+  shows up as a mismatch next time, never as a wrong reuse.
+- **Self-check.** Each conversion also confirms that the binary decodes back to the same clip.
+- **Determinism.** Equal inputs give byte-identical outputs, in a clean build and in an
+  incremental one.
+- **Damage.** A damaged output or record is never reused; the clip is converted again.
+
+**At run time.** `GameSessionEnvironment::compiledAssets` (a locator over `DIR/Output`) sets
+the actor library's clip source to `room::compiledClipSource`, both for room loading and for the
+content manifest. The binaries decode into the same `KeyframeClip`, and binding to each rig is
+unchanged.
+
+There is no fallback to the JSON. A missing binary is `NotFound` and names the clip, the
+expected file and the compiled root. A damaged one is `InvalidData` (checksum, bounds or
+truncation). One of another format version is `Unsupported`. Each message ends with a rebuild
+hint:
+
+```text
+Actors/Puppet/puppet.actor.json: animations.blink.any.clip: Actors/Puppet/blink.clip.json: compiled clip 'Actors/Puppet/blink.clipb' is missing from the compiled assets '/…/CompiledAssets'; rebuild them with schuimmc --game ... --compiled-assets, or run with the *.clip.json files instead
+```
+
+The save fingerprints stay source-based: the manifest still hashes each clip's `*.clip.json`
+([Snapshots.md](Snapshots.md#the-content-manifest)). Saves move freely between the JSON and the
+compiled mode.
+
+**ActorDemo.** Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_CLIPS=ON`. The game build then
+caches clips in `<build>/Applications/ActorDemo/CompiledAssets/<config>`, and the deployment
+copies `Output/` to `CompiledAssets` next to `Assets` (in the macOS bundle,
+`Contents/Resources/CompiledAssets`). When ActorDemo finds that directory, it uses it.
+
+- `--compiled-assets PATH` names another compiled root.
+- `--json-clips` ignores a deployed one.
+- The log line `Game session started in … ms (keyframe clips: compiled, …)` shows the mode.
+
+With the option off, the default, ActorDemo loads the `*.clip.json` files as before.
+
+```bash
+cmake --preset macos-clang -DSCHUIMM_ACTORDEMO_COMPILED_CLIPS=ON
+cmake --build --preset macos-clang-release --target ActorDemo
+```
+
+Outputs of clips the game no longer uses stay in the cache. Publishing a complete output
+directory belongs to Phase 2 ([KnownLimitations.md](KnownLimitations.md#resources-and-assets)).
+
 ## Entity references
 
 `get_actor(id)`, `get_object(id)` and `get_layer(id)` look an entity up in the active room by its

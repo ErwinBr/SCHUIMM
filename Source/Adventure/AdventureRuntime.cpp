@@ -38,13 +38,13 @@ Result<AdventureNatives> AdventureNatives::bind(script::NativeRegistry& registry
 
 AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& natives, const AssetLocator& locator,
                                    GameResource game, std::shared_ptr<const script::Program> program,
-                                   InputFunctions inputFunctions)
+                                   InputFunctions inputFunctions, room::KeyframeClipSource clips)
     : host_(host)
     , natives_(natives)
     , game_(std::move(game))
     , program_(program)
     , globals_(script::GlobalState::create(program))
-    , library_(locator, std::move(program))
+    , library_(locator, std::move(program), std::move(clips))
     , owner_(host.createOwner())
     , inventory_(host, owner_)
     , inputFunctions_(std::move(inputFunctions))
@@ -54,7 +54,7 @@ AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& n
 Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::ScriptHost& host, AdventureNatives& natives,
                                                                    const AssetLocator& locator, const AssetPath& game,
                                                                    Camera2D* camera, ResourceCache<Image>* images,
-                                                                   AudioDevice* audio)
+                                                                   AudioDevice* audio, room::KeyframeClipSource clips)
 {
     if (natives.inSession()) {
         return makeError(ErrorCode::InvalidState, "another adventure game session is running");
@@ -84,7 +84,8 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     auto items = loadGameItems(locator, resource->items);
     if (!items) return makeError(items.error().code, concat(game.view(), ": ", items.error().message));
     std::unique_ptr<AdventureRuntime> runtime(
-        new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions)));
+        new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions),
+                             std::move(clips)));
     runtime->fonts_ = std::move(*fonts);
     runtime->audio_ = std::make_unique<GameAudio>(locator, runtime->game_.audio, audio, &host.logger());
     runtime->music_ = std::make_unique<MusicPlayer>(*runtime->audio_);

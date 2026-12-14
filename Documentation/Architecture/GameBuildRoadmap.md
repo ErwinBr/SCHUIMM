@@ -1,0 +1,100 @@
+# Game build and distribution roadmap
+
+This roadmap defines the work from incremental JSON compilation to a branded desktop release.
+Designers edit the existing JSON resource files. **Compile Game** produces a complete playable
+build while reusing compiled outputs for inputs that have stayed the same. The release contains
+one portable game file and a branded launcher for each target platform. The game file is separate
+from the executable, including when both are shipped inside a macOS application bundle.
+
+Today, [the game build](Adventure.md#the-game-build) validates resources and compiles scripts to
+`.schb`. ActorDemo deploys the remaining assets as loose files, and
+[`GameSession` builds the content manifest at startup](Snapshots.md#the-content-manifest).
+
+## Phase 1. Compile keyframe clips incrementally
+
+- Add an opt-in compiled asset output to the existing `schuimmc --game` workflow. Start with
+  `*.clip.json`. Reuse the JSON loader for validation and source-field diagnostics, and write a
+  versioned binary that loads into the existing `KeyframeClip` type. Keep [rig binding](Rigs.md#binding-clips-to-rigs)
+  at its current boundary so one compiled clip can serve multiple rigs.
+- Keep one compiled output per logical asset in a cache under the build directory. Reuse it when
+  the source bytes, resource compiler version, relevant build options and dependency inputs used
+  by conversion match. If the binary embeds a rectangle from a sprite sheet, a change to that
+  rectangle invalidates the clip. A rig edit can require revalidating the binding while reusing
+  the clip binary.
+- Keep the loose JSON launch workflow available. Generated readers validate versions and
+  structural bounds according to the [format policy](ResourceFormats.md#generated-binary-formats).
+
+**Acceptance.** A repeat build converts zero resources. Editing a keyframe rebuilds only its
+clip, and a dependency edit invalidates the affected output. Clean and incremental builds
+produce identical binaries for identical inputs. Compare first-load time in a Release build
+with ActorDemo and a dense clip, and verify playback, interpolation and event order against
+the JSON path.
+
+**Status.** Implemented. `schuimmc --game … --compiled-assets DIR` converts clips into
+`DIR/Output/*.clipb` with a record per clip in `DIR/Records`, and ActorDemo runs them with
+`-DSCHUIMM_ACTORDEMO_COMPILED_CLIPS=ON` ([Adventure.md](Adventure.md#compiled-keyframe-clips),
+[ResourceFormats.md](ResourceFormats.md#compiled-keyframe-clips)).
+
+Decisions that carry into Phase 2:
+- **Output and records.** `Output/` is already a runtime-readable root keyed by logical path,
+  and `Records/` holds each output's key and dependencies. Publishing and pruning can build on
+  this split.
+- **Dependencies.** Spritesheets are fingerprinted by their resolved content and images by their
+  header size. Compiled sheets should keep that granularity.
+- **Version bumps.** Bump `clipCompilerVersion` when conversion changes, and bump the binary
+  format version when the layout changes.
+- **The manifest.** It still walks the authored tree and needs the source files. Compiled clips
+  only skip the JSON clip decoder.
+
+## Phase 2. Run a fully compiled game from a directory
+
+- Extend compilation to sprite animations, rigs and sprite sheets, followed by actors, rooms,
+  interfaces, items and the game definition. Reuse dependency discovery and validation in
+  `GameBuild` and `GameManifest`. Stage the bytecode and media with the generated resources.
+- Generate a runtime manifest during the build. Include the game ID, room IDs, normalized asset
+  paths, resource types and content fingerprints. Use the manifest at startup so the runtime
+  can register rooms and obtain save compatibility data without walking and hashing the
+  authored asset tree. Preserve the existing source-based fingerprints so repackaging the
+  same inputs preserves [save compatibility](Snapshots.md#compatibility).
+- Publish a complete output directory from the current manifest after validation succeeds.
+  Remove obsolete entries from the published build and retain the previous playable build on
+  failure. Keep the existing loose JSON workflow for development.
+
+**Acceptance.** ActorDemo starts, changes rooms and restores a save with only the generated
+directory available. Removing an unused asset reference removes its orphaned asset from the
+next successful output. A failed build leaves the last successful output playable.
+
+## Phase 3. Package one portable game file
+
+- Define a versioned game archive, provisionally `MyGame.schuimm`. Write a deterministic index
+  keyed by normalized `AssetPath`, and store entries uncompressed initially so the runtime can
+  read them independently. Include the manifest, `.schb`, compiled resources and media.
+- Mount the archive through [`AssetLocator`](Resources.md#asset-root-and-path-resolution-assetlocator).
+  Preserve logical paths and the byte-reading and metadata operations used by existing loaders.
+  Validate the archive version, index and entry bounds when opening the file. Read entries on
+  demand.
+- Assemble the archive from the current manifest and cached outputs, and publish it when complete.
+  A one-clip edit recompiles one clip and produces a complete replacement game file.
+
+**Acceptance.** The same game file runs on Windows, macOS and Linux from an explicit path,
+without a loose asset tree. The generated directory and archive return the same save fingerprints.
+An unsupported version or truncated archive produces a clear launch error.
+
+## Phase 4. Export a branded launcher
+
+- Add project export settings for the application name, application identifier, icon and game
+  filename. Build a reusable launcher target with the developer's branding and a distinct
+  platform package for each operating system.
+- Resolve the configured game file relative to the launcher or app bundle, regardless of the
+  working directory. Retain an explicit game-file argument for testing.
+
+| Platform | Release layout |
+|---|---|
+| Windows | Branded `MyGame.exe` with the developer's icon and a sibling `MyGame.schuimm`. Ship both in a ZIP or installer. Set the executable resources before signing. |
+| macOS | Branded `MyGame.app` with its icon and `MyGame.schuimm` in `Contents/Resources`. Assemble the application bundle before signing and notarization. |
+| Linux | Launcher and sibling game file, with an installed `.desktop` entry and project icon for desktop integration. |
+
+**Acceptance.** A developer can export ActorDemo under a different name with their own icon,
+move the release to another folder and launch it from the desktop without arguments. On Windows,
+a content-only update can replace the game file while reusing the signed launcher. On macOS,
+the release process signs the updated app bundle.

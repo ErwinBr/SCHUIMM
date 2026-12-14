@@ -17,6 +17,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string_view>
 
 using namespace schuimm;
@@ -28,6 +29,10 @@ constexpr const char* usage =
     "  --frames N      quit after N frames\n"
     "  --auto          start the game's auto_tour() (a scripted tour of the game)\n"
     "  --assets PATH   asset root (default: next to the executable)\n"
+    "  --compiled-assets PATH\n"
+    "                  compiled asset root: keyframe clips load from it (default: a\n"
+    "                  deployed CompiledAssets next to the asset root, if any)\n"
+    "  --json-clips    load the *.clip.json files even if compiled clips are deployed\n"
     "  --screenshot F  with --frames: save the last frame as a PPM image\n"
     "  --no-audio      run without opening an audio device\n"
     "  --save-dir PATH where the game's saves go (default: the user's data directory)\n"
@@ -45,6 +50,10 @@ Result<actordemo::Options> parseOptions(int argc, char** argv)
             options.automatic = true;
         } else if (argument == "--no-audio") {
             options.audio = false;
+        } else if (argument == "--json-clips") {
+            options.jsonClips = true;
+        } else if (argument == "--compiled-assets" && i + 1 < argc) {
+            options.compiledRoot = argv[++i];
         } else if ((argument == "--save-dir" || argument == "--load") && i + 1 < argc) {
             (argument == "--save-dir" ? options.saveDirectory : options.loadSave) = argv[++i];
             if (argument == "--save-dir" && !path::isAbsolute(options.saveDirectory)) {
@@ -98,6 +107,26 @@ int main(int argc, char** argv)
         logger.error("ActorDemo", concat("Assets not found: ", describe(assets.error())));
         return 1;
     }
+    // Compiled keyframe clips: explicit, or deployed next to the asset root by a build with
+    // SCHUIMM_ACTORDEMO_COMPILED_CLIPS (never looked up in the working directory).
+    std::optional<AssetLocator> compiled;
+    if (!options->compiledRoot.empty() && options->jsonClips) {
+        std::fprintf(stderr, "--compiled-assets and --json-clips exclude each other\n\n%s", usage);
+        return 2;
+    }
+    if (!options->compiledRoot.empty()) {
+        auto locator = AssetLocator::create(options->compiledRoot);
+        if (!locator) {
+            logger.error("ActorDemo", concat("Compiled assets not found: ", describe(locator.error())));
+            return 1;
+        }
+        compiled = std::move(*locator);
+    } else if (!options->jsonClips) {
+        const std::string deployed = path::join(path::parent(assets->root()), "CompiledAssets");
+        if (auto info = fs::fileInfo(deployed); info && info->type == fs::FileType::Directory) {
+            if (auto locator = AssetLocator::create(deployed)) compiled = std::move(*locator);
+        }
+    }
 
     auto platform = createNativePlatform(logger);
     if (!platform) {
@@ -141,7 +170,7 @@ int main(int argc, char** argv)
 
     int exitCode = 0;
     {
-        actordemo::ActorDemoListener listener(*options, *assets);
+        actordemo::ActorDemoListener listener(*options, *assets, std::move(compiled));
         Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener);
         if (auto status = application.run(); !status) {
             logger.error("ActorDemo", concat("Application failed: ", describe(status.error())));

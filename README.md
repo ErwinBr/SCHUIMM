@@ -207,6 +207,14 @@ The font is Noto Sans (SIL OFL). Formats and architecture:
 [Animation.md](Documentation/Architecture/Animation.md) and
 [Navigation.md](Documentation/Architecture/Navigation.md).
 
+**Compiled keyframe clips (opt-in).** Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_CLIPS=ON`. The
+build then also runs `schuimmc --game … --compiled-assets <build>/Applications/ActorDemo/CompiledAssets/<config>`.
+That step converts the puppet's `*.clip.json` files into versioned binaries and reuses each one
+until its clip or a spritesheet it uses changes. The deployment puts them in `CompiledAssets`
+next to `Assets`, and ActorDemo plays them. `--json-clips` forces the JSON files, and
+`--compiled-assets PATH` names another compiled root. Details:
+[Adventure.md](Documentation/Architecture/Adventure.md#compiled-keyframe-clips).
+
 ## Verification status
 
 Verified by building and running on real machines (Milestone 2; see
@@ -231,6 +239,7 @@ system was available, so runtime support there is unverified.
 * [Architecture overview](Documentation/Architecture/Overview.md): structure, dependencies, ownership, error handling
 * [Platform layer](Documentation/Architecture/Platform.md): windows, events and OpenGL contexts per OS; file system; adding Wayland
 * [Resources and assets](Documentation/Architecture/Resources.md): asset root and paths, resource IDs, ownership, image, sound and font loading
+* [Game build and distribution roadmap](Documentation/Architecture/GameBuildRoadmap.md)
 * [Rooms](Documentation/Architecture/Rooms.md): the room resource format (JSON), loading and validation, script association, room instances
 * [Adventure scripting API](Documentation/Architecture/Adventure.md): actors, objects, walking, animation operations and the camera for scripts; update order
 * [Graphics](Documentation/Architecture/Graphics.md): coordinate systems, textures and the texture cache, camera, sprite batching, render targets, the OpenGL backend

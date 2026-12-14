@@ -73,6 +73,12 @@ missing or broken referenced resource is an error.
 The game's raw bytes are hashed, not a canonical form of the JSON: reformatting a resource is a
 change. A future DevKit can supply the manifest instead of walking the resources.
 
+With [compiled keyframe clips](Adventure.md#compiled-keyframe-clips), the manifest reads each
+clip from its binary to find what it references. It still hashes the authored `*.clip.json` at
+the clip's logical path, so the fingerprints are the same in both modes and a save moves freely
+between them. It still walks and hashes the authored tree; a build-time runtime manifest is
+Phase 2 of the [game build roadmap](GameBuildRoadmap.md).
+
 ## Identities
 
 Runtime handles are never stored as the handles to restore: entity, sound and pause-key handles

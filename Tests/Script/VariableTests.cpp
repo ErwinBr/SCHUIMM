@@ -4,7 +4,7 @@
 #include "ScriptTestSupport.h"
 
 #include "Script/Bytecode/BytecodeFormat.h"
-#include "Script/Bytecode/Crc32.h"
+#include "Core/Common/Crc32.h"
 #include "Script/Bytecode/Disassembler.h"
 #include "Script/Runtime/ScriptState.h"
 

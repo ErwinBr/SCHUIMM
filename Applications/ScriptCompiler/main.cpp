@@ -4,6 +4,8 @@
 //   schuimmc [options] --global a.sch --room b.sch ...  several scripts into one program
 //   schuimmc [options] --game G.game.json --assets DIR   a whole game, sources found through its
 //                                                       resources (the game build, GameBuild.h)
+//   ... --game ... --compiled-assets DIR                 also converts the game's keyframe clips
+//                                                       into DIR (CompiledAssets.h)
 //
 // Exit codes: 0 success, 1 compile errors or I/O failure, 2 invalid command line.
 
@@ -11,6 +13,7 @@
 #include "Adventure/AdventureInterface.h"
 #include "Adventure/GameBuild.h"
 #include "Platform/FileSystem/FileSystem.h"
+#include "Platform/FileSystem/Path.h"
 #include "Script/Bytecode/BytecodeReader.h"
 #include "Script/Bytecode/BytecodeWriter.h"
 #include "Script/Bytecode/Disassembler.h"
@@ -20,6 +23,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +55,12 @@ constexpr const char* usage =
     "                 interface; ASSET is an asset path below --assets\n"
     "  --assets DIR   The asset root of --game: an absolute path (the engine never\n"
     "                 resolves paths against the current directory)\n"
+    "  --compiled-assets DIR\n"
+    "                 With --game: also compile the game's keyframe clips (*.clip.json)\n"
+    "                 into DIR (absolute), reusing each clip whose inputs are unchanged;\n"
+    "                 the runtime reads DIR/Output\n"
+    "  --list-converted\n"
+    "                 With --compiled-assets: list each clip converted in this run\n"
     "  --source-root DIR\n"
     "                 Name each source by its path relative to DIR, as resources refer\n"
     "                 to it (default: the path as given)\n"
@@ -115,6 +125,7 @@ struct Options {
     std::string sourceRoot;
     std::string game;
     std::string assets;
+    std::string compiledAssets;
     std::string output;
     std::string name;
     bool optimize = true;
@@ -125,6 +136,7 @@ struct Options {
     bool irOptimized = false;
     bool disassembly = false;
     bool verify = false;
+    bool listConverted = false;
 };
 
 void print(const std::string& title, const std::string& text)
@@ -143,7 +155,7 @@ int main(int argc, char** argv)
             std::fputs(usage, stdout);
             return 0;
         } else if (argument == "-o" || argument == "--name" || argument == "--source-root" || argument == "--game" ||
-                   argument == "--assets") {
+                   argument == "--assets" || argument == "--compiled-assets") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "%s requires a value\n\n%s", argv[i], usage);
                 return 2;
@@ -152,7 +164,8 @@ int main(int argc, char** argv)
                                  : argument == "--name"        ? options.name
                                  : argument == "--source-root" ? options.sourceRoot
                                  : argument == "--game"        ? options.game
-                                                               : options.assets;
+                                 : argument == "--assets"      ? options.assets
+                                                               : options.compiledAssets;
             value = argv[++i];
         } else if (argument == "--global" || argument == "--room" || argument == "--actor" ||
                    argument == "--item" || argument == "--interface-script") {
@@ -209,6 +222,8 @@ int main(int argc, char** argv)
             options.disassembly = true;
         } else if (argument == "--verify") {
             options.verify = true;
+        } else if (argument == "--list-converted") {
+            options.listConverted = true;
         } else if (!argument.empty() && argument[0] == '-') {
             std::fprintf(stderr, "Unknown option %s\n\n%s", argv[i], usage);
             return 2;
@@ -224,6 +239,10 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "--game takes no other inputs: the game resource lists them\n\n%s", usage);
         return 2;
     }
+    if (!options.compiledAssets.empty() && options.game.empty()) {
+        std::fprintf(stderr, "--compiled-assets needs --game\n\n%s", usage);
+        return 2;
+    }
     if (options.inputs.empty() && options.game.empty()) {
         std::fputs(usage, stderr);
         return 2;
@@ -234,6 +253,15 @@ int main(int argc, char** argv)
     }
 
     std::unique_ptr<adventure::GameBuild> gameBuild;
+    std::optional<adventure::CompiledAssetCache> compiledAssets;
+    if (!options.compiledAssets.empty()) {
+        auto cache = adventure::CompiledAssetCache::open(options.compiledAssets);
+        if (!cache) {
+            std::fprintf(stderr, "schuimmc: %s\n", describe(cache.error()).c_str());
+            return !path::isAbsolute(options.compiledAssets) ? 2 : 1;
+        }
+        compiledAssets.emplace(std::move(*cache));
+    }
     if (!options.game.empty()) {
         auto locator = AssetLocator::create(options.assets);
         auto game = AssetPath::parse(options.game);
@@ -241,7 +269,7 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "schuimmc: %s\n", describe(!locator ? locator.error() : game.error()).c_str());
             return 1;
         }
-        auto built = adventure::compileGame(*locator, *game, options.optimize);
+        auto built = adventure::compileGame(*locator, *game, options.optimize, compiledAssets ? &*compiledAssets : nullptr);
         if (!built) {
             std::fprintf(stderr, "schuimmc: %s\n", describe(built.error()).c_str());
             return 1;
@@ -296,6 +324,14 @@ int main(int argc, char** argv)
     if (!result.success) {
         std::fprintf(stderr, "schuimmc: %zu error(s), no output written\n", result.diagnostics.errorCount());
         return 1;
+    }
+    if (compiledAssets) {
+        const adventure::CompiledAssetReport& report = compiledAssets->report();
+        if (options.listConverted) {
+            for (const AssetPath& clip : report.convertedClips) std::printf("converted %s\n", clip.string().c_str());
+        }
+        std::printf("clips: %zu converted, %zu reused -> %s\n", report.converted, report.reused,
+                    compiledAssets->outputDirectory().c_str());
     }
     if (!options.output.empty()) {
         auto encoded = writeBytecode(result.module);

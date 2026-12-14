@@ -11,7 +11,7 @@
 #include "Adventure/SessionSnapshotCodec.h"
 #include "Resource/Image/ImageDecoder.h"
 #include "Resource/Image/ImageEncoder.h"
-#include "Script/Bytecode/Crc32.h"
+#include "Core/Common/Crc32.h"
 #include "Script/Runtime/ScriptSnapshotCodec.h"
 
 #include <bit>
@@ -420,7 +420,7 @@ std::uint64_t getU64(const std::vector<std::byte>& file, std::size_t at)
 }
 
 // The header CRC after an edit, so that the edited field itself is judged.
-void resealHeader(std::vector<std::byte>& file) { putU32(file, 92, script::crc32(std::span(file).first(92))); }
+void resealHeader(std::vector<std::byte>& file) { putU32(file, 92, schuimm::crc32(std::span(file).first(92))); }
 
 // Header offsets (SaveFiles.md, "Save container").
 constexpr std::size_t atVersion = 8, atHeaderSize = 10, atEncoding = 12, atSchema = 16, atCompression = 20, atFlags = 21,
@@ -623,7 +623,7 @@ std::vector<std::byte> withForeignThumbnail(const ContainerFixture& f, std::span
     putU64(file, atThumbnailOffset, metaEnd);
     putU64(file, atThumbnailLength, thumbnail.size());
     putU64(file, atSnapshotOffset, metaEnd + thumbnail.size());
-    putU32(file, atThumbnailCrc, script::crc32(thumbnail));
+    putU32(file, atThumbnailCrc, schuimm::crc32(thumbnail));
     resealHeader(file);
     return file;
 }
@@ -652,7 +652,7 @@ SCHUIMM_TEST(Container_SealedDamageInsideSectionsIsRefused)
         REQUIRE(header.has_value());
         const auto last = static_cast<std::size_t>(header->metadata.offset + header->metadata.length - 1);
         file[last] ^= std::byte{0x01}; // The last byte of the media digest.
-        putU32(file, atMetadataCrc, script::crc32(std::span(file).subspan(96, static_cast<std::size_t>(header->metadata.length))));
+        putU32(file, atMetadataCrc, schuimm::crc32(std::span(file).subspan(96, static_cast<std::size_t>(header->metadata.length))));
         resealHeader(file);
         CHECK(readSaveMetadata(file).has_value());
         auto snapshot = readSaveSnapshot(file);

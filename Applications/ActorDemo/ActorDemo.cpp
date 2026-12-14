@@ -11,6 +11,7 @@
 #include "Screenshot.h"
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cmath>
 
@@ -59,9 +60,10 @@ std::string describeActor(const ActorInstance& actor)
 
 } // namespace
 
-ActorDemoListener::ActorDemoListener(Options options, const AssetLocator& assets)
+ActorDemoListener::ActorDemoListener(Options options, const AssetLocator& assets, std::optional<AssetLocator> compiled)
     : options_(std::move(options))
     , assets_(assets)
+    , compiled_(std::move(compiled))
 {
 }
 
@@ -103,9 +105,11 @@ Status ActorDemoListener::createSession(Application& app)
 {
     std::optional<std::string> saves;
     if (!options_.saveDirectory.empty()) saves = options_.saveDirectory;
+    const auto started = std::chrono::steady_clock::now();
     auto session = adventure::GameSession::create({.host = app.scripts(),
                                                    .natives = &*natives_,
                                                    .assets = &assets_,
+                                                   .compiledAssets = compiled_ ? &*compiled_ : nullptr,
                                                    .game = AssetPath::parse("ActorDemo.game.json").value(),
                                                    .images = images_.get(),
                                                    .textures = textures_.get(),
@@ -116,6 +120,9 @@ Status ActorDemoListener::createSession(Application& app)
                                                    // A save or load stalls the frame; that time is not game time.
                                                    .discardElapsedTime = [&app](std::chrono::nanoseconds spent) { app.discardElapsedTime(spent); }});
     if (!session) return std::unexpected(session.error());
+    const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started);
+    app.logger().info(category, concat("Game session started in ", static_cast<long long>(elapsed.count() * 1000.0) / 1000.0,
+                                       " ms (keyframe clips: ", compiled_ ? concat("compiled, ", compiled_->root()) : std::string("JSON"), ")"));
     session_ = std::move(*session);
     return {};
 }

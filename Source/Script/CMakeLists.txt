@@ -8,7 +8,6 @@
 add_library(schuimm_script_bytecode STATIC
     Bytecode/BytecodeReader.cpp
     Bytecode/BytecodeWriter.cpp
-    Bytecode/Crc32.cpp
     Bytecode/Disassembler.cpp
     Bytecode/Module.cpp
     Bytecode/NativeInterface.cpp
