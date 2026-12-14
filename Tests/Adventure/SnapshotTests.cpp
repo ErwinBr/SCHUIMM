@@ -2923,6 +2923,113 @@ SCHUIMM_TEST(AnimatedProperties_EveryPropertyRoundTripsAtEveryFrame)
     CHECK(walking);
 }
 
+// Operations replaced by others and by setters, and a fade_out() replaced by a fade_in(): the
+// replaced callers' outcomes are recorded in one frame and delivered in the next, and a save
+// between the two keeps them; every frame round-trips.
+SCHUIMM_TEST(AnimatedProperties_SecondThoughtsRoundTripAtEveryFrame)
+{
+    constexpr int rethinkFrames = 12;
+    {
+        WorldGame w;
+        (void)w.joined();
+        w.call("rethink");
+        std::string all;
+        for (const std::string& frame : trace(w, rethinkFrames)) all += frame;
+        CHECK(all.contains("cook turned back\n"));
+        CHECK(all.contains("hud shown\n"));
+        CHECK(!all.contains("hud gone"));
+        CHECK(!all.contains("never"));
+        CHECK(w.runtime().interfaceScene("hud")->visible());
+        CHECK(w.runtime().context().propertyOperations().empty());
+    }
+    bool recordedAcrossTheSave = false;
+    expectRoundTripsAtEveryFrame("rethink", rethinkFrames, [&](const SessionSnapshot& s) {
+        recordedAcrossTheSave |= !s.operations.recorded.empty() && !s.operations.propertyOperations.empty();
+    });
+    CHECK(recordedAcrossTheSave);
+}
+
+// A restored operation ends as the original would: replaced by a new one or by a setter, its
+// caller cancelled (the restored abandon handler stops it where it is, and a fade_out() never
+// hides), or completed once.
+SCHUIMM_TEST(AnimatedProperties_RestoredOperationsEndLikeTheirOriginals)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("transform");
+    w.frames(4, 0.1);
+    auto snapshot = w.session->captureSnapshot();
+    REQUIRE(snapshot.has_value());
+    auto decoded = decodeSessionSnapshot(encodeSessionSnapshot(*snapshot));
+    REQUIRE(decoded.has_value());
+    const auto restore = [&] {
+        REQUIRE(w.session->restoreSnapshot(*decoded).has_value());
+        (void)w.joined();
+    };
+    // Completed once each.
+    restore();
+    w.frames(20, 0.1);
+    std::string text = w.joined();
+    for (const char* line : {"cook turned\n", "pennant turned\n", "mug shaped\n", "key dimmed\n", "hud gone\n"}) {
+        const std::size_t first = text.find(line);
+        CHECK(first != std::string::npos);
+        CHECK(text.find(line, first + 1) == std::string::npos);
+    }
+    CHECK(w.runtime().context().propertyOperations().empty());
+    // Replaced by a setter and by a new operation.
+    restore();
+    const std::size_t restored = w.runtime().context().propertyOperations().size();
+    REQUIRE(restored >= 5);
+    w.call("stop_turning");
+    w.call("shrink_mug");
+    w.frames(1, 0.0);
+    CHECK(w.runtime().context().propertyOperations().size() == restored - 1);
+    w.frames(20, 0.1);
+    text = w.joined();
+    CHECK(!text.contains("cook turned"));
+    CHECK(!text.contains("mug shaped"));
+    CHECK(text.contains("mug shrunk\n"));
+    CHECK(w.runtime().activeRoom()->actor("cook")->appearance().rotation == 45.0f);
+    CHECK(w.runtime().activeRoom()->object("mug")->appearance().scale == (Vec2{0.5f, 0.5f}));
+    // Their callers cancelled: every operation stops where it is; the hud stays shown.
+    restore();
+    InterfaceScene& hud = *w.runtime().interfaceScene("hud");
+    const float hudOpacity = hud.opacity();
+    const float cookRotation = w.runtime().activeRoom()->actor("cook")->appearance().rotation;
+    REQUIRE(hudOpacity > 0.0f);
+    REQUIRE(hudOpacity < 1.0f);
+    w.host.cancelOwner(w.runtime().sessionOwner());
+    CHECK(w.runtime().context().propertyOperations().empty());
+    w.frames(20, 0.1);
+    CHECK(hud.visible());
+    CHECK(hud.opacity() == hudOpacity);
+    CHECK(w.runtime().activeRoom()->actor("cook")->appearance().rotation == cookRotation);
+    text = w.joined();
+    CHECK(!text.contains("turned"));
+    CHECK(!text.contains("hud gone"));
+}
+
+// Restarting the game in the middle of operations of every kind (interfaces, items and room
+// entities) ends them all, without their callers continuing; nothing is left waiting.
+SCHUIMM_TEST(AnimatedProperties_ARestartEndsEveryOperation)
+{
+    WorldGame w;
+    (void)w.joined();
+    w.call("transform");
+    w.call("glide");
+    w.frames(3, 0.1);
+    REQUIRE(w.runtime().context().propertyOperations().size() >= 8);
+    (void)w.joined();
+    w.call("again");
+    w.frames(30, 0.1);
+    CHECK(w.runtime().context().propertyOperations().empty());
+    const std::string text = w.joined();
+    for (const char* line : {"turned", "moved", "shaped", "dimmed", "tinted", "hud gone"}) {
+        if (text.contains(line)) std::fprintf(stderr, "after the restart: %s\n", line);
+        CHECK(!text.contains(line));
+    }
+}
+
 SCHUIMM_TEST(AnimatedProperties_InconsistentAppearanceOperationsAreRejected)
 {
     WorldGame w;

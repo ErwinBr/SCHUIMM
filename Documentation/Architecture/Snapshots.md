@@ -458,8 +458,12 @@ them exactly where they were; nothing is restarted, re-pathed or replayed.
   are not recorded.
 
 Each restored operation re-attaches its abandon handler: cancelling a restored walk's caller
-stops the actor, cancelling a speech line's caller removes the line, and an interaction's
-caller cancels the interaction, as for the original operations.
+stops the actor, cancelling a speech line's caller removes the line, an interaction's caller
+cancels the interaction, and an animated property's caller stops the property where it is (a
+restored `fade_out` then never hides its interface), as for the original operations. A restored
+animated property is replaced by a new operation or its setter, and completes once, like the
+original. Outcomes recorded but not yet delivered when the snapshot was taken (a replaced
+operation's caller, say) are delivered at the first update after the restore.
 
 **Validation** checks, besides every reference: the actor exists and its movement matches the
 walk's request (an idle actor has no request, a moving one a unique live one); the path points

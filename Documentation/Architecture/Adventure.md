@@ -1650,7 +1650,10 @@ operation advances by the frame's time, unless its target is frozen: a pauseable
 interface stops while the game is paused, and no time is counted, so nothing catches up after
 the resume. The operation follows its target, not its caller: an unpauseable target goes on
 (and can complete) while its paused caller waits, and the caller continues after the resume.
-`pause_animation` has no effect on operations. A completed operation's caller continues in the
+The pauseability is read at every update, so an entity made unpauseable during a pause moves on,
+and one made pauseable stops. An operation started during a pause (by an unpauseable caller)
+for a pauseable entity waits from its start; one of 0 seconds applies at once, as the setter
+does. `pause_animation` has no effect on operations. A completed operation's caller continues in the
 same frame, as with the other operations (record, deliver, execute).
 
 **Ending with the entity.** Leaving the room (a transition, entering a room, restarting, ending

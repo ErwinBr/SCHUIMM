@@ -695,6 +695,39 @@ func dim_panel():
 	fade_to(get_interface("panel"), 0.0, 0.7, Easing.EASE_OUT)
 	print("panel dimmed " + str(is_visible(get_interface("panel"))))
 
+func stop_turning():
+	set_rotation(get_actor("cook"), 45.0)
+
+func shrink_mug():
+	scale_to(get_object("mug"), 0.5, 0.2)
+	print("mug shrunk")
+
+# Second thoughts: operations replaced by new ones and by setters, and the hud's fade_out by a
+# fade_in (it never hides); each outcome is recorded in one frame and delivered in the next.
+func rethink():
+	spawn spin_cook()
+	spawn fade_mug()
+	spawn hide_hud()
+	spawn tint_pennant()
+	wait(0.3)
+	set_opacity(get_object("mug"), 0.9)
+	set_tint(get_layer("pennant"), "#FF0000")
+	spawn show_hud()
+	rotate(get_actor("cook"), -90.0, 0.5, Easing.EASE_OUT)
+	print("cook turned back")
+
+func spin_cook():
+	rotate(get_actor("cook"), 720.0, 2.0)
+	print("never: the cook turned back")
+
+func fade_mug():
+	fade_to(get_object("mug"), 0.0, 1.0)
+	print("never: the mug was set")
+
+func tint_pennant():
+	tint_to(get_layer("pennant"), "#0000FF", 1.0)
+	print("never: the pennant was set")
+
 func show_hud():
 	fade_in(get_interface("hud"), 0.5)
 	print("hud shown")

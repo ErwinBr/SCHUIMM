@@ -11119,6 +11119,9 @@ func cook_slide(to: vec2, seconds: float):
 
 func mug_unpauseable():
 	set_pauseable(get_object("mug"), False)
+
+func mug_pauseable():
+	set_pauseable(get_object("mug"), True)
 )";
 
 Vec2 mugPosition(Game& g)
@@ -11726,4 +11729,50 @@ SCHUIMM_TEST(Fades_SceneAndObjectOpacityCombine)
     REQUIRE(renderer.spriteTargets[0] != nullptr);
     CHECK(std::fabs(renderer.sprites[0].tint.a - 0.5f) < 1e-3f);
     CHECK(std::fabs(renderer.sprites[1].tint.a - 0.4f) < 1e-3f);
+}
+
+// While the game is paused an operation of a pauseable entity starts frozen (a zero-duration one
+// applies at once, like a setter); it follows its entity's pauseability as that changes, and no
+// frozen time is caught up after the resume.
+SCHUIMM_TEST(AnimatedProperties_PauseFreezesFromTheStartAndFollowsPauseability)
+{
+    Game g(operationScript);
+    g.enter("Rooms/Kitchen.room.json");
+    (void)g.joined();
+    const auto vec = [](float x, float y) { return vec2Arg({x, y}); };
+    // The callers here run during the pause (as an unpauseable menu's would).
+    const auto startUnpaused = [&](std::string_view function, std::vector<script::Value> arguments) {
+        auto started = g.runtime->start(function, std::move(arguments));
+        REQUIRE(started.has_value());
+        REQUIRE(g.host.scheduler().setPauseOverride(*started, false));
+        g.frames(1, 0.0);
+        return *started;
+    };
+    (void)startOperation(g, "place_mug", {vec(50, 50)});
+    g.runtime->context().setGamePaused(true);
+    (void)startUnpaused("slide_to", {vec(150, 50), floatArg(1.0)});
+    REQUIRE(g.runtime->context().propertyOperations().size() == 1);
+    g.frames(4, 0.125);
+    CHECK(mugPosition(g) == (Vec2{50, 50}));
+    CHECK(g.runtime->context().propertyOperations()[0].elapsed == 0.0);
+    // Unpauseable now: it moves during the pause; pauseable again: it stops.
+    (void)startUnpaused("mug_unpauseable", {});
+    g.frames(2, 0.125);
+    checkNear(mugPosition(g), {75, 50});
+    (void)startUnpaused("mug_pauseable", {});
+    g.frames(4, 0.125);
+    checkNear(mugPosition(g), {75, 50});
+    // Resumed: it goes on from there, without catching up.
+    g.runtime->context().setGamePaused(false);
+    g.frames(2, 0.125);
+    checkNear(mugPosition(g), {100, 50});
+    g.frames(4, 0.125);
+    CHECK(mugPosition(g) == (Vec2{150, 50}));
+    CHECK_EQ(g.joined(), std::string("arrived\nvec2(150.0, 50.0)\n"));
+    // Zero seconds during a pause: at once.
+    g.runtime->context().setGamePaused(true);
+    (void)startUnpaused("slide_to", {vec(20, 30), floatArg(0.0)});
+    CHECK(mugPosition(g) == (Vec2{20, 30}));
+    CHECK_EQ(g.joined(), std::string("arrived\nvec2(20.0, 30.0)\n"));
+    CHECK(g.runtime->context().propertyOperations().empty());
 }
