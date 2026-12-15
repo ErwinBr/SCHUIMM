@@ -99,6 +99,7 @@ public:
         }
         if (const Json* regions = optional(root, "regions")) {
             SCHUIMM_JSON_TRY(readArray(*regions, "regions"));
+            SCHUIMM_JSON_TRY(readCount(*regions, "regions", maxRegions, "regions"));
             IdMap regionIds;
             for (std::size_t i = 0; i < regions->size(); ++i) {
                 SCHUIMM_JSON_TRY(readRegion((*regions)[i], element("regions", i), regionIds, room.regions));
@@ -106,6 +107,7 @@ public:
         }
         if (const Json* actors = optional(root, "actors")) {
             SCHUIMM_JSON_TRY(readArray(*actors, "actors"));
+            SCHUIMM_JSON_TRY(readCount(*actors, "actors", maxPlacements, "placed actors"));
             IdMap actorIds; // Their own namespace: an actor may share an id with an object.
             for (std::size_t i = 0; i < actors->size(); ++i) {
                 SCHUIMM_JSON_TRY(readActor((*actors)[i], element("actors", i), actorIds, room.actors));
@@ -170,6 +172,7 @@ private:
         }
         if (const Json* objects = optional(root, "objects")) {
             SCHUIMM_JSON_TRY(readArray(*objects, "objects"));
+            SCHUIMM_JSON_TRY(readCount(*objects, "objects", maxSceneObjects, "objects"));
             for (std::size_t i = 0; i < objects->size(); ++i) {
                 SCHUIMM_JSON_TRY(readObject((*objects)[i], element("objects", i), itemIds, objectsOut, interfaceScene));
             }
@@ -541,6 +544,7 @@ private:
         SCHUIMM_JSON_TRY(required(value, path, "points", field));
         const std::string pointsPath = member(path, "points");
         SCHUIMM_JSON_TRY(readArray(*field, pointsPath));
+        SCHUIMM_JSON_TRY(readCount(*field, pointsPath, maxScaleMapPoints, "scale map points"));
         if (field->size() < 2) {
             return fail(pointsPath, concat("a scale map needs at least 2 points, found ", field->size()));
         }

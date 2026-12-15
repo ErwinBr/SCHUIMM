@@ -3,7 +3,8 @@
 # actor, item and the game definition, a repeat build converts none, and a second clean cache gets
 # byte-identical outputs: the two published Output directories hold the same files (compiled
 # resources, the runtime manifest ActorDemo.manifestb, the program and the media) with the same
-# bytes, and a repeat build leaves the output alone. Run with
+# bytes, and a repeat build leaves the output alone. A build whose program file (-o) cannot be
+# written fails and leaves the published output as it was. Run with
 # -DSCHUIMMC=<schuimmc> -DASSETS=<asset root> -DWORK=<scratch>.
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
@@ -76,3 +77,49 @@ foreach(output IN LISTS everything)
 endforeach()
 message(STATUS "${total} published files (${count} compiled resources): repeat build converted and published "
                "nothing, clean and incremental outputs identical")
+
+# The output becomes visible at schuimmc's success point: after -o is written and verified.
+file(COPY "${ASSETS}/" DESTINATION "${WORK}/Assets")
+function(hash_tree root out)
+    file(GLOB_RECURSE files RELATIVE "${root}" "${root}/*")
+    list(SORT files)
+    set(hashes "")
+    foreach(file IN LISTS files)
+        file(SHA256 "${root}/${file}" hash)
+        list(APPEND hashes "${file}=${hash}")
+    endforeach()
+    set(${out} "${hashes}" PARENT_SCOPE)
+endfunction()
+execute_process(COMMAND "${SCHUIMMC}" --game ActorDemo.game.json --assets "${WORK}/Assets" --compiled-assets "${WORK}/C"
+                RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "the copied game did not build (${result}):\n${output}${errors}")
+endif()
+hash_tree("${WORK}/C/Output" before)
+file(READ "${WORK}/Assets/Rooms/Courtyard.room.json" courtyard)
+string(REPLACE "\"position\": [560, 322]" "\"position\": [561, 322]" moved "${courtyard}")
+if(moved STREQUAL courtyard)
+    message(FATAL_ERROR "the fan's position was not found in Courtyard.room.json")
+endif()
+file(WRITE "${WORK}/Assets/Rooms/Courtyard.room.json" "${moved}")
+file(WRITE "${WORK}/not-a-folder" "a file")
+execute_process(COMMAND "${SCHUIMMC}" --game ActorDemo.game.json --assets "${WORK}/Assets" --compiled-assets "${WORK}/C"
+                        -o "${WORK}/not-a-folder/ActorDemo.schb" --verify
+                RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(result EQUAL 0)
+    message(FATAL_ERROR "a build that could not write -o succeeded:\n${output}")
+endif()
+hash_tree("${WORK}/C/Output" after)
+if(NOT before STREQUAL after)
+    message(FATAL_ERROR "a build that could not write -o changed the published output")
+endif()
+if(EXISTS "${WORK}/C/Output.next")
+    message(FATAL_ERROR "a build that could not write -o left Output.next behind")
+endif()
+execute_process(COMMAND "${SCHUIMMC}" --game ActorDemo.game.json --assets "${WORK}/Assets" --compiled-assets "${WORK}/C"
+                        -o "${WORK}/ActorDemo.schb" --verify
+                RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(NOT result EQUAL 0 OR NOT output MATCHES "published ${published_count} files, 2 changed, 0 removed")
+    message(FATAL_ERROR "the build with a writable -o did not publish the change (${result}):\n${output}${errors}")
+endif()
+message(STATUS "a failing -o left the output unchanged; the next build published the change")

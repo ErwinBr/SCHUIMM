@@ -215,7 +215,8 @@ keyframe clips and sprite animations into versioned binaries and reuses each one
 complete game (the compiled resources, the program, the media and a runtime manifest with the
 save fingerprints and the room list, and nothing it no longer uses) to `Output`; a failed one
 leaves the last good output. The deployment puts that output in `CompiledAssets` next to
-`Assets`, and ActorDemo runs the game from it alone.
+`Assets`, and ActorDemo runs the game from it alone. This step runs on every build, so a file
+missing from either copy comes back; an unchanged game converts nothing.
 `--json-resources` forces the JSON files, and `--compiled-assets PATH` names another compiled
 root. Details: [Adventure.md](Documentation/Architecture/Adventure.md#compiled-resources).
 

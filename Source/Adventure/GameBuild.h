@@ -93,8 +93,10 @@ struct GameBuild {
 // prints them with their files), and result.success is false then. With `compiledAssets`, the
 // game's resources are converted or reused through that cache (CompiledAssets.h; its report()
 // counts them), a resource that does not convert is a discovery failure, and a successful
-// compilation publishes the complete game to the cache's output (CompiledAssetCache::publish; an
-// Error when it cannot). A build that fails in any way leaves the previous output as it was.
+// compilation prepares the complete game beside the cache's output (CompiledAssetCache::prepare;
+// an Error when it cannot). It is not published yet: the caller calls the cache's commit() once
+// everything else it does with the build (writing the program file, say) has succeeded too, or
+// abandon(). A build that fails in any way leaves the previous output as it was.
 [[nodiscard]] Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, const AssetPath& game,
                                                              bool optimize = true,
                                                              CompiledAssetCache* compiledAssets = nullptr);

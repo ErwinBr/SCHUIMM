@@ -6,6 +6,7 @@ schuimm_add_test(ResourceTests
         AssetPathTests.cpp
         FontFaceTests.cpp
         ImageDecoderTests.cpp
+        RecordIOTests.cpp
         ResourceCacheTests.cpp
         VorbisDecoderTests.cpp
         WavDecoderTests.cpp

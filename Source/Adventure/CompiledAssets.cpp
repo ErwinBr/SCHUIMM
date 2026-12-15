@@ -1,5 +1,7 @@
 #include "Adventure/CompiledAssets.h"
 
+#include "Adventure/GameOutput.h"
+
 #include "Adventure/GameRecords.h"
 #include "Adventure/RuntimeManifest.h"
 #include "Animation/AnimationRecords.h"
@@ -239,6 +241,14 @@ bool exists(const std::string& file)
     return fs::linkInfo(file).has_value();
 }
 
+// A directory itself, not a link to one (nor, on Windows, a junction: linkInfo reports every
+// reparse point as a link).
+bool isRealDirectory(const std::string& path)
+{
+    const auto info = fs::linkInfo(path);
+    return info && info->type == fs::FileType::Directory;
+}
+
 // Every file below `directory`, by its path relative to `prefix` ('/'-separated), in sorted order.
 Status listFiles(const std::string& directory, const std::string& prefix, std::vector<std::string>& files)
 {
@@ -256,9 +266,11 @@ Status listFiles(const std::string& directory, const std::string& prefix, std::v
     return {};
 }
 
-// Removes `directory` and everything below it (links themselves, never what they point to).
+// Removes `directory` and everything below it. A link (or junction), at the top or below, is
+// removed as the link, never what it points to; a file is removed as the file.
 Status removeTree(const std::string& directory)
 {
+    if (!isRealDirectory(directory)) return fs::remove(directory);
     auto entries = fs::listDirectory(directory);
     if (!entries) return std::unexpected(entries.error());
     for (const fs::DirectoryEntry& entry : *entries) {
@@ -306,7 +318,7 @@ Result<CompiledAssetCache> CompiledAssetCache::open(std::string_view directory)
     // An interrupted publish: between the two renames the old output is DIR/Output.old.
     const std::string next = concat(cache.output_, ".next");
     const std::string old = concat(cache.output_, ".old");
-    if (!exists(cache.output_) && exists(old)) {
+    if (!exists(cache.output_) && isRealDirectory(old)) {
         if (auto status = fs::rename(old, cache.output_); !status) return failed(status.error());
     }
     for (const std::string* leftover : {&next, &old}) {
@@ -316,52 +328,64 @@ Result<CompiledAssetCache> CompiledAssetCache::open(std::string_view directory)
     return cache;
 }
 
-Status CompiledAssetCache::publish(const AssetLocator& sources, const AssetPath& game, const GameManifest& manifest,
+Status CompiledAssetCache::prepare(const AssetLocator& sources, const AssetPath& game, const GameManifest& manifest,
                                    std::span<const std::byte> program)
 {
     const auto failed = [](const Error& error) { return makeError(error.code, concat("compiled assets: ", error.message)); };
-    // What the output holds: each file's bytes (read now; a game's media fit in memory for the
-    // build) by its path in the output.
-    std::map<std::string, std::vector<std::byte>> files;
+    abandon();
+    report_.published = false;
+    report_.leftover = false;
+    report_.changedFiles.clear();
+    report_.removedFiles.clear();
+    report_.outputFiles = 0;
+    if (exists(output_) && !isRealDirectory(output_)) {
+        return makeError(ErrorCode::InvalidState, concat("compiled assets: ", output_,
+                                                         " is a link (or not a directory); remove it and build again"));
+    }
+    // The plan first: every file and where it goes, checked as a whole.
     std::map<AssetPath, AssetPath> objects; // Source -> compiled path, this build.
     for (const auto& [compiled, source] : outputs_) objects.emplace(source, compiled);
-    for (const ManifestEntry& entry : manifest.entries) {
-        if (entry.role() == ManifestRole::Resource) {
-            const auto object = objects.find(entry.path);
-            if (object == objects.end()) {
-                return makeError(ErrorCode::InvalidState,
-                                 concat(entry.path.view(), ": not compiled in this build, so it cannot be published"));
-            }
-            auto bytes = fs::readFile(path::join(objects_, object->second.view()), maxManifestFileBytes);
-            if (!bytes) return failed(bytes.error());
-            files.emplace(object->second.string(), std::move(*bytes));
-            continue;
-        }
+    auto plan = planGameOutput(manifest, game, objects);
+    if (!plan) return std::unexpected(plan.error());
+    std::map<AssetPath, const ManifestEntry*> entries;
+    for (const ManifestEntry& entry : manifest.entries) entries.emplace(entry.path, &entry);
+
+    // Each file's bytes (read now; a game's media fit in memory for the build), by output path.
+    std::map<std::string, std::vector<std::byte>> files;
+    for (const GameOutputFile& file : *plan) {
         std::vector<std::byte> bytes;
-        if (entry.role() == ManifestRole::Program) {
-            bytes.assign(program.begin(), program.end());
-        } else {
-            auto read = sources.readBytes(entry.path, maxManifestFileBytes);
-            if (!read) return std::unexpected(read.error());
+        switch (file.source) {
+        case GameOutputSource::Object: {
+            auto read = fs::readFile(path::join(objects_, file.path), maxManifestFileBytes);
+            if (!read) return failed(read.error());
             bytes = std::move(*read);
+            break;
         }
-        if (Sha256::of(std::span<const std::byte>(bytes)) != entry.digest) {
-            return makeError(ErrorCode::InvalidData,
-                             concat(entry.path.view(), ": changed while the game was being built; build again"));
+        case GameOutputSource::RuntimeManifest: bytes = encodeRuntimeManifest(manifest); break;
+        case GameOutputSource::Program:
+        case GameOutputSource::Media: {
+            if (file.source == GameOutputSource::Program) {
+                bytes.assign(program.begin(), program.end());
+            } else {
+                auto read = sources.readBytes(file.input, maxManifestFileBytes);
+                if (!read) return std::unexpected(read.error());
+                bytes = std::move(*read);
+            }
+            if (Sha256::of(std::span<const std::byte>(bytes)) != entries.at(file.input)->digest) {
+                return makeError(ErrorCode::InvalidData,
+                                 concat(file.input.view(), ": changed while the game was being built; build again"));
+            }
+            break;
         }
-        files.emplace(entry.path.string(), std::move(bytes));
+        }
+        files.emplace(file.path, std::move(bytes));
     }
-    auto manifestPath = runtimeManifestPath(game);
-    if (!manifestPath) return std::unexpected(manifestPath.error());
-    files.emplace(manifestPath->string(), encodeRuntimeManifest(manifest));
 
     // Against the previous output: what is new or changed, and what is gone.
     std::vector<std::string> previous;
     if (exists(output_)) {
         if (auto status = listFiles(output_, {}, previous); !status) return failed(status.error());
     }
-    report_.changedFiles.clear();
-    report_.removedFiles.clear();
     for (const auto& [file, bytes] : files) {
         auto existing = fs::readFile(path::join(output_, file), maxManifestFileBytes);
         if (!existing || *existing != bytes) report_.changedFiles.push_back(file);
@@ -370,15 +394,13 @@ Status CompiledAssetCache::publish(const AssetLocator& sources, const AssetPath&
         if (!files.contains(file)) report_.removedFiles.push_back(file);
     }
     report_.outputFiles = files.size();
-    report_.published = false;
     if (exists(output_) && report_.changedFiles.empty() && report_.removedFiles.empty()) return {};
 
-    // The complete new output beside the old one, then the swap.
+    // The complete new output beside the old one.
     const std::string next = concat(output_, ".next");
-    const std::string old = concat(output_, ".old");
-    for (const std::string* leftover : {&next, &old}) {
-        if (!exists(*leftover)) continue;
-        if (auto status = removeTree(*leftover); !status) return failed(status.error());
+    for (const std::string& leftover : {next, concat(output_, ".old")}) {
+        if (!exists(leftover)) continue;
+        if (auto status = removeTree(leftover); !status) return failed(status.error());
     }
     for (const auto& [file, bytes] : files) {
         if (auto status = writeAtomically(path::join(next, file), bytes); !status) {
@@ -386,8 +408,27 @@ Status CompiledAssetCache::publish(const AssetLocator& sources, const AssetPath&
             return failed(status.error());
         }
     }
+    pending_ = true;
+    return {};
+}
+
+Status CompiledAssetCache::commit()
+{
+    if (!pending_) return {};
+    pending_ = false;
+    const auto failed = [](const Error& error) { return makeError(error.code, concat("compiled assets: ", error.message)); };
+    const std::string next = concat(output_, ".next");
+    const std::string old = concat(output_, ".old");
+    if (!isRealDirectory(next)) {
+        return makeError(ErrorCode::InvalidState, concat("compiled assets: the prepared output ", next, " is gone"));
+    }
     const bool hadOutput = exists(output_);
     if (hadOutput) {
+        if (!isRealDirectory(output_)) {
+            (void)removeTree(next);
+            return makeError(ErrorCode::InvalidState, concat("compiled assets: ", output_,
+                                                             " is a link (or not a directory); remove it and build again"));
+        }
         if (auto status = fs::rename(output_, old); !status) {
             (void)removeTree(next);
             return failed(status.error());
@@ -399,10 +440,16 @@ Status CompiledAssetCache::publish(const AssetLocator& sources, const AssetPath&
         return failed(status.error());
     }
     report_.published = true;
-    if (hadOutput) {
-        if (auto status = removeTree(old); !status) return failed(status.error());
-    }
+    // The new output is in place: the old one's removal is cleanup, finished by open() if needed.
+    if (hadOutput && !removeTree(old)) report_.leftover = true;
     return {};
+}
+
+void CompiledAssetCache::abandon() noexcept
+{
+    const std::string next = concat(output_, ".next");
+    if (exists(next)) (void)removeTree(next);
+    pending_ = false;
 }
 
 void CompiledAssetCache::count(const AssetPath& source, bool converted)

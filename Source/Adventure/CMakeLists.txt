@@ -18,7 +18,7 @@ add_library(Schuimm::GameResource ALIAS schuimm_game_resource)
 target_link_libraries(schuimm_game_resource PUBLIC Schuimm::Resource Schuimm::Room PRIVATE Schuimm::ResourceJson)
 schuimm_configure_target(schuimm_game_resource)
 
-add_library(schuimm_game_build STATIC CompiledAssets.cpp GameBuild.cpp)
+add_library(schuimm_game_build STATIC CompiledAssets.cpp GameBuild.cpp GameOutput.cpp)
 add_library(Schuimm::GameBuild ALIAS schuimm_game_build)
 target_link_libraries(schuimm_game_build PUBLIC Schuimm::GameResource Schuimm::ScriptCompiler Schuimm::Room Schuimm::AdventureApi)
 schuimm_configure_target(schuimm_game_build)

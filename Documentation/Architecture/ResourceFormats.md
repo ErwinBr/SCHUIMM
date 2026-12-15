@@ -262,6 +262,24 @@ A reader accepts its format's major version with a minor up to its own; anything
 `Unsupported` with a rebuild hint. It checks the magic, flags, reserved bytes, size and checksum
 before the body.
 
+**Collection limits.** Each list or map in a compiled record has one bound, a public constant
+shared by the JSON loader (which reports it at the field: `objects[8].animations: at most 4096
+animations are supported, found 4097`), the record writer (which never writes past it) and the
+reader:
+
+| Collection | Limit | Constant |
+|---|---|---|
+| layers of a room or interface | 4096 | `room::maxSceneryLayers` |
+| objects of a room or interface | 65536 | `room::maxSceneObjects` |
+| regions, placed actors, scale-map points of a room | 65536 each | `room::maxRegions`, `maxPlacements`, `maxScaleMapPoints` |
+| light maps of a room | 64 | `room::maxLightMaps` |
+| animation resources, animations of an animated layer, object or item | 4096 each | `room::maxAnimationEntries` |
+| animation resources, animations of an actor | 4096 each | `room::maxActorEntries` |
+| clips of an animation resource; the spritesheets and images its clips use | 65536 each | `animation::maxAnimationClips`, `maxReferencedPaths` |
+| frames of a sprite clip; nodes of a rig; events of a clip | 1024 each | `animation::maxFramesPerClip`, `maxRigNodes`, `maxClipEvents` |
+| pages, sprites of a spritesheet | 64; 16384 | `animation::maxSpriteSheetPages`, `maxSpritesPerSheet` |
+| each list of a game definition (global scripts, rooms, cursors, items, interfaces, fonts, audio) | 65536 | `adventure::maxGameEntries` |
+
 ### Compiled keyframe clips
 
 `*.clip.json` compiles to `*.clipb` (`Animation/KeyframeClipBinary.h`), format 1.0. The body

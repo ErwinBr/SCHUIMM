@@ -544,6 +544,10 @@ build's checks against other files still run on the decoded resource, so they ne
   actor (`Actors/Walker/walker.actor.json: animations.wave.south.clip: ...`).
 - for rooms, that every file the room names exists (`verifyRoomAssets`), and the placements
   against their actor resources;
+- for rooms and interfaces, every animated layer's and object's mappings, resolved as on room
+  entry (`resolveObjectAnimations`): an animation resource that drops a clip a reused room names
+  fails the build at the room
+  (`Rooms/Courtyard.room.json: objects[8] ('fan'): animations.spinning.clip: no clip 'spinning' in 'Rooms/Courtyard/fan.anim.json'`);
 - fonts, scripts and ids across the game.
 
 Reformatting a sheet converts only the sheet, to the same bytes; moving one rectangle converts
@@ -578,26 +582,43 @@ The binaries decode into the same `GameResource`, `ItemDefinition`, `ActorResour
 `InterfaceResource`; binding a clip to each rig is unchanged.
 
 **Publishing.** Only a build that succeeds completely (every resource converted or reused, the
-scripts compiled, every check passed) publishes, with `CompiledAssetCache::publish`. The
-published output `DIR/Output` holds exactly the game the runtime manifest describes:
+scripts compiled, every check passed) publishes. The published output `DIR/Output` holds
+exactly the game the runtime manifest describes, as listed by `planGameOutput`
+(`Adventure/GameOutput.h`, the same list the Phase 3 archive will take):
 
 - the object of every resource the game uses;
 - the program (the bytecode the build just compiled) and every media file (images, fonts,
   audio), copied as they are to their logical paths;
 - the runtime manifest.
 
+The plan is checked as a whole before anything is read or written. Two files at one path (an
+image named `ActorDemo.manifestb`, a media file at a resource's compiled path such as
+`Rooms/Hall.roomb`), two paths that differ only in letter case (one file on Windows and macOS),
+or a path that would have to be both a file and a folder fail the build, naming the path and
+both inputs:
+
+```text
+ActorDemo.manifestb: the runtime manifest of ActorDemo.game.json and the image ActorDemo.manifestb would both be published there
+```
+
 Nothing else: the files of the previous output that the game no longer uses (orphans), objects
 of resources it stopped using and files put there by hand are gone from the new output. The
 objects themselves stay cached in `DIR/Objects` for a later build. When `DIR/Output` already
-holds exactly those bytes, it is left alone (`output up to date`). Otherwise the complete new
-output is written to `DIR/Output.next` and swapped in by two renames (`DIR/Output` →
-`DIR/Output.old`, `DIR/Output.next` → `DIR/Output`), and `DIR/Output.old` is removed. So
-`DIR/Output` is always a whole game, the previous one or the new one:
+holds exactly those bytes, it is left alone (`output up to date`). Otherwise the game build
+writes the complete new output to `DIR/Output.next` (`CompiledAssetCache::prepare`) and the tool
+that ran it swaps it in once its own work has succeeded too (`commit()`; `abandon()` drops it).
+schuimmc commits last, after it has written and verified the program file of `-o`, so a failing
+`-o` leaves the previous output. The swap is two renames (`DIR/Output` → `DIR/Output.old`,
+`DIR/Output.next` → `DIR/Output`), then `DIR/Output.old` is removed; if that removal fails, the
+build still succeeds (with a note) and the next one removes it. So `DIR/Output` is always a
+whole game, the previous one or the new one:
 
 - a failed build (a conversion, a script, a check, an I/O error while writing `Output.next`)
   leaves it as it was, still playable;
 - opening the cache after an interrupted publish moves `DIR/Output.old` back if `DIR/Output` is
   missing and removes leftover `Output.next` and `Output.old`;
+- a link (or Windows junction) at `DIR/Output.next` or `DIR/Output.old` is removed as the link,
+  never followed, and never restored as the output; a `DIR/Output` that is a link is refused;
 - on Windows, a running game that holds files in `DIR/Output` open makes the swap fail; the build
   then reports the error and the old output stays.
 
@@ -653,7 +674,10 @@ compiled mode.
 **ActorDemo.** Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_ASSETS=ON`. The game build then
 caches the compiled resources in `<build>/Applications/ActorDemo/CompiledAssets/<config>`, and
 the deployment copies `Output/` to `CompiledAssets` next to `Assets` (in the macOS bundle,
-`Contents/Resources/CompiledAssets`). When ActorDemo finds that directory, it runs the game from
+`Contents/Resources/CompiledAssets`). Both run as their own step on every build
+(`ActorDemoCompiledAssets`): an unchanged game converts nothing and leaves `Output` alone, and a
+file deleted from `Output` or from the deployed `CompiledAssets` comes back on the next build,
+without relinking ActorDemo. When ActorDemo finds that directory, it runs the game from
 it alone; `Assets` need not exist. (`LocalAssets` overrides apply to the deployed `Assets` only:
 the build stages the repository's files.)
 

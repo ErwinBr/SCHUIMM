@@ -33,6 +33,10 @@
 #include <string_view>
 #include <vector>
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 using namespace schuimm;
 using namespace schuimm::adventure;
 
@@ -128,6 +132,8 @@ BuildOutcome build(const std::string& assets, const std::string& cache)
         outcome.status = std::unexpected(built.error());
     } else if (!(*built)->result.success) {
         outcome.status = makeError(ErrorCode::InvalidData, "script errors");
+    } else {
+        outcome.status = opened->commit(); // As schuimmc does once everything else succeeded.
     }
     outcome.report = opened->report();
     for (const AssetPath& asset : outcome.report.convertedAssets) outcome.converted.insert(asset.string());
@@ -817,6 +823,7 @@ SCHUIMM_TEST(CompiledResources_RuntimeManifest)
     auto built = compileGame(sources, gamePath, true, &*opened);
     REQUIRE(built.has_value() && (*built)->result.success);
     REQUIRE((*built)->manifest.has_value());
+    REQUIRE(opened->commit().has_value());
     const GameManifest& manifest = *(*built)->manifest;
     const auto program = script::writeBytecode((*built)->result.module);
     REQUIRE(program.has_value());
@@ -927,6 +934,7 @@ SCHUIMM_TEST(CompiledAssets_StagedProgramAndMedia)
     REQUIRE(opened.has_value());
     auto built = compileGame(sources, gamePath, true, &*opened);
     REQUIRE(built.has_value() && (*built)->result.success && (*built)->manifest.has_value());
+    REQUIRE(opened->commit().has_value());
     const GameManifest manifest = *(*built)->manifest;
     const auto program = script::writeBytecode((*built)->result.module);
     REQUIRE(program.has_value());
@@ -1138,4 +1146,263 @@ SCHUIMM_TEST(CompiledAssets_OpenRecoversAnInterruptedPublish)
     const auto repeat = build(scratch.assets, scratch.cache);
     REQUIRE(repeat.status.has_value());
     CHECK(!repeat.report.published);
+}
+
+// Two files at one output path (an image named like the runtime manifest, a media file at a
+// resource's compiled path) or differing in letter case only fail the build with the path and
+// both inputs, before anything is written: the last output stays as it was.
+SCHUIMM_TEST(CompiledAssets_PublishRejectsCollidingPaths)
+{
+    const Scratch scratch("compiled-collisions");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    const std::string output = path::join(scratch.cache, "Output");
+    const auto published = treeContents(output);
+    const std::string gameFile = scratch.asset("ActorDemo.game.json");
+    const std::string game = readText(gameFile);
+    const auto cursor = fileBytes(scratch.asset("Interface/cursor-default.png"));
+    const auto collide = [&](const std::string& image, std::string_view expected) {
+        // On a case-insensitive file system (macOS, Windows) a case variant is the file itself.
+        const bool existed = fs::fileInfo(scratch.asset(image)).has_value();
+        if (!existed) REQUIRE(fs::writeFile(scratch.asset(image), cursor).has_value());
+        writeText(gameFile, game);
+        edit(gameFile, R"({ "id": "busy", )",
+             concat(R"({ "id": "clash", "image": ")", image, R"(", "hotspot": [1, 1] },
+    { "id": "busy", )"));
+        const auto clash = build(scratch.assets, scratch.cache);
+        REQUIRE(!clash.status.has_value());
+        std::printf("    %s\n", clash.status.error().message.c_str());
+        CHECK(clash.status.error().message.find(expected) != std::string::npos);
+        CHECK(!clash.report.published);
+        CHECK(treeContents(output) == published);
+        CHECK(!fs::fileInfo(concat(output, ".next")).has_value());
+        if (!existed) REQUIRE(fs::remove(scratch.asset(image)).has_value());
+    };
+    collide("ActorDemo.manifestb",
+            "ActorDemo.manifestb: the runtime manifest of ActorDemo.game.json and the image ActorDemo.manifestb would both be "
+            "published there");
+    collide("Rooms/Hall.roomb", "Rooms/Hall.roomb: the compiled room Rooms/Hall.room.json and the image Rooms/Hall.roomb would "
+                                "both be published there");
+    collide("Interface/Cursor-Default.png", "differ only in letter case");
+    writeText(gameFile, game);
+    const auto fixed = build(scratch.assets, scratch.cache);
+    REQUIRE(fixed.status.has_value());
+    CHECK(!fixed.report.published); // Back to the published game.
+}
+
+// A build whose caller fails after it (schuimmc writing -o, say) and abandons it publishes
+// nothing: the last output is unchanged and still plays.
+SCHUIMM_TEST(CompiledAssets_UncommittedBuildLeavesTheLastOutputPlayable)
+{
+    const Scratch scratch("compiled-uncommitted");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    const std::string output = path::join(scratch.cache, "Output");
+    const auto published = treeContents(output);
+    edit(scratch.asset("Rooms/Courtyard.room.json"), "\"position\": [560, 322]", "\"position\": [561, 322]");
+    {
+        auto opened = CompiledAssetCache::open(scratch.cache);
+        REQUIRE(opened.has_value());
+        auto built = compileGame(AssetLocator::create(scratch.assets).value(), gamePath, true, &*opened);
+        REQUIRE(built.has_value() && (*built)->result.success);
+        CHECK(opened->pending()); // Prepared...
+        CHECK(fs::fileInfo(concat(output, ".next")).has_value());
+        opened->abandon(); // ...and dropped.
+        CHECK(!opened->report().published);
+    }
+    CHECK(!fs::fileInfo(concat(output, ".next")).has_value());
+    CHECK(treeContents(output) == published);
+    const AssetLocator compiled = AssetLocator::create(output).value();
+    const GameManifest manifest = readRuntimeManifest(compiled, gamePath).value();
+    auto running = startHeadless(nullptr, &compiled, path::join(scratch.root, "Saves"));
+    REQUIRE(running.has_value());
+    for (const ManifestRoom& room : manifest.rooms) CHECK((*running)->session->runtime().enterRoom(room.path).has_value());
+    // Never committed, the change is published by the next build.
+    const auto next = build(scratch.assets, scratch.cache);
+    REQUIRE(next.status.has_value());
+    CHECK(next.report.published);
+    CHECK(next.report.changedFiles == std::vector<std::string>({"ActorDemo.manifestb", "Rooms/Courtyard.roomb"}));
+}
+
+#ifndef _WIN32
+// The cache's folders are its own: a link at DIR/Output.next, DIR/Output.old or DIR/Output is
+// never followed. Recovery removes the link (what it points to keeps its files), a linked
+// DIR/Output.old is not restored as the output, and a linked DIR/Output is refused.
+SCHUIMM_TEST(CompiledAssets_RecoveryNeverFollowsLinks)
+{
+    const Scratch scratch("compiled-links");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    const std::string output = path::join(scratch.cache, "Output");
+    const std::string elsewhere = path::join(scratch.root, "Elsewhere");
+    REQUIRE(fs::createDirectories(path::join(elsewhere, "Rooms")).has_value());
+    writeText(path::join(elsewhere, "marker.txt"), "keep");
+    writeText(path::join(elsewhere, "Rooms/marker.txt"), "keep");
+    const auto kept = treeContents(elsewhere);
+    const auto link = [&](const std::string& at) { REQUIRE(::symlink(elsewhere.c_str(), at.c_str()) == 0); };
+
+    // Leftover links beside a real output: removed as links.
+    link(concat(output, ".next"));
+    link(concat(output, ".old"));
+    REQUIRE(CompiledAssetCache::open(scratch.cache).has_value());
+    CHECK(!fs::linkInfo(concat(output, ".next")).has_value());
+    CHECK(!fs::linkInfo(concat(output, ".old")).has_value());
+    CHECK(treeContents(elsewhere) == kept);
+    CHECK(fs::linkInfo(output).value().type == fs::FileType::Directory);
+
+    // DIR/Output missing and DIR/Output.old a link: not restored, removed; the next build
+    // publishes a real directory.
+    const auto published = treeContents(output);
+    const auto removeTree = [](const auto& self, const std::string& directory) -> void {
+        const std::vector<fs::DirectoryEntry> entries = fs::listDirectory(directory).value();
+        for (const fs::DirectoryEntry& entry : entries) {
+            const std::string file = path::join(directory, entry.name);
+            if (entry.type == fs::FileType::Directory) {
+                self(self, file);
+            } else {
+                REQUIRE(fs::remove(file).has_value());
+            }
+        }
+        REQUIRE(fs::remove(directory).has_value());
+    };
+    removeTree(removeTree, output);
+    link(concat(output, ".old"));
+    REQUIRE(CompiledAssetCache::open(scratch.cache).has_value());
+    CHECK(!fs::linkInfo(output).has_value());
+    CHECK(!fs::linkInfo(concat(output, ".old")).has_value());
+    CHECK(treeContents(elsewhere) == kept);
+    const auto rebuilt = build(scratch.assets, scratch.cache);
+    REQUIRE(rebuilt.status.has_value());
+    CHECK(rebuilt.report.published);
+    CHECK(fs::linkInfo(output).value().type == fs::FileType::Directory);
+    CHECK(treeContents(output) == published);
+
+    // DIR/Output itself a link: publishing refuses it and touches nothing.
+    REQUIRE(fs::rename(output, path::join(scratch.root, "Real")).has_value());
+    link(output);
+    edit(scratch.asset("Rooms/Courtyard.room.json"), "\"position\": [560, 322]", "\"position\": [561, 322]");
+    const auto refused = build(scratch.assets, scratch.cache);
+    REQUIRE(!refused.status.has_value());
+    CHECK(refused.status.error().message.find("is a link") != std::string::npos);
+    CHECK(fs::linkInfo(output).value().type == fs::FileType::Link);
+    CHECK(treeContents(elsewhere) == kept);
+}
+#endif
+
+// The build resolves every scene animation mapping as the runtime does on entering the room: a
+// clip that is not in the animation resource fails the build at the room, object or layer and
+// mapping; in a cold build, in a warm one where only the animation resource changed (the room is
+// reused), and without compiled assets.
+SCHUIMM_TEST(CompiledAssets_SceneAnimationMappingsAreResolved)
+{
+    const Scratch scratch("compiled-scene-animations");
+    const std::string room = scratch.asset("Rooms/Courtyard.room.json");
+    const std::string fan = scratch.asset("Rooms/Courtyard/fan.anim.json");
+    const std::string roomText = readText(room);
+    const std::string fanText = readText(fan);
+    const auto jsonBuild = [&]() -> Status {
+        auto built = compileGame(AssetLocator::create(scratch.assets).value(), gamePath);
+        if (!built) return std::unexpected(built.error());
+        return {};
+    };
+    const auto expectFailure = [](const Status& status, std::string_view expected) {
+        REQUIRE(!status.has_value());
+        std::printf("    %s\n", status.error().message.c_str());
+        CHECK(status.error().message.find(expected) != std::string::npos);
+    };
+
+    // Cold: the room names a clip the resource lacks.
+    edit(room, R"("spinning": { "resource": "main", "clip": "spinning" })", R"("spinning": { "resource": "main", "clip": "nope" })");
+    const std::string missing =
+        "Rooms/Courtyard.room.json: objects[8] ('fan'): animations.spinning.clip: no clip 'nope' in 'Rooms/Courtyard/fan.anim.json'";
+    expectFailure(build(scratch.assets, scratch.cache).status, missing);
+    expectFailure(jsonBuild(), missing);
+    writeText(room, roomText);
+    const auto good = build(scratch.assets, scratch.cache);
+    REQUIRE(good.status.has_value());
+
+    // Warm: the animation resource renames the clip; the room is reused and still fails.
+    edit(fan, R"("spinning": {)", R"("spun": {)");
+    const auto renamed = build(scratch.assets, scratch.cache);
+    expectFailure(renamed.status,
+                  "Rooms/Courtyard.room.json: objects[8] ('fan'): animations.spinning.clip: no clip 'spinning' in "
+                  "'Rooms/Courtyard/fan.anim.json'");
+    CHECK(!renamed.converted.contains("Rooms/Courtyard.room.json"));
+    CHECK(renamed.converted.contains("Rooms/Courtyard/fan.anim.json"));
+    writeText(fan, fanText);
+
+    // A layer: the same check, named by the layer.
+    edit(room, R"({ "id": "crate_front", "sprite": "Rooms/Courtyard/crate.png", "position": [300, 490], "pivot": [20, 36] })",
+         R"({ "id": "crate_front", "position": [300, 490],
+      "animation_resources": { "main": "Rooms/Courtyard/fan.anim.json" },
+      "animations": { "idle": { "resource": "main", "clip": "resting" } }, "default_animation": "idle" })");
+    const std::string layer =
+        "Rooms/Courtyard.room.json: layers[5] ('crate_front'): animations.idle.clip: no clip 'resting' in "
+        "'Rooms/Courtyard/fan.anim.json'";
+    expectFailure(build(scratch.assets, scratch.cache).status, layer);
+    expectFailure(jsonBuild(), layer);
+    writeText(room, roomText);
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+}
+
+// The authored and compiled formats share their collection limits: at the limit, a resource
+// builds with and without compiled assets (and round-trips); one over, both refuse it in the
+// JSON loader, naming the field. For an animated object's animations and an actor's.
+SCHUIMM_TEST(CompiledAssets_AnimationMapLimitsAreShared)
+{
+    const Scratch scratch("compiled-limits");
+    const auto jsonBuild = [&]() -> Status {
+        auto built = compileGame(AssetLocator::create(scratch.assets).value(), gamePath);
+        if (!built) return std::unexpected(built.error());
+        return {};
+    };
+    const auto entries = [](std::size_t count, std::string_view value) {
+        std::string out;
+        for (std::size_t i = 0; i < count; ++i) out += concat(i == 0 ? "" : ", ", "\"a", i, "\": ", value);
+        return out;
+    };
+
+    // An animated object with `count` animations (the courtyard's objects[8]).
+    const std::string room = scratch.asset("Rooms/Courtyard.room.json");
+    const std::string roomText = readText(room);
+    const auto withObject = [&](std::size_t count) {
+        writeText(room, roomText);
+        edit(room, R"({ "id": "fan", )",
+             concat(R"({ "id": "many", "position": [10, 10], "interactive": false,
+      "animation_resources": { "main": "Rooms/Courtyard/fan.anim.json" },
+      "animations": { )",
+                    entries(count, R"({ "resource": "main", "clip": "idle" })"), R"( }, "default_animation": "a0" },
+    { "id": "fan", )"));
+    };
+    withObject(room::maxAnimationEntries);
+    CHECK(build(scratch.assets, scratch.cache).status.has_value()); // Converted, round-tripped.
+    CHECK(jsonBuild().has_value());
+    withObject(room::maxAnimationEntries + 1);
+    const std::string objectError = concat("Rooms/Courtyard.room.json: objects[8].animations: at most ", room::maxAnimationEntries,
+                                           " animations are supported, found ", room::maxAnimationEntries + 1);
+    for (const Status& status : {build(scratch.assets, scratch.cache).status, jsonBuild()}) {
+        REQUIRE(!status.has_value());
+        std::printf("    %s\n", status.error().message.c_str());
+        CHECK(status.error().message.find(objectError) != std::string::npos);
+    }
+    writeText(room, roomText);
+
+    // An actor with `count` animations (the walker has idle and wave).
+    const std::string actor = scratch.asset("Actors/Walker/walker.actor.json");
+    const std::string actorText = readText(actor);
+    const auto withActor = [&](std::size_t count) {
+        writeText(actor, actorText);
+        edit(actor, R"("animations": {)",
+             concat(R"("animations": { )", entries(count - 2, R"({ "any": { "resource": "main", "clip": "idle_south" } })"), ","));
+    };
+    withActor(room::maxActorEntries);
+    CHECK(build(scratch.assets, scratch.cache).status.has_value());
+    CHECK(jsonBuild().has_value());
+    withActor(room::maxActorEntries + 1);
+    const std::string actorError = concat("Actors/Walker/walker.actor.json: animations: at most ", room::maxActorEntries,
+                                          " animations are supported, found ", room::maxActorEntries + 1);
+    for (const Status& status : {build(scratch.assets, scratch.cache).status, jsonBuild()}) {
+        REQUIRE(!status.has_value());
+        std::printf("    %s\n", status.error().message.c_str());
+        CHECK(status.error().message.find(actorError) != std::string::npos);
+    }
+    writeText(actor, actorText);
+    CHECK(build(scratch.assets, scratch.cache).status.has_value());
 }

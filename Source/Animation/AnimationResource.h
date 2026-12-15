@@ -28,6 +28,10 @@ namespace schuimm::animation {
 
 inline constexpr int animationResourceVersion = 1;
 inline constexpr std::size_t maxFramesPerClip = 1024;
+inline constexpr std::size_t maxAnimationClips = 65536;
+// The spritesheets, and the images, one animation resource reads (AnimationResource::spriteSheets
+// and ::images).
+inline constexpr std::size_t maxReferencedPaths = 65536;
 inline constexpr int minClipFps = 1;
 inline constexpr int maxClipFps = 240;
 // The longest clip, in timeline frames (about 12 hours at 24 FPS). With maxClipFps this keeps all

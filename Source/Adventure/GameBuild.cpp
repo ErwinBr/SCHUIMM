@@ -1,4 +1,5 @@
 #include "Adventure/GameBuild.h"
+#include "Room/ObjectAnimation.h"
 
 #include "Resource/Audio/VorbisDecoder.h"
 #include "Resource/Audio/WavDecoder.h"
@@ -367,24 +368,25 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
             }
         }
     }
-    // The animation resources of every scene's layers and objects, as the runtime loads them when
-    // the room or interface is shown (with compiled assets, this compiles them).
+    // The animations of every scene's layers and objects, resolved as the runtime resolves them
+    // when the room or interface is shown (RoomLibrary): each animation resource loads (with
+    // compiled assets, this compiles it) and each mapping names a clip it has. On every build, so
+    // a reused room still fails when an animation resource it uses loses a clip.
+    const room::AnimationLoader loadAnimation = [&](const AssetPath& path) { return actors.loadAnimation(path); };
     const auto loadAnimations = [&](const auto& scene, std::string_view where) -> Status {
-        const auto load = [&](const std::optional<room::ObjectAnimationConfig>& animation, std::string_view kind,
-                              std::size_t i) -> Status {
-            if (!animation) return {};
-            for (const auto& [name, path] : animation->resources) {
-                if (auto loaded = actors.loadAnimation(path); !loaded) {
-                    return makeError(loaded.error().code, concat(where, ": ", kind, "[", i, "].animation: ", loaded.error().message));
-                }
+        const auto resolve = [&](const auto& element, std::string_view kind, std::size_t i) -> Status {
+            if (!element.animation) return {};
+            if (auto set = room::resolveObjectAnimations(*element.animation, loadAnimation); !set) {
+                return makeError(set.error().code,
+                                 concat(where, ": ", kind, "[", i, "] ('", element.id, "'): ", set.error().message));
             }
             return {};
         };
-        for (std::size_t i = 0; i < scene.layers.size(); ++i) {
-            if (auto status = load(scene.layers[i].animation, "layers", i); !status) return status;
-        }
         for (std::size_t i = 0; i < scene.objects.size(); ++i) {
-            if (auto status = load(scene.objects[i].animation, "objects", i); !status) return status;
+            if (auto status = resolve(scene.objects[i], "objects", i); !status) return status;
+        }
+        for (std::size_t i = 0; i < scene.layers.size(); ++i) {
+            if (auto status = resolve(scene.layers[i], "layers", i); !status) return status;
         }
         return {};
     };
@@ -479,8 +481,9 @@ Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, cons
         if (!bytecode) return std::unexpected(bytecode.error());
         auto manifest = buildGameManifest(locator, game, resourceSources, std::span<const std::byte>(*bytecode));
         if (!manifest) return std::unexpected(manifest.error());
-        // The complete game, replacing the previous output only now that everything succeeded.
-        if (auto status = compiledAssets->publish(locator, game, *manifest, *bytecode); !status) {
+        // The complete game, prepared beside the previous output; the caller commits it once
+        // everything it does with the build has succeeded too.
+        if (auto status = compiledAssets->prepare(locator, game, *manifest, *bytecode); !status) {
             return std::unexpected(status.error());
         }
         build->manifest = std::move(*manifest);

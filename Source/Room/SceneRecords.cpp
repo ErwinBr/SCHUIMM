@@ -33,12 +33,6 @@ constexpr CompiledFormat roomFormat{{'S', 'C', 'R', 'M'}, compiledRoomFormatMajo
 constexpr CompiledFormat interfaceFormat{{'S', 'C', 'I', 'F'}, compiledInterfaceFormatMajor, compiledInterfaceFormatMinor,
                                          maxCompiledSceneBytes, "compiled interface"};
 
-// Collection limits beyond those of the JSON format (which has none for these): far above any
-// authored scene, low enough to bound a damaged file's allocations.
-constexpr std::size_t maxSceneObjects = 65536;
-constexpr std::size_t maxRegions = 65536;
-constexpr std::size_t maxPlacements = 65536;
-constexpr std::size_t maxScaleMapPoints = 65536;
 constexpr double coordinate = recordMaxCoordinate;
 
 // --- Fields of rooms and interfaces (the codecs shared with actors and items: SceneFields.h) ------

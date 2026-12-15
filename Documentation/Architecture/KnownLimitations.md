@@ -140,6 +140,15 @@ See [Text.md](Text.md).
     copies every file of the game again (no hard links or partial updates). The archive of
     Phase 3 replaces the directory.
   * On Windows, publishing fails while a running game holds files of the output open.
+  * schuimmc writes the `-o` program file before it commits the output. If that commit fails
+    (a rename error), the new program file stays while `Output` keeps the previous game.
+  * The tests for links in the cache folders use POSIX symbolic links. Windows junctions take the
+    same code path (`fs::linkInfo` reports every reparse point as a link) but have no test.
+  * Collection limits (objects, regions, placed actors and scale-map points per room; 4096
+    animation resources and animations per animated layer, object, item or actor; clips per
+    animation resource; entries of each game-definition list) are shared by the JSON and
+    compiled formats ([ResourceFormats.md](ResourceFormats.md)); a resource over one fails to
+    load in both modes.
   * A compiled room's referenced files are not checked when it loads; the game build checked
     them, and a missing one is reported when the room loads it.
   * Compiled resources run from a directory only; there is no archive.

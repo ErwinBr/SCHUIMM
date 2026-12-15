@@ -29,8 +29,6 @@ namespace {
 constexpr CompiledFormat actorFormat{{'S', 'C', 'A', 'C'}, compiledActorFormatMajor, compiledActorFormatMinor,
                                      maxCompiledActorBytes, "compiled actor"};
 
-// Far above any authored actor, low enough to bound a damaged file's allocations.
-constexpr std::size_t maxActorEntries = 4096;
 constexpr std::size_t animationEndCount = 2;
 
 template <class Io, class M>

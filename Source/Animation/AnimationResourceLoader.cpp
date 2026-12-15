@@ -45,6 +45,7 @@ public:
         const Json* clips = nullptr;
         SCHUIMM_JSON_TRY(required(root, "", "clips", clips));
         SCHUIMM_JSON_TRY(readJsonObject(*clips, "clips"));
+        SCHUIMM_JSON_TRY(readCount(*clips, "clips", maxAnimationClips, "clips"));
         if (clips->empty()) return fail("clips", "an animation resource needs at least one clip");
 
         // nlohmann objects iterate in key order: the clips come out sorted by name.
@@ -60,6 +61,9 @@ public:
             resource.clips.push_back(std::move(clip));
         }
         resource.images = sprites_.images();
+        if (resource.spriteSheets.size() > maxReferencedPaths || resource.images.size() > maxReferencedPaths) {
+            return fail("clips", concat("the clips use more than ", maxReferencedPaths, " spritesheets or images"));
+        }
         return resource;
     }
 

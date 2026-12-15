@@ -35,10 +35,6 @@ namespace schuimm::room {
 
 namespace codec {
 
-// Animation resources and animations of one object animation set: far above any authored scene,
-// low enough to bound a damaged file's allocations.
-inline constexpr std::size_t maxAnimationEntries = 4096;
-
 template <class Io, class A>
 Status appearanceFields(Io& io, A& a)
 {

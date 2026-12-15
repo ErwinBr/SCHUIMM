@@ -95,6 +95,7 @@ private:
     Status readFonts(const Json& value, std::vector<FontDefinition>& fonts) const
     {
         SCHUIMM_JSON_TRY(readArray(value, "fonts"));
+        SCHUIMM_JSON_TRY(readCount(value, "fonts", maxGameEntries, "fonts"));
         IdMap ids;
         for (std::size_t i = 0; i < value.size(); ++i) {
             const auto& font = value[i];
@@ -118,6 +119,7 @@ private:
     Status readAudio(const Json& value, std::vector<AudioDefinition>& audio) const
     {
         SCHUIMM_JSON_TRY(readArray(value, "audio"));
+        SCHUIMM_JSON_TRY(readCount(value, "audio", maxGameEntries, "audio"));
         IdMap ids;
         for (std::size_t i = 0; i < value.size(); ++i) {
             const auto& entry = value[i];
@@ -217,6 +219,7 @@ private:
     Status readCursors(const Json& value, std::vector<CursorDefinition>& cursors) const
     {
         SCHUIMM_JSON_TRY(readArray(value, "cursors"));
+        SCHUIMM_JSON_TRY(readCount(value, "cursors", maxGameEntries, "cursors"));
         IdMap ids;
         for (std::size_t i = 0; i < value.size(); ++i) {
             const auto& cursor = value[i];
@@ -268,6 +271,7 @@ private:
                      std::vector<AssetPath>& out) const
     {
         SCHUIMM_JSON_TRY(readArray(value, path));
+        SCHUIMM_JSON_TRY(readCount(value, path, maxGameEntries, "entries"));
         std::set<std::string> seen;
         for (std::size_t i = 0; i < value.size(); ++i) {
             const std::string at = element(path, i);

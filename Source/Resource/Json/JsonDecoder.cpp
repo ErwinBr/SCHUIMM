@@ -182,6 +182,14 @@ Status Decoder::readArray(const Json& value, std::string_view path) const
     return {};
 }
 
+Status Decoder::readCount(const Json& value, std::string_view path, std::size_t limit, std::string_view what) const
+{
+    if ((value.is_array() || value.is_object()) && value.size() > limit) {
+        return fail(path, concat("at most ", limit, " ", what, " are supported, found ", value.size()));
+    }
+    return {};
+}
+
 Status Decoder::required(const Json& object, std::string_view path, const char* key, const Json*& out) const
 {
     const auto found = object.find(key);

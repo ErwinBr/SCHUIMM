@@ -396,6 +396,10 @@ interfaces, actors, items, animation resources, rigs, spritesheets and keyframe 
    Remove the cursor again and build: the schuimmc step prints `… 1 removed`, and the image is gone
    from `CompiledAssets`. Then break a room (for example `"id": 5` in `Rooms/Hall.room.json`) and
    build: the build fails, and the game deployed by the last good build still starts and plays.
+8. Delete `Rooms/Garden.roomb` from both `<build>/Applications/ActorDemo/CompiledAssets/<config>/Output`
+   and the deployed `CompiledAssets`, and build ActorDemo again: the schuimmc step prints
+   `0 converted` and `published 143 files, 1 changed`, both copies have the file again, and the
+   executable is not relinked. Build once more: `output up to date`.
 
 ### The hall: speech channels, speed, phase, events, an animated item and cursor (Milestone 4.10 Part III)
 

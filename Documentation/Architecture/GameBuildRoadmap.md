@@ -102,6 +102,24 @@ next successful output. A failed build leaves the last successful output playabl
   when the output is already identical. Orphans (files the game no longer uses, and anything
   else in the output) are gone from the new output; a failed build publishes nothing; opening the
   cache repairs an interrupted swap. `fs::rename` is new in the file system layer.
+- **Review fixes** (after stage F):
+  - **Commit point.** The build prepares `Output.next`; schuimmc swaps it in only after `-o` is
+    written and verified (`CompiledAssetCache::prepare`, `commit`, `abandon`). Removing
+    `Output.old` after a successful swap is recovery work for the next build, not a failure.
+  - **Links.** A link or Windows junction at `Output`, `Output.next` or `Output.old` is never
+    followed: cleanup removes the link itself, recovery never restores a link, and publishing
+    refuses a linked `Output`.
+  - **One output plan.** `planGameOutput` (`Adventure/GameOutput.h`) lists every published file
+    and fails the build when two would share a path, differ only in case, or need a path to be
+    both a file and a folder. The error names the path and both inputs.
+  - **Scene animations.** The build resolves every layer's and object's animation mappings with
+    `resolveObjectAnimations`, on reused rooms too, so a missing clip fails the build instead of
+    room entry.
+  - **ActorDemo.** The compiled game is an always-run step (`ActorDemoCompiledAssets`), so files
+    missing from the output or the deployed `CompiledAssets` come back without a relink.
+  - **Shared limits.** Each collection limit of the compiled records is a public constant that
+    the JSON loader checks too (`objects[8].animations: at most 4096 animations are supported`),
+    and `RecordWriter` refuses to write past it.
 
 Phase 2 is complete: ActorDemo starts, changes rooms and restores a save from the generated
 directory alone (its deployed `CompiledAssets`, without `Assets`); an asset the game stops using
@@ -152,6 +170,15 @@ Decisions so far:
   bookkeeping: the new output simply lacks them. The cost is copying every file when anything
   changed, which the Phase 3 archive (written whole anyway) makes moot. Objects stay in a cache
   of their own, so a failed build or an interrupted publish never touches what is published.
+- **Publish at the caller's success point.** The game build only prepares the new output; the
+  tool that runs it commits once its own work (the program file) succeeded too. A failure
+  anywhere leaves the previous game.
+- **The output plan is checked as a whole.** Destinations come from one list
+  (`planGameOutput`), validated before anything is read or written, so a media file can never
+  silently replace a compiled resource or the manifest. Case-only differences count as
+  collisions, because the game must run from case-insensitive file systems and the archive.
+- **One limit per collection.** The authored and compiled formats share each bound. The values
+  are the compiled readers' (far above any real game), and the JSON loaders now enforce them.
 - **Staging copies, it does not convert.** Media are used as authored (no image or audio
   conversion), compared by the manifest's SHA-256 against what is already in the output, and
   the manifest is written last, so a new manifest always lists files that are present. A
@@ -160,6 +187,15 @@ Decisions so far:
 - **Startup trusts the build, and checks what can go stale cheaply.** Rooms are registered from
   the manifest and loaded when entered; the program is hashed (it is read anyway) and compared
   with the manifest; a room's id is compared when it loads.
+
+**Future script-only assets.** When a script API can use assets that have no authored
+placement or reference, declare those assets by stable ID in the game resource, as for
+audio and interfaces. For example, a future actor spawning API would select a declared
+actor ID. The build treats each declaration as a dependency root, compiles any associated
+behaviour script into the game program, and includes the resource and its transitive
+dependencies in the content manifest. Check literal IDs at build time and resolve computed IDs
+against the same declarations at runtime. The compiled directory and archive both use
+the resulting manifest.
 
 ## Phase 3. Package one portable game file
 
@@ -171,6 +207,8 @@ Decisions so far:
   Validate the archive version, index and entry bounds when opening the file. Read entries on
   demand.
 - Assemble the archive from the current manifest and cached outputs, and publish it when complete.
+  Take its entries from `planGameOutput` (the list the output directory is published from), so the
+  archive gets the same collision checks.
   A one-clip edit recompiles one clip and produces a complete replacement game file.
 
 **Acceptance.** The same game file runs on Windows, macOS and Linux from an explicit path,

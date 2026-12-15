@@ -56,6 +56,7 @@ Status readObjectAnimation(const json::Decoder& decoder, const json::Json& value
     const std::string resourcesPath = member(path, "animation_resources");
     SCHUIMM_JSON_TRY(decoder.required(value, path, "animation_resources", field));
     SCHUIMM_JSON_TRY(decoder.readJsonObject(*field, resourcesPath));
+    SCHUIMM_JSON_TRY(decoder.readCount(*field, resourcesPath, maxAnimationEntries, "animation resources"));
     if (field->empty()) return decoder.fail(resourcesPath, "needs at least one animation resource");
     for (const auto& item : field->items()) {
         const std::string itemPath = member(resourcesPath, item.key());
@@ -67,6 +68,7 @@ Status readObjectAnimation(const json::Decoder& decoder, const json::Json& value
     const std::string animationsPath = member(path, "animations");
     SCHUIMM_JSON_TRY(decoder.required(value, path, "animations", field));
     SCHUIMM_JSON_TRY(decoder.readJsonObject(*field, animationsPath));
+    SCHUIMM_JSON_TRY(decoder.readCount(*field, animationsPath, maxAnimationEntries, "animations"));
     if (field->empty()) return decoder.fail(animationsPath, "needs at least one animation");
     for (const auto& item : field->items()) {
         const std::string itemPath = member(animationsPath, item.key());

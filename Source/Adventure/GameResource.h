@@ -119,6 +119,10 @@ inline constexpr Extent2D defaultThumbnailSize{320, 180};
 // gives 240 x 180.
 [[nodiscard]] Extent2D thumbnailSize(Extent2D virtualSize, Extent2D bounds) noexcept;
 
+// Each list of a game definition (global scripts, rooms, cursors, items, interfaces, fonts,
+// audio): enforced by the JSON loader and the compiled reader.
+inline constexpr std::size_t maxGameEntries = 65536;
+
 struct GameResource {
     std::string id;
     AssetPath program;

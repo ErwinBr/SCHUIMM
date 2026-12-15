@@ -164,8 +164,9 @@ public:
         return optional(name, value, [](RecordWriter& io, const T& v) { return io.value({}, v); });
     }
     template <class T, class F>
-    Status list(std::string_view, const std::vector<T>& values, std::size_t, F&& fields)
+    Status list(std::string_view name, const std::vector<T>& values, std::size_t limit, F&& fields)
     {
+        if (auto status = checkCount(name, values.size(), limit); !status) return status;
         out_.u32(static_cast<std::uint32_t>(values.size()));
         for (const T& v : values) {
             if (auto status = std::invoke(fields, *this, v); !status) return status;
@@ -179,8 +180,9 @@ public:
     }
     // Keys are identifiers; the map's order is the sorted order the reader requires.
     template <class T, class F>
-    Status map(std::string_view, const std::map<std::string, T, std::less<>>& values, std::size_t, F&& fields)
+    Status map(std::string_view name, const std::map<std::string, T, std::less<>>& values, std::size_t limit, F&& fields)
     {
+        if (auto status = checkCount(name, values.size(), limit); !status) return status;
         out_.u32(static_cast<std::uint32_t>(values.size()));
         for (const auto& [key, v] : values) {
             out_.string(key);
@@ -200,6 +202,13 @@ public:
     }
 
 private:
+    // The reader's limit holds for the writer too: a record it would reject is never written.
+    static Status checkCount(std::string_view name, std::size_t count, std::size_t limit)
+    {
+        if (count <= limit) return {};
+        return makeError(ErrorCode::InvalidData, concat(name, ": ", count, " entries exceed the limit of ", limit));
+    }
+
     ByteWriter& out_;
 };
 

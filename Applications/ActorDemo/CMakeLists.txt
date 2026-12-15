@@ -39,14 +39,28 @@ endif()
 # resource, reused while its inputs are unchanged) and publishes the complete game (with the
 # program and media) to the cache's Output; that output is deployed as CompiledAssets next to
 # Assets, where ActorDemo finds it and runs from it alone. Off: ActorDemo loads the JSON files.
+#
+# The compiled game is a step of its own that runs on every build (ActorDemoCompiledAssets: no
+# file stands for its many outputs): schuimmc checks every resource against its record (an
+# unchanged game converts nothing and leaves Output alone; a file missing from Output is
+# published again), then the deployed CompiledAssets is replaced by Output. So both recover
+# from a deleted file without relinking the executable.
 option(SCHUIMM_ACTORDEMO_COMPILED_ASSETS "Build and deploy ActorDemo with compiled resources" OFF)
 set(actor_demo_compiled_cache "${CMAKE_CURRENT_BINARY_DIR}/CompiledAssets/$<CONFIG>")
-set(actor_demo_compile_clips)
-set(actor_demo_deploy_clips)
 if(SCHUIMM_ACTORDEMO_COMPILED_ASSETS)
-    set(actor_demo_compile_clips --compiled-assets "${actor_demo_compiled_cache}")
-    set(actor_demo_deploy_clips
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${actor_demo_compiled_cache}/Output" "${actor_demo_compiled_destination}")
+    add_custom_target(ActorDemoCompiledAssets
+        COMMAND "$<TARGET_FILE:schuimmc>" --game ActorDemo.game.json --assets "${CMAKE_CURRENT_SOURCE_DIR}/Assets"
+                --compiled-assets "${actor_demo_compiled_cache}"
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${actor_demo_compiled_destination}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${actor_demo_compiled_cache}/Output" "${actor_demo_compiled_destination}"
+        DEPENDS schuimmc
+        COMMENT "Compiling and deploying the ActorDemo game resources"
+        VERBATIM)
+    add_dependencies(ActorDemo ActorDemoCompiledAssets)
+    set(actor_demo_remove_compiled)
+else()
+    # A CompiledAssets left by an earlier build with the option on would be used: remove it.
+    set(actor_demo_remove_compiled "${actor_demo_compiled_destination}")
 endif()
 
 # The game's scripts, compiled with schuimmc at build time into one program: the game resource
@@ -60,7 +74,7 @@ file(GLOB_RECURSE actor_demo_script_inputs CONFIGURE_DEPENDS
 add_custom_command(
     OUTPUT "${actor_demo_program}"
     COMMAND "$<TARGET_FILE:schuimmc>" --game ActorDemo.game.json --assets "${CMAKE_CURRENT_SOURCE_DIR}/Assets"
-            -o "${actor_demo_program}" --verify ${actor_demo_compile_clips}
+            -o "${actor_demo_program}" --verify
     DEPENDS ${actor_demo_script_inputs} schuimmc
     COMMENT "Compiling the ActorDemo game scripts"
     VERBATIM)
@@ -70,7 +84,7 @@ set_property(TARGET ActorDemo APPEND PROPERTY LINK_DEPENDS "${actor_demo_program
 
 # Deploy the assets where the executable looks for them, replaced on every build.
 add_custom_command(TARGET ActorDemo POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${actor_demo_asset_destination}" "${actor_demo_compiled_destination}"
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${actor_demo_asset_destination}" ${actor_demo_remove_compiled}
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Assets" "${actor_demo_asset_destination}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${actor_demo_asset_destination}/Scripts"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${actor_demo_program}"
@@ -78,7 +92,6 @@ add_custom_command(TARGET ActorDemo POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/LocalAssets
             -DDESTINATION=${actor_demo_asset_destination}
             -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/deploy_local_assets.cmake"
-    ${actor_demo_deploy_clips}
     COMMENT "Deploying ActorDemo assets and compiled scripts"
     VERBATIM)
 

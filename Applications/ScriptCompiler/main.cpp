@@ -343,14 +343,17 @@ int main(int argc, char** argv)
                 for (const std::string& file : report.changedFiles) std::printf("changed %s\n", file.c_str());
                 for (const std::string& file : report.removedFiles) std::printf("removed %s\n", file.c_str());
             }
-            if (report.published) {
-                std::printf("published %zu files, %zu changed, %zu removed -> %s\n", report.outputFiles,
-                            report.changedFiles.size(), report.removedFiles.size(), compiledAssets->outputDirectory().c_str());
-            } else {
-                std::printf("output up to date: %zu files -> %s\n", report.outputFiles, compiledAssets->outputDirectory().c_str());
-            }
         }
     }
+    // The published game becomes visible last, once the program file below is written and
+    // verified too: any failure before that leaves the previous output as it was.
+    struct Abandon {
+        adventure::CompiledAssetCache* cache;
+        ~Abandon()
+        {
+            if (cache != nullptr) cache->abandon();
+        }
+    } abandonOnFailure{compiledAssets ? &*compiledAssets : nullptr};
     if (!options.output.empty()) {
         auto encoded = writeBytecode(result.module);
         if (!encoded) {
@@ -376,6 +379,23 @@ int main(int argc, char** argv)
                                                               : concat(options.inputs.size(), " sources");
         std::printf("%s -> %s (%zu bytes, %zu functions%s)\n", inputs.c_str(), options.output.c_str(), encoded->size(),
                     result.module.functions.size(), options.optimize ? "" : ", unoptimized");
+    }
+    if (compiledAssets && gameBuild && gameBuild->manifest) {
+        if (auto status = compiledAssets->commit(); !status) {
+            std::fprintf(stderr, "schuimmc: %s\n", describe(status.error()).c_str());
+            return 1;
+        }
+        const adventure::CompiledAssetReport& report = compiledAssets->report();
+        if (report.published) {
+            std::printf("published %zu files, %zu changed, %zu removed -> %s\n", report.outputFiles,
+                        report.changedFiles.size(), report.removedFiles.size(), compiledAssets->outputDirectory().c_str());
+        } else {
+            std::printf("output up to date: %zu files -> %s\n", report.outputFiles, compiledAssets->outputDirectory().c_str());
+        }
+        if (report.leftover) {
+            std::printf("note: the previous output %s.old could not be removed; the next build removes it\n",
+                        compiledAssets->outputDirectory().c_str());
+        }
     }
     return 0;
 }

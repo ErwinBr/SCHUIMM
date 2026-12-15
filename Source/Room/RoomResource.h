@@ -37,6 +37,12 @@ inline constexpr int roomResourceVersion = 1;
 inline constexpr int maxRoomSize = 65536;            // Pixels, per side.
 inline constexpr std::size_t maxSceneryLayers = 4096; // Per room or interface.
 inline constexpr std::size_t maxLightMaps = 64;       // Per room.
+inline constexpr std::size_t maxSceneObjects = 65536; // Per room or interface.
+inline constexpr std::size_t maxRegions = 65536;      // Per room.
+inline constexpr std::size_t maxPlacements = 65536;   // Actors placed in a room.
+inline constexpr std::size_t maxScaleMapPoints = 65536;
+// Animation resources, and animations, of one animated layer, object or item.
+inline constexpr std::size_t maxAnimationEntries = 4096;
 
 // A logical animation of a room object: one clip of one of its animation resources. Objects
 // have no facings, so there are no directional variants.

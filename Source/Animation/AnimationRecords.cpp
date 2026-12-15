@@ -46,10 +46,6 @@ constexpr CompiledFormat rigFormat{{'S', 'C', 'R', 'G'}, compiledRigFormatMajor,
 constexpr CompiledFormat animationFormat{{'S', 'C', 'A', 'N'}, compiledAnimationFormatMajor, compiledAnimationFormatMinor,
                                          maxCompiledAnimationBytes, "compiled animation resource"};
 
-// Collection limits beyond those of the JSON formats (which have none for these): far above any
-// authored resource, low enough to bound a damaged file's allocations.
-constexpr std::size_t maxAnimationClips = 65536;
-constexpr std::size_t maxReferencedPaths = 65536;
 constexpr int maxSide = Image::maxDimension;
 
 // --- Fields ---------------------------------------------------------------------------------------

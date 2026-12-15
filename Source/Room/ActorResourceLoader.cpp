@@ -172,6 +172,7 @@ private:
     Status readAnimationResources(const Json& value, const std::string& path, ActorResource& actor) const
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
+        SCHUIMM_JSON_TRY(readCount(value, path, maxActorEntries, "animation resources"));
         if (value.empty()) return fail(path, "an actor needs at least one animation resource");
         for (const auto& item : value.items()) {
             const std::string itemPath = member(path, item.key());
@@ -227,6 +228,7 @@ private:
     Status readAnimations(const Json& value, const std::string& path, ActorResource& actor) const
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
+        SCHUIMM_JSON_TRY(readCount(value, path, maxActorEntries, "animations"));
         if (value.empty()) return fail(path, "an actor needs at least one animation");
         for (const auto& item : value.items()) {
             const std::string animationPath = member(path, item.key());

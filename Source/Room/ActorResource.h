@@ -97,6 +97,10 @@ struct ResolvedActorClip {
     bool preservePhase = false;
 };
 
+// Animation resources, and animations, of one actor: enforced by the JSON loader and the compiled
+// reader.
+inline constexpr std::size_t maxActorEntries = 4096;
+
 struct ActorResource {
     std::string id;
     // The actor's script source (.sch): its "actor:" declaration is the behaviour of every actor

@@ -38,8 +38,6 @@ constexpr CompiledFormat gameFormat{{'S', 'C', 'G', 'M'}, compiledGameFormatMajo
 constexpr CompiledFormat itemFormat{{'S', 'C', 'I', 'T'}, compiledItemFormatMajor, compiledItemFormatMinor,
                                     maxCompiledGameBytes, "compiled item"};
 
-// Far above any authored game, low enough to bound a damaged file's allocations.
-constexpr std::size_t maxGameEntries = 65536;
 constexpr std::size_t transitionEffectCount = 2;
 constexpr double maxSpeechMargin = 10000.0;
 

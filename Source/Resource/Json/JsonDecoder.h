@@ -80,6 +80,9 @@ public:
     // --- Structure ---------------------------------------------------------------------------
     [[nodiscard]] Status readJsonObject(const Json& value, std::string_view path) const;
     [[nodiscard]] Status readArray(const Json& value, std::string_view path) const;
+    // An array or object of at most `limit` elements (the limit the engine's compiled formats
+    // share with the JSON format; `what` names them in the message: "objects").
+    [[nodiscard]] Status readCount(const Json& value, std::string_view path, std::size_t limit, std::string_view what) const;
     [[nodiscard]] Status required(const Json& object, std::string_view path, const char* key, const Json*& out) const;
     // nullptr if omitted or null.
     [[nodiscard]] static const Json* optional(const Json& object, const char* key);
