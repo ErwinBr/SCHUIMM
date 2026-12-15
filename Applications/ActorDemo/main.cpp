@@ -2,6 +2,7 @@
 // runs ActorDemoListener.
 
 #include "ActorDemo.h"
+#include "Adventure/GameResourceSources.h"
 #include "Audio/Miniaudio/MiniaudioAudioDevice.h"
 #include "Core/Application/Application.h"
 #include "Core/Common/StringBuilder.h"
@@ -165,6 +166,13 @@ int main(int argc, char** argv)
         root = std::move(*assets);
     }
 
+    // The game's virtual resolution and scaling come from its definition.
+    auto definition = adventure::readGameDefinition(*root, AssetPath::parse("ActorDemo.game.json").value(), compiled);
+    if (!definition) {
+        logger.error("ActorDemo", concat("The game definition could not be read: ", describe(definition.error())));
+        return 1;
+    }
+
     auto platform = createNativePlatform(logger);
     if (!platform) {
         logger.error("ActorDemo", concat("Platform initialisation failed: ", describe(platform.error())));
@@ -184,8 +192,8 @@ int main(int argc, char** argv)
         return 1;
     }
     GraphicsDeviceSettings graphicsSettings;
-    graphicsSettings.presentation.virtualResolution = {640, 360}; // The rooms' size.
-    graphicsSettings.presentation.scalingFilter = TextureFilter::Nearest;
+    graphicsSettings.presentation.virtualResolution = definition->resolution;
+    graphicsSettings.presentation.scalingFilter = definition->pixelPerfect ? TextureFilter::Nearest : TextureFilter::Linear;
     auto graphics = createOpenGLGraphicsDevice(std::move(*surface), graphicsSettings, logger);
     if (!graphics) {
         logger.error("ActorDemo", concat("Graphics initialisation failed: ", describe(graphics.error())));

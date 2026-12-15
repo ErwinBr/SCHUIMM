@@ -33,10 +33,11 @@ X11Window::X11Window(X11Platform& platform, Logger& logger, ::Window handle, Col
 
     XClassHint* classHint = XAllocClassHint();
     if (classHint != nullptr) {
-        char resourceName[] = "schuimm";
-        char resourceClass[] = "Schuimm";
-        classHint->res_name = resourceName;
-        classHint->res_class = resourceClass;
+        // The application's identifier names both, so a desktop entry's StartupWMClass matches.
+        std::string resourceName = description.applicationId.empty() ? "schuimm" : description.applicationId;
+        std::string resourceClass = description.applicationId.empty() ? "Schuimm" : description.applicationId;
+        classHint->res_name = resourceName.data();
+        classHint->res_class = resourceClass.data();
         XSetClassHint(display, handle_, classHint);
         XFree(classHint);
     }

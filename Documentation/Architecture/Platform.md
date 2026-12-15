@@ -8,6 +8,8 @@ class Platform {            // one per process, created by createNativePlatform(
     pollEvents()            // non-blocking native event pump
     waitEvents(timeout)     // blocks until an event or timeout (used while suspended)
     createDiagnosticSink()  // OutputDebugString / unified logging / none
+    showErrorMessage(title, message) -> bool   // modal error dialog: MessageBoxW / NSAlert;
+                                               // X11: none (false), the caller logs
 };
 
 class Window {
@@ -23,6 +25,14 @@ class OpenGLSurface {       // the only seam between windowing and the OpenGL re
     getProcAddress(name), framebufferSize()
 };
 ```
+
+`WindowDescription` has the title, size, resizability and fullscreen flag, and an optional
+`applicationId` (reverse DNS): X11 uses it as the window's class (`WM_CLASS`, default
+`Schuimm`), which a desktop entry's `StartupWMClass` names. The game player sets it from the
+game's export settings ([Releasing.md](Releasing.md)). `showErrorMessage` is for errors a
+release must show although it has no console (a game file that cannot be opened); on macOS the
+alert floats above other windows, since an application started from a shell may not become
+active.
 
 `WindowEvent` is a `std::variant` of `CloseRequestedEvent`, `WindowResizedEvent`,
 `FocusChangedEvent`, `MinimizedChangedEvent`, `FullscreenChangedEvent`, `KeyEvent`,

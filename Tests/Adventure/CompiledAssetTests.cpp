@@ -7,6 +7,7 @@
 
 #include "Adventure/CompiledAssets.h"
 #include "Adventure/GameBuild.h"
+#include "Adventure/GameExport.h"
 #include "Adventure/GameManifest.h"
 #include "Adventure/GameRecords.h"
 #include "Adventure/GameSession.h"
@@ -17,6 +18,7 @@
 #include "Core/Logging/Logger.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
+#include "Resource/Image/ImageEncoder.h"
 #include "Room/ActorLibrary.h"
 #include "Room/ActorRecords.h"
 #include "Room/CompiledResources.h"
@@ -1549,4 +1551,41 @@ SCHUIMM_TEST(CompiledAssets_ArchiveSessionMatchesTheDirectory)
     REQUIRE((*fromFile)->session->loadSave("from_directory").has_value());
     frames(**fromFile, 2);
     CHECK_EQ(roomId(**fromFile), std::string("garden"));
+}
+
+// The export icon is checked by every game build (it is no game content, so nothing else would
+// find a broken one before the export), and exportIcons writes each file once.
+SCHUIMM_TEST(GameExport_IconIsCheckedAndWritten)
+{
+    const Scratch scratch("game-export-icons");
+    const std::string icon = scratch.asset("Export/Icon.png");
+    const auto buildError = [&]() {
+        auto built = compileGame(AssetLocator::create(scratch.assets).value(), gamePath);
+        REQUIRE(!built.has_value());
+        return built.error().message;
+    };
+    REQUIRE(compileGame(AssetLocator::create(scratch.assets).value(), gamePath).has_value());
+    const auto good = fileBytes(icon);
+
+    REQUIRE(fs::writeFile(icon, encodePng(Image::create({300, 200}).value()).value()).has_value());
+    CHECK(buildError().find("ActorDemo.game.json: export.icon: 'Export/Icon.png': an icon is a square PNG of at least 256 x 256 pixels, found 300 x 200") != std::string::npos);
+    REQUIRE(fs::remove(icon).has_value());
+    CHECK(buildError().find("ActorDemo.game.json: export.icon:") != std::string::npos);
+    REQUIRE(fs::writeFile(icon, good).has_value());
+
+    const AssetLocator locator = AssetLocator::create(scratch.assets).value();
+    const GameResource game = loadGameResource(locator, gamePath).value();
+    REQUIRE(game.exportSettings.has_value());
+    const std::string icons = path::join(scratch.root, "Icons");
+    auto first = exportIcons(locator, *game.exportSettings, icons);
+    REQUIRE(first.has_value());
+    CHECK_EQ(first->written.size(), std::size_t{11}); // .ico, .icns and nine theme sizes.
+    CHECK(first->unchanged.empty());
+    CHECK(fs::fileInfo(path::join(icons, "ActorDemo.ico")).has_value());
+    CHECK(fs::fileInfo(path::join(icons, "ActorDemo.icns")).has_value());
+    CHECK(fs::fileInfo(path::join(icons, "hicolor/1024x1024/apps/org.schuimm.actordemo.png")).has_value());
+    auto second = exportIcons(locator, *game.exportSettings, icons);
+    REQUIRE(second.has_value());
+    CHECK(second->written.empty());
+    CHECK(!exportIcons(locator, *game.exportSettings, "Icons").has_value()); // Relative.
 }

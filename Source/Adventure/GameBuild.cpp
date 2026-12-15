@@ -1,4 +1,5 @@
 #include "Adventure/GameBuild.h"
+#include "Adventure/GameExport.h"
 #include "Room/ObjectAnimation.h"
 
 #include "Resource/Audio/VorbisDecoder.h"
@@ -284,6 +285,13 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
 {
     auto resource = loadGameResource(locator, game, nullptr, sources, sources.game);
     if (!resource) return std::unexpected(resource.error());
+    // The export icon is no game content (nothing loads it at runtime), but a broken one is
+    // found now rather than when the game is exported.
+    if (resource->exportSettings) {
+        if (auto status = checkExportIconImage(locator, resource->exportSettings->icon); !status) {
+            return makeError(status.error().code, concat(game.view(), ": export.icon: ", status.error().message));
+        }
+    }
     GameSources out{std::move(*resource), {}, {}, {}};
 
     // Path -> role, and who first referred to it (for messages).

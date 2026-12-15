@@ -27,6 +27,12 @@ struct RecordBlank<adventure::AudioDefinition> {
     static adventure::AudioDefinition make() { return {{}, RecordBlank<AssetPath>::make()}; }
 };
 
+// The export settings name their icon: a placeholder until the record's path is read.
+template <>
+struct RecordBlank<adventure::ExportSettings> {
+    static adventure::ExportSettings make() { return {{}, {}, RecordBlank<AssetPath>::make(), {}}; }
+};
+
 } // namespace schuimm
 
 namespace schuimm::adventure {
@@ -98,9 +104,19 @@ Status gameFields(Io& io, G& game)
         SCHUIMM_RECORD_TRY(io2.identifier("id", audio.id));
         return io2.path("file", audio.file);
     }));
-    return io.group("thumbnail", [&](auto& io2) -> Status {
+    SCHUIMM_RECORD_TRY(io.group("thumbnail", [&](auto& io2) -> Status {
         SCHUIMM_RECORD_TRY(io2.integer("width", game.thumbnail.width, 1, maxThumbnailSize));
         return io2.integer("height", game.thumbnail.height, 1, maxThumbnailSize);
+    }));
+    SCHUIMM_RECORD_TRY(io.group("resolution", [&](auto& io2) -> Status {
+        SCHUIMM_RECORD_TRY(io2.integer("width", game.resolution.width, minGameResolution, maxGameResolution));
+        return io2.integer("height", game.resolution.height, minGameResolution, maxGameResolution);
+    }));
+    return io.optional("export", game.exportSettings, [](auto& io2, auto& settings) -> Status {
+        SCHUIMM_RECORD_TRY(io2.text("name", settings.name));
+        SCHUIMM_RECORD_TRY(io2.text("identifier", settings.identifier));
+        SCHUIMM_RECORD_TRY(io2.path("icon", settings.icon));
+        return io2.text("file", settings.file);
     });
 }
 
@@ -183,6 +199,13 @@ Status checkGame(const RecordReader& reader, const GameResource& game)
         return reader.fail("speech.font", concat("unknown font '", *game.speech.font, "'"));
     }
     if (!isOpaqueColor(game.transition.color)) return reader.fail("transition.color", "a transition colour must be opaque");
+    if (game.exportSettings) {
+        const ExportSettings& settings = *game.exportSettings;
+        if (auto reason = checkExportName(settings.name)) return reader.fail("export.name", *reason);
+        if (auto reason = checkExportIdentifier(settings.identifier)) return reader.fail("export.identifier", *reason);
+        if (auto reason = checkExportIcon(settings.icon)) return reader.fail("export.icon", *reason);
+        if (auto reason = checkExportFile(settings.file)) return reader.fail("export.file", *reason);
+    }
     SCHUIMM_RECORD_TRY(checkUniqueIds<AudioDefinition>(reader, game.audio, "audio"));
     for (std::size_t i = 0; i < game.audio.size(); ++i) {
         const auto extension = game.audio[i].file.extension();

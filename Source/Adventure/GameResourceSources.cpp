@@ -22,4 +22,12 @@ GameResourceSources compiledGameResourceSources(AssetLocator compiled)
     return sources;
 }
 
+Result<GameResource> readGameDefinition(const AssetLocator& root, const AssetPath& game, bool compiled)
+{
+    if (compiled) return compiledGameResourceSources(root).game(game);
+    auto bytes = root.readBytes(game, maxGameDefinitionBytes);
+    if (!bytes) return std::unexpected(bytes.error());
+    return decodeGameResource(*bytes, game.view());
+}
+
 } // namespace schuimm::adventure

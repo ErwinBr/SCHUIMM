@@ -113,11 +113,44 @@ inline constexpr float maxSpeechSpeed = 1000.0f;
 // `"thumbnail": {"width", "height"}` (default 320 x 180) or the native's explicit size, each side
 // 1 to maxThumbnailSize pixels.
 inline constexpr int maxThumbnailSize = 4096;
+// The game's virtual resolution (`"resolution": {"width", "height"}`, default 640 x 360): the size
+// of the screen its rooms and interfaces are authored for, which the host scales to the window
+// (nearest-pixel when `"pixel_perfect"`, smooth otherwise). Each side 16 to 8192 pixels.
+inline constexpr Extent2D defaultGameResolution{640, 360};
+inline constexpr int minGameResolution = 16;
+inline constexpr int maxGameResolution = 8192;
 inline constexpr Extent2D defaultThumbnailSize{320, 180};
 // The size of a thumbnail of a `virtualSize` game that fits in `bounds`: the game's aspect ratio
 // is kept, it is never enlarged, and each side is at least 1 pixel. A 4:3 game in 320 x 180
 // gives 240 x 180.
 [[nodiscard]] Extent2D thumbnailSize(Extent2D virtualSize, Extent2D bounds) noexcept;
+
+// How the game is exported as a branded release (`"export"`; Releasing.md): build-time packaging
+// settings, not used by the running game. The game build checks them; the CMake export reads
+// them for the launcher's name, identifier, icon and file names.
+struct ExportSettings {
+    std::string name;       // The application's display name (window title, bundle and file metadata).
+    std::string identifier; // Reverse-DNS application id ("org.example.mygame").
+    AssetPath icon;         // A square PNG, at least minExportIconSize pixels.
+    std::string file;       // The base name of the executable, bundle and game file ("MyGame").
+
+    friend bool operator==(const ExportSettings&, const ExportSettings&) = default;
+};
+
+inline constexpr std::size_t maxExportNameLength = 64;
+inline constexpr std::size_t maxExportIdentifierLength = 128;
+inline constexpr std::size_t maxExportFileLength = 64;
+inline constexpr int minExportIconSize = 256;
+
+// Each check of ExportSettings, shared by the JSON decoder and the compiled reader: the reason a
+// value is refused, or nothing. A name: 1 to 64 bytes of UTF-8 without control characters, not
+// blank at either end. An identifier: at most 128 characters, at least two dot-separated labels
+// of ASCII letters, digits and '-', each starting with a letter. A file name: 1 to 64 ASCII
+// letters, digits, '-' and '_', starting with a letter or digit. The icon: a .png asset.
+[[nodiscard]] std::optional<std::string> checkExportName(std::string_view name);
+[[nodiscard]] std::optional<std::string> checkExportIdentifier(std::string_view identifier);
+[[nodiscard]] std::optional<std::string> checkExportFile(std::string_view file);
+[[nodiscard]] std::optional<std::string> checkExportIcon(const AssetPath& icon);
 
 // Each list of a game definition (global scripts, rooms, cursors, items, interfaces, fonts,
 // audio): enforced by the JSON loader and the compiled reader.
@@ -138,6 +171,8 @@ struct GameResource {
     TransitionSettings transition{};
     std::vector<AudioDefinition> audio{};
     Extent2D thumbnail = defaultThumbnailSize; // The bounds of capture_thumbnail().
+    Extent2D resolution = defaultGameResolution; // The virtual screen (see defaultGameResolution).
+    std::optional<ExportSettings> exportSettings{}; // `"export"`: absent, the game is not exportable.
 
     [[nodiscard]] bool hasRoom(const AssetPath& room) const noexcept;
     [[nodiscard]] const FontDefinition* findFont(std::string_view fontId) const noexcept;
@@ -148,6 +183,8 @@ struct GameResource {
 // Where the game's definition comes from: decoded and validated, not yet resolved (cursor clips
 // invalid, fonts and images unchecked). Empty: its JSON (decodeGameResource).
 using GameDefinitionSource = std::function<Result<GameResource>(const AssetPath& game)>;
+
+inline constexpr std::uint64_t maxGameDefinitionBytes = 1u << 20; // A *.game.json file.
 
 [[nodiscard]] Result<GameResource> decodeGameResource(std::span<const std::byte> data, std::string_view sourceName);
 // Reads and decodes `asset` (at most 1 MiB; or takes its definition from `source`), validates

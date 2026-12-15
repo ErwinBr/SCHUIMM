@@ -27,6 +27,17 @@ public:
     // Optional sink for the platform's native diagnostic channel
     // (OutputDebugString on Windows, unified logging on macOS). May return nullptr.
     [[nodiscard]] virtual std::unique_ptr<LogSink> createDiagnosticSink() { return nullptr; }
+
+    // Shows `message` in a modal native error dialog titled `title` (UTF-8) and returns once the
+    // user dismisses it; for errors a release must show although it has no console (a game file
+    // that cannot be opened). Returns false when this platform has no such dialog (X11: there is
+    // none without a toolkit); the caller logs the message either way.
+    virtual bool showErrorMessage(std::string_view title, std::string_view message)
+    {
+        (void)title;
+        (void)message;
+        return false;
+    }
 };
 
 } // namespace schuimm

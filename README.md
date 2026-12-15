@@ -53,6 +53,7 @@ Source/Room/                        Room resources (JSON) and room instances
 ThirdParty/                         Vendored libpng, zlib, FreeType, miniaudio, nlohmann/json (sources, licences)
 Applications/EngineDemo/            Demo scene, its assets, scripts and asset generator, self-test (composition root)
 Applications/ScriptCompiler/        schuimmc, the command-line script compiler
+Applications/GamePlayer/            The game player: the launcher of an exported game
 Applications/ScriptRunner/          schuimm-run, runs compiled scripts headlessly
 Tests/                              Self-contained test harness, unit and integration tests, test assets
 Documentation/Architecture/         Architecture and process documentation
@@ -221,6 +222,13 @@ missing from either copy comes back; an unchanged game converts nothing.
 root. The build also writes the whole game as one file,
 `<build>/Applications/ActorDemo/CompiledAssets/<config>/ActorDemo.schuimm`, which
 `ActorDemo --game FILE` runs on its own. Details: [Adventure.md](Documentation/Architecture/Adventure.md#compiled-resources).
+
+**Exported release.** The target `ActorDemoExport` builds ActorDemo as a player gets it: a launcher
+called ActorDemo with the game's name and icon and the game file beside it, in
+`<build>/Export/ActorDemoExport/<config>` (`ActorDemo.app` on macOS, `ActorDemo.exe` and
+`ActorDemo.schuimm` on Windows, the launcher, game file and desktop entry script on Linux). Copy
+that folder anywhere and start it from the desktop. [Releasing.md](Documentation/Architecture/Releasing.md)
+describes exporting a game of your own, and signing.
 
 ## Verification status
 

@@ -54,10 +54,16 @@ Script sources (`.sch`) are text; the compiled game program is a generated binar
 | `speech` | object | game-wide speech settings: `font` (a font id; default the first font), `color`, `outline_color` (colour codes; default white with a black outline), `outline_width` (0 to 32, default 2), `max_width` (virtual pixels, default 600), `margin` (kept free at every screen edge, default 20), `speed` (characters per second, 1 to 1000, default 20) and `auto_advance` (default `true`). See [Speech.md](Speech.md) |
 | `audio` | array of objects | named recordings: a unique `id` and a `file` (`.wav` or `.ogg`). Scripts play them by id ([Audio.md](Audio.md#adventure-audio)) |
 | `thumbnail` | object | the size `capture_thumbnail()` fits its picture in: `width` and `height` (pixels, 1 to 4096 each; default 320 × 180). The picture keeps the game's aspect ratio. See [Adventure.md](Adventure.md#thumbnails) |
-| `pixel_perfect` | boolean | aligns the room camera translation, software cursor anchor and interface artwork to whole virtual pixels. Interface picking follows the aligned placements. Defaults to `false` |
+| `pixel_perfect` | boolean | aligns the room camera translation, software cursor anchor and interface artwork to whole virtual pixels. Interface picking follows the aligned placements. The host then scales the screen to the window with nearest-pixel filtering (smooth otherwise). Defaults to `false` |
+| `resolution` | object | the game's virtual screen, the size its rooms and interfaces are authored for: `width` and `height` (both required, 16 to 8192 pixels each; default 640 × 360). The host scales it to the window |
+| `export` | object | how the game is exported as a branded release ([Releasing.md](Releasing.md)); without it the game cannot be exported. All four fields are required: `name`, the application's display name (1 to 64 bytes, no control characters, no space at either end); `identifier`, a reverse-DNS application id (`"org.example.mygame"`: at least two dot-separated labels of ASCII letters, digits and `-`, each starting with a letter; at most 128 characters); `icon`, an asset path to a square PNG of at least 256 × 256 pixels (1024 × 1024 recommended); `file`, the base name of the executable, app bundle and game file (1 to 64 ASCII letters, digits, `-` and `_`, starting with a letter or digit). Nothing at runtime reads the icon, so it is not part of the game file or of the media fingerprint; every game build checks it |
 
 The game loader opens every font file once to check that it is a supported font, and the build
 checks that every text object names a declared font.
+
+The game definition's raw bytes count towards the save fingerprint (`authored resources`,
+[Snapshots.md](Snapshots.md#compatibility)), so changing `export` or `resolution`, like any edit of
+the file, makes the saves of the earlier build incompatible.
 
 A cursor hotspot is a pair of integer pixels measured right and down from the image's
 top-left corner. Both coordinates must lie inside the image. The game loader decodes each
@@ -385,7 +391,8 @@ the selected light map, and the room-only properties of interface items. An erro
 ### Compiled actors, items and game definitions
 
 `*.actor.json` compiles to `*.actorb` (`Room/ActorRecords.h`), `*.item.json` to `*.itemb` and
-`*.game.json` to `*.gameb` (`Adventure/GameRecords.h`), format 1.0 each. Each is a typed record
+`*.game.json` to `*.gameb` (`Adventure/GameRecords.h`), format 1.0 each, except the game
+definition at 2.0 (Milestone 5, Phase 4 added the resolution and export settings). Each is a typed record
 with the field types of [compiled rooms](#compiled-rooms-and-interfaces), sharing their codecs
 for hit areas, interaction points, speech styles and object animation sets. References are
 stored as written and resolved after decoding, by the same code as for the JSON.
@@ -406,7 +413,8 @@ stored as written and resolved after decoding, by the same code as for the JSON.
   hotspot, optional animation, clip); optional `default_cursor` (a cursor index, `u32`);
   `pixel_perfect`; `items`; `interfaces`; `fonts` (id, file, size); `speech` (optional font,
   colour, outline colour and width, max width, margin, speed, `auto_advance`); `transition`
-  (effect, duration, colour); `audio` (id, file); `thumbnail` (width, height).
+  (effect, duration, colour); `audio` (id, file); `thumbnail` (width, height); `resolution`
+  (width, height); optional `export` (name, identifier, icon, file).
 
 After reading, the reader checks the rules the runtime relies on. For an actor: sprite
 animations or a rig, not both; each mapping's resource declared (or a `*.clip.json` clip for a
@@ -417,7 +425,8 @@ animation set's references; no actor-only speech properties; the scale. For a ga
 extensions of the program and of the listed scripts, rooms, items and interfaces, each listed
 once; at least one room; unique cursor, font and recording ids; each cursor either an image with
 a whole-pixel hotspot or an animation with a clip name; the default cursor in range; the speech
-font declared; an opaque transition colour; WAV or Ogg recordings. An error reads
+font declared; an opaque transition colour; WAV or Ogg recordings; the resolution's range;
+the export settings' fields, by the same rules as the JSON. An error reads
 `<logical path>: compiled actor: <field>: <reason>`.
 
 An actor's references are then resolved through the actor library, so a reference that no

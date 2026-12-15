@@ -435,6 +435,70 @@ SCHUIMM_TEST(Runtime_GameResourceValidation)
     CHECK(fails(R"({ "version": 1, "id": "g", "program": "a.schb", "global_scripts": ["a.schb"], "rooms": ["r.room.json"] })",
                 "global_scripts[0]: must name a script source (.sch)"));
     CHECK(fails(R"({ "version": 1, "id": "g", "program": "a.schb", "rooms": ["r.room.json"], "display": {} })", "display"));
+    CHECK(!good->exportSettings.has_value());
+}
+
+// The virtual resolution (`"resolution"`): 640 x 360 unless given; both sides required and bounded.
+SCHUIMM_TEST(Runtime_GameResolution)
+{
+    const auto decode = [](std::string_view resolution) {
+        return decodeGameResource(bytesOf(concat(R"({ "version": 1, "id": "g", "program": "a.schb", "rooms": ["r.room.json"])",
+                                                 resolution, " }")),
+                                  "Game.game.json");
+    };
+    auto plain = decode("");
+    REQUIRE(plain.has_value());
+    CHECK(plain->resolution == (Extent2D{640, 360}));
+    auto wide = decode(R"(, "resolution": { "width": 320, "height": 200 })");
+    REQUIRE(wide.has_value());
+    CHECK(wide->resolution == (Extent2D{320, 200}));
+    CHECK(!decode(R"(, "resolution": { "width": 320 })").has_value());
+    CHECK(!decode(R"(, "resolution": { "width": 8, "height": 200 })").has_value());
+    CHECK(!decode(R"(, "resolution": { "width": 320, "height": 9000 })").has_value());
+    CHECK(!decode(R"(, "resolution": { "width": 320, "height": 200, "depth": 1 })").has_value());
+}
+
+// The export settings (`"export"`): read as written, each field checked, nothing optional.
+SCHUIMM_TEST(Runtime_GameExportSettings)
+{
+    const auto withExport = [](std::string_view settings) {
+        return concat(R"({ "version": 1, "id": "g", "program": "a.schb", "rooms": ["r.room.json"], "export": )", settings, " }");
+    };
+    const auto decode = [](std::string_view text) { return decodeGameResource(bytesOf(text), "Game.game.json"); };
+    auto good = decode(withExport(R"({ "name": "Café Démo", "identifier": "org.example.cafe-demo", "icon": "Export/Icon.png", "file": "CafeDemo_2" })"));
+    if (!good) std::printf("    %s\n", good.error().message.c_str());
+    REQUIRE(good.has_value());
+    REQUIRE(good->exportSettings.has_value());
+    CHECK_EQ(good->exportSettings->name, std::string("Café Démo"));
+    CHECK_EQ(good->exportSettings->identifier, std::string("org.example.cafe-demo"));
+    CHECK(good->exportSettings->icon == asset("Export/Icon.png"));
+    CHECK_EQ(good->exportSettings->file, std::string("CafeDemo_2"));
+    const auto fails = [&](std::string_view settings, std::string_view message) {
+        auto result = decode(withExport(settings));
+        if (result) return false;
+        if (result.error().message.find(message) == std::string::npos) {
+            std::fprintf(stderr, "  got: %s\n", result.error().message.c_str());
+            return false;
+        }
+        return true;
+    };
+    const std::string_view rest = R"("icon": "Icon.png", "file": "Game")";
+    CHECK(fails(concat(R"({ "identifier": "org.example.g", )", rest, " }"), "export.name: missing required property"));
+    CHECK(fails(concat(R"({ "name": "", "identifier": "org.example.g", )", rest, " }"), "export.name: an application name is not empty"));
+    CHECK(fails(concat(R"({ "name": " Game", "identifier": "org.example.g", )", rest, " }"), "export.name: an application name does not start or end"));
+    CHECK(fails(concat(R"({ "name": "A\tB", "identifier": "org.example.g", )", rest, " }"), "export.name: an application name has no control"));
+    CHECK(fails(concat(R"({ "name": ")", std::string(65, 'x'), R"(", "identifier": "org.example.g", )", rest, " }"), "export.name: at most 64 bytes"));
+    for (const char* identifier : {"game", "org..game", ".org.game", "org.game.", "org.1game", "org.my_game", "org.my game"}) {
+        CHECK(fails(concat(R"({ "name": "G", "identifier": ")", identifier, R"(", )", rest, " }"), "export.identifier: expected a reverse-DNS identifier"));
+    }
+    CHECK(fails(R"({ "name": "G", "identifier": "org.example.g", "icon": "Icon.ico", "file": "Game" })", "export.icon: an icon is a PNG image"));
+    CHECK(fails(R"({ "name": "G", "identifier": "org.example.g", "icon": "../Icon.png", "file": "Game" })", "export.icon"));
+    for (const char* file : {"", "My Game", "Games/Game", "-game", "Game.exe", "Spielé"}) {
+        CHECK(fails(concat(R"({ "name": "G", "identifier": "org.example.g", "icon": "Icon.png", "file": ")", file, R"(" })"),
+                    "export.file: expected a file name"));
+    }
+    CHECK(fails(R"({ "name": "G", "identifier": "org.example.g", "icon": "Icon.png", "file": "Game", "version": "1" })", "version"));
+    CHECK(fails(R"("Game")", "export"));
 }
 
 SCHUIMM_TEST(Runtime_GlobalsPersistWhileRoomsComeAndGo)

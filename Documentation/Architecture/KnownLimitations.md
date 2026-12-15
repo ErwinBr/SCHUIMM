@@ -145,8 +145,8 @@ See [Text.md](Text.md).
     partial read.
   * The archive is written after the output swap. If that write fails, the new `Output` stands
     next to the previous archive; the build reports the error and the next build writes it.
-  * The archive file is not deployed beside ActorDemo yet; `--game FILE` runs it (branded
-    packaging is Phase 4).
+  * The development ActorDemo does not deploy the archive; the export (`ActorDemoExport`,
+    [Releasing.md](Releasing.md)) ships it beside a branded launcher.
   * schuimmc writes the `-o` program file before it commits the output. If that commit fails
     (a rename error), the new program file stays while `Output` keeps the previous game.
   * The tests for links in the cache folders use POSIX symbolic links. Windows junctions take the
@@ -369,6 +369,24 @@ macOS 10.13: the scripting code avoids APIs newer than 10.13 and builds with
 only, it was additionally built for x86_64 with deployment target 10.13 (binaries carry
 `LC_VERSION_MIN_MACOSX 10.13`), and the unit tests passed under Rosetta on macOS 26. It has not
 been run on a real 10.13 machine.
+
+## Releases (Milestone 5, Phase 4)
+
+* The export signs nothing, and builds no installer, ZIP or disk image: the release folder is
+  the result ([Releasing.md](Releasing.md) gives the signing and notarization order).
+* On Linux a launch error is reported on the console and in `Launcher.log` only: there is no
+  error dialog without a GUI toolkit. A desktop entry names the launcher by an absolute path, so
+  `install-desktop-entry.sh` must run again after the release folder moves. The window has no
+  icon of its own (`_NET_WM_ICON`); the desktop shows the entry's icon through `StartupWMClass`.
+* The version in the executable's information and the Info.plist is the engine's
+  (`PROJECT_VERSION`); a game has no version of its own yet.
+* The export settings and the resolution are part of the game definition, whose bytes count
+  towards the save fingerprint: changing them makes earlier saves incompatible.
+* The icons are scaled in sRGB, not in linear light (integer area averaging, so they are the same
+  bytes on every platform), and every size comes from the one PNG: hand-drawn small sizes are not
+  possible yet.
+* The game player has no options menu of its own (window mode, volume): what the game's scripts
+  offer is what the player gets.
 
 ## Platform caveats
 

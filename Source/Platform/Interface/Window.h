@@ -15,6 +15,9 @@ namespace schuimm {
 
 struct WindowDescription {
     std::string title = "Schuimm";
+    // The application's identifier (reverse DNS, "org.example.mygame"); X11 uses it as the
+    // window's class, which a desktop entry's StartupWMClass names. Empty: "Schuimm".
+    std::string applicationId;
     Extent2D size{1280, 720}; // Logical size of the client area.
     bool resizable = true;
     bool fullscreen = false;

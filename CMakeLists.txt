@@ -32,6 +32,7 @@ option(SCHUIMM_BUILD_TOOLS "Build the script tools (schuimmc compiler, schuimm-r
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
 include(PlatformSelection)
+include(SchuimmExport)
 
 if(SCHUIMM_BUILD_TESTS)
     enable_testing()
@@ -41,8 +42,10 @@ add_subdirectory(ThirdParty)
 add_subdirectory(Source)
 
 if(SCHUIMM_BUILD_TOOLS OR SCHUIMM_BUILD_DEMO)
-    # The demos compile their scripts with schuimmc at build time.
+    # The demos compile their scripts with schuimmc at build time; exported games
+    # (schuimm_export_game) are launched by the game player.
     add_subdirectory(Applications/ScriptCompiler)
+    add_subdirectory(Applications/GamePlayer)
 endif()
 if(SCHUIMM_BUILD_TOOLS)
     add_subdirectory(Applications/ScriptRunner)

@@ -22,4 +22,9 @@ struct GameResourceSources : room::ResourceSources {
 // compiledGamePath and compiledItemPath of GameRecords.h), with no fallback to the JSON.
 [[nodiscard]] GameResourceSources compiledGameResourceSources(AssetLocator compiled);
 
+// The game definition `game` as decoded, before the session starts (a host needs its resolution
+// and export settings to create the window): from its compiled record below a compiled root
+// (`compiled`), or its JSON. Unresolved: nothing it refers to is read.
+[[nodiscard]] Result<GameResource> readGameDefinition(const AssetLocator& root, const AssetPath& game, bool compiled);
+
 } // namespace schuimm::adventure

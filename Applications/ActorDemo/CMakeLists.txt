@@ -99,3 +99,9 @@ add_custom_command(TARGET ActorDemo POST_BUILD
 if(WIN32)
     set_target_properties(ActorDemo PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:ActorDemo>")
 endif()
+
+# ActorDemo exported as a release a player launches from the desktop (GameBuildRoadmap.md, Phase
+# 4; Releasing.md): the game player branded with the export settings of ActorDemo.game.json, and
+# the game file, in <build>/Export/ActorDemoExport/<config>. ActorDemo itself stays the
+# development host above.
+schuimm_export_game(TARGET ActorDemoExport ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/Assets" GAME ActorDemo.game.json)

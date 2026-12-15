@@ -32,7 +32,8 @@
 
 namespace schuimm::adventure {
 
-inline constexpr std::uint16_t compiledGameFormatMajor = 1;
+// 2: the virtual resolution and the export settings (Milestone 5, Phase 4).
+inline constexpr std::uint16_t compiledGameFormatMajor = 2;
 inline constexpr std::uint16_t compiledGameFormatMinor = 0;
 inline constexpr std::uint16_t compiledItemFormatMajor = 1;
 inline constexpr std::uint16_t compiledItemFormatMinor = 0;

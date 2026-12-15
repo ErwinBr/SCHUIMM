@@ -32,4 +32,11 @@ if(SCHUIMM_BUILD_DEMO)
     add_test(NAME ActorDemoRelaunch COMMAND ActorDemo --load tour --save-dir "${SCHUIMM_ACTOR_DEMO_SAVES}")
     set_tests_properties(ActorDemoRelaunch PROPERTIES LABELS integration RUN_SERIAL TRUE TIMEOUT 60 FIXTURES_REQUIRED ActorDemoSaves
                          FAIL_REGULAR_EXPRESSION "CHECK FAILED")
+    # The exported ActorDemo (schuimm_export_game), moved and launched as a player would.
+    add_test(NAME ExportedGameSmoke
+             COMMAND "${CMAKE_COMMAND}" -DRELEASE=${CMAKE_BINARY_DIR}/Export/ActorDemoExport/$<CONFIG>
+                     -DLAUNCHER=$<TARGET_FILE:ActorDemoExport> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ExportedGame/$<CONFIG>
+                     -DIDENTIFIER=org.schuimm.actordemo -DFILE=ActorDemo
+                     -P "${CMAKE_CURRENT_SOURCE_DIR}/exported_game_smoke.cmake")
+    set_tests_properties(ExportedGameSmoke PROPERTIES LABELS integration RUN_SERIAL TRUE TIMEOUT 180)
 endif()

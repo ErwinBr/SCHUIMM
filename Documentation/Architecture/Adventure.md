@@ -220,6 +220,13 @@ auto session = adventure::GameSession::create({.host = app.scripts(), .natives =
 // onShutdown:     the session goes before the textures and the graphics device.
 ```
 
+* **The screen:** the host creates the graphics device before the session, with the game's
+  virtual resolution (`"resolution"`, default 640 × 360) and nearest-pixel scaling for a
+  `"pixel_perfect"` game. `readGameDefinition(root, game, compiled)`
+  (`Adventure/GameResourceSources.h`) reads the definition for that first, from its JSON or its
+  compiled record, without resolving anything. ActorDemo and the game player both do so.
+* **Releases:** the game player (`Applications/GamePlayer`) is the host of an exported game: one
+  game file, no debugging tools. See [Releasing.md](Releasing.md).
 * `update()` runs at the safe boundary (before the ScriptHost update): a quit, restart, load or
   save request first (in that order, [SaveFiles.md](SaveFiles.md), "Saving and loading during
   play"), then `AdventureRuntime::update`.

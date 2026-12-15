@@ -332,4 +332,17 @@ SCHUIMM_TEST(GameRecords_RejectInvalidItemsAndGames)
     gameRejected([](GameResource& g) { g.transition.effect = static_cast<TransitionEffect>(5); }, "transition.effect: unknown value 5");
     gameRejected([](GameResource& g) { g.audio[0].file = pathOf("Audio/a.mp3"); }, "audio[0].file: expected a WAV");
     gameRejected([](GameResource& g) { g.thumbnail.width = 0; }, "thumbnail.width");
+    gameRejected([](GameResource& g) { g.resolution.width = 8; }, "resolution.width");
+    REQUIRE(game.exportSettings.has_value());
+    gameRejected([](GameResource& g) { g.exportSettings->name.clear(); }, "export.name: an application name is not empty");
+    gameRejected([](GameResource& g) { g.exportSettings->identifier = "game"; }, "export.identifier: expected a reverse-DNS");
+    gameRejected([](GameResource& g) { g.exportSettings->icon = pathOf("Icon.bmp"); }, "export.icon: an icon is a PNG image");
+    gameRejected([](GameResource& g) { g.exportSettings->file = "My Game"; }, "export.file: expected a file name");
+    // A game without export settings round-trips as one.
+    GameResource plain = game;
+    plain.exportSettings.reset();
+    auto decoded = decodeGameRecord(encodeGameRecord(plain), "ActorDemo.game.json");
+    REQUIRE(decoded.has_value());
+    CHECK(!decoded->exportSettings.has_value());
+    CHECK(encodeGameRecord(*decoded) == encodeGameRecord(plain));
 }

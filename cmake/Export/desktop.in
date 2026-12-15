@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=@SCHUIMM_EXPORT_NAME_DESKTOP@
+Exec=%%EXEC%%
+Icon=@SCHUIMM_EXPORT_IDENTIFIER@
+Terminal=false
+Categories=Game;AdventureGame;
+StartupWMClass=@SCHUIMM_EXPORT_IDENTIFIER@

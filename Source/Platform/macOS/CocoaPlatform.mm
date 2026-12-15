@@ -194,6 +194,26 @@ std::unique_ptr<LogSink> CocoaPlatform::createDiagnosticSink()
     return std::make_unique<UnifiedLogSink>();
 }
 
+bool CocoaPlatform::showErrorMessage(std::string_view title, std::string_view message)
+{
+    @autoreleasepool {
+        NSAlert* alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleCritical;
+        // Invalid UTF-8 gives nil: an empty text then.
+        NSString* titleText = [[NSString alloc] initWithBytes:title.data() length:title.size() encoding:NSUTF8StringEncoding];
+        NSString* messageText = [[NSString alloc] initWithBytes:message.data() length:message.size() encoding:NSUTF8StringEncoding];
+        alert.messageText = titleText != nil ? titleText : @"";
+        alert.informativeText = messageText != nil ? messageText : @"";
+        [alert addButtonWithTitle:@"Quit"];
+        // Above other applications' windows: since macOS 14 an application started from a shell
+        // may not become active, and the dialog must not wait unseen behind another window.
+        alert.window.level = NSFloatingWindowLevel;
+        [NSApp activateIgnoringOtherApps:YES];
+        [alert runModal];
+    }
+    return true;
+}
+
 void CocoaPlatform::registerWindow(CocoaWindow* window)
 {
     windows_.push_back(window);

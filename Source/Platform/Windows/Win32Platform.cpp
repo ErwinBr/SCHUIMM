@@ -154,6 +154,14 @@ void Win32Platform::waitEvents(double timeoutSeconds)
     pollEvents();
 }
 
+bool Win32Platform::showErrorMessage(std::string_view title, std::string_view message)
+{
+    const std::wstring wideTitle = toWide(title);
+    const std::wstring wideMessage = toWide(message);
+    MessageBoxW(nullptr, wideMessage.c_str(), wideTitle.c_str(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    return true;
+}
+
 std::unique_ptr<LogSink> Win32Platform::createDiagnosticSink()
 {
     return std::make_unique<DebugOutputSink>();

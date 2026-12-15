@@ -35,7 +35,14 @@
     "Interface/Saves.interface.json",
     "Interface/Notice.interface.json"
   ],
+  "resolution": { "width": 640, "height": 360 },
   "thumbnail": { "width": 160, "height": 90 },
+  "export": {
+    "name": "SCHUIMM Actor Demo",
+    "identifier": "org.schuimm.actordemo",
+    "icon": "Export/Icon.png",
+    "file": "ActorDemo"
+  },
   "transition": { "effect": "fade", "duration": 0.4, "color": "#000000" },
   "cursors": [
     { "id": "default", "image": "Interface/cursor-default.png", "hotspot": [1, 1] },

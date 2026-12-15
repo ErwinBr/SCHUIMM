@@ -80,7 +80,9 @@ void checkRecordDamageRejected(const std::vector<std::byte>& good, std::string_v
     future[6] = std::byte{1};
     auto unsupported = decode(future, "Test/resource.json");
     REQUIRE(!unsupported.has_value());
-    checkErrorMentions(unsupported.error(), ErrorCode::Unsupported, "format 1.1 is not supported");
+    // The record's own major version (bytes 4-5), with a newer minor.
+    const unsigned major = static_cast<unsigned>(good[4]) | (static_cast<unsigned>(good[5]) << 8);
+    checkErrorMentions(unsupported.error(), ErrorCode::Unsupported, concat("format ", major, ".1 is not supported"));
 }
 
 } // namespace schuimm::test

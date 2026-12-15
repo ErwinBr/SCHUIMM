@@ -404,6 +404,18 @@ interfaces, actors, items, animation resources, rigs, spritesheets and keyframe 
    `CompiledAssets`: `ActorDemo --game <build>/Applications/ActorDemo/CompiledAssets/<config>/ActorDemo.schuimm`.
    Play through rooms, save, quit, start again and load. Then cut the file short (`head -c 700000`)
    and run that: the launch stops with `Game file could not be opened: … is truncated`.
+10. The exported release ([Releasing.md](Releasing.md)): build `ActorDemoExport` and copy
+    `<build>/Export/ActorDemoExport/<config>` somewhere else.
+    * **macOS:** the Finder shows `ActorDemo.app` with the bubble icon; double-click it; the
+      window title is "SCHUIMM Actor Demo"; play, save, quit from the menu, start it again and load.
+      Replace `Contents/Resources/ActorDemo.schuimm` with a short copy (`head -c 700000`) and
+      double-click: an error dialog "SCHUIMM Actor Demo cannot start" names the truncated file.
+    * **Windows:** Explorer shows `ActorDemo.exe` with the icon, and Properties → Details shows
+      "SCHUIMM Actor Demo" and the version; double-click starts it without a console window. A
+      damaged `ActorDemo.schuimm` gives the error dialog.
+    * **Linux:** run `./install-desktop-entry.sh`; the desktop's application menu lists "SCHUIMM
+      Actor Demo" with the icon; start it from there; the dock or task bar shows the same icon.
+      Move the folder, run the script again, and start it once more.
 
 ### The hall: speech channels, speed, phase, events, an animated item and cursor (Milestone 4.10 Part III)
 

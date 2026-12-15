@@ -29,6 +29,7 @@ public:
     void pollEvents() override;
     void waitEvents(double timeoutSeconds) override;
     [[nodiscard]] std::unique_ptr<LogSink> createDiagnosticSink() override;
+    bool showErrorMessage(std::string_view title, std::string_view message) override;
 
     void registerWindow(CocoaWindow* window);
     void unregisterWindow(CocoaWindow* window);

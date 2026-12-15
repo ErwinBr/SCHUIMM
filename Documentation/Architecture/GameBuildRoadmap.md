@@ -257,3 +257,30 @@ An unsupported version or truncated archive produces a clear launch error.
 move the release to another folder and launch it from the desktop without arguments. On Windows,
 a content-only update can replace the game file while reusing the signed launcher. On macOS,
 the release process signs the updated app bundle.
+
+**Status.**
+- **Export settings:** `"export"` in the game definition (name, identifier, icon, file) and
+  `"resolution"` (the virtual screen a generic player needs), both in the JSON and the compiled
+  record (`.gameb` 2.0). Every game build checks the icon: a square PNG of at least 256 pixels.
+- **Icons:** `Resource/Image/IconSet.h` scales the one PNG to 16 to 1024 pixels (integer area
+  averaging, so the bytes are the same on every platform) and writes `.ico`, `.icns` and
+  hicolor PNGs; `schuimmc --export-icons DIR` writes them when they change.
+- **Launcher:** the game player (`Applications/GamePlayer`), with no debugging tools, finds its
+  game file beside itself (in the bundle on macOS). A launch error goes to an error dialog
+  (`Platform::showErrorMessage`: Windows and macOS), the console and `Launcher.log`.
+- **Export:** `schuimm_export_game` (`cmake/SchuimmExport.cmake`) builds the branded launcher
+  and the release folder: on Windows the icon and version resources and no console window; on
+  macOS the bundle with its Info.plist and icon; on Linux the icons, a desktop entry and its
+  install script. ActorDemo is exported as `ActorDemoExport`. [Releasing.md](Releasing.md).
+- **Acceptance, checked:**
+  - `ExportedGameSmoke` (macOS and Linux) copies the release to another folder, starts the
+    launcher there without a game argument, and checks the launch errors and their log; on
+    Linux it installs the desktop entry and checks its `Exec`, `Icon` and `StartupWMClass`.
+  - A content-only change rewrites only the game file: the launcher is not relinked.
+  - Signing is documented ([Releasing.md](Releasing.md#signing-and-notarization)), not
+    automated: the developer's certificates sign the exported launcher and bundle.
+- **Decisions:**
+  - **One generic player,** branded per game by CMake, rather than a renamed ActorDemo.
+  - **The icon is no game content:** not in the game file or the fingerprints.
+  - **The Linux desktop entry is installed by a script** in the release, not at build time, so
+    its `Exec` names wherever the folder is.

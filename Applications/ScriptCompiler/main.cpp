@@ -14,6 +14,7 @@
 #include "Core/Common/StringBuilder.h"
 #include "Adventure/AdventureInterface.h"
 #include "Adventure/GameBuild.h"
+#include "Adventure/GameExport.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
 #include "Script/Bytecode/BytecodeReader.h"
@@ -68,6 +69,11 @@ constexpr const char* usage =
     "                 file FILE (absolute), the same files as DIR/Output (a .schuimm\n"
     "                 game file the runtime can run alone); rewritten only when it\n"
     "                 changes, never when the build fails\n"
+    "  --export-icons DIR\n"
+    "                 With --game: write the application icons of the game's export\n"
+    "                 settings (\"export\" in the game definition) into DIR (absolute):\n"
+    "                 FILE.ico, FILE.icns and hicolor/NxN/apps/IDENTIFIER.png; each is\n"
+    "                 rewritten only when it changes\n"
     "  --list-converted\n"
     "                 With --compiled-assets: list each resource converted and each\n"
     "                 file the published output changed or removed in this run\n"
@@ -137,6 +143,7 @@ struct Options {
     std::string assets;
     std::string compiledAssets;
     std::string archive;
+    std::string exportIcons;
     std::string output;
     std::string name;
     bool optimize = true;
@@ -166,7 +173,8 @@ int main(int argc, char** argv)
             std::fputs(usage, stdout);
             return 0;
         } else if (argument == "-o" || argument == "--name" || argument == "--source-root" || argument == "--game" ||
-                   argument == "--assets" || argument == "--compiled-assets" || argument == "--archive") {
+                   argument == "--assets" || argument == "--compiled-assets" || argument == "--archive" ||
+                   argument == "--export-icons") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "%s requires a value\n\n%s", argv[i], usage);
                 return 2;
@@ -177,6 +185,7 @@ int main(int argc, char** argv)
                                  : argument == "--game"        ? options.game
                                  : argument == "--assets"      ? options.assets
                                  : argument == "--archive"     ? options.archive
+                                 : argument == "--export-icons" ? options.exportIcons
                                                                : options.compiledAssets;
             value = argv[++i];
         } else if (argument == "--global" || argument == "--room" || argument == "--actor" ||
@@ -249,6 +258,14 @@ int main(int argc, char** argv)
     }
     if (!options.game.empty() && !options.inputs.empty()) {
         std::fprintf(stderr, "--game takes no other inputs: the game resource lists them\n\n%s", usage);
+        return 2;
+    }
+    if (!options.exportIcons.empty() && options.game.empty()) {
+        std::fprintf(stderr, "--export-icons needs --game\n\n%s", usage);
+        return 2;
+    }
+    if (!options.exportIcons.empty() && !path::isAbsolute(options.exportIcons)) {
+        std::fprintf(stderr, "--export-icons needs an absolute directory\n\n%s", usage);
         return 2;
     }
     if (!options.archive.empty() && options.compiledAssets.empty()) {
@@ -418,6 +435,23 @@ int main(int argc, char** argv)
             std::printf("note: the previous output %s.old could not be removed; the next build removes it\n",
                         compiledAssets->outputDirectory().c_str());
         }
+    }
+    if (gameBuild && !options.exportIcons.empty()) {
+        const std::optional<adventure::ExportSettings>& settings = gameBuild->sources.game.exportSettings;
+        if (!settings) {
+            std::fprintf(stderr, "schuimmc: %s: --export-icons: the game has no export settings (\"export\")\n",
+                         options.game.c_str());
+            return 1;
+        }
+        auto locator = AssetLocator::create(options.assets);
+        auto icons = locator ? adventure::exportIcons(*locator, *settings, options.exportIcons)
+                             : Result<adventure::ExportIconsReport>(std::unexpected(locator.error()));
+        if (!icons) {
+            std::fprintf(stderr, "schuimmc: %s\n", describe(icons.error()).c_str());
+            return 1;
+        }
+        std::printf("%s: %zu files, %zu changed -> %s\n", icons->written.empty() ? "icons up to date" : "icons",
+                    icons->written.size() + icons->unchanged.size(), icons->written.size(), options.exportIcons.c_str());
     }
     return 0;
 }

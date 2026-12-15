@@ -29,6 +29,7 @@ public:
     void pollEvents() override;
     void waitEvents(double timeoutSeconds) override;
     [[nodiscard]] std::unique_ptr<LogSink> createDiagnosticSink() override;
+    bool showErrorMessage(std::string_view title, std::string_view message) override;
 
     [[nodiscard]] Status initialise();
     [[nodiscard]] HINSTANCE instance() const noexcept { return instance_; }

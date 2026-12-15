@@ -1,6 +1,7 @@
 #include "Adventure/GameResource.h"
 
 #include "Core/Common/StringBuilder.h"
+#include "Core/Text/Utf8.h"
 #include "Resource/Font/FontFace.h"
 #include "Room/ActorLibrary.h"
 #include "Room/SpeechStyleLoader.h"
@@ -21,7 +22,6 @@ namespace {
 using json::Json;
 using json::element;
 
-constexpr std::uint64_t maxGameFileBytes = 1u << 20;
 
 class Decoder : public json::Decoder {
 public:
@@ -33,7 +33,8 @@ public:
         SCHUIMM_JSON_TRY(readVersion(root, "game resource", gameResourceVersion, gameResourceVersion, version));
         SCHUIMM_JSON_TRY(onlyKnown(root, "", {"version", "id", "program", "global_scripts", "rooms", "cursors",
                                                "default_cursor", "pixel_perfect", "items", "interfaces", "fonts",
-                                               "speech", "audio", "transition", "thumbnail"}));
+                                               "speech", "audio", "transition", "thumbnail", "export",
+                                               "resolution"}));
         std::string id;
         std::optional<AssetPath> program;
         std::vector<AssetPath> globalScripts;
@@ -78,6 +79,17 @@ public:
         }
         if (const Json* audio = optional(root, "audio")) {
             SCHUIMM_JSON_TRY(readAudio(*audio, game.audio));
+        }
+        if (const Json* resolution = optional(root, "resolution")) {
+            SCHUIMM_JSON_TRY(readJsonObject(*resolution, "resolution"));
+            SCHUIMM_JSON_TRY(onlyKnown(*resolution, "resolution", {"width", "height"}));
+            SCHUIMM_JSON_TRY(required(*resolution, "resolution", "width", value));
+            SCHUIMM_JSON_TRY(readInteger(*value, "resolution.width", minGameResolution, maxGameResolution, game.resolution.width));
+            SCHUIMM_JSON_TRY(required(*resolution, "resolution", "height", value));
+            SCHUIMM_JSON_TRY(readInteger(*value, "resolution.height", minGameResolution, maxGameResolution, game.resolution.height));
+        }
+        if (const Json* settings = optional(root, "export")) {
+            SCHUIMM_JSON_TRY(readExport(*settings, game.exportSettings));
         }
         if (const Json* selection = optional(root, "default_cursor")) {
             std::string cursorId;
@@ -172,6 +184,32 @@ private:
                                               static_cast<double>(maxSpeechSpeed), speech.speed));
         }
         if (const Json* advance = optional(value, "auto_advance")) SCHUIMM_JSON_TRY(readBool(*advance, "speech.auto_advance", speech.autoAdvance));
+        return {};
+    }
+
+    Status readExport(const Json& value, std::optional<ExportSettings>& out) const
+    {
+        SCHUIMM_JSON_TRY(readJsonObject(value, "export"));
+        SCHUIMM_JSON_TRY(onlyKnown(value, "export", {"name", "identifier", "icon", "file"}));
+        const Json* field = nullptr;
+        std::string name;
+        std::string identifier;
+        std::string file;
+        std::optional<AssetPath> icon;
+        SCHUIMM_JSON_TRY(required(value, "export", "name", field));
+        SCHUIMM_JSON_TRY(readString(*field, "export.name", name));
+        if (auto reason = checkExportName(name)) return fail("export.name", *reason);
+        SCHUIMM_JSON_TRY(required(value, "export", "identifier", field));
+        SCHUIMM_JSON_TRY(readString(*field, "export.identifier", identifier));
+        if (auto reason = checkExportIdentifier(identifier)) return fail("export.identifier", *reason);
+        SCHUIMM_JSON_TRY(required(value, "export", "icon", field));
+        SCHUIMM_JSON_TRY(readAssetPath(*field, "export.icon", icon));
+        if (!icon) return fail("export.icon", "expected the path of a PNG image");
+        if (auto reason = checkExportIcon(*icon)) return fail("export.icon", *reason);
+        SCHUIMM_JSON_TRY(required(value, "export", "file", field));
+        SCHUIMM_JSON_TRY(readString(*field, "export.file", file));
+        if (auto reason = checkExportFile(file)) return fail("export.file", *reason);
+        out = ExportSettings{std::move(name), std::move(identifier), std::move(*icon), std::move(file)};
         return {};
     }
 
@@ -341,7 +379,7 @@ Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPa
 {
     auto game = [&]() -> Result<GameResource> {
         if (source) return source(asset);
-        auto bytes = locator.readBytes(asset, maxGameFileBytes);
+        auto bytes = locator.readBytes(asset, maxGameDefinitionBytes);
         if (!bytes) return std::unexpected(bytes.error());
         return decodeGameResource(*bytes, asset.view());
     }();
@@ -388,6 +426,66 @@ Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPa
         }
     }
     return game;
+}
+
+namespace {
+
+bool isAsciiLetter(char c) noexcept { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+bool isAsciiDigit(char c) noexcept { return c >= '0' && c <= '9'; }
+
+} // namespace
+
+std::optional<std::string> checkExportName(std::string_view name)
+{
+    if (name.empty()) return "an application name is not empty";
+    if (name.size() > maxExportNameLength) return concat("at most ", maxExportNameLength, " bytes, found ", name.size());
+    for (const char c : name) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < 0x20 || byte == 0x7F) return "an application name has no control characters";
+    }
+    if (name.front() == ' ' || name.back() == ' ') return "an application name does not start or end with a space";
+    if (!utf8::isValid(name)) return "an application name is UTF-8";
+    return std::nullopt;
+}
+
+std::optional<std::string> checkExportIdentifier(std::string_view identifier)
+{
+    const std::string expected = concat("expected a reverse-DNS identifier such as \"org.example.mygame\", found '",
+                                        identifier, "'");
+    if (identifier.empty() || identifier.size() > maxExportIdentifierLength) return expected;
+    std::size_t labels = 0;
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t end = std::min(identifier.find('.', start), identifier.size());
+        const std::string_view label = identifier.substr(start, end - start);
+        if (label.empty() || !isAsciiLetter(label.front())) return expected;
+        for (const char c : label) {
+            if (!isAsciiLetter(c) && !isAsciiDigit(c) && c != '-') return expected;
+        }
+        ++labels;
+        if (end == identifier.size()) break;
+        start = end + 1;
+    }
+    if (labels < 2) return expected;
+    return std::nullopt;
+}
+
+std::optional<std::string> checkExportFile(std::string_view file)
+{
+    const std::string expected = concat("expected a file name of letters, digits, '-' and '_' such as \"MyGame\", found '",
+                                        file, "'");
+    if (file.empty() || file.size() > maxExportFileLength) return expected;
+    if (!isAsciiLetter(file.front()) && !isAsciiDigit(file.front())) return expected;
+    for (const char c : file) {
+        if (!isAsciiLetter(c) && !isAsciiDigit(c) && c != '-' && c != '_') return expected;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> checkExportIcon(const AssetPath& icon)
+{
+    if (icon.extension() != ".png") return concat("an icon is a PNG image (.png), found '", icon.view(), "'");
+    return std::nullopt;
 }
 
 } // namespace schuimm::adventure

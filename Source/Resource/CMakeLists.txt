@@ -11,6 +11,7 @@ add_library(schuimm_resource STATIC
     Font/FontFace.cpp
     GameArchive.cpp
     Image/ImageDecoder.cpp
+    Image/IconSet.cpp
     Image/ImageLoader.cpp
     Image/PngDecoder.cpp
     Image/PngEncoder.cpp
