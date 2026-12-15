@@ -624,6 +624,24 @@ whole game, the previous one or the new one:
 
 `DIR/Output` is the build's: do not keep files of your own there.
 
+**One game file.** With `--archive FILE` (absolute), schuimmc also publishes the game as one
+archive file ([ResourceFormats.md](ResourceFormats.md#game-archive)): the same files as
+`DIR/Output`, uncompressed, with an index.
+- `prepare()` encodes it, and `commit()` writes it atomically after swapping `DIR/Output` in, only
+  when its bytes changed (`archive: 143 files, 1398065 bytes -> FILE` or `archive up to date: …`).
+- A failed or abandoned build leaves it as it was.
+- A one-clip edit converts one clip and gives a complete new file in which only that clip and the
+  manifest differ.
+
+```bash
+schuimmc --game ActorDemo.game.json --assets /abs/Assets --compiled-assets /abs/Build/Cache --archive /abs/Build/ActorDemo.schuimm
+```
+
+`AssetLocator::openArchive` mounts it as the compiled root
+([Resources.md](Resources.md#asset-root-and-path-resolution-assetlocator)): the session runs
+from it exactly as from `DIR/Output`, with the same manifest and save fingerprints, and saves
+move freely between the two.
+
 So `DIR/Output` is a complete asset root for the compiled game: with `compiledAssets` set, the
 session reads everything from it (the program, fonts, images and audio too) and
 `GameSessionEnvironment::assets` is not used (it may be null). The host's image cache should read
@@ -682,6 +700,9 @@ it alone; `Assets` need not exist. (`LocalAssets` overrides apply to the deploye
 the build stages the repository's files.)
 
 - `--compiled-assets PATH` names another compiled root; no asset root is needed then.
+- `--game FILE` (absolute) runs one game file, such as `<cache>/ActorDemo.schuimm`, which the
+  build also writes. An unsupported, truncated or damaged file stops the launch before the window
+  opens: `Game file could not be opened: … is truncated: the header says 1398065 bytes, the file has 700000`.
 - `--json-resources` ignores a deployed one.
 - The log line `Game session started in … ms (resources: compiled, …)` shows the mode.
 

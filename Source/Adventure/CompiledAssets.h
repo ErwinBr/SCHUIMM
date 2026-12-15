@@ -61,6 +61,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -91,6 +92,10 @@ struct CompiledAssetReport {
     // DIR/Output.old could not be removed (the next open() removes it).
     bool published = false;
     bool leftover = false;
+    // The game archive (publishArchive()): whether it was written (false: up to date, or not
+    // requested or committed) and its size.
+    bool archivePublished = false;
+    std::uint64_t archiveBytes = 0;
     std::size_t outputFiles = 0;
     std::vector<std::string> changedFiles;
     std::vector<std::string> removedFiles;
@@ -123,6 +128,12 @@ public:
     // written to DIR/Output.next. DIR/Output is not touched.
     [[nodiscard]] Status prepare(const AssetLocator& sources, const AssetPath& game, const GameManifest& manifest,
                                  std::span<const std::byte> program);
+    // Also publish the game as one archive file (`file`, absolute; Resource/GameArchive.h): the
+    // same files as DIR/Output, in one file. prepare() encodes it and compares it with the file
+    // there; commit() writes it (atomically: the previous file stays whole until replaced) after
+    // swapping DIR/Output in, when its bytes differ or it is missing.
+    [[nodiscard]] Status publishArchive(std::string_view file);
+    [[nodiscard]] const std::string& archiveFile() const noexcept { return archive_; }
     // Whether prepare() wrote a DIR/Output.next that commit() would swap in.
     [[nodiscard]] bool pending() const noexcept { return pending_; }
     // Swaps the prepared output in by renaming (DIR/Output -> DIR/Output.old, DIR/Output.next ->
@@ -147,6 +158,7 @@ private:
                       Decode decode, Convert convert, Encode encode, Dependencies dependencies, Current current,
                       Validate validate);
     void count(const AssetPath& source, bool converted);
+    [[nodiscard]] Status commitOutput();
 
     std::string directory_;
     std::string objects_;
@@ -154,6 +166,8 @@ private:
     std::string output_;
     CompiledAssetReport report_;
     bool pending_ = false;
+    std::string archive_;
+    std::optional<std::vector<std::byte>> pendingArchive_;
     std::set<AssetPath> counted_;
     std::map<AssetPath, AssetPath> outputs_; // Compiled path -> its source, this build.
 };

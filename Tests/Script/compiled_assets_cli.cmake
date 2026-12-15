@@ -3,7 +3,8 @@
 # actor, item and the game definition, a repeat build converts none, and a second clean cache gets
 # byte-identical outputs: the two published Output directories hold the same files (compiled
 # resources, the runtime manifest ActorDemo.manifestb, the program and the media) with the same
-# bytes, and a repeat build leaves the output alone. A build whose program file (-o) cannot be
+# bytes, and a repeat build leaves the output alone; the game archives (--archive) of both builds
+# are byte-identical too, and their SHA-256 is printed to compare platforms. A build whose program file (-o) cannot be
 # written fails and leaves the published output as it was. Run with
 # -DSCHUIMMC=<schuimmc> -DASSETS=<asset root> -DWORK=<scratch>.
 file(REMOVE_RECURSE "${WORK}")
@@ -11,6 +12,7 @@ file(MAKE_DIRECTORY "${WORK}")
 
 function(compile_game cache out)
     execute_process(COMMAND "${SCHUIMMC}" --game ActorDemo.game.json --assets "${ASSETS}" --compiled-assets "${cache}"
+                            --archive "${cache}.schuimm"
                     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "schuimmc failed (${result}):\n${output}${errors}")
@@ -37,6 +39,12 @@ if(NOT second MATCHES "compiled resources: 0 converted, ${resource_count} reused
 endif()
 if(NOT second MATCHES "output up to date: ${published_count} files")
     message(FATAL_ERROR "the repeat build published again: ${second}")
+endif()
+if(NOT first MATCHES "archive: ${published_count} files, [1-9][0-9]* bytes")
+    message(FATAL_ERROR "the first build wrote no archive: ${first}")
+endif()
+if(NOT second MATCHES "archive up to date: ${published_count} files")
+    message(FATAL_ERROR "the repeat build rewrote the archive: ${second}")
 endif()
 if(NOT second MATCHES "runtime manifest: [1-9][0-9]* files, 5 rooms")
     message(FATAL_ERROR "no runtime manifest reported: ${second}")
@@ -75,8 +83,14 @@ foreach(output IN LISTS everything)
         message(FATAL_ERROR "${output} differs between the two builds")
     endif()
 endforeach()
+file(SHA256 "${WORK}/A.schuimm" archive_incremental)
+file(SHA256 "${WORK}/B.schuimm" archive_clean)
+if(NOT archive_incremental STREQUAL archive_clean)
+    message(FATAL_ERROR "the clean and incremental game archives differ")
+endif()
 message(STATUS "${total} published files (${count} compiled resources): repeat build converted and published "
                "nothing, clean and incremental outputs identical")
+message(STATUS "game archive SHA-256 (the same on every platform): ${archive_clean}")
 
 # The output becomes visible at schuimmc's success point: after -o is written and verified.
 file(COPY "${ASSETS}/" DESTINATION "${WORK}/Assets")

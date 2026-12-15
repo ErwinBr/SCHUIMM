@@ -400,6 +400,10 @@ interfaces, actors, items, animation resources, rigs, spritesheets and keyframe 
    and the deployed `CompiledAssets`, and build ActorDemo again: the schuimmc step prints
    `0 converted` and `published 143 files, 1 changed`, both copies have the file again, and the
    executable is not relinked. Build once more: `output up to date`.
+9. Run the game file the build wrote, from a copy of ActorDemo without `Assets` or
+   `CompiledAssets`: `ActorDemo --game <build>/Applications/ActorDemo/CompiledAssets/<config>/ActorDemo.schuimm`.
+   Play through rooms, save, quit, start again and load. Then cut the file short (`head -c 700000`)
+   and run that: the launch stops with `Game file could not be opened: … is truncated`.
 
 ### The hall: speech channels, speed, phase, events, an animated item and cursor (Milestone 4.10 Part III)
 

@@ -1,6 +1,7 @@
 #include "Resource/AssetLocator.h"
 
 #include "Core/Common/StringBuilder.h"
+#include "Resource/GameArchive.h"
 #include "Platform/FileSystem/Path.h"
 
 namespace schuimm {
@@ -26,13 +27,23 @@ Result<AssetLocator> AssetLocator::create(std::string_view root, std::string_vie
     return AssetLocator(std::move(absolute));
 }
 
-AssetLocator::AssetLocator(std::string root)
+Result<AssetLocator> AssetLocator::openArchive(std::string_view file)
+{
+    auto index = openGameArchive(file);
+    if (!index) return std::unexpected(index.error());
+    std::string root = (*index)->file();
+    return AssetLocator(std::move(root), std::move(*index));
+}
+
+AssetLocator::AssetLocator(std::string root, std::shared_ptr<const GameArchiveIndex> archive)
     : root_(std::move(root))
+    , archive_(std::move(archive))
 {
 }
 
 std::string AssetLocator::resolve(const AssetPath& asset) const
 {
+    if (archive_) return concat(root_, ":", asset.view());
     // AssetPath is relative and cannot contain "..": the result always stays below the root.
     return path::join(root_, asset.view());
 }
@@ -40,12 +51,19 @@ std::string AssetLocator::resolve(const AssetPath& asset) const
 Error AssetLocator::describeFailure(const AssetPath& asset, const Error& error) const
 {
     const char* what = error.code == ErrorCode::NotFound ? "not found" : "cannot be read";
-    return Error{error.code, concat("asset '", asset.string(), "' ", what, " (asset root '", root_, "'): ",
-                                    error.message)};
+    return Error{error.code, concat("asset '", asset.string(), "' ", what, " (", archive_ ? "game file '" : "asset root '",
+                                    root_, "'): ", error.message)};
 }
 
 Result<fs::FileInfo> AssetLocator::info(const AssetPath& asset) const
 {
+    if (archive_) {
+        const GameArchiveEntry* entry = archive_->find(asset);
+        if (entry == nullptr) {
+            return std::unexpected(describeFailure(asset, Error{ErrorCode::NotFound, "no such entry in the archive"}));
+        }
+        return fs::FileInfo{fs::FileType::Regular, entry->size};
+    }
     auto info = fs::fileInfo(resolve(asset));
     if (!info) {
         return std::unexpected(describeFailure(asset, info.error()));
@@ -55,12 +73,26 @@ Result<fs::FileInfo> AssetLocator::info(const AssetPath& asset) const
 
 bool AssetLocator::exists(const AssetPath& asset) const
 {
+    if (archive_) return archive_->find(asset) != nullptr;
     const auto info = fs::fileInfo(resolve(asset));
     return info.has_value() && info->type == fs::FileType::Regular;
 }
 
 Result<std::vector<std::byte>> AssetLocator::readBytes(const AssetPath& asset, std::uint64_t maxBytes) const
 {
+    if (archive_) {
+        const GameArchiveEntry* entry = archive_->find(asset);
+        if (entry == nullptr) {
+            return std::unexpected(describeFailure(asset, Error{ErrorCode::NotFound, "no such entry in the archive"}));
+        }
+        if (entry->size > maxBytes) {
+            return std::unexpected(describeFailure(
+                asset, Error{ErrorCode::InvalidData, concat("the entry has ", entry->size, " bytes, more than the limit of ", maxBytes)}));
+        }
+        auto data = readGameArchiveEntry(*archive_, *entry);
+        if (!data) return std::unexpected(describeFailure(asset, data.error()));
+        return data;
+    }
     auto data = fs::readFile(resolve(asset), maxBytes);
     if (!data) {
         return std::unexpected(describeFailure(asset, data.error()));

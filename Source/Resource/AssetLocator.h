@@ -5,13 +5,17 @@
 #include "Resource/AssetPath.h"
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace schuimm {
 
-// Maps AssetPaths to files below one asset root directory and reads them.
+class GameArchiveIndex;
+
+// Maps AssetPaths to files below one asset root directory, or to the entries of one game
+// archive (openArchive, GameArchive.h), and reads them.
 //
 // The root is fixed at creation and always absolute: a relative root is resolved against an
 // explicit base directory (normally fs::executableDirectory()), never against the process's
@@ -31,11 +35,17 @@ public:
     // Fails with InvalidArgument if `root` is relative and `baseDirectory` is not absolute,
     // NotFound if the root does not exist, InvalidArgument if it is not a directory.
     [[nodiscard]] static Result<AssetLocator> create(std::string_view root, std::string_view baseDirectory = {});
+    // Mounts the game archive `file` (absolute): its header and index are read and validated
+    // now (openGameArchive: an unsupported version, a truncated or damaged file fail here), and
+    // each entry is read from the file when asked for and checked against its CRC-32.
+    [[nodiscard]] static Result<AssetLocator> openArchive(std::string_view file);
 
-    // The absolute, normalised root directory (generic '/' form).
+    // The absolute, normalised root directory (generic '/' form), or the archive file.
     [[nodiscard]] const std::string& root() const noexcept { return root_; }
+    [[nodiscard]] bool archived() const noexcept { return archive_ != nullptr; }
 
-    // Absolute path of the asset's file. Does not check that it exists.
+    // Absolute path of the asset's file. Does not check that it exists. For an archive:
+    // "<archive file>:<asset path>", for messages only.
     [[nodiscard]] std::string resolve(const AssetPath& asset) const;
 
     // Errors are NotFound (no such asset), PermissionDenied or IoFailure; messages name the asset
@@ -46,10 +56,11 @@ public:
                                                            std::uint64_t maxBytes = fs::defaultMaxReadBytes) const;
 
 private:
-    explicit AssetLocator(std::string root);
+    explicit AssetLocator(std::string root, std::shared_ptr<const GameArchiveIndex> archive = nullptr);
     [[nodiscard]] Error describeFailure(const AssetPath& asset, const Error& error) const;
 
     std::string root_;
+    std::shared_ptr<const GameArchiveIndex> archive_; // Immutable; shared by copies.
 };
 
 // Where a packaged game looks for its assets, most specific first, for the given absolute

@@ -9,6 +9,7 @@ add_library(schuimm_resource STATIC
     Audio/VorbisDecoder.cpp
     Audio/WavDecoder.cpp
     Font/FontFace.cpp
+    GameArchive.cpp
     Image/ImageDecoder.cpp
     Image/ImageLoader.cpp
     Image/PngDecoder.cpp

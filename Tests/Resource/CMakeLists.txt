@@ -5,6 +5,7 @@ schuimm_add_test(ResourceTests
         AssetLocatorTests.cpp
         AssetPathTests.cpp
         FontFaceTests.cpp
+        GameArchiveTests.cpp
         ImageDecoderTests.cpp
         RecordIOTests.cpp
         ResourceCacheTests.cpp

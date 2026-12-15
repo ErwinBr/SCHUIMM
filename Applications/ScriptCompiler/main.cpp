@@ -6,7 +6,8 @@
 //                                                       resources (the game build, GameBuild.h)
 //   ... --game ... --compiled-assets DIR                 also compiles the game's resources into
 //                                                       DIR and publishes the complete game to
-//                                                       DIR/Output (CompiledAssets.h)
+//                                                       DIR/Output (CompiledAssets.h); with
+//                                                       --archive FILE, also as one game file
 //
 // Exit codes: 0 success, 1 compile errors or I/O failure, 2 invalid command line.
 
@@ -63,6 +64,10 @@ constexpr const char* usage =
     "                 one whose inputs are unchanged, and publish the complete game\n"
     "                 (with the program and media) to DIR/Output, which the runtime\n"
     "                 reads; a failed build leaves DIR/Output as it was\n"
+    "  --archive FILE With --compiled-assets: also publish the game as one archive\n"
+    "                 file FILE (absolute), the same files as DIR/Output (a .schuimm\n"
+    "                 game file the runtime can run alone); rewritten only when it\n"
+    "                 changes, never when the build fails\n"
     "  --list-converted\n"
     "                 With --compiled-assets: list each resource converted and each\n"
     "                 file the published output changed or removed in this run\n"
@@ -131,6 +136,7 @@ struct Options {
     std::string game;
     std::string assets;
     std::string compiledAssets;
+    std::string archive;
     std::string output;
     std::string name;
     bool optimize = true;
@@ -160,7 +166,7 @@ int main(int argc, char** argv)
             std::fputs(usage, stdout);
             return 0;
         } else if (argument == "-o" || argument == "--name" || argument == "--source-root" || argument == "--game" ||
-                   argument == "--assets" || argument == "--compiled-assets") {
+                   argument == "--assets" || argument == "--compiled-assets" || argument == "--archive") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "%s requires a value\n\n%s", argv[i], usage);
                 return 2;
@@ -170,6 +176,7 @@ int main(int argc, char** argv)
                                  : argument == "--source-root" ? options.sourceRoot
                                  : argument == "--game"        ? options.game
                                  : argument == "--assets"      ? options.assets
+                                 : argument == "--archive"     ? options.archive
                                                                : options.compiledAssets;
             value = argv[++i];
         } else if (argument == "--global" || argument == "--room" || argument == "--actor" ||
@@ -244,6 +251,10 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "--game takes no other inputs: the game resource lists them\n\n%s", usage);
         return 2;
     }
+    if (!options.archive.empty() && options.compiledAssets.empty()) {
+        std::fprintf(stderr, "--archive needs --compiled-assets\n\n%s", usage);
+        return 2;
+    }
     if (!options.compiledAssets.empty() && options.game.empty()) {
         std::fprintf(stderr, "--compiled-assets needs --game\n\n%s", usage);
         return 2;
@@ -266,6 +277,12 @@ int main(int argc, char** argv)
             return !path::isAbsolute(options.compiledAssets) ? 2 : 1;
         }
         compiledAssets.emplace(std::move(*cache));
+        if (!options.archive.empty()) {
+            if (auto status = compiledAssets->publishArchive(options.archive); !status) {
+                std::fprintf(stderr, "schuimmc: %s\n", describe(status.error()).c_str());
+                return 2;
+            }
+        }
     }
     if (!options.game.empty()) {
         auto locator = AssetLocator::create(options.assets);
@@ -391,6 +408,11 @@ int main(int argc, char** argv)
                         report.changedFiles.size(), report.removedFiles.size(), compiledAssets->outputDirectory().c_str());
         } else {
             std::printf("output up to date: %zu files -> %s\n", report.outputFiles, compiledAssets->outputDirectory().c_str());
+        }
+        if (!compiledAssets->archiveFile().empty()) {
+            std::printf("%s: %zu files, %llu bytes -> %s\n", report.archivePublished ? "archive" : "archive up to date",
+                        report.outputFiles, static_cast<unsigned long long>(report.archiveBytes),
+                        compiledAssets->archiveFile().c_str());
         }
         if (report.leftover) {
             std::printf("note: the previous output %s.old could not be removed; the next build removes it\n",

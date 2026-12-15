@@ -1,6 +1,7 @@
 #include "Adventure/CompiledAssets.h"
 
 #include "Adventure/GameOutput.h"
+#include "Resource/GameArchive.h"
 
 #include "Adventure/GameRecords.h"
 #include "Adventure/RuntimeManifest.h"
@@ -335,6 +336,8 @@ Status CompiledAssetCache::prepare(const AssetLocator& sources, const AssetPath&
     abandon();
     report_.published = false;
     report_.leftover = false;
+    report_.archivePublished = false;
+    report_.archiveBytes = 0;
     report_.changedFiles.clear();
     report_.removedFiles.clear();
     report_.outputFiles = 0;
@@ -394,6 +397,22 @@ Status CompiledAssetCache::prepare(const AssetLocator& sources, const AssetPath&
         if (!files.contains(file)) report_.removedFiles.push_back(file);
     }
     report_.outputFiles = files.size();
+
+    // The same files as one archive, written by commit() when it differs from the file there.
+    if (!archive_.empty()) {
+        std::vector<GameArchiveInput> inputs;
+        inputs.reserve(files.size());
+        for (const auto& [file, bytes] : files) {
+            auto asset = AssetPath::parse(file);
+            if (!asset) return std::unexpected(asset.error());
+            inputs.push_back({std::move(*asset), bytes});
+        }
+        auto encoded = encodeGameArchive(inputs);
+        if (!encoded) return failed(encoded.error());
+        report_.archiveBytes = encoded->size();
+        auto existing = fs::readFile(archive_, encoded->size() + 1);
+        if (!existing || *existing != *encoded) pendingArchive_ = std::move(*encoded);
+    }
     if (exists(output_) && report_.changedFiles.empty() && report_.removedFiles.empty()) return {};
 
     // The complete new output beside the old one.
@@ -412,7 +431,33 @@ Status CompiledAssetCache::prepare(const AssetLocator& sources, const AssetPath&
     return {};
 }
 
+Status CompiledAssetCache::publishArchive(std::string_view file)
+{
+    if (!path::isAbsolute(file)) {
+        return makeError(ErrorCode::InvalidArgument, concat("the game archive '", file, "' is not an absolute path"));
+    }
+    archive_ = path::normalise(file);
+    return {};
+}
+
 Status CompiledAssetCache::commit()
+{
+    if (auto status = commitOutput(); !status) {
+        pendingArchive_.reset();
+        return status;
+    }
+    if (pendingArchive_) {
+        std::vector<std::byte> bytes = std::move(*pendingArchive_);
+        pendingArchive_.reset();
+        if (auto status = writeAtomically(archive_, bytes); !status) {
+            return makeError(status.error().code, concat("compiled assets: game archive: ", status.error().message));
+        }
+        report_.archivePublished = true;
+    }
+    return {};
+}
+
+Status CompiledAssetCache::commitOutput()
 {
     if (!pending_) return {};
     pending_ = false;
@@ -447,6 +492,7 @@ Status CompiledAssetCache::commit()
 
 void CompiledAssetCache::abandon() noexcept
 {
+    pendingArchive_.reset();
     const std::string next = concat(output_, ".next");
     if (exists(next)) (void)removeTree(next);
     pending_ = false;

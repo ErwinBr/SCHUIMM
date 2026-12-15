@@ -33,6 +33,8 @@ constexpr const char* usage =
     "                  compiled game (schuimmc --compiled-assets output): the whole\n"
     "                  game loads from it, no asset root needed (default: a\n"
     "                  deployed CompiledAssets next to the asset root, if any)\n"
+    "  --game FILE     run the game file FILE (absolute; schuimmc --archive output):\n"
+    "                  the whole game loads from it, no asset root needed\n"
     "  --json-resources\n"
     "                  load the JSON files even if compiled resources are deployed\n"
     "  --screenshot F  with --frames: save the last frame as a PPM image\n"
@@ -56,6 +58,11 @@ Result<actordemo::Options> parseOptions(int argc, char** argv)
             options.jsonResources = true;
         } else if (argument == "--compiled-assets" && i + 1 < argc) {
             options.compiledRoot = argv[++i];
+        } else if (argument == "--game" && i + 1 < argc) {
+            options.gameFile = argv[++i];
+            if (!path::isAbsolute(options.gameFile)) {
+                return makeError(ErrorCode::InvalidArgument, "--game needs an absolute path");
+            }
         } else if ((argument == "--save-dir" || argument == "--load") && i + 1 < argc) {
             (argument == "--save-dir" ? options.saveDirectory : options.loadSave) = argv[++i];
             if (argument == "--save-dir" && !path::isAbsolute(options.saveDirectory)) {
@@ -99,8 +106,9 @@ int main(int argc, char** argv)
     Logger logger(LogLevel::Info);
     logger.addSink(std::make_unique<ConsoleSink>());
 
-    if (!options->compiledRoot.empty() && options->jsonResources) {
-        std::fprintf(stderr, "--compiled-assets and --json-resources exclude each other\n\n%s", usage);
+    if (static_cast<int>(!options->compiledRoot.empty()) + static_cast<int>(!options->gameFile.empty()) +
+            static_cast<int>(options->jsonResources) > 1) {
+        std::fprintf(stderr, "--game, --compiled-assets and --json-resources exclude each other\n\n%s", usage);
         return 2;
     }
     // Where the asset root is (or would be): --assets, or next to the executable / in the bundle.
@@ -113,13 +121,22 @@ int main(int argc, char** argv)
         logger.error("ActorDemo", concat("Assets not found: ", describe(executable.error())));
         return 1;
     }
-    // The game's files: an explicit compiled root; else a compiled output deployed beside the
+    // The game's files: an explicit game file or compiled root; else a compiled output deployed beside the
     // asset root by a build with SCHUIMM_ACTORDEMO_COMPILED_ASSETS (a complete game: the asset
     // root need not exist); else the authored asset root. Never looked up in the working
     // directory.
     bool compiled = false;
     std::optional<AssetLocator> root;
-    if (!options->compiledRoot.empty()) {
+    if (!options->gameFile.empty()) {
+        // One game file: validated now, so an unsupported or damaged file stops here.
+        auto locator = AssetLocator::openArchive(options->gameFile);
+        if (!locator) {
+            logger.error("ActorDemo", concat("Game file could not be opened: ", describe(locator.error())));
+            return 1;
+        }
+        root = std::move(*locator);
+        compiled = true;
+    } else if (!options->compiledRoot.empty()) {
         auto locator = AssetLocator::create(options->compiledRoot);
         if (!locator) {
             logger.error("ActorDemo", concat("Compiled assets not found: ", describe(locator.error())));

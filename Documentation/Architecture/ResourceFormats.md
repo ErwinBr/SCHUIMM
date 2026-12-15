@@ -451,6 +451,47 @@ entry of kind room, every room entry is listed as a room, and room ids and paths
 checks that the game entry is the game it starts, that the program's fingerprint matches, and
 that the rooms are the game definition's (Adventure.md, "The runtime manifest").
 
+### Game archive
+
+A compiled game as one file, provisionally `<Game>.schuimm` (`Resource/GameArchive.h`): the files
+of the published output directory (the compiled resources, the runtime manifest, the program and
+the media; `planGameOutput`), uncompressed, keyed by `AssetPath`. `schuimmc --archive FILE`
+writes it, and `AssetLocator::openArchive` mounts it. It does not use the compiled-resource
+container: a game can be far larger than 16 MiB, and entries are read one at a time.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | magic `"SCGA"` |
+| 4 | 2 | format major (1) |
+| 6 | 2 | format minor (0) |
+| 8 | 4 | flags (0) |
+| 12 | 4 | reserved (0) |
+| 16 | 8 | file size |
+| 24 | 8 | index offset |
+| 32 | 8 | index size (the index ends the file) |
+| 40 | 4 | CRC-32 of the index |
+| 44 | 4 | CRC-32 of bytes 0 … 43 |
+| 48 | 16 | reserved (0) |
+| 64 | … | entry data, back to back, in index order |
+| index offset | … | `u32` count, then per entry: path (`u32` length + UTF-8), `u64` offset, `u64` size, `u32` CRC-32 |
+
+Paths are sorted by byte order, each once. There are no timestamps or padding, so the same game
+gives byte-identical archives on every platform and in clean and incremental builds.
+
+Opening checks, before anything else is read:
+- the magic;
+- the version: another major, or a newer minor, is `Unsupported` with a rebuild hint, for
+  example `game archive version 2.0 is not supported (this engine reads 1.0); build the game again`;
+- the header CRC, flags and reserved bytes;
+- the stated size against the file's: a shorter file is
+  `is truncated: the header says N bytes, the file has M`;
+- the index: its range and CRC, its count (at most 2^20 entries), and every path (valid,
+  strictly increasing);
+- the entries' ranges: the first starts at 64, each next where the previous ends, and the last at
+  the index. So every entry lies inside the file and none overlap.
+
+Each entry is checked against its CRC-32 when it is read.
+
 ### Stable release
 
 A formal backwards compatibility and resource migration policy will be established when SCHUIMM's

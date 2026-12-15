@@ -89,6 +89,19 @@ auto locator = locateAssetRoot(defaultAssetRootCandidates(*fs::executablePath())
   tried. For development projects the application passes an explicit root (for example from the
   command line or a project file).
 
+**Game archives.** `AssetLocator::openArchive(file)` mounts a game archive (one `.schuimm` file,
+`Resource/GameArchive.h`, layout in [ResourceFormats.md](ResourceFormats.md#game-archive)) as the
+root. `file` must be absolute.
+
+* Opening reads and validates the header and the index only; an unsupported version or a
+  truncated or damaged file fails here, with an error that names the file.
+* `readBytes` reads one entry from the file when asked, and checks its CRC-32.
+* `info` reports a regular file and the entry's size; `exists` looks the path up in the index.
+* `root()` is the archive file, `archived()` is true, and `resolve(asset)` returns
+  `<file>:<asset>` for messages.
+* Loaders see no difference: a compiled game runs the same from its output directory or from its
+  archive.
+
 The composition root (`main`) creates the locator and passes it on. There is no global asset
 root. The EngineDemo uses `--assets DIR` (absolute) or `locateAssetRoot(defaultAssetRootCandidates(...))`;
 its build copies `Applications/EngineDemo/Assets` next to the executable (into the bundle's

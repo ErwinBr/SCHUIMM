@@ -140,6 +140,13 @@ See [Text.md](Text.md).
     copies every file of the game again (no hard links or partial updates). The archive of
     Phase 3 replaces the directory.
   * On Windows, publishing fails while a running game holds files of the output open.
+  * The game archive stores entries uncompressed, and each read loads a whole entry (a streamed
+    Ogg file is read into memory first, as from a directory). There is no memory mapping and no
+    partial read.
+  * The archive is written after the output swap. If that write fails, the new `Output` stands
+    next to the previous archive; the build reports the error and the next build writes it.
+  * The archive file is not deployed beside ActorDemo yet; `--game FILE` runs it (branded
+    packaging is Phase 4).
   * schuimmc writes the `-o` program file before it commits the output. If that commit fails
     (a rename error), the new program file stays while `Output` keeps the previous game.
   * The tests for links in the cache folders use POSIX symbolic links. Windows junctions take the

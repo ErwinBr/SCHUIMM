@@ -120,12 +120,14 @@ struct BuildOutcome {
     std::set<std::string> converted;
 };
 
-// One schuimmc --game ... --compiled-assets run: a fresh cache object over `cache`.
-BuildOutcome build(const std::string& assets, const std::string& cache)
+// One schuimmc --game ... --compiled-assets run: a fresh cache object over `cache` (and
+// --archive `archive`, when given).
+BuildOutcome build(const std::string& assets, const std::string& cache, const std::string& archive = {})
 {
     const AssetLocator locator = AssetLocator::create(assets).value();
     auto opened = CompiledAssetCache::open(cache);
     REQUIRE(opened.has_value());
+    if (!archive.empty()) REQUIRE(opened->publishArchive(archive).has_value());
     BuildOutcome outcome;
     auto built = compileGame(locator, gamePath, true, &*opened);
     if (!built) {
@@ -1405,4 +1407,146 @@ SCHUIMM_TEST(CompiledAssets_AnimationMapLimitsAreShared)
     }
     writeText(actor, actorText);
     CHECK(build(scratch.assets, scratch.cache).status.has_value());
+}
+
+// The game archive holds exactly the published output, byte for byte, and follows it: a repeat
+// build leaves it alone, a one-clip edit converts one clip and rewrites it with that clip and
+// the manifest changed, and a failed or abandoned build leaves it as it was.
+SCHUIMM_TEST(CompiledAssets_ArchiveHoldsThePublishedGame)
+{
+    const Scratch scratch("compiled-archive");
+    const std::string archive = path::join(scratch.root, "ActorDemo.schuimm");
+    const std::string output = path::join(scratch.cache, "Output");
+    const auto entriesOf = [&]() {
+        std::map<std::string, std::vector<std::byte>> entries;
+        const AssetLocator mounted = AssetLocator::openArchive(archive).value();
+        const auto index = treeContents(output);
+        for (const auto& [file, bytes] : index) {
+            const AssetPath asset = AssetPath::parse(file).value();
+            REQUIRE(mounted.exists(asset));
+            entries.emplace(file, mounted.readBytes(asset).value());
+        }
+        return entries;
+    };
+    const auto first = build(scratch.assets, scratch.cache, archive);
+    REQUIRE(first.status.has_value());
+    CHECK(first.report.archivePublished);
+    CHECK_EQ(first.report.archiveBytes, fileBytes(archive).size());
+    CHECK(entriesOf() == treeContents(output)); // Every file of the output, with its bytes...
+    const AssetLocator mounted = AssetLocator::openArchive(archive).value();
+    CHECK(!mounted.exists(AssetPath::parse("Actors/Puppet/wave.clip.json").value())); // ...and nothing else.
+    const auto published = fileBytes(archive);
+
+    // A repeat build: up to date.
+    const auto repeat = build(scratch.assets, scratch.cache, archive);
+    REQUIRE(repeat.status.has_value());
+    CHECK(!repeat.report.archivePublished);
+    CHECK(fileBytes(archive) == published);
+    // Asking for the archive later writes it even though the output is up to date.
+    REQUIRE(fs::remove(archive).has_value());
+    const auto again = build(scratch.assets, scratch.cache, archive);
+    REQUIRE(again.status.has_value());
+    CHECK(!again.report.published);
+    CHECK(again.report.archivePublished);
+    CHECK(fileBytes(archive) == published);
+
+    // A one-clip edit: one conversion; only the clip and the manifest differ in the new archive.
+    const std::string clip = scratch.asset("Actors/Puppet/wave.clip.json");
+    const std::string good = readText(clip);
+    edit(clip, R"("frame": 8, "value": -150)", R"("frame": 8, "value": -140)");
+    const auto edited = build(scratch.assets, scratch.cache, archive);
+    REQUIRE(edited.status.has_value());
+    CHECK(edited.converted == puppetClips({"wave"}));
+    CHECK(edited.report.archivePublished);
+    const AssetLocator before = [&] {
+        const std::string old = path::join(scratch.root, "Before.schuimm");
+        REQUIRE(fs::writeFile(old, published).has_value());
+        return AssetLocator::openArchive(old).value();
+    }();
+    const AssetLocator after = AssetLocator::openArchive(archive).value();
+    std::vector<std::string> differing;
+    for (const auto& [file, bytes] : treeContents(output)) {
+        const AssetPath asset = AssetPath::parse(file).value();
+        if (before.readBytes(asset).value() != after.readBytes(asset).value()) differing.push_back(file);
+    }
+    CHECK(differing == std::vector<std::string>({"ActorDemo.manifestb", "Actors/Puppet/wave.clipb"}));
+    const auto editedBytes = fileBytes(archive);
+
+    // A failed build and an abandoned one leave it.
+    edit(clip, R"("frame": 8, "value": -140)", R"("frame": -3, "value": -140)");
+    const auto broken = build(scratch.assets, scratch.cache, archive);
+    REQUIRE(!broken.status.has_value());
+    CHECK(fileBytes(archive) == editedBytes);
+    writeText(clip, good);
+    {
+        auto opened = CompiledAssetCache::open(scratch.cache);
+        REQUIRE(opened.has_value());
+        REQUIRE(opened->publishArchive(archive).has_value());
+        auto built = compileGame(AssetLocator::create(scratch.assets).value(), gamePath, true, &*opened);
+        REQUIRE(built.has_value() && (*built)->result.success);
+        opened->abandon();
+    }
+    CHECK(fileBytes(archive) == editedBytes);
+    // Clean and incremental archives are the same bytes.
+    const auto restored = build(scratch.assets, scratch.cache, archive);
+    REQUIRE(restored.status.has_value());
+    CHECK(fileBytes(archive) == published);
+    const std::string clean = path::join(scratch.root, "Clean.schuimm");
+    REQUIRE(build(scratch.assets, path::join(scratch.root, "CleanCache"), clean).status.has_value());
+    CHECK(fileBytes(clean) == published);
+}
+
+// A game runs from its archive as from its directory: same manifest and save fingerprints,
+// every room enters, and saves move between the two.
+SCHUIMM_TEST(CompiledAssets_ArchiveSessionMatchesTheDirectory)
+{
+    const Scratch scratch("compiled-archive-session");
+    const std::string archive = path::join(scratch.root, "ActorDemo.schuimm");
+    REQUIRE(build(scratch.assets, scratch.cache, archive).status.has_value());
+    const AssetLocator directory = AssetLocator::create(path::join(scratch.cache, "Output")).value();
+    const AssetLocator file = AssetLocator::openArchive(archive).value();
+    const std::string saves = path::join(scratch.root, "Saves");
+    const double dt = 1.0 / 60.0;
+    const Image blank = Image::create({640, 360}).value();
+    const auto frames = [&](HeadlessGame& r, int count) {
+        for (int i = 0; i < count; ++i) {
+            r.session->update(dt);
+            r.host.update(dt);
+            r.session->runtime().context().completeCaptures(blank);
+        }
+    };
+    const auto settle = [&](HeadlessGame& r) {
+        for (int i = 0; i < 600 && r.session->snapshotIneligibility(); ++i) frames(r, 1);
+        REQUIRE(!r.session->snapshotIneligibility().has_value());
+    };
+    const auto roomId = [](HeadlessGame& r) {
+        const auto* active = r.session->runtime().activeRoom();
+        return active != nullptr ? active->resource().id : std::string();
+    };
+    auto fromDirectory = startHeadless(nullptr, &directory, saves);
+    REQUIRE(fromDirectory.has_value());
+    auto fromFile = startHeadless(nullptr, &file, saves);
+    if (!fromFile) std::printf("    %s\n", fromFile.error().message.c_str());
+    REQUIRE(fromFile.has_value());
+    CHECK((*fromFile)->session->manifest() == (*fromDirectory)->session->manifest());
+    CHECK((*fromFile)->session->snapshotCompatibility() == (*fromDirectory)->session->snapshotCompatibility());
+    for (const ManifestRoom& room : (*fromFile)->session->manifest().rooms) {
+        auto entered = (*fromFile)->session->runtime().enterRoom(room.path);
+        if (!entered) std::printf("    %s\n", entered.error().message.c_str());
+        REQUIRE(entered.has_value());
+        frames(**fromFile, 10);
+        CHECK_EQ(roomId(**fromFile), room.id);
+    }
+    REQUIRE((*fromFile)->session->runtime().enterRoom(AssetPath::parse("Rooms/Hall.room.json").value()).has_value());
+    settle(**fromFile);
+    REQUIRE((*fromFile)->session->writeSave("from_file", "From the game file").has_value());
+    REQUIRE((*fromDirectory)->session->runtime().enterRoom(AssetPath::parse("Rooms/Garden.room.json").value()).has_value());
+    settle(**fromDirectory);
+    REQUIRE((*fromDirectory)->session->writeSave("from_directory", "From the directory").has_value());
+    REQUIRE((*fromDirectory)->session->loadSave("from_file").has_value());
+    frames(**fromDirectory, 2);
+    CHECK_EQ(roomId(**fromDirectory), std::string("hall"));
+    REQUIRE((*fromFile)->session->loadSave("from_directory").has_value());
+    frames(**fromFile, 2);
+    CHECK_EQ(roomId(**fromFile), std::string("garden"));
 }

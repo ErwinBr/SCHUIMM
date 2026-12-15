@@ -218,7 +218,9 @@ leaves the last good output. The deployment puts that output in `CompiledAssets`
 `Assets`, and ActorDemo runs the game from it alone. This step runs on every build, so a file
 missing from either copy comes back; an unchanged game converts nothing.
 `--json-resources` forces the JSON files, and `--compiled-assets PATH` names another compiled
-root. Details: [Adventure.md](Documentation/Architecture/Adventure.md#compiled-resources).
+root. The build also writes the whole game as one file,
+`<build>/Applications/ActorDemo/CompiledAssets/<config>/ActorDemo.schuimm`, which
+`ActorDemo --game FILE` runs on its own. Details: [Adventure.md](Documentation/Architecture/Adventure.md#compiled-resources).
 
 ## Verification status
 

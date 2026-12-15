@@ -44,13 +44,14 @@ endif()
 # file stands for its many outputs): schuimmc checks every resource against its record (an
 # unchanged game converts nothing and leaves Output alone; a file missing from Output is
 # published again), then the deployed CompiledAssets is replaced by Output. So both recover
-# from a deleted file without relinking the executable.
+# from a deleted file without relinking the executable. The step also writes the whole game as
+# one file, <cache>/ActorDemo.schuimm (run it with ActorDemo --game FILE); it is not deployed.
 option(SCHUIMM_ACTORDEMO_COMPILED_ASSETS "Build and deploy ActorDemo with compiled resources" OFF)
 set(actor_demo_compiled_cache "${CMAKE_CURRENT_BINARY_DIR}/CompiledAssets/$<CONFIG>")
 if(SCHUIMM_ACTORDEMO_COMPILED_ASSETS)
     add_custom_target(ActorDemoCompiledAssets
         COMMAND "$<TARGET_FILE:schuimmc>" --game ActorDemo.game.json --assets "${CMAKE_CURRENT_SOURCE_DIR}/Assets"
-                --compiled-assets "${actor_demo_compiled_cache}"
+                --compiled-assets "${actor_demo_compiled_cache}" --archive "${actor_demo_compiled_cache}/ActorDemo.schuimm"
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${actor_demo_compiled_destination}"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${actor_demo_compiled_cache}/Output" "${actor_demo_compiled_destination}"
         DEPENDS schuimmc

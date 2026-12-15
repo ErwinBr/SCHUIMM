@@ -39,6 +39,7 @@ struct Options {
     // "CompiledAssets" beside the asset root's location, if any. --json-resources: always the
     // JSON files from the asset root.
     std::string compiledRoot;
+    std::string gameFile; // --game: a game archive (absolute).
     bool jsonResources = false;
     std::string screenshotPath; // With frames: the last frame as a PPM image.
     std::string saveDirectory;  // --save-dir: where the game's saves go (default: the user's data directory).

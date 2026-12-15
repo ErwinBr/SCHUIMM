@@ -215,6 +215,30 @@ the resulting manifest.
 without a loose asset tree. The generated directory and archive return the same save fingerprints.
 An unsupported version or truncated archive produces a clear launch error.
 
+**Status.**
+- **Format:** the game archive (`Resource/GameArchive.h`,
+  [ResourceFormats.md](ResourceFormats.md#game-archive)) has a 64-byte header, the entry data
+  uncompressed and back to back, and a sorted index at the end with each entry's offset, size and
+  CRC-32.
+- **Building it:** `schuimmc --archive FILE` (with `--compiled-assets`) writes it from the files
+  `planGameOutput` lists, the same bytes as `DIR/Output`. It is encoded in `prepare()` and
+  written atomically by `commit()` after the output swap, only when its bytes changed. A failed
+  or abandoned build leaves it.
+- **Mounting it:** `AssetLocator::openArchive` validates the header and index when opening and
+  reads entries on demand. ActorDemo runs a game file with `--game FILE`, and the ActorDemo build
+  writes `<cache>/ActorDemo.schuimm`.
+- **Acceptance, checked by tests:**
+  - every platform's CLI test produces the same archive bytes;
+  - `CompiledAssets_ArchiveSessionMatchesTheDirectory`: equal manifests and save fingerprints;
+    saves move both ways between the directory and the file;
+  - `GameArchive_RefusesDamagedFiles`: every truncation and an unsupported version fail at open.
+- **Decisions:**
+  - **Index at the end:** the writer can stream the data first.
+  - **CRC-32 per entry, checked on read:** cheap enough for media, and it catches a damaged
+    entry without reading the whole file at launch.
+  - **No compression yet.**
+  - **The archive is not deployed:** branded packaging is Phase 4.
+
 ## Phase 4. Export a branded launcher
 
 - Add project export settings for the application name, application identifier, icon and game
