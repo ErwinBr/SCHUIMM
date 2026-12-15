@@ -15,8 +15,6 @@ namespace schuimm::adventure {
 
 namespace {
 
-// Media files can be large (music); a game file larger than this is not a supported asset.
-constexpr std::uint64_t maxHashedFileBytes = 1ull << 30;
 
 class Collector {
 public:
@@ -114,7 +112,7 @@ public:
             if (kind == ManifestKind::Program && program) {
                 bytes = *program;
             } else {
-                auto file = locator_.readBytes(path, maxHashedFileBytes);
+                auto file = locator_.readBytes(path, maxManifestFileBytes);
                 if (!file) return std::unexpected(file.error());
                 read = std::move(*file);
                 bytes = read;

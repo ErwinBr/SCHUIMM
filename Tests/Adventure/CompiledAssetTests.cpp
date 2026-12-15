@@ -128,6 +128,34 @@ BuildOutcome build(const std::string& assets, const std::string& cache)
     return outcome;
 }
 
+// A headless game session (no window, textures or audio) of the demo game.
+struct HeadlessGame {
+    Logger logger{LogLevel::Off};
+    script::ScriptHost host{logger};
+    std::optional<AdventureNatives> natives;
+    std::unique_ptr<GameSession> session;
+
+    ~HeadlessGame()
+    {
+        if (session) host.stopAll();
+    }
+};
+
+Result<std::unique_ptr<HeadlessGame>> startHeadless(const AssetLocator* assets, const AssetLocator* compiled,
+                                                    const std::string& saves)
+{
+    auto running = std::make_unique<HeadlessGame>();
+    auto natives = AdventureNatives::bind(running->host.natives());
+    REQUIRE(natives.has_value());
+    running->natives.emplace(std::move(*natives));
+    auto created = GameSession::create({.host = &running->host, .natives = &*running->natives, .assets = assets,
+                                        .compiledAssets = compiled, .game = gamePath,
+                                        .presentation = {.virtualResolution = {640, 360}}, .saveDirectory = saves});
+    if (!created) return std::unexpected(created.error());
+    running->session = std::move(*created);
+    return running;
+}
+
 std::set<std::string> puppetClips(std::initializer_list<std::string_view> names)
 {
     std::set<std::string> out;
@@ -139,8 +167,11 @@ std::vector<std::string> outputFiles(const std::string& cache)
 {
     const auto entries = fs::listDirectory(path::join(cache, "Output/Actors/Puppet"));
     REQUIRE(entries.has_value());
+    // The compiled resources only: the puppet's images are staged there too.
     std::vector<std::string> names;
-    for (const auto& entry : *entries) names.push_back(entry.name);
+    for (const auto& entry : *entries) {
+        if (!entry.name.ends_with(".png")) names.push_back(entry.name);
+    }
     return names;
 }
 
@@ -842,24 +873,8 @@ SCHUIMM_TEST(CompiledResources_RuntimeManifest)
     };
     removeJson(removeJson, scratch.assets);
     const AssetLocator compiled = AssetLocator::create(path::join(scratch.cache, "Output")).value();
-    struct Running {
-        Logger logger{LogLevel::Off};
-        script::ScriptHost host{logger};
-        std::optional<AdventureNatives> natives;
-        std::unique_ptr<GameSession> session;
-    };
-    const auto start = [&](const AssetLocator* compiledRoot) -> Result<std::unique_ptr<Running>> {
-        auto running = std::make_unique<Running>();
-        auto natives = AdventureNatives::bind(running->host.natives());
-        REQUIRE(natives.has_value());
-        running->natives.emplace(std::move(*natives));
-        auto created = GameSession::create({.host = &running->host, .natives = &*running->natives, .assets = &sources,
-                                            .compiledAssets = compiledRoot, .game = gamePath,
-                                            .presentation = {.virtualResolution = {640, 360}},
-                                            .saveDirectory = path::join(scratch.root, "Saves")});
-        if (!created) return std::unexpected(created.error());
-        running->session = std::move(*created);
-        return running;
+    const auto start = [&](const AssetLocator* compiledRoot) {
+        return startHeadless(&sources, compiledRoot, path::join(scratch.root, "Saves"));
     };
     CHECK(!start(nullptr).has_value());
     {
@@ -882,8 +897,103 @@ SCHUIMM_TEST(CompiledResources_RuntimeManifest)
     REQUIRE(unoptimised.has_value() && (*unoptimised)->result.success);
     const auto other = script::writeBytecode((*unoptimised)->result.module);
     REQUIRE(other.has_value() && *other != *program);
-    REQUIRE(fs::writeFile(scratch.asset("Scripts/ActorDemo.schb"), *other).has_value());
+    REQUIRE(fs::writeFile(path::join(scratch.cache, "Output/Scripts/ActorDemo.schb"), *other).has_value());
     auto stale = start(&compiled);
     REQUIRE(!stale.has_value());
     CHECK(stale.error().message.find("is not the one the game's manifest was made from") != std::string::npos);
+}
+
+// Staging: the build copies the program and every media file into the output, so the output is
+// a complete game. A repeat build copies nothing; a changed or missing file is copied again
+// (alone); a compiled session runs, saves and loads with the authored asset root gone.
+SCHUIMM_TEST(CompiledAssets_StagedProgramAndMedia)
+{
+    const Scratch scratch("compiled-staging");
+    const AssetLocator sources = AssetLocator::create(scratch.assets).value();
+    const std::string output = path::join(scratch.cache, "Output");
+    auto opened = CompiledAssetCache::open(scratch.cache);
+    REQUIRE(opened.has_value());
+    auto built = compileGame(sources, gamePath, true, &*opened);
+    REQUIRE(built.has_value() && (*built)->result.success && (*built)->manifest.has_value());
+    const GameManifest manifest = *(*built)->manifest;
+    const auto program = script::writeBytecode((*built)->result.module);
+    REQUIRE(program.has_value());
+
+    std::size_t staged = 0;
+    for (const ManifestEntry& entry : manifest.entries) {
+        const auto bytes = fs::readFile(path::join(output, entry.path.view()));
+        if (entry.role() == ManifestRole::Resource) {
+            CHECK(!bytes.has_value()); // Resources are compiled, not copied.
+            continue;
+        }
+        ++staged;
+        REQUIRE(bytes.has_value());
+        CHECK(Sha256::of(*bytes) == entry.digest);
+        if (entry.role() == ManifestRole::Media) CHECK(*bytes == fileBytes(scratch.asset(entry.path.view())));
+    }
+    CHECK(fs::readFile(path::join(output, "Scripts/ActorDemo.schb")).value() == *program);
+    CHECK_EQ(opened->report().copied, staged);
+    CHECK_EQ(opened->report().unchanged, std::size_t{0});
+    CHECK_EQ(staged + demoResourceCount, manifest.entries.size()); // Every file but the compiled resources.
+
+    // A repeat build copies nothing.
+    const auto repeat = build(scratch.assets, scratch.cache);
+    REQUIRE(repeat.status.has_value());
+    CHECK_EQ(repeat.report.copied, std::size_t{0});
+    CHECK_EQ(repeat.report.unchanged, staged);
+
+    // A changed sound and a deleted staged image are copied again, alone.
+    const std::string sound = "Audio/Effects/chime.wav";
+    REQUIRE(fs::fileInfo(scratch.asset(sound)).has_value());
+    std::vector<std::byte> changed = fileBytes(scratch.asset(sound));
+    changed[changed.size() - 1] ^= std::byte{1}; // The last sample.
+    REQUIRE(fs::writeFile(scratch.asset(sound), changed).has_value());
+    REQUIRE(fs::remove(path::join(output, "Rooms/Hall/background.png")).has_value());
+    const auto edited = build(scratch.assets, scratch.cache);
+    REQUIRE(edited.status.has_value());
+    CHECK_EQ(edited.report.copied, std::size_t{2});
+    CHECK_EQ(edited.report.converted, std::size_t{0});
+    CHECK(fs::readFile(path::join(output, sound)).value() == changed);
+    CHECK(fs::fileInfo(path::join(output, "Rooms/Hall/background.png")).has_value());
+
+    // The compiled output alone: no asset root at all.
+    const auto removeTree = [](const auto& self, const std::string& directory) -> void {
+        const auto entries = fs::listDirectory(directory);
+        REQUIRE(entries.has_value());
+        for (const fs::DirectoryEntry& entry : *entries) {
+            const std::string file = path::join(directory, entry.name);
+            if (entry.type == fs::FileType::Directory) self(self, file);
+            else REQUIRE(fs::remove(file).has_value());
+        }
+        REQUIRE(fs::remove(directory).has_value());
+    };
+    removeTree(removeTree, scratch.assets);
+    REQUIRE(!fs::fileInfo(scratch.assets).has_value());
+    const AssetLocator compiled = AssetLocator::create(output).value();
+    const std::string saves = path::join(scratch.root, "Saves");
+    auto running = startHeadless(nullptr, &compiled, saves);
+    if (!running) std::printf("    %s\n", running.error().message.c_str());
+    REQUIRE(running.has_value());
+    GameSession& session = *(*running)->session;
+    for (const ManifestRoom& room : manifest.rooms) {
+        auto entered = session.runtime().enterRoom(room.path);
+        if (!entered) std::printf("    %s\n", entered.error().message.c_str());
+        CHECK(entered.has_value());
+    }
+    REQUIRE(session.runtime().enterRoom(AssetPath::parse("Rooms/Garden.room.json").value()).has_value());
+    const Image blank = Image::create({640, 360}).value();
+    for (int i = 0; i < 600 && session.snapshotIneligibility(); ++i) {
+        session.update(1.0 / 60.0);
+        (*running)->host.update(1.0 / 60.0);
+        session.runtime().context().completeCaptures(blank);
+    }
+    REQUIRE(!session.snapshotIneligibility().has_value());
+    REQUIRE(session.writeSave("staged", "Staged").has_value());
+    REQUIRE(session.runtime().enterRoom(AssetPath::parse("Rooms/Hall.room.json").value()).has_value());
+    auto loaded = session.loadSave("staged");
+    if (!loaded) std::printf("    %s\n", loaded.error().message.c_str());
+    REQUIRE(loaded.has_value());
+    session.update(1.0 / 60.0);
+    (*running)->host.update(1.0 / 60.0);
+    CHECK_EQ(session.runtime().activeRoom()->resource().id, std::string("garden"));
 }

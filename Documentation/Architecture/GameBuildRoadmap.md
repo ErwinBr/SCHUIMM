@@ -79,8 +79,8 @@ next successful output. A failed build leaves the last successful output playabl
 - **Stage C** (actors, items and the game definition): `*.actor.json`, `*.item.json` and
   `*.game.json` compile to `*.actorb`, `*.itemb` and `*.gameb`
   ([ResourceFormats.md](ResourceFormats.md#compiled-actors-items-and-game-definitions)). Every
-  authored resource kind now has a compiled form; the program, fonts, images and audio are still
-  read from the asset root.
+  authored resource kind now has a compiled form; the program, fonts, images and audio were still
+  read from the asset root until stage E.
 
 - **Stage D** (the runtime manifest): a successful build writes the game's content manifest to
   `<game>.manifestb` ([ResourceFormats.md](ResourceFormats.md#runtime-manifest)): the game id,
@@ -90,7 +90,13 @@ next successful output. A failed build leaves the last successful output playabl
   it, so a compiled game no longer needs any authored resource; a stale program, a mismatched
   room list or a room whose id changed is refused.
 
-Still to come: staging bytecode and media; publishing with orphan removal.
+- **Stage E** (staging the program and media): a successful build copies the program (its own
+  bytecode) and every media file of the manifest into the output at their logical paths, before
+  it writes the manifest; files already there with the manifest's digest are not written again.
+  The output is now a complete game: a compiled session reads everything from it, and ActorDemo
+  runs from a deployed `CompiledAssets` without `Assets`.
+
+Still to come: publishing with orphan removal.
 
 Decisions so far:
 - **Typed records, not a generic document.** The higher-level resources are stored as the
@@ -130,6 +136,11 @@ Decisions so far:
   build, which reads each referenced file once to hash it (the program from memory), and is
   written whole; it records authored digests only. The compiled file of an entry follows from
   its path and kind, so publishing (stage F) can list the output from it.
+- **Staging copies, it does not convert.** Media are used as authored (no image or audio
+  conversion), compared by the manifest's SHA-256 against what is already in the output, and
+  the manifest is written last, so a new manifest always lists files that are present. A
+  compiled session uses the output as its only asset root; `GameSessionEnvironment::assets` is
+  for the JSON mode.
 - **Startup trusts the build, and checks what can go stale cheaply.** Rooms are registered from
   the manifest and loaded when entered; the program is hashed (it is read anyway) and compared
   with the manifest; a room's id is compared when it loads.

@@ -8,13 +8,16 @@
 // (*.actor.json -> *.actorb, Room/ActorRecords.h), items (*.item.json -> *.itemb) and the game
 // definition (*.game.json -> *.gameb, both GameRecords.h) and keeps one output per logical
 // resource, reused while everything the conversion read stays the same. A successful build also
-// writes the runtime manifest (*.manifestb, RuntimeManifest.h) next to the compiled game.
+// stages the program and the media the game references into the output and then writes the
+// runtime manifest (*.manifestb, RuntimeManifest.h) next to the compiled game, so the output is
+// a complete asset root for the compiled game.
 // The build reaches each resource the way the game does: rooms, interfaces, the actors placed in
 // rooms, and every animation resource a scene, an item or a cursor names. Tools only (schuimm_game_build): the runtime reads the outputs
 // with room::compiledResourceSources and never links this.
 //
 //   DIR/Output/<path>.clipb (.spritesb, ...)       the compiled asset root the runtime reads
 //   DIR/Output/<game>.manifestb                     the runtime manifest
+//   DIR/Output/<program>.schb, images, fonts, audio  staged as they are (stage())
 //   DIR/Records/<path>.json.record                  what each output was made from (below)
 //
 // A record holds the reuse key, the SHA-256 of the output and the dependencies the conversion
@@ -75,6 +78,11 @@ struct CompiledAssetReport {
     std::size_t converted = 0; // Each resource once per build, however often it is loaded.
     std::size_t reused = 0;
     std::vector<AssetPath> convertedAssets; // In conversion order.
+    // The program and media staged into the output (stage()): copied, or already there with the
+    // same bytes.
+    std::size_t copied = 0;
+    std::size_t unchanged = 0;
+    std::vector<AssetPath> copiedFiles; // Sorted by path.
 };
 
 class CompiledAssetCache {
@@ -89,6 +97,12 @@ public:
     [[nodiscard]] const std::string& directory() const noexcept { return directory_; }
     // DIR/Output: the compiled asset root for the runtime.
     [[nodiscard]] const std::string& outputDirectory() const noexcept { return output_; }
+    // Copies the program and every media file of `manifest` (images, fonts, audio) into
+    // DIR/Output at their logical paths, so the output is a complete asset root: `program` is
+    // the program's bytes (the build's own bytecode), the media are read from `sources`. A file
+    // already there with the manifest's digest is left as it is; others are written atomically.
+    // A media file that changed since the manifest hashed it is InvalidData (build again).
+    [[nodiscard]] Status stage(const AssetLocator& sources, const GameManifest& manifest, std::span<const std::byte> program);
     // Writes the runtime manifest of `game` (RuntimeManifest.h) to DIR/Output, atomically.
     [[nodiscard]] Status writeRuntimeManifest(const AssetPath& game, const GameManifest& manifest);
 

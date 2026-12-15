@@ -489,6 +489,8 @@ script compiler and the runtime don't depend on it.
 | Path | Contents |
 |---|---|
 | `DIR/Output/<path>.clipb`, `.spritesb`, `.rigb`, `.animb`, `.roomb`, `.interfaceb`, `.actorb`, `.itemb`, `.gameb` | the compiled asset root the runtime reads, one binary per logical resource (`Actors/Hero/walk.clip.json` → `Actors/Hero/walk.clipb`, `Actors/Hero/hero.actor.json` → `Actors/Hero/hero.actorb`, `Rooms/Hall.room.json` → `Rooms/Hall.roomb`, `Game.game.json` → `Game.gameb`, ...; layouts in [ResourceFormats.md](ResourceFormats.md#generated-binary-formats)) |
+| `DIR/Output/<game>.manifestb` | the runtime manifest (below) |
+| `DIR/Output/<program>.schb`, images, fonts, audio | the program and the media the game references, staged as they are at their logical paths |
 | `DIR/Records/<path>.json.record` | what that output was made from |
 
 A room, spritesheet, animation resource, actor or game named `X.json` (without `.room`,
@@ -571,8 +573,17 @@ session read every compiled kind through `compiledGameResourceSources`
 definition, room loading, actors, items and cursors.
 The binaries decode into the same `GameResource`, `ItemDefinition`, `ActorResource`,
 `SpriteSheet`, `Rig`, `AnimationResource`, `KeyframeClip`, `RoomResource` and
-`InterfaceResource`; binding a clip to each rig is unchanged. The program, fonts, images and
-audio are still read from the asset root.
+`InterfaceResource`; binding a clip to each rig is unchanged.
+
+**Staging.** A successful build also copies the program (the bytecode it just compiled) and every
+media file the game references (images, fonts, audio: the manifest's media entries) into
+`DIR/Output` at their logical paths. A file already there with the manifest's digest is left as
+it is, others are written atomically; schuimmc reports
+`staged program and media: 86 copied, 0 unchanged`, and a repeat build copies nothing. So
+`DIR/Output` is a complete asset root for the compiled game: with `compiledAssets` set, the
+session reads everything from it (the program, fonts, images and audio too) and
+`GameSessionEnvironment::assets` is not used (it may be null). The host's image cache should read
+from the same root.
 A compiled room's referenced files are not checked again when it loads (the build did that); a
 missing one is reported when the room loads it.
 
@@ -581,15 +592,14 @@ missing one is reported when the room loads it.
 `Adventure/RuntimeManifest.h`, [ResourceFormats.md](ResourceFormats.md#runtime-manifest)): the
 game id, every file the game references with its kind and the SHA-256 of its authored bytes,
 the rooms' ids and paths, and the save fingerprints. Its program entry hashes the bytecode the
-build just compiled, so it matches the `.schb` schuimmc writes with `-o`. A repeat build writes
+build just compiled, which is the program staged beside it. A repeat build writes
 the same bytes; a failed build leaves the previous manifest. schuimmc reports it as
 `runtime manifest: 142 files, 5 rooms`.
 
 A compiled session reads this manifest instead of walking the resources and hashing the
 authored files ([Snapshots.md](Snapshots.md#the-content-manifest)), and registers the game's
 rooms from it instead of loading every room at startup; a room loads when it is entered. So a
-compiled game needs no authored resource at all, only the compiled output, the program and the
-media. The runtime refuses a stale manifest:
+compiled game needs nothing but its output directory. The runtime refuses a stale manifest:
 
 - a program that is not the one the manifest was made from (its program fingerprint differs):
   `ActorDemo.game.json: the program 'Scripts/ActorDemo.schb' is not the one the game's manifest
@@ -620,9 +630,11 @@ compiled mode.
 **ActorDemo.** Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_ASSETS=ON`. The game build then
 caches the compiled resources in `<build>/Applications/ActorDemo/CompiledAssets/<config>`, and
 the deployment copies `Output/` to `CompiledAssets` next to `Assets` (in the macOS bundle,
-`Contents/Resources/CompiledAssets`). When ActorDemo finds that directory, it uses it.
+`Contents/Resources/CompiledAssets`). When ActorDemo finds that directory, it runs the game from
+it alone; `Assets` need not exist. (`LocalAssets` overrides apply to the deployed `Assets` only:
+the build stages the repository's files.)
 
-- `--compiled-assets PATH` names another compiled root.
+- `--compiled-assets PATH` names another compiled root; no asset root is needed then.
 - `--json-resources` ignores a deployed one.
 - The log line `Game session started in … ms (resources: compiled, …)` shows the mode.
 

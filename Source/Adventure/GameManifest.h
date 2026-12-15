@@ -40,6 +40,9 @@
 
 namespace schuimm::adventure {
 
+// Media files can be large (music); a game file larger than this is not a supported asset.
+inline constexpr std::uint64_t maxManifestFileBytes = 1ull << 30;
+
 enum class ManifestRole : std::uint8_t { Program, Resource, Media };
 
 // What a manifest entry is. The authored resource kinds compile to their own binaries

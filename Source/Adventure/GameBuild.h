@@ -93,7 +93,8 @@ struct GameBuild {
 // prints them with their files), and result.success is false then. With `compiledAssets`, the
 // game's resources are converted or reused through that cache (CompiledAssets.h; its report()
 // counts them), a resource that does not convert is a discovery failure, and a successful
-// compilation writes the runtime manifest to the compiled output (an Error when it cannot).
+// compilation stages the program and the media into the compiled output and writes the runtime
+// manifest there (an Error when it cannot).
 [[nodiscard]] Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, const AssetPath& game,
                                                              bool optimize = true,
                                                              CompiledAssetCache* compiledAssets = nullptr);

@@ -62,7 +62,8 @@ constexpr const char* usage =
     "                 spritesheets, keyframe clips) into DIR (absolute), reusing each\n"
     "                 one whose inputs are unchanged; the runtime reads DIR/Output\n"
     "  --list-converted\n"
-    "                 With --compiled-assets: list each resource converted in this run\n"
+    "                 With --compiled-assets: list each resource converted and each\n"
+    "                 file staged in this run\n"
     "  --source-root DIR\n"
     "                 Name each source by its path relative to DIR, as resources refer\n"
     "                 to it (default: the path as given)\n"
@@ -335,6 +336,10 @@ int main(int argc, char** argv)
         std::printf("compiled resources: %zu converted, %zu reused -> %s\n", report.converted, report.reused,
                     compiledAssets->outputDirectory().c_str());
         if (gameBuild && gameBuild->manifest) {
+            if (options.listConverted) {
+                for (const AssetPath& file : report.copiedFiles) std::printf("staged %s\n", file.string().c_str());
+            }
+            std::printf("staged program and media: %zu copied, %zu unchanged\n", report.copied, report.unchanged);
             std::printf("runtime manifest: %zu files, %zu rooms\n", gameBuild->manifest->entries.size(),
                         gameBuild->manifest->rooms.size());
         }

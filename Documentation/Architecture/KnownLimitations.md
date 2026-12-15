@@ -125,20 +125,19 @@ See [Text.md](Text.md).
   Symbolic links inside the root are followed.
 * No packed asset archives, hot reloading or asset database; the asset path is the resource's
   identity.
-* Compiled assets (GameBuildRoadmap.md, Phase 1 and Phase 2 stages A to D) cover every authored
+* Compiled assets (GameBuildRoadmap.md, Phase 1 and Phase 2 stages A to E) cover every authored
   resource kind: the game definition, rooms, interfaces, actors, items, animation resources,
   rigs, spritesheets and keyframe clips.
-  * The program, fonts, images and audio are still read from the asset root.
+  * The build stages the program and the media into the output from the authored asset root,
+    so `ActorDemo/LocalAssets` overrides (art that is not in the repository) are not in the
+    compiled game.
   * Resources are compiled only when the game build reaches them: the game definition, a listed
     room, interface or item, an actor placed in a listed room, or a cursor. An actor or animation
     resource only a script names (none can yet) would be missing in compiled mode.
-  * Outputs of resources the game no longer uses stay in the cache directory; nothing publishes
-    or prunes a complete output.
-  * The runtime manifest names the program by its fingerprint: a compiled game built without
-    writing that program (schuimmc `-o`) to the asset root refuses to start. Staging the
-    program and the media in the output is the next stage.
-  * A failed build can leave a mix in the output: resources it converted before failing next to
-    the previous runtime manifest. Publishing a complete output only after a successful build is
+  * Outputs of resources and staged files the game no longer uses stay in the output directory;
+    nothing publishes or prunes a complete output.
+  * A failed build can leave a mix in the output: resources it converted (and files it staged)
+    before failing next to the previous runtime manifest. Publishing a complete output only after a successful build is
     a later stage.
   * A compiled room's referenced files are not checked when it loads; the game build checked
     them, and a missing one is reported when the room loads it.

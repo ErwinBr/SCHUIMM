@@ -45,12 +45,13 @@ namespace schuimm::adventure {
 struct GameSessionEnvironment {
     script::ScriptHost* host = nullptr;      // Required.
     AdventureNatives* natives = nullptr;     // Required: bound to the host's registry.
-    const AssetLocator* assets = nullptr;    // Required.
+    const AssetLocator* assets = nullptr;    // Required, unless compiledAssets is set.
     // Optional: the compiled asset root (schuimmc --game ... --compiled-assets DIR writes
-    // DIR/Output). Set, the game definition, items, actors, animations, rooms and interfaces are
-    // read from it (compiledGameResourceSources), never from their JSON, and so is the runtime
-    // manifest (RuntimeManifest.h), which gives the save fingerprints (those of the authored
-    // files) and the rooms' ids without reading the authored tree.
+    // DIR/Output). Set, the game is read from it alone and `assets` is not used: the game
+    // definition, items, actors, animations, rooms and interfaces (compiledGameResourceSources),
+    // the runtime manifest (RuntimeManifest.h; the save fingerprints, those of the authored
+    // files, and the rooms' ids), and the program and media the build staged there. The host's
+    // image cache (`images`) should read from the same root.
     const AssetLocator* compiledAssets = nullptr;
     std::optional<AssetPath> game;           // Required: the *.game.json resource.
     ResourceCache<Image>* images = nullptr;  // Optional (cursor and room images).

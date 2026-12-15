@@ -39,8 +39,8 @@ GameSession::~GameSession()
 
 Result<std::unique_ptr<GameSession>> GameSession::create(GameSessionEnvironment environment)
 {
-    if (environment.host == nullptr || environment.natives == nullptr || environment.assets == nullptr ||
-        !environment.game) {
+    if (environment.host == nullptr || environment.natives == nullptr ||
+        (environment.assets == nullptr && environment.compiledAssets == nullptr) || !environment.game) {
         return makeError(ErrorCode::InvalidArgument, "a game session needs a script host, natives, assets and a game");
     }
     // A compiled game reads the manifest the build wrote; the loose game hashes its files now.
@@ -79,7 +79,9 @@ Status GameSession::startRuntime()
 {
     const GameSessionEnvironment& e = environment_;
     if (!e.presentation.virtualResolution.isEmpty()) camera_.setViewport(e.presentation.virtualResolution);
-    auto created = AdventureRuntime::create(*e.host, *e.natives, *e.assets, *e.game, &camera_, e.images, e.audio,
+    // A compiled game's output is a complete asset root: the program and the media are there too.
+    const AssetLocator& root = e.compiledAssets != nullptr ? *e.compiledAssets : *e.assets;
+    auto created = AdventureRuntime::create(*e.host, *e.natives, root, *e.game, &camera_, e.images, e.audio,
                                             resourceSources(e), &manifest_);
     if (!created) return std::unexpected(created.error());
     runtime_ = std::move(*created);

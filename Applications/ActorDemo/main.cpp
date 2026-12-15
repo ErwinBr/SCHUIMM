@@ -30,8 +30,8 @@ constexpr const char* usage =
     "  --auto          start the game's auto_tour() (a scripted tour of the game)\n"
     "  --assets PATH   asset root (default: next to the executable)\n"
     "  --compiled-assets PATH\n"
-    "                  compiled asset root: the game definition, rooms, interfaces,\n"
-    "                  actors, items and animations load from it (default: a\n"
+    "                  compiled game (schuimmc --compiled-assets output): the whole\n"
+    "                  game loads from it, no asset root needed (default: a\n"
     "                  deployed CompiledAssets next to the asset root, if any)\n"
     "  --json-resources\n"
     "                  load the JSON files even if compiled resources are deployed\n"
@@ -99,35 +99,53 @@ int main(int argc, char** argv)
     Logger logger(LogLevel::Info);
     logger.addSink(std::make_unique<ConsoleSink>());
 
-    auto assets = [&]() -> Result<AssetLocator> {
-        if (!options->assetRoot.empty()) return AssetLocator::create(options->assetRoot);
-        auto executable = fs::executablePath();
-        if (!executable) return std::unexpected(executable.error());
-        return locateAssetRoot(defaultAssetRootCandidates(*executable));
-    }();
-    if (!assets) {
-        logger.error("ActorDemo", concat("Assets not found: ", describe(assets.error())));
-        return 1;
-    }
-    // Compiled resources: explicit, or deployed next to the asset root by a build with
-    // SCHUIMM_ACTORDEMO_COMPILED_ASSETS (never looked up in the working directory).
-    std::optional<AssetLocator> compiled;
     if (!options->compiledRoot.empty() && options->jsonResources) {
         std::fprintf(stderr, "--compiled-assets and --json-resources exclude each other\n\n%s", usage);
         return 2;
     }
+    // Where the asset root is (or would be): --assets, or next to the executable / in the bundle.
+    std::vector<std::string> candidates;
+    if (!options->assetRoot.empty()) {
+        candidates.push_back(options->assetRoot);
+    } else if (auto executable = fs::executablePath()) {
+        candidates = defaultAssetRootCandidates(*executable);
+    } else {
+        logger.error("ActorDemo", concat("Assets not found: ", describe(executable.error())));
+        return 1;
+    }
+    // The game's files: an explicit compiled root; else a compiled output deployed beside the
+    // asset root by a build with SCHUIMM_ACTORDEMO_COMPILED_ASSETS (a complete game: the asset
+    // root need not exist); else the authored asset root. Never looked up in the working
+    // directory.
+    bool compiled = false;
+    std::optional<AssetLocator> root;
     if (!options->compiledRoot.empty()) {
         auto locator = AssetLocator::create(options->compiledRoot);
         if (!locator) {
             logger.error("ActorDemo", concat("Compiled assets not found: ", describe(locator.error())));
             return 1;
         }
-        compiled = std::move(*locator);
+        root = std::move(*locator);
+        compiled = true;
     } else if (!options->jsonResources) {
-        const std::string deployed = path::join(path::parent(assets->root()), "CompiledAssets");
-        if (auto info = fs::fileInfo(deployed); info && info->type == fs::FileType::Directory) {
-            if (auto locator = AssetLocator::create(deployed)) compiled = std::move(*locator);
+        for (const std::string& candidate : candidates) {
+            const std::string deployed = path::join(path::parent(candidate), "CompiledAssets");
+            if (auto info = fs::fileInfo(deployed); info && info->type == fs::FileType::Directory) {
+                if (auto locator = AssetLocator::create(deployed)) {
+                    root = std::move(*locator);
+                    compiled = true;
+                    break;
+                }
+            }
         }
+    }
+    if (!root) {
+        auto assets = locateAssetRoot(candidates);
+        if (!assets) {
+            logger.error("ActorDemo", concat("Assets not found: ", describe(assets.error())));
+            return 1;
+        }
+        root = std::move(*assets);
     }
 
     auto platform = createNativePlatform(logger);
@@ -172,7 +190,7 @@ int main(int argc, char** argv)
 
     int exitCode = 0;
     {
-        actordemo::ActorDemoListener listener(*options, *assets, std::move(compiled));
+        actordemo::ActorDemoListener listener(*options, *root, compiled);
         Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener);
         if (auto status = application.run(); !status) {
             logger.error("ActorDemo", concat("Application failed: ", describe(status.error())));

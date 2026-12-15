@@ -60,10 +60,10 @@ std::string describeActor(const ActorInstance& actor)
 
 } // namespace
 
-ActorDemoListener::ActorDemoListener(Options options, const AssetLocator& assets, std::optional<AssetLocator> compiled)
+ActorDemoListener::ActorDemoListener(Options options, const AssetLocator& root, bool compiled)
     : options_(std::move(options))
-    , assets_(assets)
-    , compiled_(std::move(compiled))
+    , root_(root)
+    , compiled_(compiled)
 {
 }
 
@@ -76,7 +76,7 @@ Status ActorDemoListener::onInitialize(Application& app)
     auto natives = adventure::AdventureNatives::bind(app.scripts()->natives());
     if (!natives) return std::unexpected(natives.error());
     natives_ = std::move(*natives);
-    images_ = std::make_unique<ResourceCache<Image>>(assets_, loadImage);
+    images_ = std::make_unique<ResourceCache<Image>>(root_, loadImage);
     textures_ = std::make_unique<TextureCache>(app.graphics().renderer(), *images_);
     if (auto status = createSession(app); !status) return status;
     if (session_->saves() != nullptr) app.logger().info(category, concat("Saves: ", session_->saves()->directory()));
@@ -108,8 +108,8 @@ Status ActorDemoListener::createSession(Application& app)
     const auto started = std::chrono::steady_clock::now();
     auto session = adventure::GameSession::create({.host = app.scripts(),
                                                    .natives = &*natives_,
-                                                   .assets = &assets_,
-                                                   .compiledAssets = compiled_ ? &*compiled_ : nullptr,
+                                                   .assets = &root_,
+                                                   .compiledAssets = compiled_ ? &root_ : nullptr,
                                                    .game = AssetPath::parse("ActorDemo.game.json").value(),
                                                    .images = images_.get(),
                                                    .textures = textures_.get(),
@@ -122,7 +122,7 @@ Status ActorDemoListener::createSession(Application& app)
     if (!session) return std::unexpected(session.error());
     const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started);
     app.logger().info(category, concat("Game session started in ", static_cast<long long>(elapsed.count() * 1000.0) / 1000.0,
-                                       " ms (resources: ", compiled_ ? concat("compiled, ", compiled_->root()) : std::string("JSON"), ")"));
+                                       " ms (resources: ", compiled_ ? concat("compiled, ", root_.root()) : std::string("JSON"), ")"));
     session_ = std::move(*session);
     return {};
 }

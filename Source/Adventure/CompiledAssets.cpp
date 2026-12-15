@@ -266,6 +266,36 @@ Result<CompiledAssetCache> CompiledAssetCache::open(std::string_view directory)
     return cache;
 }
 
+Status CompiledAssetCache::stage(const AssetLocator& sources, const GameManifest& manifest, std::span<const std::byte> program)
+{
+    for (const ManifestEntry& entry : manifest.entries) {
+        if (entry.role() == ManifestRole::Resource) continue;
+        const std::string target = path::join(output_, entry.path.view());
+        if (auto existing = fs::readFile(target, maxManifestFileBytes); existing && Sha256::of(*existing) == entry.digest) {
+            ++report_.unchanged;
+            continue;
+        }
+        std::vector<std::byte> read;
+        std::span<const std::byte> bytes = program;
+        if (entry.role() == ManifestRole::Media) {
+            auto file = sources.readBytes(entry.path, maxManifestFileBytes);
+            if (!file) return std::unexpected(file.error());
+            read = std::move(*file);
+            bytes = read;
+        }
+        if (Sha256::of(bytes) != entry.digest) {
+            return makeError(ErrorCode::InvalidData,
+                             concat(entry.path.view(), ": changed while the game was being built; build again"));
+        }
+        if (auto status = writeAtomically(target, bytes); !status) {
+            return makeError(status.error().code, concat("compiled assets: ", status.error().message));
+        }
+        ++report_.copied;
+        report_.copiedFiles.push_back(entry.path);
+    }
+    return {};
+}
+
 Status CompiledAssetCache::writeRuntimeManifest(const AssetPath& game, const GameManifest& manifest)
 {
     auto file = runtimeManifestPath(game);

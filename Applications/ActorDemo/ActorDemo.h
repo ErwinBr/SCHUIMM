@@ -34,9 +34,10 @@ struct Options {
     bool audio = true;        // --no-audio: no output device (sounds run silently).
     std::string assetRoot;
     // --compiled-assets: the compiled asset root (schuimmc --game ... --compiled-assets DIR wrote
-    // DIR/Output); the game definition, rooms, interfaces, actors, items, animation resources,
-    // rigs, spritesheets and keyframe clips then load from it. Default: a deployed
-    // "CompiledAssets" next to the asset root, if any. --json-resources: always the JSON files.
+    // DIR/Output); the whole game then loads from it (compiled resources, the runtime manifest,
+    // the program and the media) and no asset root is needed. Default: a deployed
+    // "CompiledAssets" beside the asset root's location, if any. --json-resources: always the
+    // JSON files from the asset root.
     std::string compiledRoot;
     bool jsonResources = false;
     std::string screenshotPath; // With frames: the last frame as a PPM image.
@@ -47,8 +48,9 @@ struct Options {
 
 class ActorDemoListener final : public ApplicationListener {
 public:
-    // `compiled`: the compiled asset root, or null for the authored *.clip.json files.
-    ActorDemoListener(Options options, const AssetLocator& assets, std::optional<AssetLocator> compiled = std::nullopt);
+    // `root`: the game's files; `compiled`: whether it is a compiled output (else the authored
+    // asset root with the JSON resources).
+    ActorDemoListener(Options options, const AssetLocator& root, bool compiled = false);
     ~ActorDemoListener() override;
 
     Status onInitialize(Application& app) override;
@@ -85,8 +87,8 @@ private:
     [[nodiscard]] room::ActorInstance* selected();
 
     Options options_;
-    const AssetLocator& assets_;
-    std::optional<AssetLocator> compiled_;
+    const AssetLocator& root_;
+    bool compiled_ = false;
     std::size_t selected_ = 0;
     std::uint64_t selectedRoom_ = 0; // The room generation the selection belongs to.
 
