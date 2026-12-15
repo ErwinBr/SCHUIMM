@@ -474,15 +474,15 @@ Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, cons
     }
     if (build->result.success && compiledAssets != nullptr) {
         // The runtime manifest, from the compiled resources (all converted or reused by now) and
-        // the program this build produced; the program and the media are staged beside them.
+        // the program this build produced; published with them, the program and the media.
         auto bytecode = script::writeBytecode(build->result.module);
         if (!bytecode) return std::unexpected(bytecode.error());
         auto manifest = buildGameManifest(locator, game, resourceSources, std::span<const std::byte>(*bytecode));
         if (!manifest) return std::unexpected(manifest.error());
-        // The program and media first, the manifest last: an output with a new manifest has
-        // everything it lists.
-        if (auto status = compiledAssets->stage(locator, *manifest, *bytecode); !status) return std::unexpected(status.error());
-        if (auto status = compiledAssets->writeRuntimeManifest(game, *manifest); !status) return std::unexpected(status.error());
+        // The complete game, replacing the previous output only now that everything succeeded.
+        if (auto status = compiledAssets->publish(locator, game, *manifest, *bytecode); !status) {
+            return std::unexpected(status.error());
+        }
         build->manifest = std::move(*manifest);
     }
     return build;

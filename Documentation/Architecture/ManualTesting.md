@@ -375,8 +375,8 @@ interfaces, actors, items, animation resources, rigs, spritesheets and keyframe 
 3. Save in compiled mode, quit, start with `--json-resources` and load the save (and the other
    way round): both load.
 4. Build again without changes. The schuimmc step prints
-   `compiled resources: 0 converted, 56 reused`, `staged program and media: 0 copied, 86
-   unchanged` and `runtime manifest: 142 files, 5 rooms`. Change one keyframe value in
+   `compiled resources: 0 converted, 56 reused`, `runtime manifest: 142 files, 5 rooms` and
+   `output up to date: 143 files`. Change one keyframe value in
    `Actors/Puppet/wave.clip.json` and build: `1 converted`, and the wave shows the change. Move an
    object in `Rooms/Hall.room.json`: `1 converted`, and the object moves. Change the `fps` of a
    clip in `Rooms/Courtyard/fan.anim.json`: `1 converted`, and the fan spins at the new rate.
@@ -390,6 +390,12 @@ interfaces, actors, items, animation resources, rigs, spritesheets and keyframe 
    directory. It still starts in compiled mode, visits every room, plays its sounds, saves and
    loads: a compiled game reads only its `CompiledAssets`. Started with `--json-resources`, the
    copy fails because no asset root is found.
+7. Copy `Interface/cursor-default.png` to `Interface/spare-cursor.png`, add a cursor
+   `{ "id": "spare", "image": "Interface/spare-cursor.png", "hotspot": [1, 1] }` to
+   `ActorDemo.game.json` and build: the deployed `CompiledAssets` has `Interface/spare-cursor.png`.
+   Remove the cursor again and build: the schuimmc step prints `… 1 removed`, and the image is gone
+   from `CompiledAssets`. Then break a room (for example `"id": 5` in `Rooms/Hall.room.json`) and
+   build: the build fails, and the game deployed by the last good build still starts and plays.
 
 ### The hall: speech channels, speed, phase, events, an animated item and cursor (Milestone 4.10 Part III)
 

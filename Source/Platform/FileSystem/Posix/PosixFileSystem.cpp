@@ -426,6 +426,20 @@ Status remove(std::string_view path)
     return {};
 }
 
+Status rename(std::string_view from, std::string_view to)
+{
+    const std::string source(from);
+    const std::string target(to);
+    struct stat status {};
+    if (::lstat(target.c_str(), &status) == 0) {
+        return makeError(ErrorCode::AlreadyExists, concat("cannot rename '", from, "' to '", to, "': the target exists"));
+    }
+    if (::rename(source.c_str(), target.c_str()) != 0) {
+        return std::unexpected(systemError(errno, "cannot rename", from));
+    }
+    return {};
+}
+
 Result<std::string> executablePath()
 {
 #if defined(__APPLE__)

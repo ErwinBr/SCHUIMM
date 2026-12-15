@@ -380,3 +380,46 @@ SCHUIMM_TEST(FileSystem_UserDataDirectory)
     if (previous != nullptr) ::setenv("XDG_DATA_HOME", saved.c_str(), 1);
 #endif
 }
+
+SCHUIMM_TEST(FileSystem_RenameMovesFilesAndDirectories)
+{
+    TempDirectory temp("rename");
+    REQUIRE(temp.created());
+    const std::string file = path::join(temp.path(), "a.txt");
+    const std::string moved = path::join(temp.path(), "b.txt");
+    REQUIRE(fs::writeFile(file, bytesOf("contents")).has_value());
+    REQUIRE(fs::rename(file, moved).has_value());
+    CHECK(!fs::fileInfo(file).has_value());
+    CHECK_EQ(asString(fs::readFile(moved).value()), std::string("contents"));
+
+    // A directory moves with what it holds.
+    const std::string directory = path::join(temp.path(), "dir");
+    const std::string renamed = path::join(temp.path(), "renamed");
+    REQUIRE(fs::createDirectory(directory).has_value());
+    REQUIRE(fs::rename(moved, path::join(directory, "b.txt")).has_value());
+    REQUIRE(fs::rename(directory, renamed).has_value());
+    CHECK(!fs::fileInfo(directory).has_value());
+    CHECK_EQ(asString(fs::readFile(path::join(renamed, "b.txt")).value()), std::string("contents"));
+
+    // An existing target is never replaced, a file or a directory.
+    const std::string other = path::join(temp.path(), "other.txt");
+    REQUIRE(fs::writeFile(other, bytesOf("other")).has_value());
+    auto onFile = fs::rename(path::join(renamed, "b.txt"), other);
+    REQUIRE(!onFile.has_value());
+    CHECK(onFile.error().code == ErrorCode::AlreadyExists);
+    CHECK_EQ(asString(fs::readFile(other).value()), std::string("other"));
+    const std::string empty = path::join(temp.path(), "empty");
+    REQUIRE(fs::createDirectory(empty).has_value());
+    auto onDirectory = fs::rename(renamed, empty);
+    REQUIRE(!onDirectory.has_value());
+    CHECK(onDirectory.error().code == ErrorCode::AlreadyExists);
+
+    auto missing = fs::rename(path::join(temp.path(), "missing"), path::join(temp.path(), "anywhere"));
+    REQUIRE(!missing.has_value());
+    CHECK(missing.error().code == ErrorCode::NotFound);
+
+    REQUIRE(fs::remove(path::join(renamed, "b.txt")).has_value());
+    REQUIRE(fs::remove(renamed).has_value());
+    REQUIRE(fs::remove(other).has_value());
+    REQUIRE(fs::remove(empty).has_value());
+}

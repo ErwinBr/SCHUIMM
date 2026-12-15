@@ -36,9 +36,9 @@ endif()
 # Compiled resources (GameBuildRoadmap.md, Phases 1 and 2), opt-in: the game build also compiles
 # the authored resources (game definition, rooms, interfaces, actors, items, animation resources,
 # rigs, spritesheets, keyframe clips) into a cache per configuration (one output per
-# resource, reused while its inputs are unchanged) and stages the program and media beside them;
-# that output, a complete game, is deployed as CompiledAssets next to Assets, where ActorDemo
-# finds it and runs from it alone. Off: ActorDemo loads the JSON files, as before.
+# resource, reused while its inputs are unchanged) and publishes the complete game (with the
+# program and media) to the cache's Output; that output is deployed as CompiledAssets next to
+# Assets, where ActorDemo finds it and runs from it alone. Off: ActorDemo loads the JSON files.
 option(SCHUIMM_ACTORDEMO_COMPILED_ASSETS "Build and deploy ActorDemo with compiled resources" OFF)
 set(actor_demo_compiled_cache "${CMAKE_CURRENT_BINARY_DIR}/CompiledAssets/$<CONFIG>")
 set(actor_demo_compile_clips)

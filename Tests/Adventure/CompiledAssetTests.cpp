@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -95,6 +96,11 @@ struct Scratch {
 
     [[nodiscard]] std::string asset(std::string_view path) const { return path::join(assets, path); }
     [[nodiscard]] std::string output(std::string_view clip) const
+    {
+        return path::join(cache, concat("Objects/Actors/Puppet/", clip, ".clipb"));
+    }
+    // The clip as published in the game's output.
+    [[nodiscard]] std::string published(std::string_view clip) const
     {
         return path::join(cache, concat("Output/Actors/Puppet/", clip, ".clipb"));
     }
@@ -310,8 +316,11 @@ SCHUIMM_TEST(CompiledAssets_FailedConversionKeepsTheLastOutput)
     REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
     const auto output = fs::readFile(scratch.output("wave"));
     const auto record = fs::readFile(scratch.record("wave"));
+    const auto published = fs::readFile(scratch.published("wave"));
     REQUIRE(output.has_value());
     REQUIRE(record.has_value());
+    REQUIRE(published.has_value());
+    CHECK(*published == *output);
     const std::string clip = scratch.asset("Actors/Puppet/wave.clip.json");
     const std::string good = readText(clip);
     edit(clip, R"("frame": 8, "value": -150)", R"("frame": -3, "value": -150)");
@@ -322,6 +331,8 @@ SCHUIMM_TEST(CompiledAssets_FailedConversionKeepsTheLastOutput)
     CHECK(message.find("Actors/Puppet/wave.clip.json: tracks[0].keyframes[1].frame") != std::string::npos);
     CHECK(*fs::readFile(scratch.output("wave")) == *output);
     CHECK(*fs::readFile(scratch.record("wave")) == *record);
+    CHECK(*fs::readFile(scratch.published("wave")) == *published); // Nothing was published.
+    CHECK(!broken.report.published);
     writeText(clip, good);
     const BuildOutcome fixed = build(scratch.assets, scratch.cache);
     REQUIRE(fixed.status.has_value());
@@ -390,9 +401,9 @@ SCHUIMM_TEST(CompiledResources_RuntimeClipsLoadAndReportBadBinaries)
         room::ActorLibrary library(sources, room::compiledResourceSources(compiled));
         return library.loadKeyframeClip(wave);
     };
-    const auto bytes = fs::readFile(scratch.output("wave"));
+    const auto bytes = fs::readFile(scratch.published("wave"));
     REQUIRE(bytes.has_value());
-    REQUIRE(fs::remove(scratch.output("wave")).has_value());
+    REQUIRE(fs::remove(scratch.published("wave")).has_value());
     auto missing = loadWave();
     REQUIRE(!missing.has_value());
     CHECK(missing.error().code == ErrorCode::NotFound);
@@ -401,7 +412,7 @@ SCHUIMM_TEST(CompiledResources_RuntimeClipsLoadAndReportBadBinaries)
 
     auto damaged = *bytes;
     damaged.back() ^= std::byte{1};
-    REQUIRE(fs::writeFile(scratch.output("wave"), damaged).has_value());
+    REQUIRE(fs::writeFile(scratch.published("wave"), damaged).has_value());
     auto corrupt = loadWave();
     REQUIRE(!corrupt.has_value());
     CHECK(corrupt.error().code == ErrorCode::InvalidData);
@@ -409,7 +420,7 @@ SCHUIMM_TEST(CompiledResources_RuntimeClipsLoadAndReportBadBinaries)
 
     auto future = *bytes;
     future[4] = std::byte{9};
-    REQUIRE(fs::writeFile(scratch.output("wave"), future).has_value());
+    REQUIRE(fs::writeFile(scratch.published("wave"), future).has_value());
     auto unsupported = loadWave();
     REQUIRE(!unsupported.has_value());
     CHECK(unsupported.error().code == ErrorCode::Unsupported);
@@ -903,9 +914,10 @@ SCHUIMM_TEST(CompiledResources_RuntimeManifest)
     CHECK(stale.error().message.find("is not the one the game's manifest was made from") != std::string::npos);
 }
 
-// Staging: the build copies the program and every media file into the output, so the output is
-// a complete game. A repeat build copies nothing; a changed or missing file is copied again
-// (alone); a compiled session runs, saves and loads with the authored asset root gone.
+// Staging: the build publishes the program and every media file with the compiled resources, so
+// the output is a complete game. A repeat build changes nothing; a changed or missing file is
+// published again (alone); a compiled session runs, saves and loads with the authored asset root
+// gone.
 SCHUIMM_TEST(CompiledAssets_StagedProgramAndMedia)
 {
     const Scratch scratch("compiled-staging");
@@ -932,17 +944,21 @@ SCHUIMM_TEST(CompiledAssets_StagedProgramAndMedia)
         if (entry.role() == ManifestRole::Media) CHECK(*bytes == fileBytes(scratch.asset(entry.path.view())));
     }
     CHECK(fs::readFile(path::join(output, "Scripts/ActorDemo.schb")).value() == *program);
-    CHECK_EQ(opened->report().copied, staged);
-    CHECK_EQ(opened->report().unchanged, std::size_t{0});
     CHECK_EQ(staged + demoResourceCount, manifest.entries.size()); // Every file but the compiled resources.
+    // The first build publishes everything: the objects, the staged files and the manifest.
+    CHECK(opened->report().published);
+    CHECK_EQ(opened->report().outputFiles, demoResourceCount + staged + 1);
+    CHECK_EQ(opened->report().changedFiles.size(), demoResourceCount + staged + 1);
+    CHECK(opened->report().removedFiles.empty());
 
-    // A repeat build copies nothing.
+    // A repeat build leaves the output alone.
     const auto repeat = build(scratch.assets, scratch.cache);
     REQUIRE(repeat.status.has_value());
-    CHECK_EQ(repeat.report.copied, std::size_t{0});
-    CHECK_EQ(repeat.report.unchanged, staged);
+    CHECK(!repeat.report.published);
+    CHECK(repeat.report.changedFiles.empty());
+    CHECK_EQ(repeat.report.outputFiles, demoResourceCount + staged + 1);
 
-    // A changed sound and a deleted staged image are copied again, alone.
+    // A changed sound and a deleted image of the output are published again, alone.
     const std::string sound = "Audio/Effects/chime.wav";
     REQUIRE(fs::fileInfo(scratch.asset(sound)).has_value());
     std::vector<std::byte> changed = fileBytes(scratch.asset(sound));
@@ -951,7 +967,11 @@ SCHUIMM_TEST(CompiledAssets_StagedProgramAndMedia)
     REQUIRE(fs::remove(path::join(output, "Rooms/Hall/background.png")).has_value());
     const auto edited = build(scratch.assets, scratch.cache);
     REQUIRE(edited.status.has_value());
-    CHECK_EQ(edited.report.copied, std::size_t{2});
+    CHECK(edited.report.published);
+    // The manifest records the sound's new digest.
+    CHECK(edited.report.changedFiles ==
+          std::vector<std::string>({"ActorDemo.manifestb", sound, "Rooms/Hall/background.png"}));
+    CHECK(edited.report.removedFiles.empty());
     CHECK_EQ(edited.report.converted, std::size_t{0});
     CHECK(fs::readFile(path::join(output, sound)).value() == changed);
     CHECK(fs::fileInfo(path::join(output, "Rooms/Hall/background.png")).has_value());
@@ -996,4 +1016,126 @@ SCHUIMM_TEST(CompiledAssets_StagedProgramAndMedia)
     session.update(1.0 / 60.0);
     (*running)->host.update(1.0 / 60.0);
     CHECK_EQ(session.runtime().activeRoom()->resource().id, std::string("garden"));
+}
+
+namespace {
+
+// Every file below `root` with its bytes, by its '/'-separated path relative to `root`.
+std::map<std::string, std::vector<std::byte>> treeContents(const std::string& root, const std::string& prefix = {})
+{
+    std::map<std::string, std::vector<std::byte>> files;
+    const auto entries = fs::listDirectory(prefix.empty() ? root : path::join(root, prefix));
+    REQUIRE(entries.has_value());
+    for (const fs::DirectoryEntry& entry : *entries) {
+        const std::string relative = prefix.empty() ? entry.name : concat(prefix, "/", entry.name);
+        if (entry.type == fs::FileType::Directory) {
+            files.merge(treeContents(root, relative));
+        } else {
+            files.emplace(relative, fileBytes(path::join(root, relative)));
+        }
+    }
+    return files;
+}
+
+} // namespace
+
+// Publishing: the output holds exactly the game. A resource and an image the game stops using
+// leave the next output (their objects stay in the cache), a file put into the output by hand
+// goes, and a failed build (a conversion or a script) publishes nothing, so the last output is
+// still the whole game and still plays.
+SCHUIMM_TEST(CompiledAssets_PublishRemovesOrphansAndKeepsTheLastGoodOutput)
+{
+    const Scratch scratch("compiled-publish");
+    const std::string output = path::join(scratch.cache, "Output");
+    const std::string gameFile = scratch.asset("ActorDemo.game.json");
+    const std::string game = readText(gameFile);
+    // Two spare cursors: an image and an animation resource only they use.
+    writeText(scratch.asset("Interface/spare.anim.json"), readText(scratch.asset("Interface/busy.anim.json")));
+    REQUIRE(fs::writeFile(scratch.asset("Interface/spare-cursor.png"), fileBytes(scratch.asset("Interface/cursor-default.png")))
+                .has_value());
+    edit(gameFile, R"({ "id": "busy", )",
+         R"({ "id": "spare_image", "image": "Interface/spare-cursor.png", "hotspot": [1, 1] },
+    { "id": "spare_animation", "animation": "Interface/spare.anim.json", "clip": "spin" },
+    { "id": "busy", )");
+    const auto first = build(scratch.assets, scratch.cache);
+    REQUIRE(first.status.has_value());
+    CHECK(first.report.published);
+    CHECK(fs::fileInfo(path::join(output, "Interface/spare-cursor.png")).has_value());
+    CHECK(fs::fileInfo(path::join(output, "Interface/spare.animb")).has_value());
+    writeText(path::join(output, "notes.txt"), "not part of the game");
+
+    // The game stops using them: they and the stray file leave the output.
+    writeText(gameFile, game);
+    const auto second = build(scratch.assets, scratch.cache);
+    REQUIRE(second.status.has_value());
+    CHECK(second.report.published);
+    CHECK(second.report.removedFiles ==
+          std::vector<std::string>({"Interface/spare-cursor.png", "Interface/spare.animb", "notes.txt"}));
+    CHECK(second.report.changedFiles == std::vector<std::string>({"ActorDemo.gameb", "ActorDemo.manifestb"}));
+    CHECK(!fs::fileInfo(path::join(output, "Interface/spare-cursor.png")).has_value());
+    CHECK(!fs::fileInfo(path::join(output, "Interface/spare.animb")).has_value());
+    CHECK(!fs::fileInfo(path::join(output, "notes.txt")).has_value());
+    CHECK(fs::fileInfo(path::join(scratch.cache, "Objects/Interface/spare.animb")).has_value()); // Still cached.
+    CHECK(!fs::fileInfo(concat(output, ".next")).has_value());
+    CHECK(!fs::fileInfo(concat(output, ".old")).has_value());
+    // Exactly the manifest's files: objects, program, media and the manifest.
+    const auto published = treeContents(output);
+    const GameManifest manifest = readRuntimeManifest(AssetLocator::create(output).value(), gamePath).value();
+    CHECK_EQ(published.size(), manifest.entries.size() + 1);
+    CHECK_EQ(second.report.outputFiles, published.size());
+
+    // A conversion that fails and a script that does not compile publish nothing.
+    const std::string hall = scratch.asset("Rooms/Hall.room.json");
+    const std::string hallText = readText(hall);
+    edit(hall, "\"id\"", "\"id\": 5, \"unused\"");
+    const auto badRoom = build(scratch.assets, scratch.cache);
+    REQUIRE(!badRoom.status.has_value());
+    CHECK(!badRoom.report.published);
+    CHECK(treeContents(output) == published);
+    writeText(hall, hallText);
+    const std::string global = scratch.asset("Scripts/Global.sch");
+    const std::string globalText = readText(global);
+    writeText(global, globalText + "\nfunc broken( {\n");
+    const auto badScript = build(scratch.assets, scratch.cache);
+    REQUIRE(!badScript.status.has_value());
+    CHECK(!badScript.report.published);
+    CHECK(treeContents(output) == published);
+
+    // The last good output still plays: it starts and enters every room.
+    const AssetLocator compiled = AssetLocator::create(output).value();
+    auto running = startHeadless(nullptr, &compiled, path::join(scratch.root, "Saves"));
+    if (!running) std::printf("    %s\n", running.error().message.c_str());
+    REQUIRE(running.has_value());
+    for (const ManifestRoom& room : manifest.rooms) CHECK((*running)->session->runtime().enterRoom(room.path).has_value());
+}
+
+// An interrupted publish: opening the cache finishes or undoes it. With DIR/Output gone between
+// the two renames, DIR/Output.old is moved back; leftover Output.next and Output.old are removed.
+SCHUIMM_TEST(CompiledAssets_OpenRecoversAnInterruptedPublish)
+{
+    const Scratch scratch("compiled-recover");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    const std::string output = path::join(scratch.cache, "Output");
+    const auto published = treeContents(output);
+
+    // Crashed after Output -> Output.old, with a half-written Output.next.
+    REQUIRE(fs::rename(output, concat(output, ".old")).has_value());
+    REQUIRE(fs::createDirectories(path::join(concat(output, ".next"), "Rooms")).has_value());
+    writeText(path::join(concat(output, ".next"), "Rooms/Hall.roomb"), "partial");
+    REQUIRE(CompiledAssetCache::open(scratch.cache).has_value());
+    CHECK(treeContents(output) == published);
+    CHECK(!fs::fileInfo(concat(output, ".old")).has_value());
+    CHECK(!fs::fileInfo(concat(output, ".next")).has_value());
+
+    // Crashed after the swap, before Output.old was removed: the new output stays.
+    REQUIRE(fs::createDirectories(concat(output, ".old")).has_value());
+    writeText(path::join(concat(output, ".old"), "stale.txt"), "old");
+    REQUIRE(CompiledAssetCache::open(scratch.cache).has_value());
+    CHECK(treeContents(output) == published);
+    CHECK(!fs::fileInfo(concat(output, ".old")).has_value());
+
+    // And a build after that is up to date.
+    const auto repeat = build(scratch.assets, scratch.cache);
+    REQUIRE(repeat.status.has_value());
+    CHECK(!repeat.report.published);
 }

@@ -477,6 +477,27 @@ Status remove(std::string_view path)
     return {};
 }
 
+Status rename(std::string_view from, std::string_view to)
+{
+    auto source = nativePath(from);
+    if (!source) {
+        return std::unexpected(source.error());
+    }
+    auto target = nativePath(to);
+    if (!target) {
+        return std::unexpected(target.error());
+    }
+    if (GetFileAttributesW(target->c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return makeError(ErrorCode::AlreadyExists, concat("cannot rename '", from, "' to '", to, "': the target exists"));
+    }
+    // Without MOVEFILE_REPLACE_EXISTING an existing target fails; WRITE_THROUGH returns once the
+    // rename is on the device.
+    if (!MoveFileExW(source->c_str(), target->c_str(), MOVEFILE_WRITE_THROUGH)) {
+        return std::unexpected(systemError(GetLastError(), "cannot rename", from));
+    }
+    return {};
+}
+
 Result<std::string> executablePath()
 {
     std::wstring buffer(MAX_PATH, L'\0');

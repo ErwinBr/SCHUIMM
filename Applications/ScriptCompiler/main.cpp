@@ -4,9 +4,9 @@
 //   schuimmc [options] --global a.sch --room b.sch ...  several scripts into one program
 //   schuimmc [options] --game G.game.json --assets DIR   a whole game, sources found through its
 //                                                       resources (the game build, GameBuild.h)
-//   ... --game ... --compiled-assets DIR                 also compiles the game's keyframe clips,
-//                                                       rooms and interfaces into DIR
-//                                                       (CompiledAssets.h)
+//   ... --game ... --compiled-assets DIR                 also compiles the game's resources into
+//                                                       DIR and publishes the complete game to
+//                                                       DIR/Output (CompiledAssets.h)
 //
 // Exit codes: 0 success, 1 compile errors or I/O failure, 2 invalid command line.
 
@@ -60,10 +60,12 @@ constexpr const char* usage =
     "                 With --game: also compile the game's authored resources (game\n"
     "                 definition, rooms, interfaces, actors, items, animations, rigs,\n"
     "                 spritesheets, keyframe clips) into DIR (absolute), reusing each\n"
-    "                 one whose inputs are unchanged; the runtime reads DIR/Output\n"
+    "                 one whose inputs are unchanged, and publish the complete game\n"
+    "                 (with the program and media) to DIR/Output, which the runtime\n"
+    "                 reads; a failed build leaves DIR/Output as it was\n"
     "  --list-converted\n"
     "                 With --compiled-assets: list each resource converted and each\n"
-    "                 file staged in this run\n"
+    "                 file the published output changed or removed in this run\n"
     "  --source-root DIR\n"
     "                 Name each source by its path relative to DIR, as resources refer\n"
     "                 to it (default: the path as given)\n"
@@ -333,15 +335,20 @@ int main(int argc, char** argv)
         if (options.listConverted) {
             for (const AssetPath& asset : report.convertedAssets) std::printf("converted %s\n", asset.string().c_str());
         }
-        std::printf("compiled resources: %zu converted, %zu reused -> %s\n", report.converted, report.reused,
-                    compiledAssets->outputDirectory().c_str());
+        std::printf("compiled resources: %zu converted, %zu reused\n", report.converted, report.reused);
         if (gameBuild && gameBuild->manifest) {
-            if (options.listConverted) {
-                for (const AssetPath& file : report.copiedFiles) std::printf("staged %s\n", file.string().c_str());
-            }
-            std::printf("staged program and media: %zu copied, %zu unchanged\n", report.copied, report.unchanged);
             std::printf("runtime manifest: %zu files, %zu rooms\n", gameBuild->manifest->entries.size(),
                         gameBuild->manifest->rooms.size());
+            if (options.listConverted) {
+                for (const std::string& file : report.changedFiles) std::printf("changed %s\n", file.c_str());
+                for (const std::string& file : report.removedFiles) std::printf("removed %s\n", file.c_str());
+            }
+            if (report.published) {
+                std::printf("published %zu files, %zu changed, %zu removed -> %s\n", report.outputFiles,
+                            report.changedFiles.size(), report.removedFiles.size(), compiledAssets->outputDirectory().c_str());
+            } else {
+                std::printf("output up to date: %zu files -> %s\n", report.outputFiles, compiledAssets->outputDirectory().c_str());
+            }
         }
     }
     if (!options.output.empty()) {

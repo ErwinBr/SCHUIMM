@@ -478,8 +478,10 @@ and interfaces (`*.interface.json`, Phase 2, stage A), spritesheets (`*.sprites.
 schuimmc --game Game.game.json --assets /abs/Assets -o Game.schb --compiled-assets /abs/Build/CompiledAssets
 ```
 
-Running it prints `compiled resources: N converted, M reused -> /abs/Build/CompiledAssets/Output`,
-and `--list-converted` names each resource converted in the run. The game build compiles what
+Running it prints `compiled resources: N converted, M reused`, the runtime manifest's size and
+what it published (`published 143 files, 2 changed, 1 removed -> /abs/Build/CompiledAssets/Output`,
+or `output up to date: 143 files -> …`); `--list-converted` names each resource converted and each
+output file changed or removed in the run. The game build compiles what
 the game loads: the game definition; every room, interface and item it lists; the actors placed
 in those rooms with their animation resources, rigs, clips and spritesheets; and every animation
 resource a scene's layers and objects, an item or a cursor names, with its spritesheets. The
@@ -488,10 +490,9 @@ script compiler and the runtime don't depend on it.
 
 | Path | Contents |
 |---|---|
-| `DIR/Output/<path>.clipb`, `.spritesb`, `.rigb`, `.animb`, `.roomb`, `.interfaceb`, `.actorb`, `.itemb`, `.gameb` | the compiled asset root the runtime reads, one binary per logical resource (`Actors/Hero/walk.clip.json` → `Actors/Hero/walk.clipb`, `Actors/Hero/hero.actor.json` → `Actors/Hero/hero.actorb`, `Rooms/Hall.room.json` → `Rooms/Hall.roomb`, `Game.game.json` → `Game.gameb`, ...; layouts in [ResourceFormats.md](ResourceFormats.md#generated-binary-formats)) |
-| `DIR/Output/<game>.manifestb` | the runtime manifest (below) |
-| `DIR/Output/<program>.schb`, images, fonts, audio | the program and the media the game references, staged as they are at their logical paths |
-| `DIR/Records/<path>.json.record` | what that output was made from |
+| `DIR/Objects/<path>.clipb`, `.spritesb`, `.rigb`, `.animb`, `.roomb`, `.interfaceb`, `.actorb`, `.itemb`, `.gameb` | the cache: one binary per logical resource (`Actors/Hero/walk.clip.json` → `Actors/Hero/walk.clipb`, `Actors/Hero/hero.actor.json` → `Actors/Hero/hero.actorb`, `Rooms/Hall.room.json` → `Rooms/Hall.roomb`, `Game.game.json` → `Game.gameb`, ...; layouts in [ResourceFormats.md](ResourceFormats.md#generated-binary-formats)) |
+| `DIR/Records/<path>.json.record` | what that object was made from |
+| `DIR/Output/` | the published game the runtime reads: the objects the game uses, the runtime manifest `<game>.manifestb`, the program and the media at their logical paths, and nothing else (below) |
 
 A room, spritesheet, animation resource, actor or game named `X.json` (without `.room`,
 `.sprites`, `.anim`, `.actor` or `.game`) compiles to `X.roomb`, `X.spritesb`, `X.animb`,
@@ -558,8 +559,9 @@ Rooms/Hall.room.json: actors[3] ('puppet'): Actors/Puppet/puppet.actor.json: ani
 ActorDemo.game.json: Rooms/Hall.room.json: actors[0].facing: unknown facing 'sideways' (north, north_east, ...)
 ```
 
-- **Failure.** The build fails, and the resource's previous output and record stay unchanged.
-- **Success.** The new output is written, then its record, each atomically. An interrupted build
+- **Failure.** The build fails, and the resource's previous object and record stay unchanged;
+  nothing is published.
+- **Success.** The new object is written, then its record, each atomically. An interrupted build
   shows up as a mismatch next time, never as a wrong reuse.
 - **Self-check.** Each conversion also confirms that the binary decodes back to the same resource
   (for an actor, whose references are resolved objects, to the same record bytes).
@@ -575,12 +577,33 @@ The binaries decode into the same `GameResource`, `ItemDefinition`, `ActorResour
 `SpriteSheet`, `Rig`, `AnimationResource`, `KeyframeClip`, `RoomResource` and
 `InterfaceResource`; binding a clip to each rig is unchanged.
 
-**Staging.** A successful build also copies the program (the bytecode it just compiled) and every
-media file the game references (images, fonts, audio: the manifest's media entries) into
-`DIR/Output` at their logical paths. A file already there with the manifest's digest is left as
-it is, others are written atomically; schuimmc reports
-`staged program and media: 86 copied, 0 unchanged`, and a repeat build copies nothing. So
-`DIR/Output` is a complete asset root for the compiled game: with `compiledAssets` set, the
+**Publishing.** Only a build that succeeds completely (every resource converted or reused, the
+scripts compiled, every check passed) publishes, with `CompiledAssetCache::publish`. The
+published output `DIR/Output` holds exactly the game the runtime manifest describes:
+
+- the object of every resource the game uses;
+- the program (the bytecode the build just compiled) and every media file (images, fonts,
+  audio), copied as they are to their logical paths;
+- the runtime manifest.
+
+Nothing else: the files of the previous output that the game no longer uses (orphans), objects
+of resources it stopped using and files put there by hand are gone from the new output. The
+objects themselves stay cached in `DIR/Objects` for a later build. When `DIR/Output` already
+holds exactly those bytes, it is left alone (`output up to date`). Otherwise the complete new
+output is written to `DIR/Output.next` and swapped in by two renames (`DIR/Output` →
+`DIR/Output.old`, `DIR/Output.next` → `DIR/Output`), and `DIR/Output.old` is removed. So
+`DIR/Output` is always a whole game, the previous one or the new one:
+
+- a failed build (a conversion, a script, a check, an I/O error while writing `Output.next`)
+  leaves it as it was, still playable;
+- opening the cache after an interrupted publish moves `DIR/Output.old` back if `DIR/Output` is
+  missing and removes leftover `Output.next` and `Output.old`;
+- on Windows, a running game that holds files in `DIR/Output` open makes the swap fail; the build
+  then reports the error and the old output stays.
+
+`DIR/Output` is the build's: do not keep files of your own there.
+
+So `DIR/Output` is a complete asset root for the compiled game: with `compiledAssets` set, the
 session reads everything from it (the program, fonts, images and audio too) and
 `GameSessionEnvironment::assets` is not used (it may be null). The host's image cache should read
 from the same root.
@@ -592,7 +615,7 @@ missing one is reported when the room loads it.
 `Adventure/RuntimeManifest.h`, [ResourceFormats.md](ResourceFormats.md#runtime-manifest)): the
 game id, every file the game references with its kind and the SHA-256 of its authored bytes,
 the rooms' ids and paths, and the save fingerprints. Its program entry hashes the bytecode the
-build just compiled, which is the program staged beside it. A repeat build writes
+build just compiled, which is the program published beside it. A repeat build writes
 the same bytes; a failed build leaves the previous manifest. schuimmc reports it as
 `runtime manifest: 142 files, 5 rooms`.
 
@@ -645,8 +668,8 @@ cmake --preset macos-clang -DSCHUIMM_ACTORDEMO_COMPILED_ASSETS=ON
 cmake --build --preset macos-clang-release --target ActorDemo
 ```
 
-Outputs of resources the game no longer uses stay in the cache. Publishing a complete output
-directory is a later stage of Phase 2 ([KnownLimitations.md](KnownLimitations.md#resources-and-assets)).
+Each build publishes `Output/` as a whole, and the deployment replaces `CompiledAssets` with it, so
+a deployed game never holds files it no longer uses.
 
 ## Entity references
 

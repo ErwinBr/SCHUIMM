@@ -211,10 +211,11 @@ The font is Noto Sans (SIL OFL). Formats and architecture:
 build then also runs `schuimmc --game … --compiled-assets <build>/Applications/ActorDemo/CompiledAssets/<config>`.
 That step compiles the game definition, rooms, interfaces, actors, items, spritesheets, rigs,
 keyframe clips and sprite animations into versioned binaries and reuses each one until its source
-(or a spritesheet or image size it was made from) changes, copies the program and the media
-beside them, and writes a runtime manifest with the save fingerprints and the room list. The
-deployment puts that output in `CompiledAssets` next to `Assets`, and ActorDemo runs the game
-from it alone.
+(or a spritesheet or image size it was made from) changes. A successful build then publishes the
+complete game (the compiled resources, the program, the media and a runtime manifest with the
+save fingerprints and the room list, and nothing it no longer uses) to `Output`; a failed one
+leaves the last good output. The deployment puts that output in `CompiledAssets` next to
+`Assets`, and ActorDemo runs the game from it alone.
 `--json-resources` forces the JSON files, and `--compiled-assets PATH` names another compiled
 root. Details: [Adventure.md](Documentation/Architecture/Adventure.md#compiled-resources).
 

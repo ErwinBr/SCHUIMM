@@ -102,6 +102,11 @@ struct AtomicWriteOutcome {
 // Removes a file or an empty directory.
 [[nodiscard]] Status remove(std::string_view path);
 
+// Renames (moves) a file or directory within one volume. Nothing may be at `to` yet
+// (AlreadyExists); NotFound if `from` is missing. The rename itself is atomic: the entry is at
+// one of the two paths, never both or neither.
+[[nodiscard]] Status rename(std::string_view from, std::string_view to);
+
 // Absolute path of the running executable (on macOS the binary inside the .app bundle).
 [[nodiscard]] Result<std::string> executablePath();
 

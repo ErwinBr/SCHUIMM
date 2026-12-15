@@ -7,18 +7,19 @@
 // *.roomb), interfaces (*.interface.json -> *.interfaceb, both Room/SceneRecords.h), actors
 // (*.actor.json -> *.actorb, Room/ActorRecords.h), items (*.item.json -> *.itemb) and the game
 // definition (*.game.json -> *.gameb, both GameRecords.h) and keeps one output per logical
-// resource, reused while everything the conversion read stays the same. A successful build also
-// stages the program and the media the game references into the output and then writes the
-// runtime manifest (*.manifestb, RuntimeManifest.h) next to the compiled game, so the output is
-// a complete asset root for the compiled game.
+// resource, reused while everything the conversion read stays the same. A successful build then
+// publishes the game (publish()): the compiled resources, the program, the media and the runtime
+// manifest (*.manifestb, RuntimeManifest.h), as one complete directory the runtime reads.
 // The build reaches each resource the way the game does: rooms, interfaces, the actors placed in
-// rooms, and every animation resource a scene, an item or a cursor names. Tools only (schuimm_game_build): the runtime reads the outputs
-// with room::compiledResourceSources and never links this.
+// rooms, and every animation resource a scene, an item or a cursor names. Tools only
+// (schuimm_game_build): the runtime reads the published output with compiledGameResourceSources
+// and never links this.
 //
-//   DIR/Output/<path>.clipb (.spritesb, ...)       the compiled asset root the runtime reads
-//   DIR/Output/<game>.manifestb                     the runtime manifest
-//   DIR/Output/<program>.schb, images, fonts, audio  staged as they are (stage())
-//   DIR/Records/<path>.json.record                  what each output was made from (below)
+//   DIR/Objects/<path>.clipb (.spritesb, ...)       one compiled file per logical resource
+//   DIR/Records/<path>.json.record                  what each object was made from (below)
+//   DIR/Output/                                     the published game: the objects the game
+//                                                   uses, <game>.manifestb, the program and the
+//                                                   media, nothing else
 //
 // A record holds the reuse key, the SHA-256 of the output and the dependencies the conversion
 // read. The key is the SHA-256 of the kind, its resource compiler version (clipCompilerVersion,
@@ -43,8 +44,9 @@
 // give byte-identical outputs, whether converted in a clean or an incremental build. Two sources
 // with the same compiled path (Rooms/A.json and Rooms/A.room.json) are an error.
 //
-// Outputs of resources the game no longer uses stay in the directory (publishing a complete
-// output directory is a later stage of Phase 2).
+// Objects and records of resources the game no longer uses stay in DIR/Objects and DIR/Records
+// (a later build may use them again); the published output never holds them. A failed build
+// (a conversion, a script, a check) does not publish: DIR/Output stays the last successful game.
 
 #include "Core/Common/Error.h"
 #include "Resource/AssetLocator.h"
@@ -78,16 +80,21 @@ struct CompiledAssetReport {
     std::size_t converted = 0; // Each resource once per build, however often it is loaded.
     std::size_t reused = 0;
     std::vector<AssetPath> convertedAssets; // In conversion order.
-    // The program and media staged into the output (stage()): copied, or already there with the
-    // same bytes.
-    std::size_t copied = 0;
-    std::size_t unchanged = 0;
-    std::vector<AssetPath> copiedFiles; // Sorted by path.
+    // Publishing (publish()): whether DIR/Output was replaced (false: it was already up to date),
+    // how many files it holds now, the files that are new or changed against the previous output
+    // and the files of the previous output that are gone (orphans), both sorted by path.
+    bool published = false;
+    std::size_t outputFiles = 0;
+    std::vector<std::string> changedFiles;
+    std::vector<std::string> removedFiles;
 };
 
 class CompiledAssetCache {
 public:
-    // `directory` must be absolute; it and its Output and Records folders are created.
+    // `directory` must be absolute; it and its Objects and Records folders are created. A publish
+    // that was interrupted is finished or undone first: if DIR/Output is missing but
+    // DIR/Output.old exists, it is moved back; leftover DIR/Output.next and DIR/Output.old are
+    // removed.
     [[nodiscard]] static Result<CompiledAssetCache> open(std::string_view directory);
 
     // Every compiled kind of `sources` through the cache. The cache must outlive the sources.
@@ -95,16 +102,20 @@ public:
 
     [[nodiscard]] const CompiledAssetReport& report() const noexcept { return report_; }
     [[nodiscard]] const std::string& directory() const noexcept { return directory_; }
-    // DIR/Output: the compiled asset root for the runtime.
+    // DIR/Output: the published game, the compiled asset root for the runtime.
     [[nodiscard]] const std::string& outputDirectory() const noexcept { return output_; }
-    // Copies the program and every media file of `manifest` (images, fonts, audio) into
-    // DIR/Output at their logical paths, so the output is a complete asset root: `program` is
-    // the program's bytes (the build's own bytecode), the media are read from `sources`. A file
-    // already there with the manifest's digest is left as it is; others are written atomically.
-    // A media file that changed since the manifest hashed it is InvalidData (build again).
-    [[nodiscard]] Status stage(const AssetLocator& sources, const GameManifest& manifest, std::span<const std::byte> program);
-    // Writes the runtime manifest of `game` (RuntimeManifest.h) to DIR/Output, atomically.
-    [[nodiscard]] Status writeRuntimeManifest(const AssetPath& game, const GameManifest& manifest);
+    // Publishes the game `manifest` describes as DIR/Output, holding exactly: the compiled file of
+    // every resource entry (converted or reused in this build, from DIR/Objects), the program
+    // (`program`, the build's own bytecode), every media file (images, fonts, audio, read from
+    // `sources`) at their logical paths, and the runtime manifest of `game`. Nothing else: files
+    // of the previous output that are not listed (orphans) are gone. When DIR/Output already
+    // holds exactly these bytes it is left alone. Otherwise the complete new output is written
+    // to DIR/Output.next and swapped in by renaming (DIR/Output -> DIR/Output.old,
+    // DIR/Output.next -> DIR/Output, then DIR/Output.old is removed), so DIR/Output is always a
+    // complete game, the previous one or the new one. On failure DIR/Output is unchanged. A
+    // media file that changed since the manifest hashed it is InvalidData (build again).
+    [[nodiscard]] Status publish(const AssetLocator& sources, const AssetPath& game, const GameManifest& manifest,
+                                 std::span<const std::byte> program);
 
     // Implementation details, public for the source functions.
     struct Kind;
@@ -121,8 +132,9 @@ private:
     void count(const AssetPath& source, bool converted);
 
     std::string directory_;
-    std::string output_;
+    std::string objects_;
     std::string records_;
+    std::string output_;
     CompiledAssetReport report_;
     std::set<AssetPath> counted_;
     std::map<AssetPath, AssetPath> outputs_; // Compiled path -> its source, this build.

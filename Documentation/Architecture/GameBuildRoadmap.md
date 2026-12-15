@@ -96,7 +96,18 @@ next successful output. A failed build leaves the last successful output playabl
   The output is now a complete game: a compiled session reads everything from it, and ActorDemo
   runs from a deployed `CompiledAssets` without `Assets`.
 
-Still to come: publishing with orphan removal.
+- **Stage F** (publishing): the cache's objects moved to `DIR/Objects`, and only a build that
+  succeeds completely publishes `DIR/Output`: exactly the manifest's files (objects, program,
+  media) and the manifest, written to `DIR/Output.next` and swapped in by two renames, skipped
+  when the output is already identical. Orphans (files the game no longer uses, and anything
+  else in the output) are gone from the new output; a failed build publishes nothing; opening the
+  cache repairs an interrupted swap. `fs::rename` is new in the file system layer.
+
+Phase 2 is complete: ActorDemo starts, changes rooms and restores a save from the generated
+directory alone (its deployed `CompiledAssets`, without `Assets`); an asset the game stops using
+leaves the next output; a failed build leaves the last output playable
+(`CompiledAssets_PublishRemovesOrphansAndKeepsTheLastGoodOutput`). The hand play with sound in
+compiled mode is still open (ManualTesting.md).
 
 Decisions so far:
 - **Typed records, not a generic document.** The higher-level resources are stored as the
@@ -136,6 +147,11 @@ Decisions so far:
   build, which reads each referenced file once to hash it (the program from memory), and is
   written whole; it records authored digests only. The compiled file of an entry follows from
   its path and kind, so publishing (stage F) can list the output from it.
+- **Publish whole directories, not files.** The output is rebuilt beside the old one and swapped
+  in, rather than updated in place, so it is never a mix of two builds and orphans need no
+  bookkeeping: the new output simply lacks them. The cost is copying every file when anything
+  changed, which the Phase 3 archive (written whole anyway) makes moot. Objects stay in a cache
+  of their own, so a failed build or an interrupted publish never touches what is published.
 - **Staging copies, it does not convert.** Media are used as authored (no image or audio
   conversion), compared by the manifest's SHA-256 against what is already in the output, and
   the manifest is written last, so a new manifest always lists files that are present. A
