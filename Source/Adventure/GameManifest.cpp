@@ -20,7 +20,7 @@ constexpr std::uint64_t maxHashedFileBytes = 1ull << 30;
 
 class Collector {
 public:
-    Collector(const AssetLocator& locator, room::AnimationSources sources)
+    Collector(const AssetLocator& locator, room::ActorLibrarySources sources)
         : locator_(locator)
         , actors_(locator, std::move(sources))
     {
@@ -149,11 +149,11 @@ Sha256Digest programFingerprint(std::span<const std::byte> bytecode) noexcept
     return hash.finish();
 }
 
-Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetPath& game, room::ResourceSources sources)
+Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetPath& game, GameResourceSources sources)
 {
-    auto resource = loadGameResource(locator, game, nullptr, sources);
+    auto resource = loadGameResource(locator, game, nullptr, sources, sources.game);
     if (!resource) return std::unexpected(resource.error());
-    Collector collector(locator, static_cast<const room::AnimationSources&>(sources));
+    Collector collector(locator, static_cast<const room::ActorLibrarySources&>(sources));
     collector.add(game, ManifestRole::Resource);
     collector.add(resource->program, ManifestRole::Program);
     for (const auto& cursor : resource->cursors) {
@@ -183,7 +183,7 @@ Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetP
         collector.add(interfacePath, ManifestRole::Resource);
         if (auto status = collector.scene(scene->layers, scene->objects); !status) return std::unexpected(status.error());
     }
-    auto items = loadGameItems(locator, resource->items, sources);
+    auto items = loadGameItems(locator, resource->items, sources, sources.items);
     if (!items) return std::unexpected(items.error());
     for (std::size_t i = 0; i < resource->items.size(); ++i) {
         collector.add(resource->items[i], ManifestRole::Resource);

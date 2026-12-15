@@ -250,7 +250,7 @@ deterministic.
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 4 | magic: `"SCKC"` (keyframe clip), `"SCSS"` (spritesheet), `"SCRG"` (rig), `"SCAN"` (animation resource), `"SCRM"` (room), `"SCIF"` (interface) |
+| 0 | 4 | magic: `"SCKC"` (keyframe clip), `"SCSS"` (spritesheet), `"SCRG"` (rig), `"SCAN"` (animation resource), `"SCRM"` (room), `"SCIF"` (interface), `"SCAC"` (actor), `"SCIT"` (item), `"SCGM"` (game) |
 | 4 | 2 | format major (1) |
 | 6 | 2 | format minor (0) |
 | 8 | 4 | flags (0) |
@@ -363,6 +363,49 @@ the selected light map, and the room-only properties of interface items. An erro
 `<logical path>: compiled room: <field>: <reason>`, for example
 `Rooms/Hall.room.json: compiled room: objects[1].id: duplicate id 'door'`. Authoring diagnostics
 (unknown properties, wrong JSON types, colour codes) stay with the JSON loader.
+
+### Compiled actors, items and game definitions
+
+`*.actor.json` compiles to `*.actorb` (`Room/ActorRecords.h`), `*.item.json` to `*.itemb` and
+`*.game.json` to `*.gameb` (`Adventure/GameRecords.h`), format 1.0 each. Each is a typed record
+with the field types of [compiled rooms](#compiled-rooms-and-interfaces), sharing their codecs
+for hit areas, interaction points, speech styles and object animation sets. References are
+stored as written and resolved after decoding, by the same code as for the JSON.
+
+- An **actor** is: `id`; optional `name` and `script`; `animation_resources` (name → path);
+  optional `rig`; `animations` (name → `on_finish`, `preserve_phase`, an optional mapping per
+  facing from north to north_west, optional `any`, optional `fallback` facing; a mapping is
+  resource name, clip, `flip_x`, where a rigged actor's clip is its `*.clip.json` path and its
+  resource name is empty); `default_animation`; `channels`; `default_facing`; `default_scale`
+  (a point); `perspective_scale`; `light_map_enabled`; optional `movement` (speed, walk and idle
+  animation, `perspective_speed`); `interactive`; `pauseable`; optional `hit_area`; one
+  interaction point per facing; `speech`.
+- An **item** is: `id`; `name` (the id if not authored); optional `sprite`; optional `hotspot`
+  (unset: the centre of the sprite's image, measured when the item loads); optional animation set
+  (resources, animations, default animation, channels); optional `script`; `speech`;
+  `pauseable`; `scale`.
+- A **game** is: `id`; `program`; `global_scripts`; `rooms`; `cursors` (id, optional image,
+  hotspot, optional animation, clip); optional `default_cursor` (a cursor index, `u32`);
+  `pixel_perfect`; `items`; `interfaces`; `fonts` (id, file, size); `speech` (optional font,
+  colour, outline colour and width, max width, margin, speed, `auto_advance`); `transition`
+  (effect, duration, colour); `audio` (id, file); `thumbnail` (width, height).
+
+After reading, the reader checks the rules the runtime relies on. For an actor: sprite
+animations or a rig, not both; each mapping's resource declared (or a `*.clip.json` clip for a
+rigged actor); `any` alone or at least one facing; a fallback with a mapping; the default,
+movement and speech animations present; the speech channel declared; channel names; the default
+scale. For an item: a sprite or an animation set, not both; no hotspot with animations; the
+animation set's references; no actor-only speech properties; the scale. For a game: the
+extensions of the program and of the listed scripts, rooms, items and interfaces, each listed
+once; at least one room; unique cursor, font and recording ids; each cursor either an image with
+a whole-pixel hotspot or an animation with a clip name; the default cursor in range; the speech
+font declared; an opaque transition colour; WAV or Ogg recordings. An error reads
+`<logical path>: compiled actor: <field>: <reason>`.
+
+An actor's references are then resolved through the actor library, so a reference that no
+longer fits fails when the actor loads, with the resolver's code and the field:
+`Actors/Walker/walker.actor.json: animations.wave.south.clip: animation resource
+'Actors/Walker/walker.anim.json' has no clip 'wave_south'`.
 
 ### Stable release
 

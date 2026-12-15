@@ -333,11 +333,14 @@ Result<GameResource> decodeGameResource(std::span<const std::byte> data, std::st
 }
 
 Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset, ResourceCache<Image>* images,
-                                      room::AnimationSources animationSources)
+                                      room::ActorLibrarySources librarySources, const GameDefinitionSource& source)
 {
-    auto bytes = locator.readBytes(asset, maxGameFileBytes);
-    if (!bytes) return std::unexpected(bytes.error());
-    auto game = decodeGameResource(*bytes, asset.view());
+    auto game = [&]() -> Result<GameResource> {
+        if (source) return source(asset);
+        auto bytes = locator.readBytes(asset, maxGameFileBytes);
+        if (!bytes) return std::unexpected(bytes.error());
+        return decodeGameResource(*bytes, asset.view());
+    }();
     if (!game) return game;
     for (std::size_t i = 0; i < game->fonts.size(); ++i) {
         const auto& font = game->fonts[i];
@@ -357,7 +360,7 @@ Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPa
         auto& cursor = game->cursors[i];
         const auto at = element("cursors", i);
         if (cursor.isAnimated()) {
-            if (!animations) animations.emplace(locator, animationSources);
+            if (!animations) animations.emplace(locator, librarySources);
             auto resource = animations->loadAnimation(*cursor.animation);
             if (!resource) {
                 return makeError(resource.error().code, concat(asset.view(), ": ", at, ".animation: ", resource.error().message));

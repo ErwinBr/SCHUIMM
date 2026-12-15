@@ -32,6 +32,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -140,14 +141,20 @@ struct GameResource {
     [[nodiscard]] std::optional<std::size_t> findCursor(std::string_view cursorId) const noexcept;
 };
 
+// Where the game's definition comes from: decoded and validated, not yet resolved (cursor clips
+// invalid, fonts and images unchecked). Empty: its JSON (decodeGameResource).
+using GameDefinitionSource = std::function<Result<GameResource>(const AssetPath& game)>;
+
 [[nodiscard]] Result<GameResource> decodeGameResource(std::span<const std::byte> data, std::string_view sourceName);
-// Reads and decodes `asset` (at most 1 MiB), validates cursor image data and hotspot bounds,
-// resolves animated cursors' clips (CursorDefinition::resolved), and
-// loads every font file once to check that it is a supported font (TrueType or OpenType).
-// A supplied image cache shares the decoded assets with the caller; animated cursors' resources
-// come from `animationSources` (empty: the JSON loaders; room/ActorLibrary.h).
+// Reads and decodes `asset` (at most 1 MiB; or takes its definition from `source`), validates
+// cursor image data and hotspot bounds, resolves animated cursors' clips
+// (CursorDefinition::resolved), and loads every font file once to check that it is a supported
+// font (TrueType or OpenType). A supplied image cache shares the decoded assets with the caller;
+// animated cursors' resources come from `librarySources` (empty: the JSON loaders;
+// room/ActorLibrary.h).
 [[nodiscard]] Result<GameResource> loadGameResource(const AssetLocator& locator, const AssetPath& asset,
                                                     ResourceCache<Image>* images = nullptr,
-                                                    room::AnimationSources animationSources = {});
+                                                    room::ActorLibrarySources librarySources = {},
+                                                    const GameDefinitionSource& source = {});
 
 } // namespace schuimm::adventure

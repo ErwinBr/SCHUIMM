@@ -11,7 +11,7 @@
 
 namespace schuimm::room {
 
-ActorLibrary::ActorLibrary(const AssetLocator& locator, AnimationSources sources)
+ActorLibrary::ActorLibrary(const AssetLocator& locator, ActorLibrarySources sources)
     : sources_(std::move(sources))
     , images_(locator, loadImageInfo)
     , spriteSheets_(locator,
@@ -36,7 +36,8 @@ ActorLibrary::ActorLibrary(const AssetLocator& locator, AnimationSources sources
                          return animation::loadKeyframeClip(l, asset, images_,
                                                             [this](const AssetPath& sheet) { return loadSpriteSheet(sheet); });
                      })
-    , actors_(locator, [this](const AssetLocator& l, const AssetPath& asset) {
+    , actors_(locator, [this](const AssetLocator& l, const AssetPath& asset) -> Result<ActorResource> {
+        if (sources_.actors) return sources_.actors(asset, *this);
         const AnimationResolver resolver = [this](const AssetPath& resource) { return loadAnimation(resource); };
         const RigResolvers rigs{[this](const AssetPath& rig) { return loadRig(rig); },
                                 [this](const AssetPath& clip) { return loadKeyframeClip(clip); }};

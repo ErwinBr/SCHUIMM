@@ -357,8 +357,8 @@ compares a restored rigged session with an uninterrupted one frame by frame.
 
 ### Compiled resources (Milestone 5, Phases 1 and 2)
 
-The game plays the same with compiled clips, spritesheets, rigs, animation resources, rooms and
-interfaces
+The game plays the same with every authored resource compiled: the game definition, rooms,
+interfaces, actors, items, animation resources, rigs, spritesheets and keyframe clips
 ([Adventure.md](Adventure.md#compiled-resources)).
 
 1. Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_ASSETS=ON`, build ActorDemo and start it. The log
@@ -368,18 +368,23 @@ interfaces
    Visit every room through the doors and the menus: layers, objects, light maps, perspective,
    walkable areas and the interfaces (verb bar, verb coin, inventory, menus, dialogue) should
    look and behave as in JSON mode. Sprite animations (the walkers, the cook, the fan, the flag,
-   the doors, the busy indicator, the orb item and its cursor) play as in JSON mode.
+   the doors, the busy indicator, the orb item and its cursor) play as in JSON mode. The actors
+   walk, face and speak as in JSON mode; the inventory shows every item with its name and
+   hotspot; cursors, fonts, the speech style, fades and the save thumbnails follow the game
+   definition.
 3. Save in compiled mode, quit, start with `--json-resources` and load the save (and the other
    way round): both load.
 4. Build again without changes. The schuimmc step prints
-   `compiled resources: 0 converted, 43 reused`. Change one keyframe value in
+   `compiled resources: 0 converted, 56 reused`. Change one keyframe value in
    `Actors/Puppet/wave.clip.json` and build: `1 converted`, and the wave shows the change. Move an
    object in `Rooms/Hall.room.json`: `1 converted`, and the object moves. Change the `fps` of a
    clip in `Rooms/Courtyard/fan.anim.json`: `1 converted`, and the fan spins at the new rate.
+   Change `default_scale` in `Actors/Walker/walker.actor.json`: `1 converted`, and the walkers
+   change size. Rename an item in `Items/Key.item.json`: `1 converted`, and the inventory shows
+   the new name.
 5. Start with `--compiled-assets` pointing at an empty directory. Startup fails with
-   `ActorDemo.game.json: cursors[2].animation: Interface/busy.anim.json: compiled animation
-   resource 'Interface/busy.animb' is missing from the compiled assets …` (the first animated
-   cursor's resource, which the game resource loads first).
+   `ActorDemo.game.json: compiled game 'ActorDemo.gameb' is missing from the compiled assets …`
+   (the game definition is the first resource a session reads).
 
 ### The hall: speech channels, speed, phase, events, an animated item and cursor (Milestone 4.10 Part III)
 

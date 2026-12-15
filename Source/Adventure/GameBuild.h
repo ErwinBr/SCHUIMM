@@ -32,6 +32,7 @@
 
 #include "Adventure/CompiledAssets.h"
 #include "Adventure/GameResource.h"
+#include "Adventure/GameResourceSources.h"
 #include "Adventure/ItemResource.h"
 #include "Core/Common/Error.h"
 #include "Resource/AssetLocator.h"
@@ -70,11 +71,12 @@ struct GameSources {
 // Errors: the locator's for a missing resource or source, the loaders' for an invalid one, and
 // InvalidData for a source used in two roles or for two entities with the same id. Authored ids
 // are unique in the whole game; the only exception is a recurring actor: placements in several
-// rooms with the same id and the same actor resource are one identity. `sources`: where the rooms,
-// interfaces and keyframe clips come from (empty: the JSON files; a CompiledAssetCache's sources
-// convert or reuse them, and every check of the build runs on what they return).
+// rooms with the same id and the same actor resource are one identity. `sources`: where the game
+// definition, items, rooms, interfaces, actors and animations come from (empty: the JSON files; a
+// CompiledAssetCache's sources convert or reuse them, and every check of the build runs on what
+// they return).
 [[nodiscard]] Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game,
-                                                      room::ResourceSources sources = {});
+                                                      GameResourceSources sources = {});
 
 struct GameBuild {
     GameSources sources;

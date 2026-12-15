@@ -1,11 +1,13 @@
 #include "Adventure/CompiledAssets.h"
 
+#include "Adventure/GameRecords.h"
 #include "Animation/AnimationRecords.h"
 #include "Animation/AnimationResourceLoader.h"
 #include "Animation/KeyframeClipBinary.h"
 #include "Animation/KeyframeClipLoader.h"
 #include "Animation/RigLoader.h"
 #include "Animation/SpriteSheetLoader.h"
+#include "Room/ActorRecords.h"
 #include "Room/RoomResourceLoader.h"
 #include "Room/SceneRecords.h"
 #include "Core/Common/BinaryIO.h"
@@ -15,6 +17,7 @@
 #include "Platform/FileSystem/Path.h"
 
 #include <algorithm>
+#include <concepts>
 #include <optional>
 #include <utility>
 
@@ -63,6 +66,13 @@ constexpr Kind roomKind{"schuimm compiled room", roomCompilerVersion, room::comp
                         room::compiledRoomFormatMinor, room::maxCompiledSceneBytes, "compiled room"};
 constexpr Kind interfaceKind{"schuimm compiled interface", interfaceCompilerVersion, room::compiledInterfaceFormatMajor,
                              room::compiledInterfaceFormatMinor, room::maxCompiledSceneBytes, "compiled interface"};
+
+constexpr Kind actorKind{"schuimm compiled actor", actorCompilerVersion, room::compiledActorFormatMajor,
+                         room::compiledActorFormatMinor, room::maxCompiledActorBytes, "compiled actor"};
+constexpr Kind itemKind{"schuimm compiled item", itemCompilerVersion, compiledItemFormatMajor, compiledItemFormatMinor,
+                        maxCompiledGameBytes, "compiled item"};
+constexpr Kind gameKind{"schuimm compiled game", gameCompilerVersion, compiledGameFormatMajor, compiledGameFormatMinor,
+                        maxCompiledGameBytes, "compiled game"};
 
 constexpr char recordMagic[4] = {'S', 'C', 'A', 'R'};
 constexpr std::uint16_t recordVersion = 1;
@@ -312,7 +322,12 @@ Result<T> CompiledAssetCache::compile(const Kind& kind, const AssetLocator& sour
     if (!value) return std::unexpected(value.error());
     if (auto status = validate(*value); !status) return std::unexpected(status.error());
     const std::vector<std::byte> encoded = encode(*value);
-    if (auto check = decode(std::span<const std::byte>(encoded), source.view()); !check || !(*check == *value)) {
+    // Resources with resolved references (actors) compare by what is stored: their encoding.
+    const auto same = [&](const T& decoded) {
+        if constexpr (std::equality_comparable<T>) return decoded == *value;
+        else return encode(decoded) == encoded;
+    };
+    if (auto check = decode(std::span<const std::byte>(encoded), source.view()); !check || !same(*check)) {
         return makeError(ErrorCode::InvalidState,
                          concat(source.view(), ": the ", kind.what, " does not decode to the same resource",
                                 check ? "" : concat(" (", check.error().message, ")")));
@@ -331,13 +346,13 @@ Result<T> CompiledAssetCache::compile(const Kind& kind, const AssetLocator& sour
     return value;
 }
 
-room::ResourceSources CompiledAssetCache::sources(const AssetLocator& sources)
+GameResourceSources CompiledAssetCache::sources(const AssetLocator& sources)
 {
     const auto noDependencies = [](const auto&, Record&) -> Status { return {}; };
     const auto unchanged = [](const Record&) { return true; };
     const auto valid = [](const auto&) -> Status { return {}; };
 
-    room::ResourceSources out;
+    GameResourceSources out;
     const auto current = [](room::ActorLibrary& library) {
         return [&library](const Record& record) { return spriteDependenciesCurrent(library, record); };
     };
@@ -407,6 +422,30 @@ room::ResourceSources CompiledAssetCache::sources(const AssetLocator& sources)
             interfaceKind, sources, scene, room::compiledInterfacePath(scene), room::decodeInterfaceRecord,
             [&scene](std::span<const std::byte> bytes) { return room::decodeInterfaceResource(bytes, scene.view()); },
             room::encodeInterfaceRecord, noDependencies, unchanged, valid);
+    };
+    // Actors store their references by name and path; decoding resolves them through the library
+    // (so through these sources), which also binds every clip to the rig on each build.
+    out.actors = [this, &sources, noDependencies, unchanged, valid](const AssetPath& actor, room::ActorLibrary& actors) {
+        const room::AnimationResolver animations = [&actors](const AssetPath& resource) { return actors.loadAnimation(resource); };
+        const room::RigResolvers rigs{[&actors](const AssetPath& rig) { return actors.loadRig(rig); },
+                                      [&actors](const AssetPath& clip) { return actors.loadKeyframeClip(clip); }};
+        return compile<room::ActorResource>(
+            actorKind, sources, actor, room::compiledActorPath(actor),
+            [&](std::span<const std::byte> bytes, std::string_view name) { return room::decodeActorRecord(bytes, name, animations, rigs); },
+            [&](std::span<const std::byte> bytes) { return room::decodeActorResource(bytes, actor.view(), animations, rigs); },
+            room::encodeActorRecord, noDependencies, unchanged, valid);
+    };
+    out.items = [this, &sources, noDependencies, unchanged, valid](const AssetPath& item) {
+        return compile<ItemDefinition>(
+            itemKind, sources, item, compiledItemPath(item), decodeItemRecord,
+            [&item](std::span<const std::byte> bytes) { return decodeItemDefinition(bytes, item.view()); }, encodeItemRecord,
+            noDependencies, unchanged, valid);
+    };
+    out.game = [this, &sources, noDependencies, unchanged, valid](const AssetPath& game) {
+        return compile<GameResource>(
+            gameKind, sources, game, compiledGamePath(game), decodeGameRecord,
+            [&game](std::span<const std::byte> bytes) { return decodeGameResource(bytes, game.view()); }, encodeGameRecord,
+            noDependencies, unchanged, valid);
     };
     return out;
 }

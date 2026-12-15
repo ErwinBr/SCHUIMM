@@ -107,6 +107,13 @@ engine knows any of them.
 rejected, and messages read `"<file>: <property path>: <reason>"`. A missing referenced
 animation resource, image or script keeps its own code (`NotFound`).
 
+**Compiled actors:** with [compiled resources](Adventure.md#compiled-resources) an actor
+resource compiles to `*.actorb`, a record of the validated definition that keeps its references
+as written (animation resources and rig by path, mappings by resource and clip name). Loading it
+resolves them as the JSON loader does and binds every clip to the rig again, so an animation
+resource or rig that no longer fits the actor fails it in both modes
+([ResourceFormats.md](ResourceFormats.md#compiled-actors-items-and-game-definitions)).
+
 ### Resource identity and instance identity
 
 The resource `id` (`"walker"`) names the reusable definition. A room names each placement

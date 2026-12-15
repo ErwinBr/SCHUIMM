@@ -76,9 +76,13 @@ next successful output. A failed build leaves the last successful output playabl
   with resolved sprites and the clip's dependency model. The build now loads every animation
   resource a scene, an item or a cursor names, and items and cursors load theirs through the same
   sources.
+- **Stage C** (actors, items and the game definition): `*.actor.json`, `*.item.json` and
+  `*.game.json` compile to `*.actorb`, `*.itemb` and `*.gameb`
+  ([ResourceFormats.md](ResourceFormats.md#compiled-actors-items-and-game-definitions)). Every
+  authored resource kind now has a compiled form; the program, fonts, images and audio are still
+  read from the asset root.
 
-Still to come: actors, items and the game definition; the runtime manifest; staging bytecode and
-media; publishing with orphan removal.
+Still to come: the runtime manifest; staging bytecode and media; publishing with orphan removal.
 
 Decisions so far:
 - **Typed records, not a generic document.** The higher-level resources are stored as the
@@ -92,8 +96,15 @@ Decisions so far:
   them through the existing loaders after decoding. Actors, items and cursors follow the same
   rule.
 - **One seam.** `room::ResourceSources` replaces the clip-only source. It extends
-  `room::AnimationSources` (spritesheets, animation resources, rigs, clips: what an
-  `ActorLibrary` loads) with rooms and interfaces; later kinds join it.
+  `room::ActorLibrarySources` (actors, spritesheets, animation resources, rigs, clips: what an
+  `ActorLibrary` loads) with rooms and interfaces, and `adventure::GameResourceSources` extends it
+  with the game definition and items.
+- **Resolution is shared, not stored.** A compiled actor, item or game definition decodes to the
+  same unresolved definition the JSON decoder produces and runs the same resolution: the actor's
+  resources and rig binding, the item's sprite size, the game's fonts and cursors. So these
+  records have no dependencies besides their source, and a reused actor still fails the build
+  when a resource it names changes under it. The items' and game's JSON loaders were split into
+  decoding (`decodeItemDefinition`, `decodeGameResource`) and resolution for this.
 - **Resolved sprites, stored paths.** Like clips, rigs and animation resources store resolved
   sprites (image, rectangle, pivot), so they load without sheets or image headers; they keep the
   paths of the sheets and images they were made from (`AnimationResource::images` is new) for

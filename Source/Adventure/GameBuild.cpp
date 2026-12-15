@@ -278,9 +278,9 @@ Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources&
 
 } // namespace
 
-Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game, room::ResourceSources sources)
+Result<GameSources> discoverGameSources(const AssetLocator& locator, const AssetPath& game, GameResourceSources sources)
 {
-    auto resource = loadGameResource(locator, game, nullptr, sources);
+    auto resource = loadGameResource(locator, game, nullptr, sources, sources.game);
     if (!resource) return std::unexpected(resource.error());
     GameSources out{std::move(*resource), {}, {}, {}};
 
@@ -346,7 +346,7 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
         }
         out.rooms.push_back(std::move(gameRoom));
     }
-    auto items = loadGameItems(locator, out.game.items, sources);
+    auto items = loadGameItems(locator, out.game.items, sources, sources.items);
     if (!items) return makeError(items.error().code, concat(gameName, ": ", items.error().message));
     out.items = std::move(*items);
     for (std::size_t i = 0; i < out.items.size(); ++i) {
@@ -459,7 +459,7 @@ Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, cons
                                                CompiledAssetCache* compiledAssets)
 {
     auto sources = discoverGameSources(locator, game,
-                                       compiledAssets != nullptr ? compiledAssets->sources(locator) : room::ResourceSources{});
+                                       compiledAssets != nullptr ? compiledAssets->sources(locator) : GameResourceSources{});
     if (!sources) return std::unexpected(sources.error());
     auto build = std::unique_ptr<GameBuild>(new GameBuild{std::move(*sources), {}});
     script::CompileOptions options;

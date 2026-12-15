@@ -209,9 +209,9 @@ The font is Noto Sans (SIL OFL). Formats and architecture:
 
 **Compiled resources (opt-in).** Configure with `-DSCHUIMM_ACTORDEMO_COMPILED_ASSETS=ON`. The
 build then also runs `schuimmc --game … --compiled-assets <build>/Applications/ActorDemo/CompiledAssets/<config>`.
-That step compiles the game's rooms, interfaces, spritesheets, rigs, keyframe clips and sprite
-animations into versioned binaries and reuses each one until its source (or a spritesheet or
-image size it was made from) changes. The deployment puts them in `CompiledAssets` next to `Assets`, and ActorDemo loads them.
+That step compiles the game definition, rooms, interfaces, actors, items, spritesheets, rigs,
+keyframe clips and sprite animations into versioned binaries and reuses each one until its source
+(or a spritesheet or image size it was made from) changes. The deployment puts them in `CompiledAssets` next to `Assets`, and ActorDemo loads them.
 `--json-resources` forces the JSON files, and `--compiled-assets PATH` names another compiled
 root. Details: [Adventure.md](Documentation/Architecture/Adventure.md#compiled-resources).
 

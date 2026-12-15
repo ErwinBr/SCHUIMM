@@ -7,7 +7,7 @@
 #include "Resource/Image/ImageEncoder.h"
 #include "RoomGraphics/RoomRenderer.h"
 #include "RoomGraphics/RoomTextures.h"
-#include "Room/CompiledResources.h"
+#include "Adventure/GameResourceSources.h"
 
 #include <chrono>
 
@@ -16,10 +16,10 @@ namespace schuimm::adventure {
 namespace {
 constexpr const char* category = "GameSession";
 
-room::ResourceSources resourceSources(const GameSessionEnvironment& environment)
+GameResourceSources resourceSources(const GameSessionEnvironment& environment)
 {
     if (environment.compiledAssets == nullptr) return {};
-    return room::compiledResourceSources(*environment.compiledAssets);
+    return compiledGameResourceSources(*environment.compiledAssets);
 }
 } // namespace
 

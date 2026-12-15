@@ -46,9 +46,9 @@ struct GameSessionEnvironment {
     AdventureNatives* natives = nullptr;     // Required: bound to the host's registry.
     const AssetLocator* assets = nullptr;    // Required.
     // Optional: the compiled asset root (schuimmc --game ... --compiled-assets DIR writes
-    // DIR/Output). Set, keyframe clips, rooms and interfaces are read from it
-    // (room::compiledResourceSources), never from their JSON; the save fingerprints still hash
-    // the authored files below `assets`.
+    // DIR/Output). Set, the game definition, items, actors, animations, rooms and interfaces are
+    // read from it (compiledGameResourceSources), never from their JSON; the save fingerprints
+    // still hash the authored files below `assets`.
     const AssetLocator* compiledAssets = nullptr;
     std::optional<AssetPath> game;           // Required: the *.game.json resource.
     ResourceCache<Image>* images = nullptr;  // Optional (cursor and room images).

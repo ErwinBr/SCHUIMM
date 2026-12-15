@@ -8,6 +8,7 @@
 #include "Adventure/CompiledAssets.h"
 #include "Adventure/GameBuild.h"
 #include "Adventure/GameManifest.h"
+#include "Adventure/GameRecords.h"
 #include "Adventure/GameSession.h"
 #include "Animation/KeyframeClipBinary.h"
 #include "Core/Common/StringBuilder.h"
@@ -16,6 +17,7 @@
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
 #include "Room/ActorLibrary.h"
+#include "Room/ActorRecords.h"
 #include "Room/CompiledResources.h"
 #include "Room/RoomResourceLoader.h"
 #include "Script/Bytecode/BytecodeWriter.h"
@@ -147,10 +149,12 @@ constexpr std::size_t demoAnimationCount = 12; // Actors, scene objects, interfa
 constexpr std::size_t demoRigCount = 1;
 constexpr std::size_t demoRoomCount = 5;
 constexpr std::size_t demoInterfaceCount = 9;
-constexpr std::size_t demoResourceCount =
-    demoClipCount + demoSheetCount + demoAnimationCount + demoRigCount + demoRoomCount + demoInterfaceCount;
-// Actors/Puppet: its clips, its rig and its spritesheet.
-constexpr std::size_t puppetOutputCount = demoClipCount + 2;
+constexpr std::size_t demoActorCount = 7;
+constexpr std::size_t demoItemCount = 5;
+constexpr std::size_t demoResourceCount = demoClipCount + demoSheetCount + demoAnimationCount + demoRigCount +
+                                          demoRoomCount + demoInterfaceCount + demoActorCount + demoItemCount + 1; // The game.
+// Actors/Puppet: its clips, its rig, its spritesheet and the actor.
+constexpr std::size_t puppetOutputCount = demoClipCount + 3;
 const std::string puppetSheet = "Actors/Puppet/puppet.sprites.json";
 const std::string puppetRig = "Actors/Puppet/puppet.rig.json";
 
@@ -177,6 +181,9 @@ SCHUIMM_TEST(CompiledAssets_RepeatBuildConvertsNothing)
     CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Actors/Cook/cook.spritesb")).has_value());
     CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Interface/busy.animb")).has_value());
     CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Items/Orb/orb.animb")).has_value());
+    CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Actors/Walker/walker.actorb")).has_value());
+    CHECK(fs::fileInfo(path::join(scratch.cache, "Output/Items/Orb/Orb.itemb")).has_value());
+    CHECK(fs::fileInfo(path::join(scratch.cache, "Output/ActorDemo.gameb")).has_value());
     const BuildOutcome second = build(scratch.assets, scratch.cache);
     REQUIRE(second.status.has_value());
     CHECK_EQ(second.report.converted, std::size_t{0});
@@ -328,7 +335,7 @@ SCHUIMM_TEST(CompiledResources_RuntimeClipsLoadAndReportBadBinaries)
     const AssetPath wave = AssetPath::parse("Actors/Puppet/wave.clip.json").value();
 
     room::ActorLibrary fromJson(sources);
-    const room::ResourceSources compiledSources = room::compiledResourceSources(compiled);
+    const GameResourceSources compiledSources = compiledGameResourceSources(compiled);
     room::ActorLibrary fromBinary(sources, compiledSources);
     REQUIRE(fromJson.load(actor).has_value());
     REQUIRE(fromBinary.load(actor).has_value());
@@ -620,6 +627,116 @@ SCHUIMM_TEST(CompiledResources_DemoSessionChangesRoomsAndRestoresSaves)
     REQUIRE(!incomplete.has_value());
     CHECK(incomplete.error().message.find("Rooms/Street.room.json: compiled room 'Rooms/Street.roomb' is missing") !=
           std::string::npos);
+}
+
+// Actors, items and the game definition: an edit converts only that resource; a reused actor
+// resolves its references again, so an animation resource that loses a clip it names fails the
+// build at the actor; a malformed actor reports its field and keeps the last output.
+SCHUIMM_TEST(CompiledAssets_ActorItemAndGameEdits)
+{
+    const Scratch scratch("compiled-actors");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    const std::string walker = scratch.asset("Actors/Walker/walker.actor.json");
+    const std::string walkerOutput = path::join(scratch.cache, "Output/Actors/Walker/walker.actorb");
+    const std::vector<std::byte> walkerBefore = fileBytes(walkerOutput);
+
+    edit(walker, R"("default_scale": 2.0)", R"("default_scale": 1.5)");
+    const BuildOutcome scaled = build(scratch.assets, scratch.cache);
+    REQUIRE(scaled.status.has_value());
+    CHECK(scaled.converted == std::set<std::string>({"Actors/Walker/walker.actor.json"}));
+    CHECK_EQ(scaled.report.reused, demoResourceCount - 1);
+    const std::vector<std::byte> walkerScaled = fileBytes(walkerOutput);
+    CHECK(walkerScaled != walkerBefore);
+
+    edit(scratch.asset("Items/Key.item.json"), R"("name": "Brass key")", R"("name": "Old brass key")");
+    edit(scratch.asset("ActorDemo.game.json"), R"("speed": 16)", R"("speed": 18)");
+    const BuildOutcome renamed = build(scratch.assets, scratch.cache);
+    REQUIRE(renamed.status.has_value());
+    CHECK(renamed.converted == std::set<std::string>({"Items/Key.item.json", "ActorDemo.game.json"}));
+    auto key = decodeItemRecord(fileBytes(path::join(scratch.cache, "Output/Items/Key.itemb")), "Items/Key.item.json");
+    REQUIRE(key.has_value());
+    CHECK_EQ(key->name, std::string("Old brass key"));
+
+    // The walker's animation resource renames a clip the (unchanged) actor names.
+    const std::string animation = scratch.asset("Actors/Walker/walker.anim.json");
+    edit(animation, R"("wave_south":)", R"("wave_s":)");
+    const BuildOutcome lost = build(scratch.assets, scratch.cache);
+    REQUIRE(!lost.status.has_value());
+    std::printf("    %s\n", lost.status.error().message.c_str());
+    CHECK(lost.status.error().message.find("Actors/Walker/walker.actor.json: animations.wave.south.clip") != std::string::npos);
+    CHECK(fileBytes(walkerOutput) == walkerScaled);
+    edit(animation, R"("wave_s":)", R"("wave_south":)");
+
+    // A malformed actor: the JSON field, and the last output stays.
+    edit(walker, R"("default_facing": "south")", R"("default_facing": "up")");
+    const BuildOutcome broken = build(scratch.assets, scratch.cache);
+    REQUIRE(!broken.status.has_value());
+    CHECK(broken.status.error().message.find("Actors/Walker/walker.actor.json: default_facing: unknown facing 'up'") !=
+          std::string::npos);
+    CHECK(fileBytes(walkerOutput) == walkerScaled);
+}
+
+// Compiled actors, items and the game definition at run time: the same resources as the JSON, and
+// a session cannot start without the compiled game.
+SCHUIMM_TEST(CompiledResources_RuntimeActorsItemsAndGame)
+{
+    const Scratch scratch("compiled-runtime-actors");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    const AssetLocator sources = AssetLocator::create(scratch.assets).value();
+    const AssetLocator compiled = AssetLocator::create(path::join(scratch.cache, "Output")).value();
+    const GameResourceSources fromBinary = compiledGameResourceSources(compiled);
+
+    room::ActorLibrary jsonActors(sources);
+    room::ActorLibrary binaryActors(sources, fromBinary);
+    for (const char* name : {"Actors/Cook/cook.actor.json", "Actors/Lamp/lamp.actor.json", "Actors/Mover/mover.actor.json",
+                             "Actors/Puppet/puppet.actor.json", "Actors/Strider/strider.actor.json",
+                             "Actors/Strider/strider_plain.actor.json", "Actors/Walker/walker.actor.json"}) {
+        const AssetPath actor = AssetPath::parse(name).value();
+        auto json = jsonActors.load(actor);
+        auto binary = binaryActors.load(actor);
+        if (!binary) std::printf("    %s\n", binary.error().message.c_str());
+        REQUIRE(json.has_value());
+        REQUIRE(binary.has_value());
+        CHECK(room::encodeActorRecord(**json) == room::encodeActorRecord(**binary));
+        for (const auto& [animation, unused] : (*json)->animations) {
+            for (const room::Facing facing : room::allFacings) {
+                CHECK((*json)->resolve(animation, facing).has_value() == (*binary)->resolve(animation, facing).has_value());
+            }
+        }
+    }
+    // Everything the compiled actors resolved came from the compiled root.
+    CHECK_EQ(binaryActors.imageCount(), std::size_t{0});
+
+    auto jsonGame = loadGameResource(sources, gamePath);
+    auto binaryGame = loadGameResource(sources, gamePath, nullptr, fromBinary, fromBinary.game);
+    REQUIRE(jsonGame.has_value());
+    REQUIRE(binaryGame.has_value());
+    CHECK(encodeGameRecord(*jsonGame) == encodeGameRecord(*binaryGame));
+    REQUIRE(binaryGame->cursors[2].resolved.isValid());
+    CHECK(binaryGame->cursors[2].resolved.clip().name == jsonGame->cursors[2].resolved.clip().name);
+
+    auto jsonItems = loadGameItems(sources, jsonGame->items);
+    auto binaryItems = loadGameItems(sources, binaryGame->items, fromBinary, fromBinary.items);
+    REQUIRE(jsonItems.has_value());
+    REQUIRE(binaryItems.has_value());
+    REQUIRE(jsonItems->size() == binaryItems->size());
+    for (std::size_t i = 0; i < jsonItems->size(); ++i) {
+        const ItemResource& a = *(*jsonItems)[i];
+        const ItemResource& b = *(*binaryItems)[i];
+        CHECK(a.id == b.id);
+        CHECK(a.name == b.name);
+        CHECK(a.sprite == b.sprite);
+        CHECK(a.hotspot == b.hotspot);
+        CHECK(a.size == b.size);
+        CHECK(a.script == b.script);
+        CHECK((a.animations != nullptr) == (b.animations != nullptr));
+    }
+
+    REQUIRE(fs::remove(path::join(scratch.cache, "Output/ActorDemo.gameb")).has_value());
+    auto missing = loadGameResource(sources, gamePath, nullptr, fromBinary, fromBinary.game);
+    REQUIRE(!missing.has_value());
+    CHECK(missing.error().code == ErrorCode::NotFound);
+    CHECK(missing.error().message.find("ActorDemo.game.json: compiled game 'ActorDemo.gameb' is missing") != std::string::npos);
 }
 
 SCHUIMM_TEST(CompiledAssets_RejectsARelativeDirectory)

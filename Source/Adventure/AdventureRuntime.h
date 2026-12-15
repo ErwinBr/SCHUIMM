@@ -35,6 +35,7 @@
 #include "Adventure/MusicPlayer.h"
 #include "Adventure/GameFonts.h"
 #include "Adventure/GameResource.h"
+#include "Adventure/GameResourceSources.h"
 #include "Adventure/InterfaceScene.h"
 #include "Adventure/Inventory.h"
 #include "Adventure/SessionSnapshot.h"
@@ -89,14 +90,14 @@ public:
     // global variables. No room is active yet. Errors: the loaders' and Program::load's;
     // InvalidState if another session uses `natives`. `host`, `locator`, `natives` and `camera`
     // (may be null: the camera natives then fail) must outlive the runtime. `sources`: where the
-    // rooms, interfaces and keyframe clips come from (empty: the JSON files;
-    // room::compiledResourceSources for compiled resources).
+    // game definition, items, rooms, interfaces, actors and animations come from (empty: the JSON
+    // files; compiledGameResourceSources for compiled resources).
     [[nodiscard]] static Result<std::unique_ptr<AdventureRuntime>> create(script::ScriptHost& host, AdventureNatives& natives,
                                                                           const AssetLocator& locator, const AssetPath& game,
                                                                           Camera2D* camera = nullptr,
                                                                           ResourceCache<Image>* images = nullptr,
                                                                           AudioDevice* audio = nullptr,
-                                                                          room::ResourceSources sources = {});
+                                                                          GameResourceSources sources = {});
     ~AdventureRuntime();
     AdventureRuntime(const AdventureRuntime&) = delete;
     AdventureRuntime& operator=(const AdventureRuntime&) = delete;

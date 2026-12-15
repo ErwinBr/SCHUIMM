@@ -23,7 +23,7 @@
 #include "Core/Common/Sha256.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
-#include "Room/ResourceSources.h"
+#include "Adventure/GameResourceSources.h"
 
 #include <cstddef>
 #include <span>
@@ -54,11 +54,11 @@ struct GameManifest {
 
 // Reads the game resource and everything it references with the engine's own loaders (a broken
 // resource fails), then hashes every file once. The locator's or loaders' errors. `sources` is
-// where rooms, interfaces and keyframe clips are read from to find what they reference (empty:
-// the JSON files); either way each entry hashes its authored file, so compiled resources keep the
-// fingerprints of their sources.
+// where the game definition, items, rooms, interfaces, actors and animations are read from to find
+// what they reference (empty: the JSON files); either way each entry hashes its authored file, so
+// compiled resources keep the fingerprints of their sources.
 [[nodiscard]] Result<GameManifest> buildGameManifest(const AssetLocator& locator, const AssetPath& game,
-                                                     room::ResourceSources sources = {});
+                                                     GameResourceSources sources = {});
 
 // The program fingerprint of .schb bytes (see above). Bytes shorter than the header are hashed
 // as they are (the program loader rejects them anyway).

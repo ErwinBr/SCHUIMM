@@ -34,7 +34,8 @@ else()
 endif()
 
 # Compiled resources (GameBuildRoadmap.md, Phases 1 and 2), opt-in: the game build also compiles
-# the keyframe clips, rooms and interfaces into a cache per configuration (one output per
+# the authored resources (game definition, rooms, interfaces, actors, items, animation resources,
+# rigs, spritesheets, keyframe clips) into a cache per configuration (one output per
 # resource, reused while its inputs are unchanged), and the output is deployed as CompiledAssets
 # next to Assets, where ActorDemo finds it. Off: ActorDemo loads the JSON files, as before.
 option(SCHUIMM_ACTORDEMO_COMPILED_ASSETS "Build and deploy ActorDemo with compiled resources" OFF)

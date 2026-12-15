@@ -174,7 +174,8 @@ A [compiled clip](Adventure.md#compiled-resources) (`*.clipb`) decodes into the 
 are not part of a compiled clip's reuse key: a rig edit reuses the binary, and binding checks it
 against the new rig on every build and every load. A compiled rig (`*.rigb`) decodes into the
 same `Rig`, its sprites resolved; the reader rebuilds node depths and the evaluation order from
-the parents.
+the parents. A compiled actor (`*.actorb`) names its rig and clips by path and binds them when it
+loads, exactly as the JSON actor does.
 
 ## Pose evaluation
 

@@ -17,18 +17,6 @@ namespace {
 
 using json::Json;
 
-struct ItemDefinition {
-    std::string id;
-    std::string name;
-    std::optional<AssetPath> sprite;
-    std::optional<Vec2> hotspot;
-    std::optional<room::ObjectAnimationConfig> animation;
-    std::optional<AssetPath> script;
-    room::SpeechStyle speech;
-    bool pauseable = true;
-    Vec2 scale{1.0f, 1.0f};
-};
-
 class Decoder : public json::Decoder {
 public:
     using json::Decoder::Decoder;
@@ -88,23 +76,29 @@ public:
 
 } // namespace
 
-Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPath& asset,
-                                      ResourceCache<ImageInfo>& images, room::ActorLibrary& animations)
+Result<ItemDefinition> decodeItemDefinition(std::span<const std::byte> data, std::string_view sourceName)
 {
-    auto bytes = locator.readBytes(asset, 1u << 20);
-    if (!bytes) return makeError(bytes.error().code, concat(asset.view(), ": ", bytes.error().message));
-    const Decoder decoder(asset.view());
-    auto definition = json::decodeDocument<ItemDefinition>(decoder, *bytes, [&decoder](const Json& root) {
-        return decoder.decodeRoot(root);
-    });
+    const Decoder decoder(sourceName);
+    return json::decodeDocument<ItemDefinition>(decoder, data, [&decoder](const Json& root) { return decoder.decodeRoot(root); });
+}
+
+Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPath& asset,
+                                      ResourceCache<ImageInfo>& images, room::ActorLibrary& animations,
+                                      const ItemDefinitionSource& source)
+{
+    const auto definition = [&]() -> Result<ItemDefinition> {
+        if (source) return source(asset);
+        auto bytes = locator.readBytes(asset, 1u << 20);
+        if (!bytes) return makeError(bytes.error().code, concat(asset.view(), ": ", bytes.error().message));
+        return decodeItemDefinition(*bytes, asset.view());
+    }();
     if (!definition) return std::unexpected(definition.error());
     if (definition->animation) {
         const room::AnimationLoader load = [&animations](const AssetPath& path) { return animations.loadAnimation(path); };
         auto set = room::resolveObjectAnimations(*definition->animation, load);
         if (!set) return makeError(set.error().code, concat(asset.view(), ": ", set.error().message));
-        return ItemResource{std::move(definition->id), std::move(definition->name), std::nullopt, {}, {}, std::move(*set),
-                            std::move(definition->script), std::move(definition->speech), definition->pauseable,
-                            definition->scale};
+        return ItemResource{definition->id, definition->name, std::nullopt, {}, {}, std::move(*set),
+                            definition->script, definition->speech, definition->pauseable, definition->scale};
     }
     auto image = images.load(ResourceId<ImageInfo>(*definition->sprite));
     if (!image) {
@@ -117,22 +111,22 @@ Result<ItemResource> loadItemResource(const AssetLocator& locator, const AssetPa
         return makeError(ErrorCode::InvalidData, concat(asset.view(), ": hotspot: must lie inside its ",
                                                         (*image)->size.width, "x", (*image)->size.height, " image"));
     }
-    return ItemResource{std::move(definition->id), std::move(definition->name), std::move(*definition->sprite),
-                        hotspot, (*image)->size, nullptr, std::move(definition->script), std::move(definition->speech),
-                        definition->pauseable, definition->scale};
+    return ItemResource{definition->id, definition->name, *definition->sprite, hotspot, (*image)->size, nullptr,
+                        definition->script, definition->speech, definition->pauseable, definition->scale};
 }
 
 Result<std::vector<std::shared_ptr<const ItemResource>>> loadGameItems(const AssetLocator& locator,
                                                                       std::span<const AssetPath> items,
-                                                                      room::AnimationSources animationSources)
+                                                                      room::ActorLibrarySources librarySources,
+                                                                      const ItemDefinitionSource& source)
 {
     ResourceCache<ImageInfo> images(locator, loadImageInfo);
-    room::ActorLibrary animations(locator, std::move(animationSources));
+    room::ActorLibrary animations(locator, std::move(librarySources));
     std::map<std::string_view, std::size_t, std::less<>> ids;
     std::vector<std::shared_ptr<const ItemResource>> resources;
     resources.reserve(items.size());
     for (std::size_t i = 0; i < items.size(); ++i) {
-        auto item = loadItemResource(locator, items[i], images, animations);
+        auto item = loadItemResource(locator, items[i], images, animations, source);
         if (!item) return std::unexpected(item.error());
         auto resource = std::make_shared<const ItemResource>(std::move(*item));
         const auto [first, inserted] = ids.try_emplace(resource->id, i);

@@ -33,6 +33,7 @@ add_library(schuimm_room STATIC
     RoomScript.cpp
     SceneComposition.cpp
     SceneRecords.cpp
+    ActorRecords.cpp
     SceneryLayer.cpp
     SpeechStyleLoader.cpp)
 add_library(Schuimm::Room ALIAS schuimm_room)

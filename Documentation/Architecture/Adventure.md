@@ -469,9 +469,10 @@ files.
 ### Compiled resources
 
 The [game build roadmap](GameBuildRoadmap.md) adds an opt-in compiled asset output. It covers
-keyframe clips (`*.clip.json`, Phase 1), rooms (`*.room.json`) and interfaces
-(`*.interface.json`, Phase 2, stage A), and spritesheets (`*.sprites.json`), rigs (`*.rig.json`)
-and sprite animation resources (`*.anim.json`, stage B) so far:
+every authored resource kind: keyframe clips (`*.clip.json`, Phase 1), rooms (`*.room.json`)
+and interfaces (`*.interface.json`, Phase 2, stage A), spritesheets (`*.sprites.json`), rigs
+(`*.rig.json`) and sprite animation resources (`*.anim.json`, stage B), and actors
+(`*.actor.json`), items (`*.item.json`) and the game definition (`*.game.json`, stage C):
 
 ```bash
 schuimmc --game Game.game.json --assets /abs/Assets -o Game.schb --compiled-assets /abs/Build/CompiledAssets
@@ -479,18 +480,20 @@ schuimmc --game Game.game.json --assets /abs/Assets -o Game.schb --compiled-asse
 
 Running it prints `compiled resources: N converted, M reused -> /abs/Build/CompiledAssets/Output`,
 and `--list-converted` names each resource converted in the run. The game build compiles what
-the game loads: every room and interface the game resource lists, the actors placed in those
-rooms with their animation resources, rigs, clips and spritesheets, and every animation resource
-a scene's layers and objects, an item or a cursor names, with its spritesheets. The cache is `Adventure/CompiledAssets.h`, part of the tools-only
-`schuimm_game_build` library. The script compiler and the runtime don't depend on it.
+the game loads: the game definition; every room, interface and item it lists; the actors placed
+in those rooms with their animation resources, rigs, clips and spritesheets; and every animation
+resource a scene's layers and objects, an item or a cursor names, with its spritesheets. The
+cache is `Adventure/CompiledAssets.h`, part of the tools-only `schuimm_game_build` library. The
+script compiler and the runtime don't depend on it.
 
 | Path | Contents |
 |---|---|
-| `DIR/Output/<path>.clipb`, `.spritesb`, `.rigb`, `.animb`, `.roomb`, `.interfaceb` | the compiled asset root the runtime reads, one binary per logical resource (`Actors/Hero/walk.clip.json` → `Actors/Hero/walk.clipb`, `Actors/Hero/hero.sprites.json` → `Actors/Hero/hero.spritesb`, `Rooms/Hall.room.json` → `Rooms/Hall.roomb`, ...; layouts in [ResourceFormats.md](ResourceFormats.md#generated-binary-formats)) |
+| `DIR/Output/<path>.clipb`, `.spritesb`, `.rigb`, `.animb`, `.roomb`, `.interfaceb`, `.actorb`, `.itemb`, `.gameb` | the compiled asset root the runtime reads, one binary per logical resource (`Actors/Hero/walk.clip.json` → `Actors/Hero/walk.clipb`, `Actors/Hero/hero.actor.json` → `Actors/Hero/hero.actorb`, `Rooms/Hall.room.json` → `Rooms/Hall.roomb`, `Game.game.json` → `Game.gameb`, ...; layouts in [ResourceFormats.md](ResourceFormats.md#generated-binary-formats)) |
 | `DIR/Records/<path>.json.record` | what that output was made from |
 
-A room, spritesheet or animation resource named `X.json` (without `.room`, `.sprites` or
-`.anim`) compiles to `X.roomb`, `X.spritesb` or `X.animb` too. Two sources with the same compiled
+A room, spritesheet, animation resource, actor or game named `X.json` (without `.room`,
+`.sprites`, `.anim`, `.actor` or `.game`) compiles to `X.roomb`, `X.spritesb`, `X.animb`,
+`X.actorb` or `X.gameb` too. Two sources with the same compiled
 file are an error that names both.
 
 **What is stored.** A compiled clip holds the decoded clip with its sprites already resolved. A
@@ -504,13 +507,25 @@ kept (an object without `pauseable` still follows its room or interface), collec
 authored order. It stores asset paths and clip and animation names as written; the runtime
 resolves them through its loaders after decoding, as for a JSON room.
 
+A compiled actor, item or game definition is a typed record in the same way, sharing the room
+codecs for hit areas, interaction points, speech styles and object animation sets. It stores
+references as written: an actor's animation resources and rig by path, each facing mapping by
+resource and clip name (a rigged actor's by clip path); an item's sprite or animation set and
+its hotspot only if authored; the game's rooms, interfaces, items, scripts, fonts, recordings
+and cursors by path. Decoding runs the same resolution as the JSON: an actor loads its animation
+resources or rig and binds every clip to the rig, an item measures its sprite or looks up its
+clips, the game opens its fonts, checks its cursor images and looks up its animated cursors'
+clips.
+
 **Reuse.** A resource is reused only when all of these still match:
 - the **key**: the SHA-256 of the kind, its resource compiler version (`clipCompilerVersion`,
   `spriteSheetCompilerVersion`, `rigCompilerVersion`, `animationCompilerVersion`,
-  `roomCompilerVersion`, `interfaceCompilerVersion`), its binary format version, the options
+  `roomCompilerVersion`, `interfaceCompilerVersion`, `actorCompilerVersion`,
+  `itemCompilerVersion`, `gameCompilerVersion`), its binary format version, the options
   that affect it, the logical path and the source bytes. No option affects them yet;
   `-O0`/`-O1` only change the bytecode.
-- every **dependency** the conversion read. A room or interface has none besides its source. A
+- every **dependency** the conversion read. A room, interface, actor, item or game definition
+  has none besides its source (it stores paths and names, resolved again on every load). A
   spritesheet has its page images, by their header sizes. A rig, animation resource or clip has:
   - each spritesheet it names, as the SHA-256 of the resolved sheet (pages with their image
     sizes, and every sprite's page, image, rectangle and pivot);
@@ -521,6 +536,9 @@ When everything matches, the build decodes the binary and the JSON decoder never
 build's checks against other files still run on the decoded resource, so they never go stale:
 - rig binding for clips. Rigs are not clip dependencies: a rig edit reuses every clip, but a rig
   that loses a node a clip animates still fails the build.
+- an actor's references: a reused actor resolves its animation resources, rig and clips again,
+  so an animation resource that drops a clip an unchanged actor names fails the build at the
+  actor (`Actors/Walker/walker.actor.json: animations.wave.south.clip: ...`).
 - for rooms, that every file the room names exists (`verifyRoomAssets`), and the placements
   against their actor resources;
 - fonts, scripts and ids across the game.
@@ -541,16 +559,20 @@ ActorDemo.game.json: Rooms/Hall.room.json: actors[0].facing: unknown facing 'sid
 - **Failure.** The build fails, and the resource's previous output and record stay unchanged.
 - **Success.** The new output is written, then its record, each atomically. An interrupted build
   shows up as a mismatch next time, never as a wrong reuse.
-- **Self-check.** Each conversion also confirms that the binary decodes back to the same resource.
+- **Self-check.** Each conversion also confirms that the binary decodes back to the same resource
+  (for an actor, whose references are resolved objects, to the same record bytes).
 - **Determinism.** Equal inputs give byte-identical outputs, in a clean build and in an
   incremental one.
 - **Damage.** A damaged output or record is never reused; the resource is converted again.
 
 **At run time.** `GameSessionEnvironment::compiledAssets` (a locator over `DIR/Output`) makes the
-session read every compiled kind through `room::compiledResourceSources`: for room loading, the
-room registry, actors, items, cursors and the content manifest. The binaries decode into the same
+session read every compiled kind through `compiledGameResourceSources`
+(`Adventure/GameResourceSources.h`, which extends `room::compiledResourceSources`): for the game
+definition, room loading, the room registry, actors, items, cursors and the content manifest.
+The binaries decode into the same `GameResource`, `ItemDefinition`, `ActorResource`,
 `SpriteSheet`, `Rig`, `AnimationResource`, `KeyframeClip`, `RoomResource` and
-`InterfaceResource`; binding a clip to each rig is unchanged.
+`InterfaceResource`; binding a clip to each rig is unchanged. The program, fonts, images and
+audio are still read from the asset root.
 A compiled room's referenced files are not checked again when it loads (the build did that); a
 missing one is reported when the room loads it.
 
@@ -560,6 +582,7 @@ truncation, or a value or combination the JSON loader never returns, with its fi
 another format version is `Unsupported`. Each message ends with a rebuild hint:
 
 ```text
+ActorDemo.game.json: compiled game 'ActorDemo.gameb' is missing from the compiled assets '/…/CompiledAssets'; rebuild them with schuimmc --game ... --compiled-assets, or run with the JSON files instead
 Actors/Puppet/puppet.actor.json: animations.blink.any.clip: Actors/Puppet/blink.clip.json: compiled clip 'Actors/Puppet/blink.clipb' is missing from the compiled assets '/…/CompiledAssets'; rebuild them with schuimmc --game ... --compiled-assets, or run with the *.clip.json files instead
 Rooms/Garden.room.json: compiled room 'Rooms/Garden.roomb' is missing from the compiled assets '/…/CompiledAssets'; rebuild them with schuimmc --game ... --compiled-assets, or run with the JSON files instead
 ```

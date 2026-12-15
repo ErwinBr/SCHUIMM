@@ -11,10 +11,10 @@
 // binds the clips it names to its rig (Pose.h). Resources stay cached until unloadAll(); live actors keep what they use alive
 // regardless.
 //
-// Spritesheets, animation resources, rigs and keyframe clips come from AnimationSources: by
-// default the JSON loaders; the runtime can read compiled resources instead (CompiledResources.h)
-// and the game build its compiled asset cache (Adventure/CompiledAssets.h). Either way a resource
-// is named by its logical *.json path.
+// Actor resources, spritesheets, animation resources, rigs and keyframe clips come from
+// ActorLibrarySources: by default the JSON loaders; the runtime can read compiled resources
+// instead (CompiledResources.h) and the game build its compiled asset cache
+// (Adventure/CompiledAssets.h). Either way a resource is named by its logical *.json path.
 
 #include "Animation/AnimationResource.h"
 #include "Animation/KeyframeClip.h"
@@ -44,19 +44,23 @@ using AnimationResourceSource =
 using RigSource = std::function<Result<animation::Rig>(const AssetPath& rig, ActorLibrary& library)>;
 using KeyframeClipSource =
     std::function<Result<animation::KeyframeClip>(const AssetPath& clip, ActorLibrary& library)>;
+// An actor resource, its references resolved through `library` (loadAnimation, loadRig,
+// loadKeyframeClip).
+using ActorResourceSource = std::function<Result<ActorResource>(const AssetPath& actor, ActorLibrary& library)>;
 
 // An empty source means the JSON loader of its kind.
-struct AnimationSources {
+struct ActorLibrarySources {
     SpriteSheetSource spriteSheets;      // *.sprites.json
     AnimationResourceSource animations; // *.anim.json
     RigSource rigs;                      // *.rig.json
     KeyframeClipSource clips;            // *.clip.json
+    ActorResourceSource actors;          // *.actor.json
 };
 
 class ActorLibrary {
 public:
     // `locator` must outlive the library.
-    explicit ActorLibrary(const AssetLocator& locator, AnimationSources sources = {});
+    explicit ActorLibrary(const AssetLocator& locator, ActorLibrarySources sources = {});
     ActorLibrary(const ActorLibrary&) = delete;
     ActorLibrary& operator=(const ActorLibrary&) = delete;
 
@@ -81,7 +85,7 @@ public:
     [[nodiscard]] std::size_t keyframeClipCount() const noexcept { return keyframeClips_.size(); }
 
 private:
-    AnimationSources sources_;
+    ActorLibrarySources sources_;
     ResourceCache<ImageInfo> images_;
     ResourceCache<animation::SpriteSheet> spriteSheets_;
     ResourceCache<animation::AnimationResource> animations_;

@@ -75,8 +75,8 @@ struct LoadedRoom {
 // (loaded and linked by the caller, e.g. AdventureRuntime); a library without a program loads
 // only rooms and actors without scripts. `locator` must outlive the library. Unloading drops the
 // library's references only: instances keep what they use. `sources` is where rooms,
-// interfaces and (through the actor library) keyframe clips come from (ResourceSources.h; empty
-// sources: the JSON files).
+// interfaces and (through the actor library) actors, animation resources, rigs, spritesheets and
+// keyframe clips come from (ResourceSources.h; empty sources: the JSON files).
 class RoomLibrary {
 public:
     explicit RoomLibrary(const AssetLocator& locator, std::shared_ptr<const script::Program> program = {},

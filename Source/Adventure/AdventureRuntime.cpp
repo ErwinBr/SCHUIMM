@@ -54,12 +54,12 @@ AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& n
 Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::ScriptHost& host, AdventureNatives& natives,
                                                                    const AssetLocator& locator, const AssetPath& game,
                                                                    Camera2D* camera, ResourceCache<Image>* images,
-                                                                   AudioDevice* audio, room::ResourceSources sources)
+                                                                   AudioDevice* audio, GameResourceSources sources)
 {
     if (natives.inSession()) {
         return makeError(ErrorCode::InvalidState, "another adventure game session is running");
     }
-    auto resource = loadGameResource(locator, game, images, sources);
+    auto resource = loadGameResource(locator, game, images, sources, sources.game);
     if (!resource) return std::unexpected(resource.error());
     auto bytes = locator.readBytes(resource->program);
     if (!bytes) {
@@ -81,7 +81,7 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     }
     auto fonts = GameFonts::load(locator, resource->fonts, &host.logger());
     if (!fonts) return makeError(fonts.error().code, concat(game.view(), ": ", fonts.error().message));
-    auto items = loadGameItems(locator, resource->items, sources);
+    auto items = loadGameItems(locator, resource->items, sources, sources.items);
     if (!items) return makeError(items.error().code, concat(game.view(), ": ", items.error().message));
     std::unique_ptr<AdventureRuntime> runtime(
         new AdventureRuntime(host, natives, locator, std::move(*resource), std::move(*program), std::move(inputFunctions),

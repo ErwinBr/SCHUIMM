@@ -34,7 +34,8 @@ struct Options {
     bool audio = true;        // --no-audio: no output device (sounds run silently).
     std::string assetRoot;
     // --compiled-assets: the compiled asset root (schuimmc --game ... --compiled-assets DIR wrote
-    // DIR/Output); keyframe clips, rooms and interfaces then load from it. Default: a deployed
+    // DIR/Output); the game definition, rooms, interfaces, actors, items, animation resources,
+    // rigs, spritesheets and keyframe clips then load from it. Default: a deployed
     // "CompiledAssets" next to the asset root, if any. --json-resources: always the JSON files.
     std::string compiledRoot;
     bool jsonResources = false;

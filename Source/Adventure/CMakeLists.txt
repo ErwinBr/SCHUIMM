@@ -1,6 +1,7 @@
 # The adventure layer.
 #   schuimm_adventure_api   <- schuimm_script_bytecode   the interface declaration only (the compiler links it)
-#   schuimm_game_resource   <- resource                  the game resource (*.game.json)
+#   schuimm_game_resource   <- resource, room            the game resource (*.game.json), items, their
+#                              compiled records and the runtime's compiled sources
 #   schuimm_game_build      <- compiler, room, game_resource, adventure_api
 #                              the game build: source discovery, project compilation and the
 #                              compiled asset cache (tools only)
@@ -11,7 +12,8 @@ add_library(Schuimm::AdventureApi ALIAS schuimm_adventure_api)
 target_link_libraries(schuimm_adventure_api PUBLIC Schuimm::ScriptBytecode)
 schuimm_configure_target(schuimm_adventure_api)
 
-add_library(schuimm_game_resource STATIC GameResource.cpp GameManifest.cpp ItemResource.cpp)
+add_library(schuimm_game_resource STATIC GameResource.cpp GameManifest.cpp ItemResource.cpp GameRecords.cpp
+            GameResourceSources.cpp)
 add_library(Schuimm::GameResource ALIAS schuimm_game_resource)
 target_link_libraries(schuimm_game_resource PUBLIC Schuimm::Resource Schuimm::Room PRIVATE Schuimm::ResourceJson)
 schuimm_configure_target(schuimm_game_resource)

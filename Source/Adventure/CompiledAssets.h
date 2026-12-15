@@ -42,7 +42,7 @@
 #include "Core/Common/Error.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
-#include "Room/ResourceSources.h"
+#include "Adventure/GameResourceSources.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -62,6 +62,9 @@ inline constexpr std::uint32_t rigCompilerVersion = 1;
 inline constexpr std::uint32_t clipCompilerVersion = 1;
 inline constexpr std::uint32_t roomCompilerVersion = 1;
 inline constexpr std::uint32_t interfaceCompilerVersion = 1;
+inline constexpr std::uint32_t actorCompilerVersion = 1;
+inline constexpr std::uint32_t itemCompilerVersion = 1;
+inline constexpr std::uint32_t gameCompilerVersion = 1;
 
 struct CompiledAssetReport {
     std::size_t converted = 0; // Each resource once per build, however often it is loaded.
@@ -75,7 +78,7 @@ public:
     [[nodiscard]] static Result<CompiledAssetCache> open(std::string_view directory);
 
     // Every compiled kind of `sources` through the cache. The cache must outlive the sources.
-    [[nodiscard]] room::ResourceSources sources(const AssetLocator& sources);
+    [[nodiscard]] GameResourceSources sources(const AssetLocator& sources);
 
     [[nodiscard]] const CompiledAssetReport& report() const noexcept { return report_; }
     [[nodiscard]] const std::string& directory() const noexcept { return directory_; }
