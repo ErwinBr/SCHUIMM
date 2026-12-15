@@ -35,6 +35,7 @@
 #include "Adventure/MusicPlayer.h"
 #include "Adventure/GameFonts.h"
 #include "Adventure/GameResource.h"
+#include "Adventure/GameManifest.h"
 #include "Adventure/GameResourceSources.h"
 #include "Adventure/InterfaceScene.h"
 #include "Adventure/Inventory.h"
@@ -91,13 +92,18 @@ public:
     // InvalidState if another session uses `natives`. `host`, `locator`, `natives` and `camera`
     // (may be null: the camera natives then fail) must outlive the runtime. `sources`: where the
     // game definition, items, rooms, interfaces, actors and animations come from (empty: the JSON
-    // files; compiledGameResourceSources for compiled resources).
+    // files; compiledGameResourceSources for compiled resources). `manifest`: the game's content
+    // manifest (GameManifest.h; a compiled game's runtime manifest), which then gives the rooms'
+    // ids instead of loading every room now; the program must be the one it was made from and
+    // its rooms the game definition's (InvalidData otherwise: rebuild the compiled assets). A room
+    // whose resource has another id than the manifest's fails when it is entered.
     [[nodiscard]] static Result<std::unique_ptr<AdventureRuntime>> create(script::ScriptHost& host, AdventureNatives& natives,
                                                                           const AssetLocator& locator, const AssetPath& game,
                                                                           Camera2D* camera = nullptr,
                                                                           ResourceCache<Image>* images = nullptr,
                                                                           AudioDevice* audio = nullptr,
-                                                                          GameResourceSources sources = {});
+                                                                          GameResourceSources sources = {},
+                                                                          const GameManifest* manifest = nullptr);
     ~AdventureRuntime();
     AdventureRuntime(const AdventureRuntime&) = delete;
     AdventureRuntime& operator=(const AdventureRuntime&) = delete;

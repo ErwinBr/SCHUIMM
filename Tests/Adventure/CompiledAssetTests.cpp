@@ -10,6 +10,7 @@
 #include "Adventure/GameManifest.h"
 #include "Adventure/GameRecords.h"
 #include "Adventure/GameSession.h"
+#include "Adventure/RuntimeManifest.h"
 #include "Animation/KeyframeClipBinary.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Image/Image.h"
@@ -583,6 +584,8 @@ SCHUIMM_TEST(CompiledResources_DemoSessionChangesRoomsAndRestoresSaves)
     if (!binary) std::printf("    %s\n", binary.error().message.c_str());
     REQUIRE(binary.has_value());
     CHECK((*binary)->session->snapshotCompatibility() == (*json)->session->snapshotCompatibility());
+    // The runtime manifest the build wrote is the manifest the JSON game computes.
+    CHECK((*binary)->session->manifest() == (*json)->session->manifest());
     frames(**binary, 2);
     CHECK((*binary)->session->runtime().interfaceScene("verb_bar") != nullptr);
 
@@ -621,11 +624,23 @@ SCHUIMM_TEST(CompiledResources_DemoSessionChangesRoomsAndRestoresSaves)
     json->reset();
     binary->reset();
 
-    // Every room is read at start (the room registry): a missing compiled room fails the start.
+    // The rooms' ids come from the runtime manifest, so the game starts without reading its
+    // rooms; a missing compiled room fails when it is entered.
     REQUIRE(fs::remove(path::join(scratch.cache, "Output/Rooms/Street.roomb")).has_value());
     auto incomplete = start(&compiled);
-    REQUIRE(!incomplete.has_value());
-    CHECK(incomplete.error().message.find("Rooms/Street.room.json: compiled room 'Rooms/Street.roomb' is missing") !=
+    REQUIRE(incomplete.has_value());
+    auto street = (*incomplete)->session->runtime().enterRoom(AssetPath::parse("Rooms/Street.room.json").value());
+    REQUIRE(!street.has_value());
+    CHECK(street.error().message.find("Rooms/Street.room.json: compiled room 'Rooms/Street.roomb' is missing") !=
+          std::string::npos);
+    (*incomplete)->host.stopAll();
+    incomplete->reset();
+
+    // Without its runtime manifest a compiled game does not start.
+    REQUIRE(fs::remove(path::join(scratch.cache, "Output/ActorDemo.manifestb")).has_value());
+    auto unlisted = start(&compiled);
+    REQUIRE(!unlisted.has_value());
+    CHECK(unlisted.error().message.find("ActorDemo.game.json: runtime manifest 'ActorDemo.manifestb' is missing") !=
           std::string::npos);
 }
 
@@ -744,4 +759,131 @@ SCHUIMM_TEST(CompiledAssets_RejectsARelativeDirectory)
     const auto opened = CompiledAssetCache::open("Build/cache");
     REQUIRE(!opened.has_value());
     CHECK(opened.error().code == ErrorCode::InvalidArgument);
+}
+
+// The runtime manifest: the build writes it from the compiled resources and the program it
+// compiled, the same as the JSON game's manifest and byte-identical on a repeat build; a failed
+// build keeps it. A compiled game starts and changes rooms without any authored resource, and
+// refuses a program the manifest was not made from.
+SCHUIMM_TEST(CompiledResources_RuntimeManifest)
+{
+    const Scratch scratch("compiled-manifest");
+    const AssetLocator sources = AssetLocator::create(scratch.assets).value();
+    const std::string manifestFile = path::join(scratch.cache, "Output/ActorDemo.manifestb");
+    auto opened = CompiledAssetCache::open(scratch.cache);
+    REQUIRE(opened.has_value());
+    auto built = compileGame(sources, gamePath, true, &*opened);
+    REQUIRE(built.has_value() && (*built)->result.success);
+    REQUIRE((*built)->manifest.has_value());
+    const GameManifest& manifest = *(*built)->manifest;
+    const auto program = script::writeBytecode((*built)->result.module);
+    REQUIRE(program.has_value());
+    REQUIRE(fs::createDirectories(scratch.asset("Scripts")).has_value());
+    REQUIRE(fs::writeFile(scratch.asset("Scripts/ActorDemo.schb"), *program).has_value());
+
+    const auto written = fs::readFile(manifestFile);
+    REQUIRE(written.has_value());
+    auto decoded = decodeRuntimeManifest(*written, gamePath.view());
+    REQUIRE(decoded.has_value());
+    CHECK(*decoded == manifest);
+    auto fromJson = buildGameManifest(sources, gamePath);
+    REQUIRE(fromJson.has_value());
+    CHECK(*fromJson == manifest);
+    CHECK(manifest.fingerprints.program == programFingerprint(*program));
+    // Its rooms in the game definition's order, with their ids; every entry has its kind.
+    const GameResource game = loadGameResource(sources, gamePath).value();
+    REQUIRE(manifest.rooms.size() == game.rooms.size());
+    for (std::size_t i = 0; i < game.rooms.size(); ++i) {
+        CHECK(manifest.rooms[i].path == game.rooms[i]);
+        CHECK(manifest.rooms[i].id == room::loadRoomResource(sources, game.rooms[i]).value().id);
+    }
+    const auto kindOf = [&](std::string_view path) {
+        for (const ManifestEntry& entry : manifest.entries) {
+            if (entry.path.view() == path) return std::optional(entry.kind);
+        }
+        return std::optional<ManifestKind>();
+    };
+    CHECK(kindOf("ActorDemo.game.json") == ManifestKind::Game);
+    CHECK(kindOf("Scripts/ActorDemo.schb") == ManifestKind::Program);
+    CHECK(kindOf("Rooms/Hall.room.json") == ManifestKind::Room);
+    CHECK(kindOf("Interface/MainMenu.interface.json") == ManifestKind::Interface);
+    CHECK(kindOf("Actors/Walker/walker.actor.json") == ManifestKind::Actor);
+    CHECK(kindOf("Actors/Walker/walker.sprites.json") == ManifestKind::SpriteSheet);
+    CHECK(kindOf("Actors/Puppet/puppet.rig.json") == ManifestKind::Rig);
+    CHECK(kindOf("Actors/Puppet/wave.clip.json") == ManifestKind::Clip);
+    for (const ManifestEntry& entry : manifest.entries) {
+        const std::string_view path = entry.path.view();
+        if (path.ends_with(".anim.json")) CHECK(entry.kind == ManifestKind::Animation);
+        if (path.ends_with(".item.json")) CHECK(entry.kind == ManifestKind::Item);
+        if (path.ends_with(".png")) CHECK(entry.kind == ManifestKind::Image);
+        if (path.ends_with(".ttf") || path.ends_with(".otf")) CHECK(entry.kind == ManifestKind::Font);
+        if (path.ends_with(".ogg") || path.ends_with(".wav")) CHECK(entry.kind == ManifestKind::Audio);
+    }
+
+    // A repeat build writes the same bytes; a failed one leaves them.
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+    CHECK(fs::readFile(manifestFile).value() == *written);
+    const std::string hall = scratch.asset("Rooms/Hall.room.json");
+    const std::string hallText = readText(hall);
+    edit(hall, "\"id\"", "\"id\": 5, \"unused\"");
+    CHECK(!build(scratch.assets, scratch.cache).status.has_value());
+    CHECK(fs::readFile(manifestFile).value() == *written);
+    writeText(hall, hallText);
+
+    // Only the program, the media and the compiled output: no authored resource is read.
+    const auto removeJson = [](const auto& self, const std::string& directory) -> void {
+        const auto entries = fs::listDirectory(directory);
+        REQUIRE(entries.has_value());
+        for (const fs::DirectoryEntry& entry : *entries) {
+            const std::string file = path::join(directory, entry.name);
+            if (entry.type == fs::FileType::Directory) self(self, file);
+            else if (entry.name.ends_with(".json")) REQUIRE(fs::remove(file).has_value());
+        }
+    };
+    removeJson(removeJson, scratch.assets);
+    const AssetLocator compiled = AssetLocator::create(path::join(scratch.cache, "Output")).value();
+    struct Running {
+        Logger logger{LogLevel::Off};
+        script::ScriptHost host{logger};
+        std::optional<AdventureNatives> natives;
+        std::unique_ptr<GameSession> session;
+    };
+    const auto start = [&](const AssetLocator* compiledRoot) -> Result<std::unique_ptr<Running>> {
+        auto running = std::make_unique<Running>();
+        auto natives = AdventureNatives::bind(running->host.natives());
+        REQUIRE(natives.has_value());
+        running->natives.emplace(std::move(*natives));
+        auto created = GameSession::create({.host = &running->host, .natives = &*running->natives, .assets = &sources,
+                                            .compiledAssets = compiledRoot, .game = gamePath,
+                                            .presentation = {.virtualResolution = {640, 360}},
+                                            .saveDirectory = path::join(scratch.root, "Saves")});
+        if (!created) return std::unexpected(created.error());
+        running->session = std::move(*created);
+        return running;
+    };
+    CHECK(!start(nullptr).has_value());
+    {
+        auto running = start(&compiled);
+        if (!running) std::printf("    %s\n", running.error().message.c_str());
+        REQUIRE(running.has_value());
+        CHECK((*running)->session->manifest() == manifest);
+        for (const ManifestRoom& room : manifest.rooms) {
+            auto entered = (*running)->session->runtime().enterRoom(room.path);
+            if (!entered) std::printf("    %s\n", entered.error().message.c_str());
+            CHECK(entered.has_value());
+            CHECK((*running)->session->runtime().activeRoom()->resource().id == room.id);
+        }
+        (*running)->host.stopAll();
+    }
+
+    // A program the manifest was not made from (here: unoptimised) is refused.
+    const AssetLocator authored = AssetLocator::create(SCHUIMM_ACTOR_DEMO_ASSET_DIR).value();
+    auto unoptimised = compileGame(authored, gamePath, false);
+    REQUIRE(unoptimised.has_value() && (*unoptimised)->result.success);
+    const auto other = script::writeBytecode((*unoptimised)->result.module);
+    REQUIRE(other.has_value() && *other != *program);
+    REQUIRE(fs::writeFile(scratch.asset("Scripts/ActorDemo.schb"), *other).has_value());
+    auto stale = start(&compiled);
+    REQUIRE(!stale.has_value());
+    CHECK(stale.error().message.find("is not the one the game's manifest was made from") != std::string::npos);
 }

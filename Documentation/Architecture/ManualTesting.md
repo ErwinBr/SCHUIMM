@@ -375,7 +375,7 @@ interfaces, actors, items, animation resources, rigs, spritesheets and keyframe 
 3. Save in compiled mode, quit, start with `--json-resources` and load the save (and the other
    way round): both load.
 4. Build again without changes. The schuimmc step prints
-   `compiled resources: 0 converted, 56 reused`. Change one keyframe value in
+   `compiled resources: 0 converted, 56 reused` and `runtime manifest: 142 files, 5 rooms`. Change one keyframe value in
    `Actors/Puppet/wave.clip.json` and build: `1 converted`, and the wave shows the change. Move an
    object in `Rooms/Hall.room.json`: `1 converted`, and the object moves. Change the `fps` of a
    clip in `Rooms/Courtyard/fan.anim.json`: `1 converted`, and the fan spins at the new rate.
@@ -383,8 +383,12 @@ interfaces, actors, items, animation resources, rigs, spritesheets and keyframe 
    change size. Rename an item in `Items/Key.item.json`: `1 converted`, and the inventory shows
    the new name.
 5. Start with `--compiled-assets` pointing at an empty directory. Startup fails with
-   `ActorDemo.game.json: compiled game 'ActorDemo.gameb' is missing from the compiled assets …`
-   (the game definition is the first resource a session reads).
+   `ActorDemo.game.json: runtime manifest 'ActorDemo.manifestb' is missing from the compiled
+   assets …` (the runtime manifest is the first file a compiled session reads).
+6. Copy the deployed ActorDemo (on macOS the app bundle) elsewhere and delete every `*.json` file
+   below its `Assets` directory. It still starts in compiled mode, visits every room, saves and
+   loads: a compiled game reads only the compiled output, the program and the media. Started
+   with `--json-resources`, the copy fails at `ActorDemo.game.json`.
 
 ### The hall: speech channels, speed, phase, events, an animated item and cursor (Milestone 4.10 Part III)
 

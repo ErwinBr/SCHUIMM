@@ -1,6 +1,7 @@
 #include "Adventure/CompiledAssets.h"
 
 #include "Adventure/GameRecords.h"
+#include "Adventure/RuntimeManifest.h"
 #include "Animation/AnimationRecords.h"
 #include "Animation/AnimationResourceLoader.h"
 #include "Animation/KeyframeClipBinary.h"
@@ -263,6 +264,16 @@ Result<CompiledAssetCache> CompiledAssetCache::open(std::string_view directory)
         }
     }
     return cache;
+}
+
+Status CompiledAssetCache::writeRuntimeManifest(const AssetPath& game, const GameManifest& manifest)
+{
+    auto file = runtimeManifestPath(game);
+    if (!file) return std::unexpected(file.error());
+    if (auto status = writeAtomically(path::join(output_, file->view()), encodeRuntimeManifest(manifest)); !status) {
+        return makeError(status.error().code, concat("compiled assets: ", status.error().message));
+    }
+    return {};
 }
 
 void CompiledAssetCache::count(const AssetPath& source, bool converted)

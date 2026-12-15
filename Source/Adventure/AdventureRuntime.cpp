@@ -54,7 +54,8 @@ AdventureRuntime::AdventureRuntime(script::ScriptHost& host, AdventureNatives& n
 Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::ScriptHost& host, AdventureNatives& natives,
                                                                    const AssetLocator& locator, const AssetPath& game,
                                                                    Camera2D* camera, ResourceCache<Image>* images,
-                                                                   AudioDevice* audio, GameResourceSources sources)
+                                                                   AudioDevice* audio, GameResourceSources sources,
+                                                                   const GameManifest* manifest)
 {
     if (natives.inSession()) {
         return makeError(ErrorCode::InvalidState, "another adventure game session is running");
@@ -64,6 +65,19 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     auto bytes = locator.readBytes(resource->program);
     if (!bytes) {
         return makeError(bytes.error().code, concat(game.view(), ": program: ", bytes.error().message));
+    }
+    if (manifest != nullptr && programFingerprint(*bytes) != manifest->fingerprints.program) {
+        return makeError(ErrorCode::InvalidData,
+                         concat(game.view(), ": the program '", resource->program.view(),
+                                "' is not the one the game's manifest was made from; rebuild the game"));
+    }
+    if (manifest != nullptr) {
+        bool same = manifest->rooms.size() == resource->rooms.size();
+        for (std::size_t i = 0; same && i < resource->rooms.size(); ++i) same = manifest->rooms[i].path == resource->rooms[i];
+        if (!same) {
+            return makeError(ErrorCode::InvalidData,
+                             concat(game.view(), ": the rooms of the game's manifest are not the game's rooms; rebuild the game"));
+        }
     }
     auto program = host.load(*bytes, resource->program.string());
     if (!program) {
@@ -128,10 +142,18 @@ Result<std::unique_ptr<AdventureRuntime>> AdventureRuntime::create(script::Scrip
     // The game's rooms: authored identities for this session (fresh handles, so a room reference
     // from an earlier session never resolves).
     natives.context().rooms_.clear();
-    for (const AssetPath& path : runtime->game_.rooms) {
-        auto roomResource = sources.loadRoom(locator, path);
-        if (!roomResource) return makeError(roomResource.error().code, concat(game.view(), ": ", roomResource.error().message));
-        natives.context().rooms_.push_back({roomResource->id, path, script::allocateEntityHandle()});
+    if (manifest != nullptr) {
+        for (const ManifestRoom& room : manifest->rooms) {
+            natives.context().rooms_.push_back({room.id, room.path, script::allocateEntityHandle()});
+        }
+    } else {
+        for (const AssetPath& path : runtime->game_.rooms) {
+            auto roomResource = sources.loadRoom(locator, path);
+            if (!roomResource) {
+                return makeError(roomResource.error().code, concat(game.view(), ": ", roomResource.error().message));
+            }
+            natives.context().rooms_.push_back({roomResource->id, path, script::allocateEntityHandle()});
+        }
     }
     natives.context().refreshExternals();
     natives.context().requestTransition_ = [runtime = runtime.get()](const AdventureContext::SessionRoom& room, std::string entry,
@@ -223,6 +245,13 @@ Result<room::LoadedRoom> AdventureRuntime::prepareRoom(const AssetPath& room)
     }
     auto loaded = library_.load(room);
     if (!loaded) return std::unexpected(loaded.error());
+    for (const auto& session : natives_.context().rooms_) {
+        if (session.path == room && session.id != loaded->resource->id) {
+            return makeError(ErrorCode::InvalidData,
+                             concat("room '", room.view(), "' has the id '", loaded->resource->id, "', but the game's manifest says '",
+                                    session.id, "'; rebuild the game"));
+        }
+    }
     for (const auto& object : loaded->resource->objects) {
         if (object.text && !fonts_->contains(object.text->font)) {
             return makeError(ErrorCode::InvalidData, concat("room '", loaded->resource->id, "': object '", object.id,

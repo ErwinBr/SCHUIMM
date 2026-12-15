@@ -143,10 +143,10 @@ on the platform, graphics and audio *interfaces*, which in turn depend on `schui
 * Compiled assets follow the same split. The game build's cache (`Adventure/CompiledAssets.h`,
   in `schuimm_game_build`) compiles every authored resource kind into binaries: keyframe clips,
   spritesheets, rigs, animation resources, rooms, interfaces, actors, items and the game
-  definition. The runtime reads them with `Animation/KeyframeClipBinary.h`,
-  `Animation/AnimationRecords.h`, `Room/SceneRecords.h`, `Room/ActorRecords.h`,
-  `Adventure/GameRecords.h`, `Room/CompiledResources.h` and `Adventure/GameResourceSources.h`
-  and never links the build. The container and the record codec
+  definition, plus the runtime manifest. The runtime reads them with
+  `Animation/KeyframeClipBinary.h`, `Animation/AnimationRecords.h`, `Room/SceneRecords.h`,
+  `Room/ActorRecords.h`, `Adventure/GameRecords.h`, `Adventure/RuntimeManifest.h`,
+  `Room/CompiledResources.h` and `Adventure/GameResourceSources.h` and never links the build. The container and the record codec
   (`Resource/CompiledResource.h`, `Resource/RecordIO.h`) sit in the resource layer, each format
   in the layer of its resource; none depends on scripts or the compiler.
 * `schuimm_adventure` holds the adventure API, the game session (`AdventureRuntime`) and its

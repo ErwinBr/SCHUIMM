@@ -14,7 +14,8 @@
 //     coroutine, destroys the runtime and creates a fresh one with the same window, renderer,
 //     audio device and resource caches, then starts the game again;
 //   * a lifecycle failure (AdventureRuntime::failure) is logged once and the game stops;
-//   * when created, it hashes the game's content once (GameManifest), for session snapshots.
+//   * when created, it hashes the game's content once (GameManifest), for session snapshots; a
+//     compiled game reads the manifest the build wrote instead (RuntimeManifest.h).
 //
 // The window, graphics, audio and caches are the host's; everything is optional for headless use
 // (no textures: nothing is drawn; no window: no cursor display).
@@ -47,8 +48,9 @@ struct GameSessionEnvironment {
     const AssetLocator* assets = nullptr;    // Required.
     // Optional: the compiled asset root (schuimmc --game ... --compiled-assets DIR writes
     // DIR/Output). Set, the game definition, items, actors, animations, rooms and interfaces are
-    // read from it (compiledGameResourceSources), never from their JSON; the save fingerprints
-    // still hash the authored files below `assets`.
+    // read from it (compiledGameResourceSources), never from their JSON, and so is the runtime
+    // manifest (RuntimeManifest.h), which gives the save fingerprints (those of the authored
+    // files) and the rooms' ids without reading the authored tree.
     const AssetLocator* compiledAssets = nullptr;
     std::optional<AssetPath> game;           // Required: the *.game.json resource.
     ResourceCache<Image>* images = nullptr;  // Optional (cursor and room images).

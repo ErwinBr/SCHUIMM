@@ -8,6 +8,7 @@
 #include "RoomGraphics/RoomRenderer.h"
 #include "RoomGraphics/RoomTextures.h"
 #include "Adventure/GameResourceSources.h"
+#include "Adventure/RuntimeManifest.h"
 
 #include <chrono>
 
@@ -42,7 +43,10 @@ Result<std::unique_ptr<GameSession>> GameSession::create(GameSessionEnvironment 
         !environment.game) {
         return makeError(ErrorCode::InvalidArgument, "a game session needs a script host, natives, assets and a game");
     }
-    auto manifest = buildGameManifest(*environment.assets, *environment.game, resourceSources(environment));
+    // A compiled game reads the manifest the build wrote; the loose game hashes its files now.
+    auto manifest = environment.compiledAssets != nullptr
+                        ? readRuntimeManifest(*environment.compiledAssets, *environment.game)
+                        : buildGameManifest(*environment.assets, *environment.game, resourceSources(environment));
     if (!manifest) return std::unexpected(manifest.error());
     if (environment.saveDirectory && !path::isAbsolute(*environment.saveDirectory)) {
         return makeError(ErrorCode::InvalidArgument, concat("the save directory '", *environment.saveDirectory, "' is not an absolute path"));
@@ -76,7 +80,7 @@ Status GameSession::startRuntime()
     const GameSessionEnvironment& e = environment_;
     if (!e.presentation.virtualResolution.isEmpty()) camera_.setViewport(e.presentation.virtualResolution);
     auto created = AdventureRuntime::create(*e.host, *e.natives, *e.assets, *e.game, &camera_, e.images, e.audio,
-                                            resourceSources(e));
+                                            resourceSources(e), &manifest_);
     if (!created) return std::unexpected(created.error());
     runtime_ = std::move(*created);
     runtime_->context().setSaves(saves_ ? &*saves_ : nullptr, savesUnavailable_);

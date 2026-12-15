@@ -568,13 +568,38 @@ ActorDemo.game.json: Rooms/Hall.room.json: actors[0].facing: unknown facing 'sid
 **At run time.** `GameSessionEnvironment::compiledAssets` (a locator over `DIR/Output`) makes the
 session read every compiled kind through `compiledGameResourceSources`
 (`Adventure/GameResourceSources.h`, which extends `room::compiledResourceSources`): for the game
-definition, room loading, the room registry, actors, items, cursors and the content manifest.
+definition, room loading, actors, items and cursors.
 The binaries decode into the same `GameResource`, `ItemDefinition`, `ActorResource`,
 `SpriteSheet`, `Rig`, `AnimationResource`, `KeyframeClip`, `RoomResource` and
 `InterfaceResource`; binding a clip to each rig is unchanged. The program, fonts, images and
 audio are still read from the asset root.
 A compiled room's referenced files are not checked again when it loads (the build did that); a
 missing one is reported when the room loads it.
+
+**The runtime manifest.** A successful build also writes the game's content manifest to
+`DIR/Output/<game>.manifestb` (`ActorDemo.game.json` → `ActorDemo.manifestb`;
+`Adventure/RuntimeManifest.h`, [ResourceFormats.md](ResourceFormats.md#runtime-manifest)): the
+game id, every file the game references with its kind and the SHA-256 of its authored bytes,
+the rooms' ids and paths, and the save fingerprints. Its program entry hashes the bytecode the
+build just compiled, so it matches the `.schb` schuimmc writes with `-o`. A repeat build writes
+the same bytes; a failed build leaves the previous manifest. schuimmc reports it as
+`runtime manifest: 142 files, 5 rooms`.
+
+A compiled session reads this manifest instead of walking the resources and hashing the
+authored files ([Snapshots.md](Snapshots.md#the-content-manifest)), and registers the game's
+rooms from it instead of loading every room at startup; a room loads when it is entered. So a
+compiled game needs no authored resource at all, only the compiled output, the program and the
+media. The runtime refuses a stale manifest:
+
+- a program that is not the one the manifest was made from (its program fingerprint differs):
+  `ActorDemo.game.json: the program 'Scripts/ActorDemo.schb' is not the one the game's manifest
+  was made from; rebuild the game`;
+- rooms that are not the game definition's, at startup;
+- a room whose resource has another id than the manifest's, when it is entered.
+
+A missing manifest is `NotFound` with the rebuild hint, like any compiled resource. In the JSON
+mode the session builds the manifest as before and also takes the room ids from it, so rooms
+are no longer loaded twice at startup.
 
 There is no fallback to the JSON. A missing binary is `NotFound` and names the resource, the
 expected file and the compiled root. A damaged one is `InvalidData` (checksum, bounds,
@@ -587,7 +612,8 @@ Actors/Puppet/puppet.actor.json: animations.blink.any.clip: Actors/Puppet/blink.
 Rooms/Garden.room.json: compiled room 'Rooms/Garden.roomb' is missing from the compiled assets '/…/CompiledAssets'; rebuild them with schuimmc --game ... --compiled-assets, or run with the JSON files instead
 ```
 
-The save fingerprints stay source-based: the manifest still hashes each resource's authored file
+The save fingerprints stay source-based: the manifest hashes each resource's authored file, in
+the build for a compiled game and at startup for a JSON one
 ([Snapshots.md](Snapshots.md#the-content-manifest)). Saves move freely between the JSON and the
 compiled mode.
 

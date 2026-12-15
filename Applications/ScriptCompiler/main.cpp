@@ -334,6 +334,10 @@ int main(int argc, char** argv)
         }
         std::printf("compiled resources: %zu converted, %zu reused -> %s\n", report.converted, report.reused,
                     compiledAssets->outputDirectory().c_str());
+        if (gameBuild && gameBuild->manifest) {
+            std::printf("runtime manifest: %zu files, %zu rooms\n", gameBuild->manifest->entries.size(),
+                        gameBuild->manifest->rooms.size());
+        }
     }
     if (!options.output.empty()) {
         auto encoded = writeBytecode(result.module);

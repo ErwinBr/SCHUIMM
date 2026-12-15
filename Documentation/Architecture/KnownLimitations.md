@@ -125,7 +125,7 @@ See [Text.md](Text.md).
   Symbolic links inside the root are followed.
 * No packed asset archives, hot reloading or asset database; the asset path is the resource's
   identity.
-* Compiled assets (GameBuildRoadmap.md, Phase 1 and Phase 2 stages A to C) cover every authored
+* Compiled assets (GameBuildRoadmap.md, Phase 1 and Phase 2 stages A to D) cover every authored
   resource kind: the game definition, rooms, interfaces, actors, items, animation resources,
   rigs, spritesheets and keyframe clips.
   * The program, fonts, images and audio are still read from the asset root.
@@ -134,8 +134,12 @@ See [Text.md](Text.md).
     resource only a script names (none can yet) would be missing in compiled mode.
   * Outputs of resources the game no longer uses stay in the cache directory; nothing publishes
     or prunes a complete output.
-  * In compiled mode the content manifest still walks the authored tree and hashes the source
-    files, so the JSON files must still be present.
+  * The runtime manifest names the program by its fingerprint: a compiled game built without
+    writing that program (schuimmc `-o`) to the asset root refuses to start. Staging the
+    program and the media in the output is the next stage.
+  * A failed build can leave a mix in the output: resources it converted before failing next to
+    the previous runtime manifest. Publishing a complete output only after a successful build is
+    a later stage.
   * A compiled room's referenced files are not checked when it loads; the game build checked
     them, and a missing one is reported when the room loads it.
   * Compiled resources run from a directory only; there is no archive.

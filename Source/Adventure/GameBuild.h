@@ -31,6 +31,7 @@
 // live game; the compiler library itself depends on none of those.
 
 #include "Adventure/CompiledAssets.h"
+#include "Adventure/GameManifest.h"
 #include "Adventure/GameResource.h"
 #include "Adventure/GameResourceSources.h"
 #include "Adventure/ItemResource.h"
@@ -42,6 +43,7 @@
 #include "Script/Compiler/Compiler.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace schuimm::adventure {
@@ -81,13 +83,17 @@ struct GameSources {
 struct GameBuild {
     GameSources sources;
     script::CompileResult result; // result.success and result.module: the game's program.
+    // With compiled assets and a successful compilation: the runtime manifest written to the
+    // compiled output (RuntimeManifest.h), its program entry hashing result.module's bytecode.
+    std::optional<GameManifest> manifest{};
 };
 
 // Discovery, compilation and the relationship checks (steps 1 to 3). An Error for a discovery
 // failure; compile and relationship errors are diagnostics in result (formatDiagnostics(result)
 // prints them with their files), and result.success is false then. With `compiledAssets`, the
-// game's keyframe clips are converted or reused through that cache (CompiledAssets.h; its
-// report() counts them) and a clip that does not convert is a discovery failure.
+// game's resources are converted or reused through that cache (CompiledAssets.h; its report()
+// counts them), a resource that does not convert is a discovery failure, and a successful
+// compilation writes the runtime manifest to the compiled output (an Error when it cannot).
 [[nodiscard]] Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, const AssetPath& game,
                                                              bool optimize = true,
                                                              CompiledAssetCache* compiledAssets = nullptr);

@@ -4,13 +4,17 @@
 // DIR converts the game's spritesheets (*.sprites.json -> *.spritesb), animation resources
 // (*.anim.json -> *.animb), rigs (*.rig.json -> *.rigb, all three Animation/AnimationRecords.h),
 // keyframe clips (*.clip.json -> *.clipb, Animation/KeyframeClipBinary.h), rooms (*.room.json ->
-// *.roomb) and interfaces (*.interface.json -> *.interfaceb, both Room/SceneRecords.h) and keeps
-// one output per logical resource, reused while everything the conversion read stays the same.
+// *.roomb), interfaces (*.interface.json -> *.interfaceb, both Room/SceneRecords.h), actors
+// (*.actor.json -> *.actorb, Room/ActorRecords.h), items (*.item.json -> *.itemb) and the game
+// definition (*.game.json -> *.gameb, both GameRecords.h) and keeps one output per logical
+// resource, reused while everything the conversion read stays the same. A successful build also
+// writes the runtime manifest (*.manifestb, RuntimeManifest.h) next to the compiled game.
 // The build reaches each resource the way the game does: rooms, interfaces, the actors placed in
 // rooms, and every animation resource a scene, an item or a cursor names. Tools only (schuimm_game_build): the runtime reads the outputs
 // with room::compiledResourceSources and never links this.
 //
 //   DIR/Output/<path>.clipb (.spritesb, ...)       the compiled asset root the runtime reads
+//   DIR/Output/<game>.manifestb                     the runtime manifest
 //   DIR/Records/<path>.json.record                  what each output was made from (below)
 //
 // A record holds the reuse key, the SHA-256 of the output and the dependencies the conversion
@@ -42,6 +46,7 @@
 #include "Core/Common/Error.h"
 #include "Resource/AssetLocator.h"
 #include "Resource/AssetPath.h"
+#include "Adventure/GameManifest.h"
 #include "Adventure/GameResourceSources.h"
 
 #include <cstddef>
@@ -84,6 +89,8 @@ public:
     [[nodiscard]] const std::string& directory() const noexcept { return directory_; }
     // DIR/Output: the compiled asset root for the runtime.
     [[nodiscard]] const std::string& outputDirectory() const noexcept { return output_; }
+    // Writes the runtime manifest of `game` (RuntimeManifest.h) to DIR/Output, atomically.
+    [[nodiscard]] Status writeRuntimeManifest(const AssetPath& game, const GameManifest& manifest);
 
     // Implementation details, public for the source functions.
     struct Kind;

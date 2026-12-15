@@ -250,7 +250,7 @@ deterministic.
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 4 | magic: `"SCKC"` (keyframe clip), `"SCSS"` (spritesheet), `"SCRG"` (rig), `"SCAN"` (animation resource), `"SCRM"` (room), `"SCIF"` (interface), `"SCAC"` (actor), `"SCIT"` (item), `"SCGM"` (game) |
+| 0 | 4 | magic: `"SCKC"` (keyframe clip), `"SCSS"` (spritesheet), `"SCRG"` (rig), `"SCAN"` (animation resource), `"SCRM"` (room), `"SCIF"` (interface), `"SCAC"` (actor), `"SCIT"` (item), `"SCGM"` (game), `"SCMF"` (runtime manifest) |
 | 4 | 2 | format major (1) |
 | 6 | 2 | format minor (0) |
 | 8 | 4 | flags (0) |
@@ -406,6 +406,32 @@ An actor's references are then resolved through the actor library, so a referenc
 longer fits fails when the actor loads, with the resolver's code and the field:
 `Actors/Walker/walker.actor.json: animations.wave.south.clip: animation resource
 'Actors/Walker/walker.anim.json' has no clip 'wave_south'`.
+
+### Runtime manifest
+
+The game build writes the game's content manifest (`Adventure/GameManifest.h`,
+[Snapshots.md](Snapshots.md#the-content-manifest)) next to the compiled game definition as
+`<game>.manifestb` (`Adventure/RuntimeManifest.h`), format 1.0, a typed record:
+
+| Field | Type |
+|---|---|
+| `game_id` | identifier |
+| `program` | digest: the program fingerprint |
+| `resources`, `media` | digest each: the component fingerprints |
+| `entries` | list of: path, kind (`u8`), digest (the SHA-256 of the authored file) |
+| `rooms` | list of: id (identifier), path; in the game definition's order |
+
+A digest is 32 raw bytes. The kinds are: 0 game, 1 program, 2 room, 3 interface, 4 actor,
+5 item, 6 animation resource, 7 spritesheet, 8 rig, 9 keyframe clip, 10 image, 11 font,
+12 audio. The program is the program role, images, fonts and audio are media, and every other
+kind is a resource. Entries are sorted by path, each path once.
+
+After reading, the reader checks: exactly one game entry and one program entry; each room is an
+entry of kind room, every room entry is listed as a room, and room ids and paths are unique; the
+`resources` and `media` digests are those of the entries. An error reads
+`ActorDemo.game.json: runtime manifest: rooms[1].id: 'hall' is used twice`. The session then
+checks that the game entry is the game it starts, that the program's fingerprint matches, and
+that the rooms are the game definition's (Adventure.md, "The runtime manifest").
 
 ### Stable release
 

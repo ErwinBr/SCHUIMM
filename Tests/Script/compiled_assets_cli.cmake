@@ -1,7 +1,8 @@
 # The game build's compiled resources through schuimmc (CompiledAssets.h): a first build into an
 # empty cache converts every spritesheet, animation resource, rig, keyframe clip, room, interface,
 # actor, item and the game definition, a repeat build converts none, and a second clean cache gets
-# byte-identical outputs. Run with -DSCHUIMMC=<schuimmc> -DASSETS=<asset root> -DWORK=<scratch>.
+# byte-identical outputs, the runtime manifest (ActorDemo.manifestb) included. Run with
+# -DSCHUIMMC=<schuimmc> -DASSETS=<asset root> -DWORK=<scratch>.
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 
@@ -24,6 +25,9 @@ compile_game("${WORK}/A" second)
 if(NOT second MATCHES "compiled resources: 0 converted, ${resource_count} reused")
     message(FATAL_ERROR "the repeat build converted resources: ${second}")
 endif()
+if(NOT second MATCHES "runtime manifest: [1-9][0-9]* files, 5 rooms")
+    message(FATAL_ERROR "no runtime manifest reported: ${second}")
+endif()
 compile_game("${WORK}/B" clean)
 
 file(GLOB_RECURSE outputs RELATIVE "${WORK}/A/Output" "${WORK}/A/Output/*.clipb" "${WORK}/A/Output/*.roomb"
@@ -40,6 +44,7 @@ foreach(kind clipb roomb interfaceb spritesb rigb animb actorb itemb gameb)
         message(FATAL_ERROR "no *.${kind} outputs")
     endif()
 endforeach()
+list(APPEND outputs ActorDemo.manifestb)
 foreach(output IN LISTS outputs)
     file(SHA256 "${WORK}/A/Output/${output}" incremental)
     file(SHA256 "${WORK}/B/Output/${output}" fresh)
@@ -47,4 +52,5 @@ foreach(output IN LISTS outputs)
         message(FATAL_ERROR "${output} differs between the two builds")
     endif()
 endforeach()
-message(STATUS "${count} compiled resources: repeat build converted 0, clean and incremental outputs identical")
+message(STATUS "${count} compiled resources and the runtime manifest: repeat build converted 0, clean and incremental "
+               "outputs identical")

@@ -109,7 +109,7 @@ bool sameEntries(const GameManifest& a, const GameManifest& b)
 {
     if (a.entries.size() != b.entries.size()) return false;
     for (std::size_t i = 0; i < a.entries.size(); ++i) {
-        if (a.entries[i].path != b.entries[i].path || a.entries[i].role != b.entries[i].role ||
+        if (a.entries[i].path != b.entries[i].path || a.entries[i].role() != b.entries[i].role() ||
             a.entries[i].digest != b.entries[i].digest) {
             return false;
         }
@@ -129,7 +129,7 @@ SCHUIMM_TEST(Manifest_ListsEveryReferencedFileOnceInPathOrder)
     }
     const auto role = [&](std::string_view path) -> std::optional<ManifestRole> {
         const ManifestEntry* entry = find(manifest, path);
-        return entry != nullptr ? std::optional(entry->role) : std::nullopt;
+        return entry != nullptr ? std::optional(entry->role()) : std::nullopt;
     };
     CHECK(role("ActorDemo.game.json") == ManifestRole::Resource);
     CHECK(role("Scripts/ActorDemo.schb") == ManifestRole::Program);
@@ -160,7 +160,7 @@ SCHUIMM_TEST(Manifest_ListsEveryReferencedFileOnceInPathOrder)
         if (path.ends_with(".ttf") || path.ends_with(".otf")) ++fonts;
         if (path.ends_with(".png")) ++images;
         const bool json = path.ends_with(".json");
-        CHECK(entry.role == (json ? ManifestRole::Resource
+        CHECK(entry.role() == (json ? ManifestRole::Resource
                                   : path.ends_with(".schb") ? ManifestRole::Program : ManifestRole::Media));
     }
     CHECK(rooms >= 2);
@@ -1785,11 +1785,11 @@ SCHUIMM_TEST(Manifest_SpritesheetsAndTheirPagesAreFingerprinted)
     const GameManifest first = manifest();
     const ManifestEntry* sheet = find(first, "Art/cook.sprites.json");
     REQUIRE(sheet != nullptr);
-    CHECK(sheet->role == ManifestRole::Resource);
+    CHECK(sheet->role() == ManifestRole::Resource);
     for (const char* page : {"Art/sheet.png", "Art/page2.png", "Art/spare.png"}) {
         const ManifestEntry* entry = find(first, page);
         REQUIRE(entry != nullptr);
-        CHECK(entry->role == ManifestRole::Media);
+        CHECK(entry->role() == ManifestRole::Media);
     }
     // A page no clip shows still counts.
     w.write("Art/spare.png", test::opaquePng(4, 5));
@@ -1919,7 +1919,7 @@ SCHUIMM_TEST(Manifest_RigsClipsTheirSheetsAndImagesAreListed)
     const GameManifest before = manifest();
     const auto role = [&](std::string_view path) -> std::optional<ManifestRole> {
         const ManifestEntry* entry = find(before, path);
-        return entry != nullptr ? std::optional(entry->role) : std::nullopt;
+        return entry != nullptr ? std::optional(entry->role()) : std::nullopt;
     };
     CHECK(role("Actors/Walker.actor.json") == ManifestRole::Resource);
     CHECK(role("Art/puppet.rig.json") == ManifestRole::Resource);
@@ -2601,10 +2601,10 @@ func flip_coin():
         REQUIRE(manifest.has_value());
         const ManifestEntry* animation = find(*manifest, "Art/coin.anim.json");
         REQUIRE(animation != nullptr);
-        CHECK(animation->role == ManifestRole::Resource);
+        CHECK(animation->role() == ManifestRole::Resource);
         const ManifestEntry* image = find(*manifest, "Art/sheet.png");
         REQUIRE(image != nullptr);
-        CHECK(image->role == ManifestRole::Media);
+        CHECK(image->role() == ManifestRole::Media);
     }
     for (const int at : {0, 9, 30}) { // A pending start; mid-flip with a waiter; after it.
         WorldGame w(nullptr, std::nullopt, withAnimatedCoin);
@@ -2711,7 +2711,7 @@ func look_busy():
         REQUIRE(manifest.has_value());
         const ManifestEntry* animation = find(*manifest, "Art/busy.anim.json");
         REQUIRE(animation != nullptr);
-        CHECK(animation->role == ManifestRole::Resource);
+        CHECK(animation->role() == ManifestRole::Resource);
     }
 }
 

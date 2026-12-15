@@ -5,6 +5,7 @@
 
 #include "Adventure/AdventureInterface.h"
 #include "Core/Common/StringBuilder.h"
+#include "Script/Bytecode/BytecodeWriter.h"
 #include "Room/ActorLibrary.h"
 #include "Room/RoomLibrary.h"
 #include "Room/RoomResourceLoader.h"
@@ -458,8 +459,9 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
 Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, const AssetPath& game, bool optimize,
                                                CompiledAssetCache* compiledAssets)
 {
-    auto sources = discoverGameSources(locator, game,
-                                       compiledAssets != nullptr ? compiledAssets->sources(locator) : GameResourceSources{});
+    const GameResourceSources resourceSources =
+        compiledAssets != nullptr ? compiledAssets->sources(locator) : GameResourceSources{};
+    auto sources = discoverGameSources(locator, game, resourceSources);
     if (!sources) return std::unexpected(sources.error());
     auto build = std::unique_ptr<GameBuild>(new GameBuild{std::move(*sources), {}});
     script::CompileOptions options;
@@ -469,6 +471,16 @@ Result<std::unique_ptr<GameBuild>> compileGame(const AssetLocator& locator, cons
     build->result = script::compileProject(build->sources.sources, options);
     if (build->result.success) {
         validateGameProgram(*build);
+    }
+    if (build->result.success && compiledAssets != nullptr) {
+        // The runtime manifest, from the compiled resources (all converted or reused by now) and
+        // the program this build produced.
+        auto bytecode = script::writeBytecode(build->result.module);
+        if (!bytecode) return std::unexpected(bytecode.error());
+        auto manifest = buildGameManifest(locator, game, resourceSources, std::span<const std::byte>(*bytecode));
+        if (!manifest) return std::unexpected(manifest.error());
+        if (auto status = compiledAssets->writeRuntimeManifest(game, *manifest); !status) return std::unexpected(status.error());
+        build->manifest = std::move(*manifest);
     }
     return build;
 }

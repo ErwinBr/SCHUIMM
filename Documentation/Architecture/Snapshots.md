@@ -71,15 +71,16 @@ missing or broken referenced resource is an error.
 `GameSession::create` builds the manifest once and keeps it, with the resulting
 `snapshotCompatibility()`, across restarts; nothing is hashed again for a capture or a restore.
 The game's raw bytes are hashed, not a canonical form of the JSON: reformatting a resource is a
-change. A future DevKit can supply the manifest instead of walking the resources.
+change. Each entry also records its kind (game, room, actor, …, image, font, audio), and the
+manifest keeps the rooms' ids and paths in the game definition's order; the runtime registers the
+rooms from it.
 
-With [compiled resources](Adventure.md#compiled-resources), the manifest reads each compiled
-resource (the game definition, item, actor, spritesheet, animation resource, rig, clip, room,
-interface) from its binary to find
-what it references. It still hashes the authored file at
-the resource's logical path, so the fingerprints are the same in both modes and a save moves
-freely between them. It still walks and hashes the authored tree; a build-time runtime manifest is
-Phase 2 of the [game build roadmap](GameBuildRoadmap.md).
+With [compiled resources](Adventure.md#compiled-resources), the game build makes the manifest:
+it reads each compiled resource (the game definition, item, actor, spritesheet, animation
+resource, rig, clip, room, interface) to find what it references, hashes the authored file at
+each resource's logical path and the program it compiled, and writes the result as the
+[runtime manifest](ResourceFormats.md#runtime-manifest). A compiled session reads that file and
+hashes nothing. The fingerprints are the same in both modes, so a save moves freely between them.
 
 ## Identities
 

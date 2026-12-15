@@ -19,7 +19,7 @@
 // properties; nothing of them is stored.
 //
 // Encoding (all little-endian): bool u8 (0 or 1); integers in their own width (i32, u32, i64);
-// float f32 bit pattern; point 2 f32; string u32 length + UTF-8; asset path string; enumerator u8;
+// float f32 bit pattern; point 2 f32; digest 32 raw bytes; string u32 length + UTF-8; asset path string; enumerator u8;
 // optional u8 presence (0 or 1) + value; list u32 count + elements; map u32 count + (key string,
 // value) in strictly increasing key order. Cross-field rules (unique ids, references between
 // fields, polygon shapes) are the record type's own checks after reading.
@@ -27,6 +27,7 @@
 #include "Core/Common/BinaryIO.h"
 #include "Core/Common/Error.h"
 #include "Core/Common/Geometry.h"
+#include "Core/Common/Sha256.h"
 #include "Core/Common/StringBuilder.h"
 #include "Resource/AssetPath.h"
 
@@ -113,6 +114,11 @@ public:
     Status identifier(std::string_view, const std::string& value)
     {
         out_.string(value);
+        return {};
+    }
+    Status digest(std::string_view, const Sha256Digest& value)
+    {
+        out_.bytes(std::as_bytes(std::span(value)));
         return {};
     }
     Status text(std::string_view, const std::string& value)
@@ -264,6 +270,13 @@ public:
         return {};
     }
     Status identifier(std::string_view name, std::string& value);
+    Status digest(std::string_view name, Sha256Digest& value)
+    {
+        std::span<const std::byte> raw;
+        if (!in_.span(value.size(), raw)) return truncated(name);
+        for (std::size_t i = 0; i < value.size(); ++i) value[i] = static_cast<std::uint8_t>(raw[i]);
+        return {};
+    }
     Status text(std::string_view name, std::string& value)
     {
         if (!in_.string(value, maxRecordStringBytes)) return badString(name);

@@ -44,7 +44,7 @@ Decisions that carry into Phase 2:
 - **Version bumps.** Bump `clipCompilerVersion` when conversion changes, and bump the binary
   format version when the layout changes.
 - **The manifest.** It still walks the authored tree and needs the source files. Compiled clips
-  only skip the JSON clip decoder.
+  only skip the JSON clip decoder. (Phase 2 stage D replaced this with the runtime manifest.)
 
 ## Phase 2. Run a fully compiled game from a directory
 
@@ -82,7 +82,15 @@ next successful output. A failed build leaves the last successful output playabl
   authored resource kind now has a compiled form; the program, fonts, images and audio are still
   read from the asset root.
 
-Still to come: the runtime manifest; staging bytecode and media; publishing with orphan removal.
+- **Stage D** (the runtime manifest): a successful build writes the game's content manifest to
+  `<game>.manifestb` ([ResourceFormats.md](ResourceFormats.md#runtime-manifest)): the game id,
+  every referenced file with its kind and authored digest, the rooms' ids and paths, and the
+  source-based fingerprints, its program entry from the bytecode the build compiled. A compiled
+  session reads it instead of walking and hashing the authored tree and registers the rooms from
+  it, so a compiled game no longer needs any authored resource; a stale program, a mismatched
+  room list or a room whose id changed is refused.
+
+Still to come: staging bytecode and media; publishing with orphan removal.
 
 Decisions so far:
 - **Typed records, not a generic document.** The higher-level resources are stored as the
@@ -116,6 +124,15 @@ Decisions so far:
   `Resource/CompiledResource.h` with their own magic and version.
 - **Names.** The ActorDemo option is now `SCHUIMM_ACTORDEMO_COMPILED_ASSETS`, its flag
   `--json-resources`, and schuimmc prints `compiled resources: N converted, M reused`.
+- **The runtime manifest is the content manifest.** It is `GameManifest` written as a record,
+  not a second structure: entries gained a kind (the resource type) and the manifest the rooms'
+  ids, and the JSON mode builds the same value at startup. It is rebuilt on every successful
+  build, which reads each referenced file once to hash it (the program from memory), and is
+  written whole; it records authored digests only. The compiled file of an entry follows from
+  its path and kind, so publishing (stage F) can list the output from it.
+- **Startup trusts the build, and checks what can go stale cheaply.** Rooms are registered from
+  the manifest and loaded when entered; the program is hashed (it is read anyway) and compared
+  with the manifest; a room's id is compared when it loads.
 
 ## Phase 3. Package one portable game file
 
