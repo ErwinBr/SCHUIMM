@@ -1,0 +1,73 @@
+#include "Design.h"
+
+namespace kit {
+wxColour colour(Role role)
+{
+    const bool dark = wxSystemSettings::GetAppearance().IsDark();
+    switch (role) {
+        case Role::Canvas: return wxColour(dark ? "#171922" : "#E8EAF0");
+        case Role::Grid: return wxColour(dark ? "#424759" : "#A1A7B4");
+        case Role::Selection: return wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT);
+        case Role::Focus: return wxSystemSettings::GetColour(wxSYS_COLOUR_HOTLIGHT);
+        case Role::Disabled: return wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT);
+        case Role::Warning: return wxColour(dark ? "#FFCA65" : "#855200");
+        case Role::Error: return wxColour(dark ? "#FF8989" : "#B02136");
+        case Role::Success: return wxColour(dark ? "#68DBA0" : "#12663D");
+        case Role::Modified: return wxColour(dark ? "#97B9FF" : "#2055B0");
+    }
+    return wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+}
+
+wxFont font(wxWindow& parent, Style style)
+{
+    auto result = parent.GetFont();
+    if (style == Style::Heading) return result.Bold().Larger();
+    if (style == Style::Code) return wxFont(wxFontInfo(result.GetPointSize()).Family(wxFONTFAMILY_TELETYPE));
+    return result;
+}
+
+wxStaticText* diagnostic(wxWindow* parent, Role role, const wxString& message)
+{
+    auto* label = new wxStaticText(parent, wxID_ANY, message);
+    label->SetForegroundColour(colour(role));
+    return label;
+}
+
+void property(wxFlexGridSizer* grid, wxWindow* control, const wxString& name)
+{
+    grid->Add(new wxStaticText(control->GetParent(), wxID_ANY, name), 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT);
+    grid->Add(control, 1, wxEXPAND);
+}
+
+void gallery(wxWindow* parent)
+{
+    wxDialog dialog(parent, wxID_ANY, "Component Gallery");
+    auto* stack = new wxBoxSizer(wxVERTICAL);
+    const auto pad = dialog.FromDIP(margin);
+    auto* title = new wxStaticText(&dialog, wxID_ANY, "DevKit components");
+    title->SetFont(font(dialog, Style::Heading));
+    stack->Add(title, 0, wxALL, pad);
+    auto* grid = new wxFlexGridSizer(2, dialog.FromDIP(gap), pad);
+    auto* value = new wxTextCtrl(&dialog, wxID_ANY, "start_game()");
+    value->SetFont(font(dialog, Style::Code));
+    value->SetMinSize(dialog.FromDIP(wxSize(192, -1)));
+    property(grid, value, "Script");
+    auto* disabled = new wxTextCtrl(&dialog, wxID_ANY, "Read only");
+    disabled->Disable();
+    property(grid, disabled, "Disabled");
+    for (const auto& [role, label] : std::initializer_list<std::pair<Role, const char*>>{
+            {Role::Canvas,"Canvas"}, {Role::Grid,"Grid"}, {Role::Selection,"Selection"}, {Role::Focus,"Focus"},
+            {Role::Disabled,"Disabled"}, {Role::Modified,"Modified *"}, {Role::Success,"Success"},
+            {Role::Warning,"Warning"}, {Role::Error,"Error"}}) {
+        auto* swatch = new wxPanel(&dialog, wxID_ANY, wxDefaultPosition, dialog.FromDIP(wxSize(48, icon)));
+        swatch->SetBackgroundColour(colour(role));
+        grid->Add(swatch);
+        if (role >= Role::Error) grid->Add(diagnostic(&dialog, role, label));
+        else grid->Add(new wxStaticText(&dialog, wxID_ANY, label));
+    }
+    stack->Add(grid, 1, wxLEFT | wxRIGHT, pad);
+    stack->Add(dialog.CreateButtonSizer(wxOK), 0, wxALL | wxEXPAND, pad);
+    dialog.SetSizerAndFit(stack);
+    dialog.ShowModal();
+}
+} // namespace kit

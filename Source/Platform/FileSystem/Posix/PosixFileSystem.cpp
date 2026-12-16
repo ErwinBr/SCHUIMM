@@ -240,7 +240,13 @@ Result<AtomicWriteOutcome> writeFileAtomically(std::string_view path, std::span<
     if (auto status = step(AtomicWriteStep::Rename); !status) {
         return abandon(status.error());
     }
-    if (::rename(temporary.c_str(), target.c_str()) != 0) {
+    if (options.createOnly) {
+        // link publishes the complete inode without replacing a concurrent creator.
+        if (::link(temporary.c_str(), target.c_str()) != 0) {
+            return abandon(systemError(errno, "cannot create", target));
+        }
+        ::unlink(temporary.c_str());
+    } else if (::rename(temporary.c_str(), target.c_str()) != 0) {
         return abandon(systemError(errno, "cannot replace", target));
     }
 
@@ -394,7 +400,7 @@ Status writeFile(std::string_view path, std::span<const std::byte> data)
     return writeAll(file.get(), data, path);
 }
 
-Status createDirectory(std::string_view path)
+Status createDirectory(std::string_view path, bool exclusive)
 {
     const std::string native(path);
     if (::mkdir(native.c_str(), 0755) == 0) {
@@ -403,11 +409,11 @@ Status createDirectory(std::string_view path)
     const int error = errno;
     if (error == EEXIST) {
         struct stat status {};
-        if (::stat(native.c_str(), &status) == 0 && S_ISDIR(status.st_mode)) {
+        if (!exclusive && ::stat(native.c_str(), &status) == 0 && S_ISDIR(status.st_mode)) {
             return {};
         }
         return makeError(ErrorCode::AlreadyExists,
-                         concat("cannot create directory '", path, "': a file of another type exists"));
+                         concat("cannot create directory '", path, "': the path already exists"));
     }
     return std::unexpected(systemError(error, "cannot create directory", path));
 }

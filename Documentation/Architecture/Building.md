@@ -144,3 +144,8 @@ availability check, which stays an error for all of it (`-Wno-everything
 Warnings: MSVC `/W4 /permissive-`; GCC/Clang `-Wall -Wextra -Wpedantic -Wshadow
 -Wnon-virtual-dtor -Woverloaded-virtual -Wnull-dereference -Wdouble-promotion`; on macOS
 additionally `-Werror=unguarded-availability-new`.
+
+## Optional desktop tools
+
+See [DevKit build instructions](../DevKit/Building.md) for the opt-in wxWidgets build.
+The default presets continue to build without that dependency.

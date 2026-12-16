@@ -447,3 +447,8 @@ been run on a real 10.13 machine.
 * HiDPI on X11 is not scaled: logical size equals pixel size.
 * Key-to-`Key` mapping relies on XKB key names; exotic keyboard geometries fall back to keysyms
   of the first group/level.
+
+## Development Kit
+
+Part I provides project setup and a diagnostic preview. See the [DevKit checklist](../DevKit/Testing.md)
+for coverage and the [rendering notes](../DevKit/EmbeddedRendering.md) for X11 and graphics requirements.

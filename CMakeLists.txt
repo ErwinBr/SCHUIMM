@@ -25,6 +25,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Keep all executables next to each other so tests and the demo are easy to find.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+option(SCHUIMM_BUILD_DEVKIT "Build the native SCHUIMM DevKit" OFF)
 option(SCHUIMM_BUILD_TESTS "Build the automated tests" ON)
 option(SCHUIMM_BUILD_DEMO "Build the EngineDemo application" ON)
 option(SCHUIMM_BUILD_TOOLS "Build the script tools (schuimmc compiler, schuimm-run runner)" ON)
@@ -58,4 +59,8 @@ endif()
 
 if(SCHUIMM_BUILD_TESTS)
     add_subdirectory(Tests)
+endif()
+
+if(SCHUIMM_BUILD_DEVKIT)
+    add_subdirectory(Applications/DevKit)
 endif()

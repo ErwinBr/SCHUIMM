@@ -280,3 +280,9 @@ that could overflow), never through locks (see [Audio.md](Audio.md#threading-mod
   `GetDpiForWindow`, `SetProcessDpiAwareness`) are resolved at run time with fallbacks.
 * **Units:** window sizes and mouse positions are *logical* units (points on macOS, 96-DPI units
   on Windows, pixels on X11); framebuffer sizes are always physical pixels.
+
+## Development Kit
+
+The [DevKit](../DevKit/Architecture.md) is a separate wxWidgets application. Its headless
+Editor Core reuses the resource and filesystem libraries. The [embedded preview](../DevKit/EmbeddedRendering.md)
+hosts the engine renderer inside a wx-owned surface. The player and compiler build independently.

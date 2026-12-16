@@ -295,7 +295,7 @@ Result<AtomicWriteOutcome> writeFileAtomically(std::string_view path, std::span<
     }
     // WRITE_THROUGH: MoveFileExW returns once the rename is on the device. Windows has no
     // separate directory sync.
-    if (!MoveFileExW(nativeTemporary.c_str(), nativeTarget->c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    if (!MoveFileExW(nativeTemporary.c_str(), nativeTarget->c_str(), (options.createOnly ? 0u : MOVEFILE_REPLACE_EXISTING) | MOVEFILE_WRITE_THROUGH)) {
         return abandon(systemError(GetLastError(), "cannot replace", target));
     }
     AtomicWriteOutcome outcome;
@@ -438,7 +438,7 @@ Status writeFile(std::string_view path, std::span<const std::byte> data)
     return writeAll(file.get(), data, path);
 }
 
-Status createDirectory(std::string_view path)
+Status createDirectory(std::string_view path, bool exclusive)
 {
     auto native = nativePath(path);
     if (!native) {
@@ -450,11 +450,11 @@ Status createDirectory(std::string_view path)
     const DWORD error = GetLastError();
     if (error == ERROR_ALREADY_EXISTS) {
         const DWORD attributes = GetFileAttributesW(native->c_str());
-        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        if (!exclusive && attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
             return {};
         }
         return makeError(ErrorCode::AlreadyExists,
-                         concat("cannot create directory '", path, "': a file of another type exists"));
+                         concat("cannot create directory '", path, "': the path already exists"));
     }
     return std::unexpected(systemError(error, "cannot create directory", path));
 }

@@ -1,0 +1,15 @@
+# Embedded rendering
+
+**Tools → Rendering Preview** opens a procedural landscape in a notebook page. No project is required. The preview creates no project files. It exercises a small RGBA texture, ordered sprite batches, transparent layers, a translated view, an offscreen render target and presentation into a resized window. The device composites its virtual 640 × 360 scene into the drawable with aspect-preserving borders.
+
+## Boundary and lifetime
+
+`Canvas.h` exposes a wx child window, a callback borrowing `Renderer2D` for one paint and a status callback. Editors can use the engine's evaluation code and renderer through that boundary. Only `Canvas.cpp` knows about wxGLCanvas, OpenGL context attributes and function lookup. A future backend can replace the surface and device factory behind that boundary.
+
+1. wx owns the parent page, child drawable and event loop. There is no nested game application loop. The UI thread processes paint, size, visibility and DPI events. There is no animation timer in normal use.
+2. On the first visible paint, the canvas requests a double-buffered core context. Windows uses WGL with an opengl32 fallback, macOS uses the 4.1 core pixel format and dynamic symbol lookup, and GTK uses GLX. wx 3.2's Cocoa CoreProfile helper requests 3.2, below the renderer's 3.3 requirement.
+3. The canvas owns the context. The engine device owns the `OpenGLSurface` adapter, which borrows the canvas and context. Make the context current before initialisation and each frame. Convert client units to framebuffer pixels using the current content scale. The device presents through wx's buffer swap.
+4. The example flushes queued sprites before releasing its temporary textures. Page deletion destroys the device first, then its context, then the native drawable. Project close, replacement and application exit all remove the preview. Rendering errors appear in the preview and Problems. The rest of the application remains available.
+5. The preview smoke test alone requests readback to check for distinct sky and sun colours. Normal painting never reads frames back. A successful window creation alone cannot prove rendering.
+
+The preview stays in the central notebook. Docking a side panel resizes the drawable without reparenting it. Use X11 or Xwayland with `GDK_BACKEND=x11` and GLX on Linux. Native Wayland, driver reset recovery and alternative GPU APIs are outside Part I. See [Testing](Testing.md).

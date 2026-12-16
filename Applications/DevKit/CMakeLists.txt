@@ -1,0 +1,47 @@
+include(FetchContent)
+set(wxBUILD_SHARED OFF CACHE BOOL "DevKit wx option")
+set(wxBUILD_INSTALL OFF CACHE BOOL "DevKit wx option")
+set(wxUSE_OPENGL ON CACHE BOOL "DevKit wx option")
+set(wxUSE_GLCANVAS_EGL OFF CACHE BOOL "DevKit wx option")
+set(wxUSE_WEBVIEW OFF CACHE BOOL "DevKit wx option")
+set(wxUSE_MEDIACTRL OFF CACHE BOOL "DevKit wx option")
+set(wxUSE_LIBSDL OFF CACHE BOOL "Do not use SDL")
+set(wxBUILD_SAMPLES OFF CACHE STRING "Skip wx samples")
+set(wxBUILD_TESTS OFF CACHE STRING "Skip wx tests")
+set(wxUSE_LIBPNG builtin CACHE STRING "DevKit dependency")
+set(wxUSE_ZLIB builtin CACHE STRING "DevKit dependency")
+FetchContent_Declare(wxWidgets
+    URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.2.9/wxWidgets-3.2.9.tar.bz2
+    URL_HASH SHA256=fb90f9538bffd6a02edbf80037a0c14c2baf9f509feac8f76ab2a5e4321f112b
+    SYSTEM)
+FetchContent_MakeAvailable(wxWidgets)
+
+if(UNIX AND TARGET wxzlib)
+    target_compile_definitions(wxzlib PRIVATE HAVE_UNISTD_H)
+endif()
+add_library(devkit_controls STATIC Design.cpp)
+target_link_libraries(devkit_controls PUBLIC wx::core wx::base)
+schuimm_configure_target(devkit_controls)
+
+add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp)
+target_link_libraries(DevKit PRIVATE devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL wx::aui wx::gl wx::core wx::base)
+if(APPLE)
+    target_sources(DevKit PRIVATE Mac.mm)
+    set_target_properties(DevKit PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER org.schuimm.devkit
+        MACOSX_BUNDLE_BUNDLE_NAME "SCHUIMM DevKit")
+elseif(MSVC)
+    target_sources(DevKit PRIVATE DevKit.manifest)
+elseif(UNIX)
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(DevKit PRIVATE OpenGL::GLX)
+    # Keep private static dependencies out of the ELF dynamic symbol table.
+    # Otherwise GdkPixbuf can resolve part of its system libpng API to our copy.
+    target_link_options(DevKit PRIVATE "LINKER:--exclude-libs,ALL")
+endif()
+schuimm_configure_target(DevKit)
+if(SCHUIMM_BUILD_TESTS)
+    foreach(mode IN ITEMS workspace preview failure)
+        add_test(NAME DevKit-${mode} COMMAND DevKit --test-${mode})
+        set_tests_properties(DevKit-${mode} PROPERTIES LABELS "integration;devkit" RUN_SERIAL TRUE TIMEOUT 40)
+    endforeach()
+endif()

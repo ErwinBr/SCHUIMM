@@ -514,3 +514,8 @@ guaranteed.
 Every authored format is at `"version": 1`, and a file with any other version is rejected with a
 message naming the version. Schema changes before release change version 1 in place, together
 with every file in the repository that uses it.
+
+## Development projects
+
+The [project descriptor](../DevKit/Projects.md) locates the asset root and game definition.
+It is editor metadata and is excluded from the runtime format contract.

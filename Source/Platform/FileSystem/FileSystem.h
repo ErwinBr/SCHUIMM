@@ -76,6 +76,8 @@ struct AtomicWriteOptions {
     std::function<Status(std::string_view temporaryPath)> verify;
     // Test seam: called before each step; an error fails the write at that step.
     std::function<Status(AtomicWriteStep)> beforeStep;
+    // Publish only if the destination is still absent at commit time.
+    bool createOnly = false;
 };
 
 struct AtomicWriteOutcome {
@@ -92,9 +94,9 @@ struct AtomicWriteOutcome {
 [[nodiscard]] Result<AtomicWriteOutcome> writeFileAtomically(std::string_view path, std::span<const std::byte> data,
                                                              const AtomicWriteOptions& options = {});
 
-// Creates one directory. Succeeds if it already exists as a directory; AlreadyExists if a
+// Creates one directory. Unless exclusive, accepts an existing directory; AlreadyExists if a
 // non-directory is in the way; NotFound if the parent does not exist.
-[[nodiscard]] Status createDirectory(std::string_view path);
+[[nodiscard]] Status createDirectory(std::string_view path, bool exclusive = false);
 
 // Creates a directory and all missing parents.
 [[nodiscard]] Status createDirectories(std::string_view path);

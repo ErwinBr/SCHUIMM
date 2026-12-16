@@ -1,0 +1,437 @@
+#include "Canvas.h"
+#include "Design.h"
+#include "Dialogs.h"
+#include "Editor/Preferences.h"
+#include "Platform/FileSystem/FileSystem.h"
+#include "Platform/FileSystem/Path.h"
+
+#include <wx/aui/aui.h>
+#include <wx/artprov.h>
+#include <wx/display.h>
+#include <wx/notebook.h>
+#include <wx/stdpaths.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+
+namespace kit {
+using namespace schuimm;
+
+namespace {
+enum Command {
+    Associate = wxID_HIGHEST + 1, ResetLayout, Gallery, Preview, Panel, Recent = Panel + 4
+};
+constexpr std::array names{"Project Explorer", "Properties", "Output", "Problems"};
+
+std::string configFile()
+{
+    auto base = fs::userDataDirectory();
+    if (!base) return {};
+    auto dir = path::join(*base, "org.schuimm.devkit");
+    if (!fs::createDirectories(dir)) return {};
+    return path::join(dir, "Preferences.json");
+}
+
+wxRect usable(wxRect requested)
+{
+    int monitor = wxDisplay::GetFromPoint(requested.GetTopLeft());
+    if (monitor == wxNOT_FOUND) monitor = 0;
+    const auto area = wxDisplay(static_cast<unsigned>(monitor)).GetClientArea();
+    requested.width = std::min(requested.width, area.width);
+    requested.height = std::min(requested.height, area.height);
+    requested.x = std::clamp(requested.x, area.x, area.x + area.width - requested.width);
+    requested.y = std::clamp(requested.y, area.y, area.y + area.height - requested.height);
+    return requested;
+}
+
+class Frame final : public wxFrame {
+public:
+    Frame(editor::Preferences prefs, std::string file, wxString mode, int& exitCode)
+        : wxFrame(nullptr, wxID_ANY, "SCHUIMM DevKit"), prefs_(std::move(prefs)), file_(std::move(file)),
+          mode_(std::move(mode)), exitCode_(exitCode), manager_(this), timer_(this)
+    {
+        // Install native toolbars before restoring outer bounds. Cocoa expands a
+        // frame when attaching a toolbar, which would otherwise accumulate on launch.
+        menus();
+        CreateStatusBar();
+        SetMinSize(FromDIP(wxSize(650, 440)));
+        SetSize(usable(wxRect(wxPoint(prefs_.x, prefs_.y), FromDIP(wxSize(prefs_.width, prefs_.height)))));
+        if (!prefs_.placed) Centre();
+        book_ = new wxNotebook(this, wxID_ANY);
+        manager_.AddPane(book_, wxAuiPaneInfo().Name("Documents").CenterPane().PaneBorder(false));
+        auto* home = new wxPanel(book_);
+        auto* stack = new wxBoxSizer(wxVERTICAL);
+        const auto pad = FromDIP(margin);
+        title_ = new wxStaticText(home, wxID_ANY, "SCHUIMM DevKit");
+        title_->SetFont(font(*home, Style::Heading));
+        stack->Add(title_, 0, wxALL, pad);
+        summary_ = new wxStaticText(home, wxID_ANY, "");
+        stack->Add(summary_, 0, wxLEFT | wxRIGHT | wxBOTTOM, pad);
+        for (const auto& [id, label] : std::initializer_list<std::pair<int, const char*>>{
+                {wxID_NEW, "New Project…"}, {wxID_OPEN, "Open Project…"}, {Associate, "Associate Existing Game…"},
+                {Preview, "Rendering Preview"}}) {
+            auto* button = new wxButton(home, id, wxString::FromUTF8(label));
+            stack->Add(button, 0, wxLEFT | wxBOTTOM, pad);
+        }
+        home->SetSizer(stack);
+        book_->AddPage(home, "Overview");
+        for (int i = 0; i < 4; ++i) {
+            auto& panel = panels_[i];
+            panel = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                                   wxTE_READONLY | wxTE_MULTILINE | wxBORDER_NONE);
+            auto info = wxAuiPaneInfo().Name(names[i]).Caption(names[i]).CloseButton().MinSize(FromDIP(wxSize(110, 75)));
+            if (i < 2) info.Direction(i ? wxAUI_DOCK_RIGHT : wxAUI_DOCK_LEFT).BestSize(FromDIP(wxSize(220, 360)));
+            else info.Bottom().Position(i-2).BestSize(FromDIP(wxSize(380, 150)));
+            manager_.AddPane(panel, info);
+        }
+        manager_.Update();
+        defaults_ = manager_.SavePerspective();
+        restore();
+        updateProject();
+        Bind(wxEVT_MENU, &Frame::command, this);
+        Bind(wxEVT_BUTTON, &Frame::command, this);
+        Bind(wxEVT_CLOSE_WINDOW, &Frame::shutdown, this);
+        Bind(wxEVT_DISPLAY_CHANGED, [this](wxDisplayChangedEvent& e) {
+            if (!IsMaximized()) SetSize(usable(GetRect()));
+            recoverPanes();
+            e.Skip();
+        });
+        rememberBounds();
+        Bind(wxEVT_MOVE, [this](wxMoveEvent& e) { rememberBounds(); e.Skip(); });
+        Bind(wxEVT_SIZE, [this](wxSizeEvent& e) { rememberBounds(); e.Skip(); });
+        if (prefs_.maximised) Maximize();
+        if (!mode_.empty()) {
+            Bind(wxEVT_TIMER, &Frame::testStep, this);
+            timer_.Start(250);
+        }
+    }
+
+    ~Frame() override { manager_.UnInit(); }
+
+private:
+    void menus()
+    {
+        auto* bar = new wxMenuBar;
+        auto* file = new wxMenu;
+        file->Append(wxID_NEW, "&New Project…\tCtrl+N");
+        file->Append(wxID_OPEN, "&Open Project…\tCtrl+O");
+        recent_ = new wxMenu;
+        file->AppendSubMenu(recent_, "Open &Recent");
+        file->Append(wxID_CLOSE, "&Close Project\tCtrl+W");
+        file->AppendSeparator();
+        file->Append(wxID_EXIT);
+        bar->Append(file, "&File");
+        auto* view = new wxMenu;
+        for (int i = 0; i < 4; ++i) {
+            view->AppendCheckItem(Panel+i, names[i]);
+            Bind(wxEVT_UPDATE_UI, [this, i](wxUpdateUIEvent& e) {
+                if (panels_[i]) e.Check(manager_.GetPane(panels_[i]).IsShown());
+            }, Panel+i);
+        }
+        view->AppendSeparator();
+        view->Append(ResetLayout, "Restore Default Layout");
+        bar->Append(view, "&View");
+        auto* project = new wxMenu;
+        project->Append(Associate, "Associate Existing &Game…");
+        bar->Append(project, "&Project");
+        auto* tools = new wxMenu;
+        tools->Append(Preview, "Rendering Preview");
+        tools->Append(Gallery, "Component Gallery…");
+        tools->AppendSeparator();
+        tools->Append(wxID_PREFERENCES);
+        bar->Append(tools, "&Tools");
+        auto* help = new wxMenu;
+        help->Append(wxID_ABOUT);
+        bar->Append(help, "&Help");
+        SetMenuBar(bar);
+        auto* toolbar = CreateToolBar(wxTB_HORIZONTAL | wxTB_FLAT | wxTB_TEXT);
+        toolbar->SetToolBitmapSize(FromDIP(wxSize(icon, icon)));
+        toolbar->AddTool(wxID_NEW, "New", wxArtProvider::GetBitmapBundle(wxART_NEW, wxART_TOOLBAR), "Create project");
+        toolbar->AddTool(wxID_OPEN, "Open", wxArtProvider::GetBitmapBundle(wxART_FILE_OPEN, wxART_TOOLBAR), "Open project");
+        toolbar->AddSeparator();
+        toolbar->AddTool(Preview, "Preview", wxArtProvider::GetBitmapBundle(wxART_FIND, wxART_TOOLBAR), "Rendering preview");
+        toolbar->Realize();
+    }
+
+    void recoverPanes()
+    {
+        for (auto* panel : panels_) {
+            auto& pane = manager_.GetPane(panel);
+            if (pane.IsFloating()) {
+                auto bounds = usable(wxRect(pane.floating_pos, pane.floating_size));
+                if (bounds.width < 80 || bounds.height < 60) pane.Dock();
+                else {
+                    pane.FloatingPosition(bounds.GetPosition()).FloatingSize(bounds.GetSize());
+                    if (pane.frame) pane.frame->SetSize(bounds);
+                }
+            }
+        }
+        manager_.Update();
+    }
+
+    void restore()
+    {
+        const auto saved = text(prefs_.layout);
+        const bool complete = std::all_of(names.begin(), names.end(), [&](const char* name) {
+            return saved.Contains("name=" + wxString(name) + ";");
+        });
+        if (!complete || !saved.Contains("name=Documents;") || !manager_.LoadPerspective(saved, false) ||
+            !manager_.GetPane(book_).IsShown() || manager_.GetPane(book_).IsFloating())
+            manager_.LoadPerspective(defaults_, false);
+        recoverPanes();
+    }
+
+    void updateProject()
+    {
+        const auto& project = workspace_.current();
+        GetMenuBar()->Enable(wxID_CLOSE, project.has_value());
+        const auto name = project ? text(path::fileName(project->descriptor)).BeforeLast('.').BeforeLast('.') : wxString();
+        SetTitle(project ? name + " — SCHUIMM DevKit" : wxString("SCHUIMM DevKit"));
+        title_->SetLabelText(project ? name : wxString("SCHUIMM DevKit"));
+        summary_->SetLabelText(project ? text(project->game) : wxString("Create a game or open an existing project."));
+        title_->SetToolTip(project ? text(project->descriptor) : wxString());
+        title_->GetParent()->Layout();
+        panels_[0]->ChangeValue(project ? text(project->assets + "/\n    " + project->game) : wxString("No project open"));
+        panels_[1]->ChangeValue(project ? "Asset root\n" + text(project->assetRoot()) : wxString());
+        panels_[2]->ChangeValue(project ? "Opened " + text(project->descriptor) : wxString("Ready"));
+        const bool invalid = project && project->gameError.has_value();
+        panels_[3]->SetForegroundColour(invalid ? colour(Role::Error) : wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
+        panels_[3]->ChangeValue(invalid ? "Error: " + text(project->gameError->message) : wxString());
+        SetStatusText(project && project->gameError ? "Game definition needs attention" : "Ready");
+        updateRecent();
+    }
+
+    void updateRecent()
+    {
+        while (recent_->GetMenuItemCount()) recent_->Destroy(recent_->FindItemByPosition(0));
+        int id = Recent;
+        for (const auto& pathName : prefs_.recent) {
+            auto label = text(pathName);
+            label.Replace("&", "&&");
+            recent_->Append(id++, label);
+        }
+        if (id == Recent) recent_->Append(Recent, "No recent projects")->Enable(false);
+    }
+
+    bool open(Candidate candidate)
+    {
+        if (!candidate) return false;
+        if (auto result = workspace_.replace(std::move(*candidate)); !result) {
+            prefs_.pruneMissing();
+            updateProject();
+            if (mode_.empty()) wxMessageBox(text(result.error().message), "Cannot open project", wxOK | wxICON_ERROR, this);
+            return false;
+        }
+        prefs_.remember(workspace_.current()->descriptor);
+        closePreview();
+        updateProject();
+        return true;
+    }
+
+    void closePreview()
+    {
+        canvas_ = nullptr;
+        if (book_->GetPageCount() > 1) book_->DeletePage(1);
+    }
+
+    void closeProject()
+    {
+        closePreview();
+        workspace_.close();
+        updateProject();
+    }
+
+    void preview()
+    {
+        if (book_->GetPageCount() > 1) {
+            book_->SetSelection(1);
+            return;
+        }
+        auto* page = new wxPanel(book_);
+        auto* stack = new wxBoxSizer(wxVERTICAL);
+        auto* status = new wxStaticText(page, wxID_ANY, "Initialising renderer…",
+                                        wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+        canvas_ = createCanvas(page, landscape, {mode_ == "--test-preview", mode_ == "--test-failure",
+            [this, status](bool ok, const std::string& message) {
+                status->SetLabelText(text(message));
+                status->SetToolTip(text(message));
+                if (ok) ++frames_;
+                else {
+                    failed_ = true;
+                    status->SetForegroundColour(colour(Role::Error));
+                    panels_[3]->SetForegroundColour(colour(Role::Error));
+                    panels_[3]->AppendText("Preview: " + text(message) + "\n");
+                }
+                if (!mode_.empty()) std::fprintf(stderr, "Preview: %s\n", message.c_str());
+            }});
+        stack->Add(canvas_, 1, wxEXPAND);
+        stack->Add(status, 0, wxALL, FromDIP(gap));
+        page->SetSizer(stack);
+        book_->AddPage(page, "Rendering Preview", true);
+    }
+
+    void command(wxCommandEvent& event)
+    {
+        const int id = event.GetId();
+        // wxEVT_TOOL and wxEVT_MENU are the same command event in wx 3.2.
+        if (id >= Panel && id < Panel+4) {
+            manager_.GetPane(panels_[id-Panel]).Show(event.IsChecked());
+            manager_.Update();
+        } else if (id >= Recent && id < Recent + static_cast<int>(prefs_.recent.size())) {
+            open(editor::loadProject(prefs_.recent[static_cast<std::size_t>(id-Recent)]));
+        } else switch (id) {
+            case wxID_NEW: open(newProject(this)); break;
+            case Associate: open(associate(this)); break;
+            case wxID_OPEN: {
+                wxFileDialog dialog(this, "Open Project", "", "", "SCHUIMM projects|*.schuimm-project.json",
+                                    wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+                if (dialog.ShowModal() == wxID_OK) open(editor::loadProject(utf8(dialog.GetPath())));
+                break;
+            }
+            case wxID_CLOSE: closeProject(); break;
+            case wxID_EXIT: Close(); break;
+            case ResetLayout: prefs_.layout.clear(); restore(); break;
+            case wxID_PREFERENCES:
+                if (preferences(this, prefs_.appearance)) {
+                    prefs_.recent.clear();
+                    updateRecent();
+                }
+                break;
+            case Gallery: gallery(this); break;
+            case Preview: preview(); break;
+            case wxID_ABOUT: wxMessageBox("SCHUIMM DevKit\nDevelopment Kit · Application Foundations\n" wxVERSION_STRING,
+                                          "About SCHUIMM DevKit", wxOK, this); break;
+            default: event.Skip();
+        }
+    }
+
+    void rememberBounds()
+    {
+        if (IsIconized() || IsMaximized() || IsFullScreen()) return;
+        const auto size = ToDIP(GetSize());
+        prefs_.x = GetPosition().x;
+        prefs_.y = GetPosition().y;
+        prefs_.width = size.x;
+        prefs_.height = size.y;
+        prefs_.placed = true;
+    }
+
+    void shutdown(wxCloseEvent&)
+    {
+        timer_.Stop();
+        if (mode_.empty() && !file_.empty()) {
+            prefs_.maximised = IsMaximized();
+            rememberBounds();
+            prefs_.layout = utf8(manager_.SavePerspective());
+            if (auto result = editor::savePreferences(file_, prefs_); !result)
+                wxLogWarning("%s", text(result.error().message));
+        }
+        closeProject();
+        Destroy();
+    }
+
+    void testStep(wxTimerEvent&)
+    {
+        if (++ticks_ > 100) {
+            std::fprintf(stderr, "No preview paint at step %d (shown=%d, size=%dx%d)\n", stage_,
+                         canvas_ && canvas_->IsShownOnScreen(), canvas_ ? canvas_->GetSize().x : 0,
+                         canvas_ ? canvas_->GetSize().y : 0);
+            return finish(false);
+        }
+        if (ticks_ == 1) {
+            if (manager_.GetAllPanes().GetCount() != 5 || !book_->IsShownOnScreen()) return finish(false);
+            if (mode_ == "--test-workspace") {
+                auto& pane = manager_.GetPane(panels_[0]);
+                pane.Hide();
+                manager_.Update();
+                prefs_.layout = utf8(manager_.SavePerspective());
+                pane.Show();
+                restore();
+                if (manager_.GetPane(panels_[0]).IsShown()) return finish(false);
+                prefs_.layout = "broken";
+                restore();
+                if (!manager_.GetPane(panels_[0]).IsShown()) return finish(false);
+                const auto folder = utf8(wxStandardPaths::Get().GetTempDir());
+                const auto token = std::chrono::steady_clock::now().time_since_epoch().count();
+                if (!open(editor::createProject({folder, "SCHUIMM-" + std::to_string(token), "test"}))) return finish(false);
+                const auto pathName = workspace_.current()->descriptor;
+                closeProject();
+                const bool ok = open(editor::loadProject(pathName));
+                closeProject();
+                return finish(ok && !workspace_.current());
+            }
+            preview();
+            return;
+        }
+        if (mode_ == "--test-failure") return finish(failed_ && book_->GetPageCount() == 2);
+        if (failed_) return finish(false);
+        if (!frames_) {
+            verifyCanvasFrame(*canvas_);
+            return;
+        }
+        frames_ = 0;
+        switch (++stage_) {
+            case 1: SetSize(FromDIP(wxSize(850, 580))); break;
+            case 2:
+                book_->SetSelection(0);
+                book_->SetSelection(1);
+                book_->GetPage(1)->Refresh();
+                break;
+            case 3: closePreview(); preview(); break;
+            default: finish(true); break;
+        }
+    }
+
+    void finish(bool ok)
+    {
+        exitCode_ = ok ? 0 : 1;
+        Close();
+    }
+
+    editor::Workspace workspace_;
+    editor::Preferences prefs_;
+    std::string file_;
+    wxString mode_;
+    int& exitCode_;
+    wxAuiManager manager_;
+    wxTimer timer_;
+    wxString defaults_;
+    wxMenu* recent_ = nullptr;
+    wxNotebook* book_ = nullptr;
+    wxWindow* canvas_ = nullptr;
+    wxStaticText *title_ = nullptr, *summary_ = nullptr;
+    wxTextCtrl* panels_[4]{};
+    int ticks_ = 0, frames_ = 0, stage_ = 0;
+    bool failed_ = false;
+};
+} // namespace
+
+class App final : public wxApp {
+public:
+    bool OnInit() override
+    {
+        SetAppName("SCHUIMM DevKit");
+        const wxString mode = argc > 1 && wxString(argv[1]).StartsWith("--test-") ? wxString(argv[1]) : wxString();
+        auto file = mode.empty() ? configFile() : std::string();
+        auto prefs = editor::loadPreferences(file);
+#ifdef __WXOSX__
+        applyAppearance(prefs.appearance);
+#endif
+        exitCode_ = mode.empty() ? 0 : 1;
+        if (mode.empty() && file.empty()) wxLogWarning("Preferences directory unavailable. Changes will be temporary.");
+        auto* frame = new Frame(std::move(prefs), std::move(file), mode, exitCode_);
+        frame->Show();
+        return true;
+    }
+    int OnRun() override
+    {
+        const int status = wxApp::OnRun();
+        return status ? status : exitCode_;
+    }
+private:
+    int exitCode_ = 0;
+};
+} // namespace kit
+
+wxIMPLEMENT_APP(kit::App);
