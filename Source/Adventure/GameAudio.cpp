@@ -79,13 +79,12 @@ Result<GameAudio::Recording*> GameAudio::recording(std::string_view id)
     return &recordings_.emplace(std::string(id), std::move(recording)).first->second;
 }
 
+// The recording's own length (its frames at its own sample rate), never the length of the copy
+// converted to the device's rate, which may be a frame longer: a saved position is checked against
+// this in every process, whether it plays audio or not.
 Result<double> GameAudio::duration(Recording& recording)
 {
     if (recording.duration) return *recording.duration;
-    if (recording.sound) {
-        recording.duration = recording.sound->durationSeconds();
-        return *recording.duration;
-    }
     const AssetPath& file = recording.definition->file;
     auto bytes = locator_.readBytes(file);
     if (!bytes) return std::unexpected(bytes.error());
@@ -153,6 +152,7 @@ Result<script::ObjectRef> GameAudio::start(std::string_view id, script::Executio
             if (!recording.sound) {
                 auto data = ogg ? decodeVorbis(*bytes, file.view()) : decodeWav(*bytes, file.view());
                 if (!data) return std::unexpected(data.error());
+                if (!recording.duration) recording.duration = data->durationSeconds();
                 auto sound = device_->createSound(*data);
                 if (!sound) return std::unexpected(sound.error());
                 recording.sound = std::move(*sound);

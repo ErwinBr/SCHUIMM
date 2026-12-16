@@ -6504,8 +6504,8 @@ private:
     void* user_ = nullptr;
 };
 
-// A 0.5 s mono WAV at 8000 Hz.
-std::vector<std::byte> halfSecondWav()
+// A mono WAV at 8000 Hz of `frames` frames.
+std::vector<std::byte> monoWav(std::uint32_t frames)
 {
     std::vector<std::byte> out;
     const auto u32 = [&](std::uint32_t v) {
@@ -6518,7 +6518,6 @@ std::vector<std::byte> halfSecondWav()
     const auto tag = [&](const char* t) {
         for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::byte>(t[i]));
     };
-    const std::uint32_t frames = 4000;
     tag("RIFF");
     u32(36 + frames * 2);
     tag("WAVE");
@@ -6535,6 +6534,9 @@ std::vector<std::byte> halfSecondWav()
     for (std::uint32_t i = 0; i < frames; ++i) u16(static_cast<std::uint16_t>((i % 40) * 400));
     return out;
 }
+
+// A 0.5 s mono WAV at 8000 Hz.
+std::vector<std::byte> halfSecondWav() { return monoWav(4000); }
 
 // The kitchen game with recordings: "door" (0.5 s WAV), "blip" (0.25 s Ogg) and "tune" (2 s Ogg).
 void addRecordings(Game& g, std::string_view script)
@@ -6553,6 +6555,40 @@ void addRecordings(Game& g, std::string_view script)
 }
 
 } // namespace
+
+SCHUIMM_TEST(Sound_ASoundSavedAtItsEndLoadsWithoutTheDevice)
+{
+    // 4001 frames at 8000 Hz become 11028 frames at the device's 22050 Hz: a little longer than the
+    // recording. A playback saved as it ends is at the recording's own end, which a process
+    // without audio (or with another device rate) accepts.
+    const std::string directory = test::makeScratchDirectory("sound-end");
+    REQUIRE(fs::writeFile(path::join(directory, "odd.wav"), monoWav(4001)).has_value());
+    const AssetLocator locator = AssetLocator::create(directory).value();
+    const std::vector<AudioDefinition> recordings{{"odd", AssetPath::parse("odd.wav").value()}};
+    const double length = 4001.0 / 8000.0;
+
+    Logger logger{LogLevel::Off};
+    auto backend = std::make_unique<ManualAudioBackend>();
+    ManualAudioBackend& manual = *backend;
+    auto device = AudioDevice::create(std::move(backend), logger);
+    REQUIRE(device.has_value());
+    GameAudio heard(locator, recordings, device->get());
+    auto played = heard.play("odd", script::noExecutionOwner, {});
+    REQUIRE(played.has_value());
+    CHECK(heard.isAudible(*played));
+    manual.render(12000); // Past the end: the voice ends on the audio thread.
+    const auto saved = heard.capture();
+    REQUIRE(saved.size() == std::size_t{1});
+    CHECK_NEAR(saved[0].position, length, 1e-9);
+    CHECK_NEAR(heard.recordingDuration("odd").value(), length, 1e-9);
+
+    GameAudio silent(locator, recordings, nullptr);
+    const auto duration = silent.recordingDuration("odd");
+    REQUIRE(duration.has_value());
+    CHECK_NEAR(*duration, length, 1e-9);
+    CHECK(saved[0].position <= *duration + 1e-6);
+    REQUIRE(silent.restore(saved[0]).has_value());
+}
 
 SCHUIMM_TEST(Sound_PlaybacksAreHandlesThatEndOnTheGameClockWithoutADevice)
 {

@@ -560,13 +560,15 @@ paused if it was paused; the game pause is not restored, so nothing is frozen. S
 their voices through the sound ids. The bus volumes are the player's preferences and stay as
 they are (not part of a snapshot).
 
-**Validation** reads each recording's duration once (decoding a WAV or reading an Ogg Vorbis
-header, cached for the session) and checks: a known recording; a position inside it; a known bus;
-finite volume and pan; the pause context, owner and token references (a token pending, waited on
-by one operation only). A music voice refers to its own live playback: looping, streamed, on the
-music bus, with no owner or pause context, not ended, of the voice's track, with gains in
-[0, 1] and a finite rate; an unused voice has no state; the logical track is one of the voices';
-two voices never play one track.
+**Validation** reads each recording's duration once (decoding a WAV or reading an Ogg Vorbis header,
+cached for the session). The duration is always the recording's own (its frames at its own sample
+rate), never that of the copy converted for the audio device, which can be a frame longer: a
+playback saved as it ends is at that duration, so its save loads with any device or none. It checks:
+a known recording; a position inside it; a known bus; finite volume and pan; the pause context,
+owner and token references (a token pending, waited on by one operation only). A music voice refers
+to its own live playback: looping, streamed, on the music bus, with no owner or pause context, not
+ended, of the voice's track, with gains in [0, 1] and a finite rate; an unused voice has no state;
+the logical track is one of the voices'; two voices never play one track.
 
 The voices' fades must fit their roles (see "Relationships" under "Operations"): the logical
 track's voice fades to 1, every other voice to 0 (with no logical track, all of them), and a

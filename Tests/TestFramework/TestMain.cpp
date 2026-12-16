@@ -59,6 +59,7 @@ int runAll(int argc, char** argv)
             registry.reportFailure(__FILE__, __LINE__, "unexpected unknown exception");
         }
         const bool passed = registry.currentFailures_ == 0;
+        registry.endCase(passed);
         failed += passed ? 0 : 1;
         std::printf("[ %s ] %s\n", passed ? " OK " : "FAIL", testCase.name);
     }

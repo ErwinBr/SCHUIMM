@@ -169,7 +169,7 @@ private:
     struct Recording {
         const AudioDefinition* definition = nullptr;
         std::shared_ptr<const Sound> sound; // Decoded for this device (whole recordings).
-        std::optional<double> duration;     // Seconds (for silent playbacks).
+        std::optional<double> duration;     // Seconds: the recording's own length (GameAudio::duration).
         std::optional<bool> streamed;
     };
 

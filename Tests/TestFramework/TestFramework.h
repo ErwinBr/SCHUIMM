@@ -43,10 +43,24 @@ public:
         std::fprintf(stderr, "  %s:%d: FAILED: %s\n", file, line, message.c_str());
     }
 
+    // Runs `action` when the current test case ends, with whether it passed (in reverse order of
+    // registration); a test's scratch directory is removed this way.
+    void atEndOfCase(std::function<void(bool passed)> action) { endOfCase_.push_back(std::move(action)); }
+
+    void endCase(bool passed)
+    {
+        while (!endOfCase_.empty()) {
+            auto action = std::move(endOfCase_.back());
+            endOfCase_.pop_back();
+            action(passed);
+        }
+    }
+
     int currentFailures_ = 0;
 
 private:
     std::vector<TestCase> cases_;
+    std::vector<std::function<void(bool)>> endOfCase_;
 };
 
 struct Registrar {
