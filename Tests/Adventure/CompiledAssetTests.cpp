@@ -525,14 +525,14 @@ SCHUIMM_TEST(CompiledAssets_AnimationResourceEdits)
     CHECK(fileBytes(fanOutput) == before);
 }
 
-SCHUIMM_TEST(CompiledAssets_RejectsTwoSourcesForOneOutput)
+SCHUIMM_TEST(CompiledAssets_RejectsGenericRoomName)
 {
     const Scratch scratch("compiled-collision");
     writeText(scratch.asset("Rooms/Hall.json"), readText(scratch.asset("Rooms/Hall.room.json")));
     edit(scratch.asset("ActorDemo.game.json"), R"("Rooms/Hall.room.json",)", R"("Rooms/Hall.room.json", "Rooms/Hall.json",)");
-    const BuildOutcome collided = build(scratch.assets, scratch.cache);
-    REQUIRE(!collided.status.has_value());
-    CHECK(collided.status.error().message.find("is also the compiled file of 'Rooms/Hall.room.json'") != std::string::npos);
+    const BuildOutcome result = build(scratch.assets, scratch.cache);
+    REQUIRE(!result.status.has_value());
+    CHECK(result.status.error().message.find("must name a room resource (.room.json)") != std::string::npos);
 }
 
 // Compiled rooms and interfaces at run time: the same resources as the JSON, and a missing binary

@@ -45,7 +45,7 @@ inline constexpr std::uint64_t maxRuntimeManifestBytes = 16u << 20;
 // Errors name `sourceName`, the logical path of the game definition.
 [[nodiscard]] Result<GameManifest> decodeRuntimeManifest(std::span<const std::byte> data, std::string_view sourceName);
 
-// "ActorDemo.game.json" -> "ActorDemo.manifestb" (any other "X.json" -> "X.manifestb").
+// "ActorDemo.game.json" -> "ActorDemo.manifestb".
 [[nodiscard]] Result<AssetPath> runtimeManifestPath(const AssetPath& game);
 
 // Reads and decodes the runtime manifest of `game` below the compiled root, and checks that it

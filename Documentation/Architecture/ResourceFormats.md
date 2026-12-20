@@ -12,6 +12,23 @@ All of them are read with the shared decoder in `Resource/Json` ([Resources.md](
 Script sources (`.sch`) are text; the compiled game program is a generated binary format
 ([Bytecode.md](../Scripting/Bytecode.md)).
 
+## Authored filenames
+
+Each JSON resource needs a nonempty filename stem and the exact lowercase suffix for its family.
+These names apply to game declarations, references, runtime loading, compilation and the DevKit.
+
+| Family | Required suffix |
+| --- | --- |
+| Game | `.game.json` |
+| Room | `.room.json` |
+| Actor | `.actor.json` |
+| Inventory item | `.item.json` |
+| Interface | `.interface.json` |
+| Spritesheet | `.sprites.json` |
+| Sprite animation | `.anim.json` |
+| Rig | `.rig.json` |
+| Keyframe clip | `.clip.json` |
+
 ## The game resource
 
 `*.game.json` (`Adventure/GameResource.h`) declares a game's scripts, rooms, inventory item resources, interface scenes and optional software cursors.
@@ -44,7 +61,7 @@ Script sources (`.sch`) are text; the compiled game program is a generated binar
 | `id` | identifier, **required** | the game's name |
 | `program` | asset path, **required** | the compiled program (`.schb`): the build writes it, the runtime loads it |
 | `global_scripts` | array of asset paths | script sources (`.sch`) with game-wide declarations only; no duplicates |
-| `rooms` | array of asset paths, **required** | the game's room resources (`.json`), at least one, no duplicates; the runtime enters only these |
+| `rooms` | array of asset paths, **required** | the game's room resources (`.room.json`), at least one, no duplicates; the runtime enters only these |
 | `items` | array of asset paths | item resources (`.item.json`) in declaration order, with unique paths and IDs |
 | `interfaces` | array of asset paths | persistent scene resources (`.interface.json`) in declaration order, with unique paths and scene IDs |
 | `cursors` | array of objects | each cursor has a unique `id`; a static cursor an `image` asset path and a `hotspot` inside it, an [animated cursor](Adventure.md#animated-cursors) an `animation` (a `.anim.json`) and the name of one of its sprite `clip`s instead (no `hotspot`: each frame's pivot), checked when the game is loaded |

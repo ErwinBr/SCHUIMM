@@ -9,6 +9,7 @@
 #include "Room/Facing.h"
 #include "Animation/SpriteSheetLoader.h"
 #include "Resource/Image/ImageDecoder.h"
+#include "Resource/Json/JsonDecoder.h"
 #include "Room/ActorResourceLoader.h"
 #include "Room/InterfaceResource.h"
 #include "Room/RoomResourceLoader.h"
@@ -33,6 +34,31 @@ std::vector<std::string> valueChoices(std::string_view property)
 
 namespace {
 using namespace animation;
+
+// Match the decoder's member/index spelling against the parsed tree. Reuse
+// its escaped pointer, even for keys containing dots, slashes or tildes.
+// A missing property navigates to the nearest existing container.
+std::string diagnosticPointer(const Analysis& model, std::string_view location)
+{
+    if (model.fields.empty() || location.empty()) return {};
+    std::vector<std::size_t> matched(model.fields.size(), location.npos);
+    std::size_t closest = 0;
+    for (std::size_t i = 1; i < model.fields.size(); ++i) {
+        const auto& field = model.fields[i];
+        const auto prefix = field.parent == 0 ? 0 : matched[field.parent];
+        if (prefix == location.npos) continue;
+        const auto parent = location.substr(0, prefix);
+        const auto candidate = model.fields[field.parent].type == Value::Array ?
+            std::string(parent) + "[" + field.name + "]" : json::member(parent, field.name);
+        if (candidate == location) return field.pointer;
+        if (!location.starts_with(candidate)) continue;
+        const auto next = location[candidate.size()];
+        if (next != '.' && next != '[') continue;
+        matched[i] = candidate.size();
+        if (closest == 0 || matched[i] > matched[closest]) closest = i;
+    }
+    return model.fields[closest].pointer;
+}
 
 template<class T> Result<std::shared_ptr<const T>> share(Result<T> decoded)
 {
@@ -141,7 +167,8 @@ void Session::validate()
         it->second.reachable = true;
         for (const auto& ref : model(it->first).references) {
             queue.push_back(ref.target);
-            if (n == 0 && !registration(ref.expected).empty() && index_.contains(ref.target))
+            if (n == 0 && !registration(ref.expected).empty() && index_.contains(ref.target) &&
+                index_.at(ref.target).kind == ref.expected)
                 index_.at(ref.target).registered = true;
         }
     }
@@ -178,7 +205,7 @@ void Session::validate()
             std::string property;
             if (end != message.npos && message.starts_with(path + ": "))
                 property = message.substr(path.size() + 2, end - path.size() - 2);
-            problems_.push_back({path, message, property});
+            problems_.push_back({path, message, diagnosticPointer(a, property)});
         }
         for (const auto& ref : a.references) {
             auto target = index_.find(ref.target);

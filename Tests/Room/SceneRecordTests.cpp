@@ -356,3 +356,12 @@ SCHUIMM_TEST(SceneRecords_RejectInvalidContent)
                            "objects[1].interaction: interface objects have no interaction approach");
     checkInterfaceRejected([](InterfaceResource& s) { s.layers[0].lightMapEnabled = true; }, "layers[0]: light maps belong to rooms");
 }
+
+SCHUIMM_TEST(SceneRecords_RequireTypedFilenames)
+{
+    const auto generic = AssetPath::parse("Rooms/Hall.json").value();
+    CHECK(!compiledRoomPath(generic));
+    CHECK(!compiledInterfacePath(generic));
+    CHECK(!compiledRoomPath(AssetPath::parse("Rooms/.room.json").value()));
+    CHECK(!decodeRoomResource(bytesOf(richRoom), generic.view()));
+}

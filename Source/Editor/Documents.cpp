@@ -39,7 +39,7 @@ Result<std::shared_ptr<Document>> Session::open(const std::string& path)
     auto doc = std::make_shared<Document>();
     doc->path = name;
     doc->text = doc->baseline = std::move(*content);
-    doc->model = parseDocument(name, doc->text);
+    doc->model = analyse(name, doc->text);
     docs_[name] = doc;
     ++revision_;
     return doc;
@@ -107,7 +107,7 @@ Status Session::edit(const std::string& path, std::string text, bool typing)
     }
     typed_ = typing ? time : 0;
     doc.text = std::move(text);
-    doc.model = parseDocument(path, doc.text);
+    doc.model = analyse(path, doc.text);
     ++revision_;
     return {};
 }
@@ -183,9 +183,9 @@ Status Session::resolve(const std::string& path, bool keepMine)
     doc.baseline = *data;
     if (!keepMine) doc.text = *data;
     doc.conflict = doc.missing = false;
-    doc.model = parseDocument(path, doc.text);
+    doc.model = analyse(path, doc.text);
     if (auto s = refresh(); !s) return s;
-    if (keepMine) return recovery_.empty() ? Status{} : checkpoint();
+    if (keepMine) return recovery_.empty() ? Status{} : checkpointOne(doc);
     return checkpoints_.contains(path) ? forget(path) : Status{};
 }
 
@@ -208,7 +208,7 @@ Status Session::travel(bool forward)
         if (doc.text != (forward ? c.before : c.after))
             return makeError(ErrorCode::InvalidState, "Document changed since this edit.");
         doc.text = forward ? c.after : c.before;
-        doc.model = parseDocument(c.path, doc.text);
+        doc.model = analyse(c.path, doc.text);
         validate();
     }
     if (forward) ++cursor_;
@@ -219,40 +219,52 @@ Status Session::travel(bool forward)
 Status Session::undo() { return travel(false); }
 Status Session::redo() { return travel(true); }
 
-std::string Session::recoveryFile(const std::string& path) const
-{
-    return path::join(recovery_, std::to_string(fnv1a64(path)) + ".recovery");
-}
-
 Status Session::forget(const std::string& path)
 {
-    if (recovery_.empty()) return {};
-    auto removed = fs::remove(recoveryFile(path));
+    auto it = checkpoints_.find(path);
+    if (it == checkpoints_.end()) return {};
+    auto removed = fs::remove(it->second.file);
     if (!removed && removed.error().code != ErrorCode::NotFound) return removed;
-    checkpoints_.erase(path);
+    checkpoints_.erase(it);
+    return {};
+}
+
+Status Session::checkpointOne(const Document& doc)
+{
+    const auto& name = doc.path;
+    if (!doc.modified() && !doc.missing && !doc.conflict) return forget(name);
+    const auto key = fnv1a64(doc.text) ^ fnv1a64(doc.baseline);
+    const auto current = checkpoints_.find(name);
+    const bool create = current == checkpoints_.end();
+    if (!create && current->second.key == key) {
+        auto info = fs::linkInfo(current->second.file);
+        if (info && info->type == fs::FileType::Regular) return {};
+    }
+    if (auto s = fs::createDirectories(recovery_); !s) return s;
+    // A previous instance's record stays deferred. Never publish over it.
+    const auto prefix = path::join(recovery_, std::to_string(fnv1a64(name)));
+    auto file = create ? prefix + ".recovery" : current->second.file;
+    if (create && fs::linkInfo(file)) {
+        auto id = now();
+        do {
+            file = prefix + "." + std::to_string(id++) + ".recovery";
+        } while (fs::linkInfo(file));
+    }
+    json::Json record{{"version", 1}, {"project", project_.descriptor}, {"path", name},
+                      {"baseline", doc.baseline}, {"text", doc.text}, {"time", now()}};
+    if (auto s = publish(file, record.dump(), create); !s) return s;
+    checkpoints_[name] = {file, key};
     return {};
 }
 
 Status Session::checkpoint()
 {
     if (recovery_.empty()) return makeError(ErrorCode::InvalidState, "No recovery directory configured.");
+    std::string errors;
     for (const auto& [name, doc] : docs_) {
-        if (!doc->modified() && !doc->missing) {
-            if (checkpoints_.contains(name)) {
-                if (auto s = forget(name); !s) return s;
-            }
-            continue;
-        }
-        const auto key = fnv1a64(doc->text) ^ fnv1a64(doc->baseline);
-        if (checkpoints_.contains(name) && checkpoints_.at(name) == key) continue;
-        if (auto s = fs::createDirectories(recovery_); !s) return s;
-        if (!checkpoints_.contains(name) && fs::linkInfo(recoveryFile(name)))
-            return makeError(ErrorCode::InvalidState, "Review the deferred recovery copy before editing " + name);
-        json::Json record{{"version", 1}, {"project", project_.descriptor}, {"path", name},
-                          {"baseline", doc->baseline}, {"text", doc->text}, {"time", now()}};
-        if (auto s = publish(recoveryFile(name), record.dump(), false); !s) return s;
-        checkpoints_[name] = key;
+        if (auto s = checkpointOne(*doc); !s) errors += name + ": " + s.error().message + "\n";
     }
+    if (!errors.empty()) return makeError(ErrorCode::IoFailure, errors);
     // A move may have changed a document's path. Retire its old recovery file
     // only after replacement copies have been published successfully.
     for (auto it = checkpoints_.begin(); it != checkpoints_.end();) {
@@ -264,7 +276,7 @@ Status Session::checkpoint()
     return {};
 }
 
-Result<std::vector<Recovery>> Session::recoveries() const
+Result<std::vector<Recovery>> Session::recoveries(bool deferredOnly) const
 {
     std::vector<Recovery> result;
     if (recovery_.empty()) return result;
@@ -275,11 +287,17 @@ Result<std::vector<Recovery>> Session::recoveries() const
     for (const auto& file : *list) {
         if (!file.name.ends_with(".recovery")) continue;
         const auto name = path::join(recovery_, file.name);
+        if (deferredOnly && std::ranges::any_of(checkpoints_, [&](const auto& c) { return c.second.file == name; }))
+            continue;
         auto info = fs::linkInfo(name);
         if (!info || info->type != fs::FileType::Regular || info->size > 100 * 1024 * 1024 ||
-            (total += info->size) > 256 * 1024 * 1024) return makeError(ErrorCode::InvalidData, "Inspect recovery folder " + recovery_);
+            info->size > 256 * 1024 * 1024 - total) {
+            result.push_back({name, {}, {}, {}, 0});
+            continue;
+        }
+        total += info->size;
         auto data = fs::readFile(name);
-        if (!data) return std::unexpected(data.error());
+        if (!data) { result.push_back({name, {}, {}, {}, 0}); continue; }
         auto r = json::Decoder(name).parse(*data);
         if (!r || !r->is_object() || !r->contains("version") || r->at("version") != 1 ||
             !r->contains("project") || r->at("project") != project_.descriptor ||
@@ -291,7 +309,8 @@ Result<std::vector<Recovery>> Session::recoveries() const
         Recovery copy{name, r->at("path").get<std::string>(), r->at("text").get<std::string>(),
                       r->at("baseline").get<std::string>(), r->at("time").get<std::int64_t>()};
         auto asset = AssetPath::parse(copy.path);
-        if (!asset || asset->string() != copy.path || recoveryFile(copy.path) != name || copy.text.size() > textLimit ||
+        const auto prefix = std::to_string(fnv1a64(copy.path)) + ".";
+        if (!asset || asset->string() != copy.path || !file.name.starts_with(prefix) || copy.text.size() > textLimit ||
             copy.baseline.size() > textLimit || !fold(copy.path).ends_with(".json") ||
             copy.text.find('\0') != copy.text.npos) copy.path.clear();
         result.push_back(std::move(copy));
@@ -299,21 +318,45 @@ Result<std::vector<Recovery>> Session::recoveries() const
     return result;
 }
 
-Status Session::recover(const Recovery& record)
+Status Session::verifyRecovery(const Recovery& record) const
 {
+    auto deferred = recoveries(true);
+    if (!deferred) return std::unexpected(deferred.error());
+    for (const auto& candidate : *deferred) {
+        if (!candidate.path.empty() && candidate.record == record.record && candidate.path == record.path &&
+            candidate.text == record.text && candidate.baseline == record.baseline && candidate.timestamp == record.timestamp)
+            return {};
+    }
+    return makeError(ErrorCode::InvalidState, "Recovery copy changed. Review the recovery list again.");
+}
+
+Status Session::discardRecovery(const Recovery& record)
+{
+    if (auto s = verifyRecovery(record); !s) return s;
+    return fs::remove(record.record);
+}
+
+Status Session::recover(const Recovery& record, bool replaceOpen)
+{
+    if (auto s = verifyRecovery(record); !s) return s;
     const auto& name = record.path;
-    if (name.empty() || docs_.contains(name) || recoveryFile(name) != record.record)
-        return makeError(ErrorCode::InvalidState, "Invalid recovery or document already open.");
     if (auto s = checkChain(project_.assetRoot(), name, true); !s) return s;
     auto doc = std::make_shared<Document>();
+    if (docs_.contains(name)) {
+        if (!replaceOpen) return makeError(ErrorCode::InvalidState, "Confirm replacement of the open document.");
+        doc = docs_.at(name);
+        // Detach the current checkpoint so the displaced buffer remains reviewable.
+        if (auto s = checkpointOne(*doc); !s) return s;
+        invalidate(name);
+    }
     doc->path = name;
     doc->baseline = record.baseline;
     doc->text = record.text;
-    doc->model = parseDocument(name, doc->text);
+    doc->model = analyse(name, doc->text);
     doc->missing = !index_.contains(name);
     doc->conflict = !doc->missing && index_.at(name).disk != doc->baseline;
     docs_[name] = doc;
-    checkpoints_[name] = fnv1a64(doc->text) ^ fnv1a64(doc->baseline);
+    checkpoints_[name] = {record.record, fnv1a64(doc->text) ^ fnv1a64(doc->baseline)};
     validate();
     return {};
 }

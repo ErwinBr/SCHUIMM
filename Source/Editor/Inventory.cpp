@@ -88,12 +88,6 @@ Session::Session(Project project, std::string recoveryDirectory)
 
 std::string Session::absolute(std::string_view relative) const { return path::join(project_.assetRoot(), relative); }
 
-Analysis Session::parseDocument(const std::string& name, const std::string& contents) const
-{
-    const auto entry = index_.find(name);
-    return analyse(name, contents, entry == index_.end() ? classify(name) : entry->second.kind);
-}
-
 Status Session::guard() const
 {
     if (blocked_) return makeError(ErrorCode::InvalidState, "Resolve the project problem and reopen before writing.");
@@ -220,19 +214,6 @@ Status Session::refresh(bool verify, const std::vector<Relocation>& hints)
     }
     Index next;
     if (auto s = collect(*this, next, {}, verify, 0); !s) return s;
-    // GameResource also accepts rooms with a plain .json suffix. Use
-    // declared types for such resources, never for arbitrary JSON files.
-    for (const auto& [key, file] : next) {
-        if (file.kind != Kind::Game) continue;
-        for (const auto& ref : file.saved.references) {
-            if (ref.expected != Kind::Room || !ref.target.ends_with(".json")) continue;
-            auto room = next.find(ref.target);
-            if (room != next.end() && room->second.kind == Kind::Other) {
-                room->second.kind = Kind::Room;
-                room->second.saved = analyse(ref.target, room->second.disk, Kind::Room);
-            }
-        }
-    }
     bool changed = next.size() != index_.size();
     std::vector<Relocation> detected;
     for (const auto& [name, old] : index_) {

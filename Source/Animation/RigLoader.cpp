@@ -1,5 +1,6 @@
 #include "Animation/RigLoader.h"
 
+#include "Resource/ResourceName.h"
 #include "Animation/NodeValueDecoder.h"
 #include "Animation/SpriteReferenceDecoder.h"
 #include "Core/Common/StringBuilder.h"
@@ -147,6 +148,8 @@ private:
 Result<Rig> decodeRig(std::span<const std::byte> data, std::string_view sourceName, const ImageSizeFunction& imageSize,
                       const SpriteSheetFunction& spriteSheet)
 {
+    if (!hasResourceSuffix(sourceName, ".rig.json"))
+        return makeError(ErrorCode::InvalidData, std::string(sourceName) + ": expected a .rig.json filename");
     Decoder decoder(sourceName, imageSize, spriteSheet);
     return json::decodeDocument<Rig>(decoder, data, [&decoder](const Json& root) { return decoder.decodeRoot(root); });
 }

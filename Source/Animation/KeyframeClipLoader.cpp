@@ -1,5 +1,6 @@
 #include "Animation/KeyframeClipLoader.h"
 
+#include "Resource/ResourceName.h"
 #include "Animation/AnimationResource.h"
 #include "Animation/ClipEventDecoder.h"
 #include "Animation/NodeValueDecoder.h"
@@ -188,6 +189,8 @@ private:
 Result<KeyframeClip> decodeKeyframeClip(std::span<const std::byte> data, std::string_view sourceName,
                                         const ImageSizeFunction& imageSize, const SpriteSheetFunction& spriteSheet)
 {
+    if (!hasResourceSuffix(sourceName, ".clip.json"))
+        return makeError(ErrorCode::InvalidData, std::string(sourceName) + ": expected a .clip.json filename");
     Decoder decoder(sourceName, imageSize, spriteSheet);
     return json::decodeDocument<KeyframeClip>(decoder, data,
                                               [&decoder](const Json& root) { return decoder.decodeRoot(root); });

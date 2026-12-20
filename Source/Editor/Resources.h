@@ -62,7 +62,7 @@ struct Document {
     bool modified() const { return text != baseline; }
 };
 struct Problem {
-    std::string path, message, property;
+    std::string path, message, pointer; // RFC 6901, empty for document-level problems.
     int line = 0, column = 0;
 };
 struct Relocation {
@@ -105,15 +105,16 @@ public:
     Status saveAll();
     Status resolve(const std::string& path, bool keepMine);
     Status checkpoint();
-    Result<std::vector<Recovery>> recoveries() const;
-    Status recover(const Recovery& record);
-    Status forget(const std::string& path);
+    Result<std::vector<Recovery>> recoveries(bool deferredOnly = false) const;
+    Status recover(const Recovery& record, bool replaceOpen = false);
+    Status discardRecovery(const Recovery& record);
     Status create(const std::string& path, std::string contents, bool enrol = false);
     Status folder(const std::string& path);
     Status import(const std::vector<std::pair<std::string, std::string>>& files);
     Status duplicate(const std::string& from, const std::string& to, const std::string& id = {});
     Status enrol(const std::string& path, bool add);
-    Status move(const std::string& from, const std::string& to, bool external = false);
+    Status confirmRelocation(std::string from, std::string to);
+    Status move(std::string from, std::string to, bool external = false);
     Status erase(const std::string& path, bool confirmed = false);
     Status undo();
     Status redo();
@@ -125,7 +126,6 @@ private:
     struct Command {
         std::string label, path, before, after, from, to;
         std::vector<Step> steps;
-        bool external = false;
     };
     Project project_;
     std::string recovery_, descriptor_, store_;
@@ -139,9 +139,9 @@ private:
     std::uint64_t revision_ = 0;
     std::int64_t typed_ = 0;
     bool blocked_ = false, committing_ = false, createdStoreParent_ = false;
-    std::map<std::string, std::uint64_t> checkpoints_;
+    struct Checkpoint { std::string file; std::uint64_t key; };
+    std::map<std::string, Checkpoint> checkpoints_;
     std::map<std::string, std::uint64_t> slots_;
-    Analysis parseDocument(const std::string& name, const std::string& contents) const;
     Status guard() const;
     Status destination(const std::string& path, const std::string& replacing = {}) const;
     Status unchangedTree(const std::string& path) const;
@@ -157,6 +157,8 @@ private:
     void invalidate(const std::string& path);
     void remap(const std::string& from, const std::string& to);
     void prune();
-    std::string recoveryFile(const std::string& path) const;
+    Status checkpointOne(const Document& doc);
+    Status forget(const std::string& path);
+    Status verifyRecovery(const Recovery& record) const;
 };
 } // namespace schuimm::editor

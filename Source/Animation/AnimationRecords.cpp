@@ -377,8 +377,7 @@ Result<AnimationResource> decodeAnimationRecord(std::span<const std::byte> data,
 
 Result<AssetPath> compiledSpriteSheetPath(const AssetPath& sheet)
 {
-    if (sheet.view().ends_with(".sprites.json")) return compiledResourcePath(sheet, ".sprites.json", ".spritesb", "a spritesheet");
-    return compiledResourcePath(sheet, ".json", ".spritesb", "a spritesheet");
+    return compiledResourcePath(sheet, ".sprites.json", ".spritesb", "a spritesheet");
 }
 
 Result<AssetPath> compiledRigPath(const AssetPath& rig)
@@ -388,10 +387,7 @@ Result<AssetPath> compiledRigPath(const AssetPath& rig)
 
 Result<AssetPath> compiledAnimationPath(const AssetPath& resource)
 {
-    if (resource.view().ends_with(".anim.json")) {
-        return compiledResourcePath(resource, ".anim.json", ".animb", "an animation resource");
-    }
-    return compiledResourcePath(resource, ".json", ".animb", "an animation resource");
+    return compiledResourcePath(resource, ".anim.json", ".animb", "an animation resource");
 }
 
 } // namespace schuimm::animation

@@ -47,7 +47,7 @@ inline constexpr std::uint64_t maxCompiledActorBytes = 16u << 20;
 [[nodiscard]] Result<ActorResource> decodeActorRecord(std::span<const std::byte> data, std::string_view sourceName,
                                                       const AnimationResolver& animations, const RigResolvers& rigs = {});
 
-// "Actors/Hero/hero.actor.json" -> "Actors/Hero/hero.actorb" (any other "X.json" -> "X.actorb").
+// "Actors/Hero/hero.actor.json" -> "Actors/Hero/hero.actorb".
 // InvalidArgument otherwise.
 [[nodiscard]] Result<AssetPath> compiledActorPath(const AssetPath& actor);
 

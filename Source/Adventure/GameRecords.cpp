@@ -1,5 +1,6 @@
 #include "Adventure/GameRecords.h"
 
+#include "Resource/ResourceName.h"
 #include "Core/Common/Identifier.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Image/Image.h"
@@ -168,7 +169,7 @@ Status checkGame(const RecordReader& reader, const GameResource& game)
     if (game.program.extension() != ".schb") return reader.fail("program", "must name a compiled program (.schb)");
     SCHUIMM_RECORD_TRY(checkPaths(reader, game.globalScripts, "global_scripts", ".sch", "a script source"));
     if (game.rooms.empty()) return reader.fail("rooms", "a game has at least one room");
-    SCHUIMM_RECORD_TRY(checkPaths(reader, game.rooms, "rooms", ".json", "a room resource"));
+    SCHUIMM_RECORD_TRY(checkPaths(reader, game.rooms, "rooms", ".room.json", "a room resource"));
     SCHUIMM_RECORD_TRY(checkPaths(reader, game.items, "items", ".item.json", "an item resource"));
     SCHUIMM_RECORD_TRY(checkPaths(reader, game.interfaces, "interfaces", ".interface.json", "an interface resource"));
     SCHUIMM_RECORD_TRY(checkUniqueIds<CursorDefinition>(reader, game.cursors, "cursors"));
@@ -177,6 +178,8 @@ Status checkGame(const RecordReader& reader, const GameResource& game)
         const std::string at = concat("cursors[", i, "]");
         if (cursor.isAnimated()) {
             if (cursor.image) return reader.fail(concat(at, ".image"), "a cursor has either an image or an animation, not both");
+            if (!hasResourceSuffix(cursor.animation->view(), ".anim.json"))
+                return reader.fail(concat(at, ".animation"), "expected a file ending in .anim.json");
             if (cursor.hotspot != Vec2{}) {
                 return reader.fail(concat(at, ".hotspot"), "an animated cursor takes its hotspot from the pivot of each frame");
             }
@@ -281,8 +284,7 @@ Result<ItemDefinition> decodeItemRecord(std::span<const std::byte> data, std::st
 
 Result<AssetPath> compiledGamePath(const AssetPath& game)
 {
-    if (game.view().ends_with(".game.json")) return compiledResourcePath(game, ".game.json", ".gameb", "a game resource");
-    return compiledResourcePath(game, ".json", ".gameb", "a game resource");
+    return compiledResourcePath(game, ".game.json", ".gameb", "a game resource");
 }
 
 Result<AssetPath> compiledItemPath(const AssetPath& item)

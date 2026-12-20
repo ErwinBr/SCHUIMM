@@ -1,4 +1,5 @@
 #include "Editor/Resources.h"
+#include "Resource/ResourceName.h"
 #include "Resource/Json/JsonDecoder.h"
 
 #include <algorithm>
@@ -146,8 +147,10 @@ Kind classify(std::string_view path)
     const auto lower = fold(path);
     if (lower.ends_with(".ogg")) return Kind::Audio;
     if (lower.ends_with(".otf") || lower.ends_with(".ttc")) return Kind::Font;
-    for (std::size_t i = 0; i < static_cast<std::size_t>(Kind::Other); ++i)
-        if (lower.ends_with(endings[i])) return static_cast<Kind>(i);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(Kind::Other); ++i) {
+        const auto kind = static_cast<Kind>(i);
+        if (hasResourceSuffix(kind <= Kind::Clip ? path : std::string_view(lower), endings[i])) return kind;
+    }
     return Kind::Other;
 }
 

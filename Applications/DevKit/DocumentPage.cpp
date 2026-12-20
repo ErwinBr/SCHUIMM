@@ -210,7 +210,7 @@ void DocumentPage::navigate(const Problem& problem)
         return;
     }
     for (const auto& field : doc->model.fields) {
-        if (!problem.property.empty() && (field.pointer == problem.property || field.name == problem.property)) {
+        if (!problem.pointer.empty() && field.pointer == problem.pointer) {
             source_->GotoPos(static_cast<int>(field.begin));
             source_->SetSelection(static_cast<int>(field.begin), static_cast<int>(field.end));
             return;

@@ -83,7 +83,7 @@ SCHUIMM_TEST(RuntimeManifest_RoundTripsAndIsDeterministic)
     CHECK(decoded->entries[5].role() == ManifestRole::Program);
 
     CHECK(runtimeManifestPath(asset("Sample.game.json")).value() == asset("Sample.manifestb"));
-    CHECK(runtimeManifestPath(asset("Games/Other.json")).value() == asset("Games/Other.manifestb"));
+    CHECK(!runtimeManifestPath(asset("Games/Other.json")).has_value());
     CHECK(!runtimeManifestPath(asset("Sample.png")).has_value());
 }
 
@@ -99,6 +99,8 @@ SCHUIMM_TEST(RuntimeManifest_RejectInconsistentManifests)
     rejected([](GameManifest& m) { m.entries[4].kind = ManifestKind::Item; }, "entries: has 0 game definitions");
     rejected([](GameManifest& m) { m.entries[0].kind = ManifestKind::Game; }, "entries: has 2 game definitions");
     rejected([](GameManifest& m) { m.entries[5].kind = ManifestKind::Image; }, "entries: has 0 programs");
+    rejected([](GameManifest& m) { m.entries[2].path = m.rooms[1].path = asset("Rooms/Hall.json"); },
+             "entries[2].path: expected a file ending in .room.json");
     rejected([](GameManifest& m) { m.rooms[1].id = "yard"; }, "rooms[1].id: 'yard' is used twice");
     rejected([](GameManifest& m) { m.rooms[1].path = m.rooms[0].path; }, "rooms[1].path: 'Rooms/Yard.room.json' is listed twice");
     rejected([](GameManifest& m) { m.rooms[1].path = asset("Actors/Hero.actor.json"); },

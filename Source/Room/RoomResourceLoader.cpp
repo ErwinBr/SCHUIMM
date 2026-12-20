@@ -1,5 +1,6 @@
 #include "Room/RoomResourceLoader.h"
 
+#include "Resource/ResourceName.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Text/ColorCode.h"
 #include "Navigation/NavigationMap.h"
@@ -651,6 +652,8 @@ private:
         std::optional<AssetPath> actor;
         SCHUIMM_JSON_TRY(required(value, path, "actor", field));
         SCHUIMM_JSON_TRY(readAssetPath(*field, member(path, "actor"), actor));
+        if (!hasResourceSuffix(actor->view(), ".actor.json"))
+            return fail(member(path, "actor"), "expected a file ending in .actor.json");
         ActorPlacement placement{std::move(id), std::move(*actor), {}, {}, {}, {}, {}, {}};
         if (const Json* name = optional(value, "name")) {
             SCHUIMM_JSON_TRY(readString(*name, member(path, "name"), placement.name.emplace()));
@@ -752,6 +755,8 @@ bool isValidRoomIdentifier(std::string_view text) noexcept
 
 Result<RoomResource> decodeRoomResource(std::span<const std::byte> data, std::string_view sourceName)
 {
+    if (!hasResourceSuffix(sourceName, ".room.json"))
+        return makeError(ErrorCode::InvalidData, std::string(sourceName) + ": expected a .room.json filename");
     const Decoder decoder(sourceName);
     return json::decodeDocument<RoomResource>(decoder, data, [&decoder](const Json& root) { return decoder.decodeRoot(root); });
 }
@@ -806,6 +811,8 @@ Result<RoomResource> loadRoomResource(const AssetLocator& locator, const AssetPa
 
 Result<InterfaceResource> decodeInterfaceResource(std::span<const std::byte> data, std::string_view sourceName)
 {
+    if (!hasResourceSuffix(sourceName, ".interface.json"))
+        return makeError(ErrorCode::InvalidData, std::string(sourceName) + ": expected a .interface.json filename");
     const Decoder decoder(sourceName);
     return json::decodeDocument<InterfaceResource>(decoder, data, [&decoder](const Json& root) {
         return decoder.decodeInterface(root);

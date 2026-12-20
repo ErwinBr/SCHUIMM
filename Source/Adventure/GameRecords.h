@@ -49,7 +49,7 @@ inline constexpr std::uint64_t maxCompiledGameBytes = 16u << 20;
 [[nodiscard]] Result<GameResource> decodeGameRecord(std::span<const std::byte> data, std::string_view sourceName);
 [[nodiscard]] Result<ItemDefinition> decodeItemRecord(std::span<const std::byte> data, std::string_view sourceName);
 
-// "ActorDemo.game.json" -> "ActorDemo.gameb" (any other "X.json" -> "X.gameb");
+// "ActorDemo.game.json" -> "ActorDemo.gameb";
 // "Items/Key.item.json" -> "Items/Key.itemb". InvalidArgument otherwise.
 [[nodiscard]] Result<AssetPath> compiledGamePath(const AssetPath& game);
 [[nodiscard]] Result<AssetPath> compiledItemPath(const AssetPath& item);

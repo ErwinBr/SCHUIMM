@@ -133,7 +133,7 @@ void Session::remap(const std::string& from, const std::string& to)
     for (const auto& [name, doc] : docs_) {
         if (within(name, from)) {
             doc->path = to + name.substr(from.size());
-            doc->model = parseDocument(doc->path, doc->text);
+            doc->model = analyse(doc->path, doc->text);
         }
         result[doc->path] = doc;
     }
@@ -203,15 +203,6 @@ Status Session::apply(Command& c, bool forward)
     const bool relocateRecovery = !fromPath.empty() && std::ranges::any_of(checkpoints_,
         [&](const auto& entry) { return within(entry.first, fromPath); });
     if (!fromPath.empty()) remap(fromPath, toPath);
-    if (c.external) {
-        // Undo repairs references only. The other application owns the physical move.
-        for (auto& previous : history_)
-            if (!previous.path.empty() && within(previous.path, fromPath))
-                previous.path = toPath + previous.path.substr(fromPath.size());
-        c.external = false;
-        c.from.clear();
-        c.to.clear();
-    }
     committing_ = true;
     auto status = refresh();
     committing_ = false;
@@ -381,13 +372,45 @@ Status Session::erase(const std::string& name, bool confirmed)
     return commit(std::move(c));
 }
 
-Status Session::move(const std::string& from, const std::string& to, bool external)
+// The physical move is already complete. Rebind the shared tabs before any
+// reference transaction so a conflict can be resolved at the new location.
+Status Session::confirmRelocation(std::string from, std::string to)
+{
+    if (!portablePath(from) || protectedPath(from) || within(project_.game, from) ||
+        index_.contains(from) || !index_.contains(to) || !portablePath(to) || protectedPath(to))
+        return invalid("Refresh and select an existing replacement.");
+    if (auto s = guard(); !s) return s;
+    if (auto s = unchangedTree(to); !s) return s;
+    bool open = false;
+    for (const auto& [key, doc] : docs_) {
+        if (!within(key, from)) continue;
+        open = true;
+        const auto replacement = to + key.substr(from.size());
+        const auto found = index_.find(replacement);
+        if (!doc->missing || found == index_.end() || docs_.contains(replacement) ||
+            found->second.kind != classify(key) || found->second.stamp.links > 1 ||
+            (classify(key) == Kind::Other && !fold(replacement).ends_with(".json")))
+            return invalid("Incompatible or open replacement: " + replacement);
+    }
+    if (!open) return {};
+    remap(from, to);
+    for (auto& previous : history_)
+        if (!previous.path.empty() && within(previous.path, from))
+            previous.path = to + previous.path.substr(from.size());
+    for (auto& hint : moves_)
+        if (within(hint.from, from)) hint.to = to + hint.from.substr(from.size());
+    // Normal refresh reloads clean buffers and flags diverged dirty buffers.
+    if (auto s = refresh(); !s) return s;
+    if (!recovery_.empty()) return checkpoint();
+    return {};
+}
+
+Status Session::move(std::string from, std::string to, bool external)
 {
     if (!portablePath(from) || protectedPath(from) || within(project_.game, from) || (within(fold(to), fold(from)) && fold(to) != fold(from)))
         return invalid("Cannot move this path.");
     if (external) {
-        if (index_.contains(from) || !index_.contains(to) || !portablePath(to))
-            return invalid("Refresh and select an existing replacement.");
+        if (auto s = confirmRelocation(from, to); !s) return s;
     } else {
         if (!index_.contains(from)) return invalid("Source missing.");
         if (auto s = destination(to, from); !s) return s;
@@ -396,10 +419,9 @@ Status Session::move(const std::string& from, const std::string& to, bool extern
     if (auto s = prepare(); !s) return s;
     Command c;
     c.label = (external ? "Repair references to " : "Move ") + from;
-    c.from = from;
-    c.to = to;
-    c.external = external;
     if (!external) {
+        c.from = from;
+        c.to = to;
         if (auto s = checkChain(project_.assetRoot(), from); !s) return s;
         auto hash = digest(absolute(from));
         if (!hash) return std::unexpected(hash.error());
@@ -409,13 +431,8 @@ Status Session::move(const std::string& from, const std::string& to, bool extern
         c.steps.push_back({temp, to, *hash});
     }
     for (const auto& [key, doc] : docs_) {
-        if (external && within(key, from)) {
-            const auto replacement = to + key.substr(from.size());
-            if (!index_.contains(replacement) || docs_.contains(replacement) ||
-                index_.at(replacement).disk != doc->baseline) return invalid("Conflicting replacement: " + replacement);
-        }
-        if ((classify(key) <= Kind::Clip || (index_.contains(key) && index_.at(key).kind <= Kind::Clip)) && (!doc->model.supported || doc->conflict ||
-            (doc->missing && !(external && within(key, from))))) return invalid("Resolve or repair " + key + " first.");
+        if (classify(key) <= Kind::Clip && (!doc->model.supported || doc->conflict || doc->missing))
+            return invalid("Resolve or repair " + key + " first.");
         for (const auto& ref : doc->model.references)
             if (within(ref.target, from) && doc->modified()) return invalid("Save affected document first: " + key);
     }

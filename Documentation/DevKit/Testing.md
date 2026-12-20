@@ -17,10 +17,10 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1024x24 -
 | Check | Evidence |
 | --- | --- |
 | DevKit compilation | Validates the wx and engine link on the selected platform. |
-| EditorTests | Headless project, inventory, reference, editing, validation, recovery and preferences checks. Includes injected transaction and rollback failures, simulated rename hints and real temporary files. |
+| EditorTests | Headless project, inventory, reference, editing, validation, recovery and preferences checks. Includes injected transaction and rollback failures, simulated rename hints, combined external moves and edits, deferred recovery in open tabs, blocked checkpoint writes and strict resource suffixes. |
 | BareGame | Generates a fresh project, edits resolution through the property API, saves, runs `schuimmc --compiled-assets … --archive …` and launches the archive with a five-frame limit and audio disabled through the existing game player. No icon or branding step. |
 | DevKit-actor | Opens ActorDemo, switches explorer views and visits each JSON family in source and structured modes without publishing changes. |
-| DevKit-documents | Edits a temporary project, checks shared undo and navigation, moves a room and tests an external conflict. Simulates picker input and cancellation of a close with unsaved edits. |
+| DevKit-documents | Edits a temporary project, checks shared undo and exact selection of a nested decoder error, moves a room and tests an external conflict. Simulates picker input and cancellation of a close with unsaved edits. |
 | DevKit-workspace | Starts wx, checks panes, restores saved and corrupt layouts, creates, closes and reopens a temporary project and exits. |
 | DevKit-failure and backend | Inject failure before any GL operations. Verify the message and create, close and reopen a project. |
 | DevKit-format, native, context, activation, device and loss | Simulate successive failure points on a supported display. Loss requires a successful frame first. Each test checks project operations after failure. |

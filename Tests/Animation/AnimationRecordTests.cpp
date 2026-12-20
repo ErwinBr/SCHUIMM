@@ -228,9 +228,10 @@ SCHUIMM_TEST(AnimationRecords_WritingIsDeterministicAndKindsDiffer)
     CHECK(other.error().message.find("not a compiled animation resource") != std::string::npos);
 
     CHECK(compiledSpriteSheetPath(DemoAssets::pathOf("A/b.sprites.json"))->view() == "A/b.spritesb");
-    CHECK(compiledSpriteSheetPath(DemoAssets::pathOf("A/b.json"))->view() == "A/b.spritesb");
+    CHECK(!compiledSpriteSheetPath(DemoAssets::pathOf("A/b.json")).has_value());
     CHECK(compiledRigPath(DemoAssets::pathOf("A/b.rig.json"))->view() == "A/b.rigb");
     CHECK(!compiledRigPath(DemoAssets::pathOf("A/b.json")).has_value());
+    CHECK(!compiledAnimationPath(DemoAssets::pathOf("A/b.json")));
     CHECK(compiledAnimationPath(DemoAssets::pathOf("A/b.anim.json"))->view() == "A/b.animb");
 }
 

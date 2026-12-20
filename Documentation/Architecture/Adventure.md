@@ -501,10 +501,9 @@ script compiler and the runtime don't depend on it.
 | `DIR/Records/<path>.json.record` | what that object was made from |
 | `DIR/Output/` | the published game the runtime reads: the objects the game uses, the runtime manifest `<game>.manifestb`, the program and the media at their logical paths, and nothing else (below) |
 
-A room, spritesheet, animation resource, actor or game named `X.json` (without `.room`,
-`.sprites`, `.anim`, `.actor` or `.game`) compiles to `X.roomb`, `X.spritesb`, `X.animb`,
-`X.actorb` or `X.gameb` too. Two sources with the same compiled
-file are an error that names both.
+Each authored resource requires its [family suffix](ResourceFormats.md#authored-filenames).
+For example, the compiler accepts `Rooms/Hall.room.json` as a room and rejects `Rooms/Hall.json`.
+Two sources with the same compiled file are an error that names both.
 
 **What is stored.** A compiled clip holds the decoded clip with its sprites already resolved. A
 compiled spritesheet, rig or animation resource is a typed record of what its JSON loader returns,

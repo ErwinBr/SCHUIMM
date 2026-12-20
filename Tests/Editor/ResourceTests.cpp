@@ -274,17 +274,17 @@ SCHUIMM_TEST(Editor_RootProjectAndInterruption)
 {
     const auto base = temporary();
     const auto game = path::join(base, "Demo.game.json");
-    put(game, R"({"version":1,"id":"game","program":"Scripts/Game.schb","rooms":["Old.json"]})");
-    put(path::join(base, "Old.json"), R"({"version":1,"id":"room","size":{"width":320,"height":200},"script":"Room.sch"})");
+    put(game, R"({"version":1,"id":"game","program":"Scripts/Game.schb","rooms":["Old.room.json"]})");
+    put(path::join(base, "Old.room.json"), R"({"version":1,"id":"room","size":{"width":320,"height":200},"script":"Room.sch"})");
     put(path::join(base, "Room.sch"), "");
     auto project = associateGame(path::join(base, "Demo.schuimm-project.json"), ".", "Demo.game.json");
     REQUIRE(project);
     Session s(*project);
     REQUIRE(s.refresh());
     CHECK(s.index().size() == 3);
-    CHECK(s.index().at("Old.json").kind == Kind::Room);
+    CHECK(s.index().at("Old.room.json").kind == Kind::Room);
     REQUIRE(s.move("Room.sch", "Script.sch"));
-    CHECK(s.source("Old.json").find("Script.sch") != std::string::npos);
+    CHECK(s.source("Old.room.json").find("Script.sch") != std::string::npos);
     CHECK(!s.move("Demo.game.json", "Moved.game.json"));
     CHECK(!s.erase("Demo.schuimm-project.json", true));
     auto original = get(game);
@@ -293,7 +293,7 @@ SCHUIMM_TEST(Editor_RootProjectAndInterruption)
         put(game, "new external file"); // The pending rollback cannot overwrite this.
         return true;
     };
-    CHECK(!s.move("Old.json", "New.json"));
+    CHECK(!s.move("Old.room.json", "New.room.json"));
     CHECK(get(game) == "new external file");
     Session reopen(*project);
     CHECK(!reopen.refresh());
@@ -406,3 +406,126 @@ SCHUIMM_TEST(Editor_SchemaPositions)
     CHECK(analyse("a.game.json", R"({"program":"Game.schb","speech":{"font":"file.ttf"}})").references.empty());
 }
 
+
+SCHUIMM_TEST(Editor_IndependentRecovery)
+{
+    Example ex;
+    auto& first = ex.session;
+    const auto game = ex.project.game;
+    REQUIRE(first.open(game));
+    REQUIRE(first.edit(game, "deferred"));
+    REQUIRE(first.checkpoint());
+    Session next(ex.project, path::join(ex.base, "Recovery"));
+    REQUIRE(next.refresh());
+    const auto old = next.recoveries(true)->front();
+    const auto original = get(next.absolute(game));
+    auto active = *next.open(game);
+    REQUIRE(next.edit(game, "current"));
+    put(next.absolute("Z.item.json"), "{}");
+    REQUIRE(next.refresh());
+    for (const auto& file : {start, std::string("Z.item.json")}) {
+        REQUIRE(next.open(file));
+        REQUIRE(next.edit(file, file));
+    }
+    REQUIRE(next.checkpoint());
+    REQUIRE(next.recoveries()->size() == 4);
+    REQUIRE(next.recoveries(true)->size() == 1);
+    CHECK(!next.recover(old));
+    CHECK(active->text == "current");
+    REQUIRE(next.recover(old, true));
+    CHECK(active == next.documents().at(game));
+    CHECK(active->text == "deferred");
+    auto deferred = *next.recoveries(true);
+    REQUIRE(deferred.size() == 1);
+    CHECK(deferred.front().text == "current");
+    CHECK(!next.discardRecovery(old));
+    REQUIRE(next.discardRecovery(deferred.front()));
+    CHECK(next.recoveries(true)->empty());
+    CHECK(get(next.absolute(game)) == original);
+
+    // Block the first checkpoint target with a directory. Later files must
+    // still get their newer buffers, including when a record cannot be read.
+    REQUIRE(game < start);
+    REQUIRE(fs::remove(old.record));
+    REQUIRE(fs::createDirectory(old.record));
+    REQUIRE(next.edit(game, "blocked"));
+    REQUIRE(next.edit(start, "second"));
+    REQUIRE(next.edit("Z.item.json", "third"));
+    CHECK(!next.checkpoint());
+    auto copies = *next.recoveries();
+    CHECK(std::ranges::any_of(copies, [](const auto& r) { return r.path == start && r.text == "second"; }));
+    CHECK(std::ranges::any_of(copies, [](const auto& r) { return r.path == "Z.item.json" && r.text == "third"; }));
+}
+
+SCHUIMM_TEST(Editor_RelocatedConflict)
+{
+    Example ex;
+    auto& s = ex.session;
+    auto doc = *s.open(start);
+    const auto game = get(ex.project.gameFile());
+    const auto original = doc->text;
+    const std::string target = "Moved.room.json";
+    REQUIRE(s.edit(start, original + "\n"));
+    REQUIRE(s.checkpoint());
+    REQUIRE(fs::rename(s.absolute(start), s.absolute(target)));
+    put(s.absolute(target), original + " ");
+    REQUIRE(s.refresh(true, {{start, target, true}}));
+    REQUIRE(s.confirmRelocation(start, target));
+    CHECK(s.documents().at(target) == doc);
+    CHECK(doc->conflict && doc->modified() && !doc->missing);
+    CHECK(doc->text == original + "\n");
+    CHECK(doc->baseline == original);
+    CHECK(!s.save(target));
+    CHECK(!s.move(start, target, true));
+    CHECK(get(ex.project.gameFile()) == game);
+    CHECK(get(s.absolute(target)) == original + " ");
+    auto copies = *s.recoveries();
+    REQUIRE(copies.size() == 1);
+    CHECK(copies.front().path == target && copies.front().text == doc->text);
+    REQUIRE(s.resolve(target, true));
+    REQUIRE(s.save(target));
+    REQUIRE(s.move(start, target, true));
+    CHECK(get(s.absolute(target)) == original + "\n");
+    CHECK(get(ex.project.gameFile()).find(target) != std::string::npos);
+    REQUIRE(s.undo());
+    CHECK(doc->path == target && get(ex.project.gameFile()) == game);
+
+    REQUIRE(fs::rename(s.absolute(target), s.absolute(start)));
+    put(s.absolute(start), original + "  ");
+    REQUIRE(s.refresh());
+    REQUIRE(s.confirmRelocation(target, start));
+    CHECK(doc->text == original + "  " && !doc->conflict && !doc->modified());
+}
+
+SCHUIMM_TEST(Editor_StrictNamesAndDiagnosticPointers)
+{
+    Example ex;
+    auto& s = ex.session;
+    for (int i = 0; i <= static_cast<int>(Kind::Clip); ++i) {
+        const auto kind = static_cast<Kind>(i);
+        CHECK(classify("Assets/Test" + suffix(kind)) == kind);
+        CHECK(classify("Assets/" + suffix(kind)) == Kind::Other);
+    }
+    CHECK(classify("Test.ROOM.json") == Kind::Other);
+    put(s.absolute("Generic.json"), get(s.absolute(start)));
+    put(ex.project.gameFile(), R"({"version":1,"id":"game","program":"Scripts/Game.schb","rooms":["Generic.json"]})");
+    REQUIRE(s.refresh());
+    CHECK(s.index().at("Generic.json").kind == Kind::Other);
+    CHECK(!s.index().at("Generic.json").registered);
+    CHECK(!s.enrol("Generic.json", true));
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) {
+        return p.pointer == "/rooms/0" && p.message.find(".room.json") != std::string::npos;
+    }));
+    REQUIRE(s.open(start));
+    REQUIRE(s.edit(start, R"({"version":1,"id":"start","size":{"width":320,"height":200},
+        "objects":[{"id":"a","position":[0,0]},{"id":"b","position":[0,0]},{"id":"c","position":false}]})"));
+    s.validate();
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) {
+        return p.path == start && p.pointer == "/objects/2/position";
+    }));
+    REQUIRE(s.edit(start, R"({"version":1,"extra.a/b~c":true})"));
+    s.validate();
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) {
+        return p.path == start && p.pointer == "/extra.a~1b~0c";
+    }));
+}

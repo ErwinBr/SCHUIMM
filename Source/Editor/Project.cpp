@@ -1,5 +1,6 @@
 #include "Editor/Project.h"
 
+#include "Resource/ResourceName.h"
 #include "Adventure/GameResource.h"
 #include "Core/Text/Utf8.h"
 #include "Editor/Storage.h"
@@ -13,7 +14,7 @@ Status validate(const Project& project)
 {
     if (!path::isAbsolute(project.descriptor) || !project.descriptor.ends_with(projectSuffix))
         return makeError(ErrorCode::InvalidArgument, "Choose an absolute .schuimm-project.json file.");
-    if (!project.game.ends_with(".game.json"))
+    if (!hasResourceSuffix(project.game, ".game.json"))
         return makeError(ErrorCode::InvalidData, "Expected a .game.json definition under the asset root.");
     for (const auto* field : {&project.assets, &project.game}) {
         if (field == &project.assets && *field == ".") continue;

@@ -82,7 +82,7 @@ public:
             auto& panel = panes_[i];
             if (i == 0) panel = desk_ = new ResourceDesk(this, book_);
             else panel = panels_[i] = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
-                                                     wxTE_READONLY | wxTE_MULTILINE | wxBORDER_NONE);
+                                                     wxTE_READONLY | wxTE_MULTILINE | wxBORDER_NONE | (i == 3 ? wxTE_DONTWRAP : 0));
             auto info = wxAuiPaneInfo().Name(names[i]).Caption(names[i]).CloseButton().MinSize(FromDIP(wxSize(110, 75)));
             if (i < 2) info.Direction(i ? wxAUI_DOCK_RIGHT : wxAUI_DOCK_LEFT).BestSize(FromDIP(wxSize(220, 360)));
             else info.Bottom().Position(i-2).BestSize(FromDIP(wxSize(380, 150)));

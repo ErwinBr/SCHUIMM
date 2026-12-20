@@ -315,7 +315,7 @@ void ResourceDesk::update()
     for (const auto& problem : session_->problems()) {
         auto line = text(problem.message);
         line.Replace("\n", " ");
-        errors += text(problem.path) + "  " + text(problem.property) + "  " + line + "\n";
+        errors += text(problem.path) + "  " + text(problem.pointer) + "  " + line + "\n";
     }
     for (const auto& move : session_->moves())
         errors += "Missing " + text(move.from) + " → " + text(move.to) + "  ·  Resources → Repair External Move\n";
@@ -457,20 +457,28 @@ void ResourceDesk::timer(wxTimerEvent&)
 
 void ResourceDesk::recover()
 {
-    auto records = session_->recoveries();
+    auto records = session_->recoveries(true);
     if (!records) { report(std::unexpected(records.error())); return; }
     for (const auto& copy : *records) {
         if (copy.path.empty()) {
             wxMessageBox("Damaged recovery copy. Inspect " + text(copy.record), "Recovery", wxOK | wxICON_WARNING, this);
             continue;
         }
-        if (session_->documents().contains(copy.path)) continue;
+        const bool open = session_->documents().contains(copy.path);
         wxMessageDialog dialog(this, "Recover unsaved work on " + text(copy.path) + "?\n" + text(copy.record),
                                 "Document Recovery", wxYES_NO | wxCANCEL | wxICON_QUESTION);
+        dialog.SetExtendedMessage("Recovery preview (first 800 characters)\n" + text(copy.text).Left(800));
         dialog.SetYesNoCancelLabels("Recover", "Discard", "Later");
         switch (dialog.ShowModal()) {
-            case wxID_YES: if (report(session_->recover(copy))) show(copy.path); break;
-            case wxID_NO: report(session_->forget(copy.path)); break;
+            case wxID_YES:
+                if (open && !confirm(this, "Replace the open buffer for " + text(copy.path) +
+                    "? Unsaved work will remain available under Review Recovery Copies.")) break;
+                if (report(session_->recover(copy, open))) show(copy.path);
+                break;
+            case wxID_NO:
+                if (confirm(this, "Discard this recovery copy of " + text(copy.path) + "?"))
+                    report(session_->discardRecovery(copy));
+                break;
             default: break;
         }
     }
@@ -522,9 +530,18 @@ void ResourceDesk::relocate(std::string from)
     std::string to;
     for (const auto& hint : session_->moves()) if (hint.from == from) to = hint.to;
     const auto proposed = wxGetTextFromUser("Confirm or enter the new asset path for " + text(from) +
-        "\nPossible match only. Check the contents before repairing.", "Locate Replacement", text(to), this);
+        "\nConfirming reconnects open tabs. Reference repair is a separate step.", "Locate Replacement", text(to), this);
     if (proposed.empty()) return;
     to = utf8(proposed);
+    if (!report(session_->confirmRelocation(from, to))) return;
+    update();
+    for (const auto& [key, doc] : session_->documents()) {
+        if (!within(key, to) || !doc->conflict) continue;
+        show(key);
+        wxMessageBox("The file also changed on disk. Resolve the document conflict, then use Repair External Move "
+                     "to update references. No references have been changed.", "External Changes", wxOK | wxICON_WARNING, this);
+        return;
+    }
     if (confirm(this, "Update references on disk?\n" + text(from + " → " + to) + users(*session_, from) +
                 "\nUndo will only revert reference edits.")) report(session_->move(from, to, true));
 }
@@ -613,7 +630,7 @@ void ResourceDesk::operation(int id)
         const auto file = utf8(wxGetTextFromUser("New path relative to Assets", "New Resource",
                                text(join(destination(), "New" + suffix(kind))), this));
         if (file.empty()) return;
-        if (!file.ends_with(suffix(kind))) {
+        if (classify(file) != kind || !file.ends_with(suffix(kind))) {
             wxMessageBox("Use the suffix " + text(suffix(kind)), "New Resource", wxOK | wxICON_ERROR, this);
             return;
         }
@@ -761,6 +778,17 @@ bool ResourceDesk::smoke()
     page->sync();
     page->navigate({page->doc->path, {}, "/id"});
     if (page->editor()->GetSelectedText() != "\"start\"") return false;
+    const auto broken = R"({"version":1,"id":"start","size":{"width":320,"height":200},
+        "objects":[{"id":"a","position":[0,0]},{"id":"b","position":[1,"bad"]}]})";
+    if (!session_->edit(page->doc->path, broken)) return false;
+    session_->validate();
+    const auto& diagnostics = session_->problems();
+    const auto problem = std::ranges::find_if(diagnostics, [](const auto& p) { return p.pointer == "/objects/1/position/1"; });
+    if (problem == diagnostics.end()) return false;
+    page->sync();
+    page->navigate(*problem);
+    if (page->editor()->GetSelectedText() != "\"bad\"" || !session_->undo()) return false;
+    page->sync();
     page->showSource(false);
     if (!session_->property(page->doc->path, 0, Change::Append, "true", "pauseable") ||
         !session_->undo() || !session_->redo() || !session_->saveAll()) return false;
