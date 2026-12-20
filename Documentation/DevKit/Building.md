@@ -18,7 +18,7 @@ Launch `Build/kit/bin/DevKit.exe`, `Build/kit/bin/DevKit.app` or `Build/kit/bin/
 
 ## Dependency and licence
 
-[wxWidgets 3.2.9](https://wxwidgets.org/news/2025/12/wxwidgets-3.2.9-released/) is a stable maintenance release. `Applications/DevKit/CMakeLists.txt` uses CMake FetchContent with the official source tarball and a SHA-256 pin. The first enabled configuration needs network access. The static wx libraries use the same toolchain as the application. WebView, media controls, SDL and EGL are disabled. The GTK build uses GLX. No global installation is needed.
+[wxWidgets 3.2.9](https://wxwidgets.org/news/2025/12/wxwidgets-3.2.9-released/) is a stable maintenance release. `Applications/DevKit/CMakeLists.txt` uses CMake FetchContent with the official source tarball and a SHA-256 pin. The first enabled configuration needs network access. The static wx libraries use the same toolchain as the application. The optional target enables wxStyledTextCtrl and links bundled Scintilla for JSON editing. WebView, media controls, SDL and EGL are disabled. The GTK build uses GLX. No global installation is needed.
 
 For offline builds verify `wxWidgets-3.2.9.tar.bz2` against `fb90f9538bffd6a02edbf80037a0c14c2baf9f509feac8f76ab2a5e4321f112b`, unpack it and pass `-DFETCHCONTENT_SOURCE_DIR_WXWIDGETS=/absolute/path/to/unpacked/source`. This override bypasses CMake's archive verification. Use a clean build directory when changing the dependency.
 

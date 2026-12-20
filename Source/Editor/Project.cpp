@@ -140,7 +140,7 @@ Result<Project> createProject(const NewProject& options)
     }
     const Json room{{"version", 1}, {"id", "start"}, {"size", size}};
     for (const auto& [relative, contents] : std::vector<std::pair<std::string, std::string>>{
-             {".gitignore", "/Build/\n/Exports/\n/.schuimm/\n"},
+             {".gitignore", "/Build/\n/Exports/\n.schuimm/\n"},
              {"Assets/" + file, text},
              {"Assets/Rooms/Start.room.json", room.dump(2) + "\n"},
              {"Assets/Scripts/Game.sch", "func start_game():\n\tchange_room(start)\n"}}) {

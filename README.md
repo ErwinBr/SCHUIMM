@@ -8,7 +8,8 @@ systems' own APIs: **Win32 + WGL** on Windows, **Cocoa + NSOpenGLContext** on ma
 
 The optional [SCHUIMM DevKit](Documentation/DevKit/Architecture.md) uses wxWidgets for its
 native desktop workspace. [Build it separately](Documentation/DevKit/Building.md) to create a
-bare game, associate existing assets or inspect the embedded renderer. Project files are
+bare game, associate existing assets, [manage resources and edit JSON or properties](Documentation/DevKit/Resources.md),
+or inspect the embedded renderer. Project files are
 [portable JSON descriptors](Documentation/DevKit/Projects.md).
 
 Milestone 1 delivered the application foundation: windowing, input, timing, logging, an OpenGL

@@ -519,3 +519,5 @@ with every file in the repository that uses it.
 
 The [project descriptor](../DevKit/Projects.md) locates the asset root and game definition.
 It is editor metadata and is excluded from the runtime format contract.
+The [DevKit resource guide](../DevKit/Resources.md) explains how the editor indexes
+these authored formats, validates open buffers and repairs known resource paths.

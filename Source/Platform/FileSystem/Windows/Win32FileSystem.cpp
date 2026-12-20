@@ -4,6 +4,7 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Platform/FileSystem/FileSystem.h"
+#include "Platform/FileSystem/FileStamp.h"
 #include "Platform/FileSystem/Path.h"
 
 #include <algorithm>
@@ -157,6 +158,24 @@ std::string randomName(std::size_t length)
 }
 
 } // namespace
+
+Result<FileStamp> fileStamp(std::string_view path)
+{
+    auto native = nativePath(path);
+    if (!native) return std::unexpected(native.error());
+    HANDLE handle = CreateFileW(native->c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return std::unexpected(systemError(GetLastError(), "cannot identify", path));
+    BY_HANDLE_FILE_INFORMATION info{};
+    const auto ok = GetFileInformationByHandle(handle, &info);
+    const auto code = GetLastError();
+    CloseHandle(handle);
+    if (!ok) return std::unexpected(systemError(code, "cannot identify", path));
+    const auto pair = [](DWORD high, DWORD low) { return (std::uint64_t(high) << 32) | low; };
+    return FileStamp{info.dwVolumeSerialNumber, pair(info.nFileIndexHigh, info.nFileIndexLow),
+                     pair(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime), info.nNumberOfLinks};
+}
 
 Result<FileInfo> linkInfo(std::string_view path)
 {

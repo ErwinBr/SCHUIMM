@@ -63,6 +63,14 @@ wxStaticText* diagnostic(wxWindow* parent, Role role, const wxString& message)
     return label;
 }
 
+wxTextCtrl* numericField(wxWindow* parent, const wxString& value)
+{
+    auto* number = new wxTextCtrl(parent, wxID_ANY, value, wxDefaultPosition, wxDefaultSize, wxTE_RIGHT);
+    number->SetMinSize(parent->FromDIP(wxSize(96, -1)));
+    number->SetToolTip("Integer or decimal. Use a period as the decimal separator.");
+    return number;
+}
+
 void property(wxFlexGridSizer* grid, wxWindow* control, const wxString& name)
 {
     grid->Add(new wxStaticText(control->GetParent(), wxID_ANY, name), 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT);
@@ -84,6 +92,15 @@ void populateGallery(wxDialog& dialog)
     auto* disabled = new wxTextCtrl(&dialog, wxID_ANY, "Read only");
     disabled->Disable();
     property(grid, disabled, "Disabled");
+    property(grid, numericField(&dialog, "320"), "Position X");
+    auto* toggle = new wxCheckBox(&dialog, wxID_ANY, "Visible");
+    toggle->SetValue(true);
+    property(grid, toggle, "Layer");
+    auto* direction = new wxComboBox(&dialog, wxID_ANY, "east");
+    direction->Append("east");
+    direction->Append("west");
+    property(grid, direction, "Facing");
+    property(grid, new wxButton(&dialog, wxID_ANY, "Choose…"), "Image");
     for (const auto& [role, label] : std::initializer_list<std::pair<Role, const char*>>{
             {Role::Canvas,"Canvas"}, {Role::Grid,"Grid"}, {Role::Selection,"Selection"}, {Role::Focus,"Focus"},
             {Role::Disabled,"Disabled"}, {Role::Modified,"Modified *"}, {Role::Success,"Success"},

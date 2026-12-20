@@ -17,6 +17,7 @@ void onAppearance(wxWindow& window, std::function<void()> apply);
 void notifyAppearance();
 wxFont font(wxWindow& parent, Style style);
 wxStaticText* diagnostic(wxWindow* parent, Role role, const wxString& message);
+wxTextCtrl* numericField(wxWindow* parent, const wxString& value);
 void property(wxFlexGridSizer* grid, wxWindow* control, const wxString& name);
 void populateGallery(wxDialog& dialog);
 void applyAppearance(const std::string& appearance);

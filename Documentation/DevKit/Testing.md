@@ -17,8 +17,10 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1024x24 -
 | Check | Evidence |
 | --- | --- |
 | DevKit compilation | Validates the wx and engine link on the selected platform. |
-| EditorTests | Headless descriptor, creation, damaged resource, relocation, preferences and replacement tests. |
-| BareGame | Generates a fresh project, runs `schuimmc --compiled-assets … --archive …` and launches the archive with a five-frame limit and audio disabled through the existing game player. No icon or branding step. |
+| EditorTests | Headless project, inventory, reference, editing, validation, recovery and preferences checks. Includes injected transaction and rollback failures, simulated rename hints and real temporary files. |
+| BareGame | Generates a fresh project, edits resolution through the property API, saves, runs `schuimmc --compiled-assets … --archive …` and launches the archive with a five-frame limit and audio disabled through the existing game player. No icon or branding step. |
+| DevKit-actor | Opens ActorDemo, switches explorer views and visits each JSON family in source and structured modes without publishing changes. |
+| DevKit-documents | Edits a temporary project, checks shared undo and navigation, moves a room and tests an external conflict. Simulates picker input and cancellation of a close with unsaved edits. |
 | DevKit-workspace | Starts wx, checks panes, restores saved and corrupt layouts, creates, closes and reopens a temporary project and exits. |
 | DevKit-failure and backend | Inject failure before any GL operations. Verify the message and create, close and reopen a project. |
 | DevKit-format, native, context, activation, device and loss | Simulate successive failure points on a supported display. Loss requires a successful frame first. Each test checks project operations after failure. |
@@ -65,4 +67,8 @@ for a change in the effective Canvas colour and checks the existing controls.
 4. Dock, float, close and reopen each pane, resize splitters, maximise, quit and relaunch. Check normal and maximised bounds and restore the default layout. Repeat after disconnecting an external display.
 5. Open Preview. Check the sun, mountains and water at different sizes, hide the tab, minimise, restore and move between displays with different scaling. Close the project with Preview visible. Repeat and exit. Record the OS, GPU and driver separately from software CI.
 
-This milestone provides no resource browser, document editor, build launcher or export command. The sample scene is a renderer diagnostic. Artwork and fonts for games remain the designer's choice.
+6. In a disposable project, edit JSON and switch to structured editing. Try invalid text, repair it and undo across both views. Filter a resource picker, cancel it and confirm the field is unchanged. Check the same controls after switching appearance.
+7. With the document modified, edit its file externally. Check both versions before choosing how to resolve the conflict. Move a referenced file outside the editor and decline repair, then locate it and confirm repair. Verify the affected paths and undo the repair.
+8. With a disposable unsaved edit, wait for a checkpoint and terminate the test instance. Defer recovery on the next launch, reopen the recovery list, restore and save. Verify the original file changed only on explicit save.
+
+Build, playtesting and export commands remain outside Part II. The sample scene is a renderer diagnostic. Artwork and fonts for games remain the designer's choice.

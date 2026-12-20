@@ -16,6 +16,10 @@ Use `Applications/DevKit/Design.h` and the `devkit_controls` target for shared v
 
 Resolve semantic colours when drawing or refreshing custom content. Re-evaluate metrics on display changes. Add missing roles and components centrally and demonstrate them in the gallery before introducing a second use. Future editors must share these controls and conventions.
 
+## Resource property controls
+
+Use the shared property grid, numeric field and value dialog for coordinates, rectangles, scalars and collection entries. Use the filtered picker for file properties and keep manual relative path entry available. Use a native colour chooser for hexadecimal colours. The component gallery includes editable numeric, choice and checkbox examples. Source syntax styles use semantic colours with native selection and caret colours. Preserve focus and selection on passive refreshes.
+
 ## Live appearance
 
 Resolve `colour(role)` during each paint. For an explicit property, use the window as

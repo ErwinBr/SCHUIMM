@@ -1,0 +1,58 @@
+#pragma once
+#include "DocumentPage.h"
+#include <wx/fswatcher.h>
+#include <wx/notebook.h>
+#include <wx/srchctrl.h>
+
+namespace kit {
+class ResourceDesk final : public wxPanel {
+public:
+    ResourceDesk(wxWindow* parent, wxNotebook* book);
+    static void menus(wxMenuBar* bar, wxMenu* file);
+    void connect(wxTextCtrl* inspector, wxTextCtrl* problems);
+    bool command(int id);
+    bool release();
+    void attach(std::unique_ptr<schuimm::editor::Session> session);
+    void activated();
+    bool smoke();
+    bool inspectDemo();
+private:
+    using Session = schuimm::editor::Session;
+    using Status = schuimm::Status;
+    bool report(Status result);
+    void update();
+    void updateTree();
+    void inspect();
+    void select(const std::string& path, const std::string& pointer = {});
+    std::string selection() const;
+    std::string destination() const;
+    DocumentPage* active() const;
+    DocumentPage* show(const std::string& name);
+    void label(DocumentPage* page);
+    bool closePages(bool all, bool except = false, bool simulateCancel = false);
+    bool save(DocumentPage* page);
+    bool saveAffected(const std::string& path, bool includeUsers);
+    void recover();
+    void resolve();
+    void relocate(std::string from = {});
+    void watch();
+    void timer(wxTimerEvent&);
+    void operation(int id);
+    void importFiles(const wxArrayString& files);
+    void moveFile(const std::string& from, const std::string& to);
+    void showProblem();
+    wxNotebook* book_;
+    wxTextCtrl *inspector_ = nullptr, *problems_ = nullptr;
+    wxChoice* view_;
+    wxSearchCtrl* search_;
+    wxTreeCtrl* tree_;
+    wxTimer timer_;
+    std::unique_ptr<Session> session_;
+    std::unique_ptr<wxFileSystemWatcher> watcher_;
+    std::vector<schuimm::editor::Relocation> hints_;
+    std::vector<std::string> watched_;
+    std::string dragged_, selected_;
+    int idle_ = 0, pending_ = 0, ticks_ = 0;
+    bool updating_ = false, busy_ = false;
+};
+} // namespace kit

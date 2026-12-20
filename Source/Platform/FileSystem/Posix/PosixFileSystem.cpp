@@ -3,6 +3,7 @@
 
 #include "Core/Common/StringBuilder.h"
 #include "Platform/FileSystem/FileSystem.h"
+#include "Platform/FileSystem/FileStamp.h"
 #include "Platform/FileSystem/Path.h"
 
 #include <algorithm>
@@ -130,6 +131,20 @@ Result<std::string> homeDirectory()
 }
 
 } // namespace
+
+Result<FileStamp> fileStamp(std::string_view path)
+{
+    struct stat info {};
+    if (::lstat(std::string(path).c_str(), &info) != 0)
+        return std::unexpected(systemError(errno, "cannot identify", path));
+#ifdef __APPLE__
+    const auto time = info.st_mtimespec;
+#else
+    const auto time = info.st_mtim;
+#endif
+    return FileStamp{static_cast<std::uint64_t>(info.st_dev), info.st_ino,
+                     std::uint64_t(time.tv_sec) * 1000000000 + time.tv_nsec, info.st_nlink};
+}
 
 Result<FileInfo> linkInfo(std::string_view path)
 {
@@ -440,7 +455,13 @@ Status rename(std::string_view from, std::string_view to)
     if (::lstat(target.c_str(), &status) == 0) {
         return makeError(ErrorCode::AlreadyExists, concat("cannot rename '", from, "' to '", to, "': the target exists"));
     }
+#if defined(__APPLE__)
+    if (::renamex_np(source.c_str(), target.c_str(), RENAME_EXCL) != 0) {
+#elif defined(__linux__)
+    if (::renameat2(AT_FDCWD, source.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) != 0) {
+#else
     if (::rename(source.c_str(), target.c_str()) != 0) {
+#endif
         return std::unexpected(systemError(errno, "cannot rename", from));
     }
     return {};
