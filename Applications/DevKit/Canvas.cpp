@@ -5,7 +5,9 @@
 #include <cmath>
 
 #ifdef __WXGTK__
+#include <gdk/gdkx.h>
 #include <GL/glx.h>
+#undef Success
 #undef Status
 #undef None
 #elif defined(__WXOSX__)
@@ -15,11 +17,32 @@
 namespace kit {
 using namespace schuimm;
 
+#ifdef __WXOSX__
+void detachPreviewContext(void* handle);
+#endif
+
 namespace {
 class Surface final : public OpenGLSurface {
 public:
-    Surface(wxGLCanvas& canvas, wxGLContext& context) : canvas_(canvas), context_(context) {}
-    void makeCurrent() override { canvas_.SetCurrent(context_); }
+    Surface(wxGLCanvas& canvas, wxGLContext& context, const bool& unavailable)
+        : canvas_(canvas), context_(context), unavailable_(unavailable) {}
+
+    bool makeCurrent() override
+    {
+        if (unavailable_ || !canvas_.GetHandle()) return false;
+        // An inactive page can still have a realised drawable.
+#ifdef __WXGTK__
+        if (!canvas_.GetXWindow()) return false;
+        auto* display = gdk_display_get_default();
+        gdk_x11_display_error_trap_push(display);
+        const bool current = context_.SetCurrent(canvas_);
+        return gdk_x11_display_error_trap_pop(display) == 0 && current;
+#elif defined(__WXOSX__)
+        return context_.SetCurrent(canvas_) && WXGLGetCurrentContext() == context_.GetWXGLContext();
+#else
+        return context_.SetCurrent(canvas_);
+#endif
+    }
     void swapBuffers() override { canvas_.SwapBuffers(); }
     bool supportsSwapControl() const override { return false; }
     bool setSwapInterval(int) override { return false; }
@@ -48,6 +71,7 @@ public:
 private:
     wxGLCanvas& canvas_;
     wxGLContext& context_;
+    const bool& unavailable_;
 };
 
 class Canvas final : public wxGLCanvas {
@@ -55,6 +79,12 @@ public:
     Canvas(wxWindow* parent, const wxGLAttributes& format, Draw draw, CanvasOptions options)
         : wxGLCanvas(parent, format), draw_(std::move(draw)), options_(std::move(options))
     {
+        if (!GetHandle() || GetParent() != parent || options_.fault == PreviewFault::Native) return;
+#ifdef __WXMSW__
+        if (!GetHDC() || !::GetPixelFormat(GetHDC())) return;
+#endif
+        ready_ = true;
+        onAppearance(*this, [this] { Refresh(false); });
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
             wxPaintDC dc(this);
@@ -65,9 +95,24 @@ public:
         Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) { event.Skip(); Refresh(false); });
     }
 
+    bool ready() const { return ready_; }
+    ~Canvas() override { release(); }
+
 private:
+    void release()
+    {
+        device_.reset();
+#ifdef __WXOSX__
+        if (context_ && context_->GetWXGLContext()) detachPreviewContext(context_->GetWXGLContext());
+#endif
+        context_.reset();
+    }
+
     Status initialise()
     {
+#ifdef __WXGTK__
+        if (!GetXWindow()) return makeError(ErrorCode::GraphicsFailure, "Cannot realise the native OpenGL canvas.");
+#endif
         wxGLContextAttrs attrs;
 #ifdef __WXOSX__
         // wx 3.2 CoreProfile() requests Apple's 3.2 profile and ignores OGLVersion.
@@ -77,14 +122,19 @@ private:
         attrs.PlatformDefaults().CoreProfile().OGLVersion(3, 3);
 #endif
         attrs.EndList();
+        // Each preview has a private context. Its destruction also frees abandoned names.
         context_ = std::make_unique<wxGLContext>(this, nullptr, &attrs);
-        if (!context_->IsOK() || !SetCurrent(*context_))
-            return makeError(ErrorCode::GraphicsFailure, "Cannot activate an OpenGL 3.3 core context.");
-        const auto backdrop = colour(Role::Canvas);
-        GraphicsDeviceSettings settings{};
-        settings.presentation.borderColor = {backdrop.Red()/255.f, backdrop.Green()/255.f, backdrop.Blue()/255.f, 1};
-        auto device = createOpenGLGraphicsDevice(std::make_unique<Surface>(*this, *context_), settings, logger_);
-        if (!device) return std::unexpected(device.error());
+        if (!context_->IsOK() || options_.fault == PreviewFault::Context)
+            return makeError(ErrorCode::GraphicsFailure, "Cannot create an OpenGL 3.3 core context.");
+        unavailable_ = options_.fault == PreviewFault::Activation;
+        auto surface = std::make_unique<Surface>(*this, *context_, unavailable_);
+        if (!surface->makeCurrent())
+            return makeError(ErrorCode::GraphicsFailure, "Cannot activate the preview context.");
+        if (options_.fault == PreviewFault::Device)
+            return makeError(ErrorCode::GraphicsFailure, "Cannot initialise SCHUIMM graphics device.");
+        auto device = createOpenGLGraphicsDevice(std::move(surface), {}, logger_);
+        if (!device) return makeError(ErrorCode::GraphicsFailure,
+            "SCHUIMM graphics device initialisation failed. " + device.error().message);
         device_ = std::move(*device);
         return {};
     }
@@ -92,6 +142,7 @@ private:
     void fail(const std::string& reason)
     {
         failed_ = true;
+        release();
         options_.report(false, reason);
     }
 
@@ -103,9 +154,11 @@ public:
         if (!device_) {
             if (auto result = initialise(); !result) return fail(result.error().message);
         }
-        if (!SetCurrent(*context_)) return fail("The preview context is no longer available.");
+        unavailable_ = reported_ && options_.fault == PreviewFault::Loss;
+        if (auto started = device_->beginFrame(); !started) return fail(started.error().message);
+        const auto backdrop = colour(Role::Canvas);
+        device_->setBorderColor({backdrop.Red()/255.f, backdrop.Green()/255.f, backdrop.Blue()/255.f, 1});
         if (options_.verifyPixels) device_->requestFrameCapture();
-        device_->beginFrame();
         auto result = draw_(device_->renderer());
         device_->endFrame();
         if (!result) return fail(result.error().message);
@@ -113,6 +166,11 @@ public:
             auto frame = device_->takeCapturedFrame();
             if (!frame || frame->isEmpty()) return fail("No preview pixels.");
             const auto pixels = frame->pixels();
+            const auto& settings = device_->presentation();
+            const auto rect = computePresentationRect(settings.virtualResolution, frame->size(), settings.integerScaling);
+            if ((rect.x || rect.y) && (std::abs(pixels[0] - backdrop.Red()) > 1 ||
+                std::abs(pixels[1] - backdrop.Green()) > 1 || std::abs(pixels[2] - backdrop.Blue()) > 1))
+                return fail("Incorrect preview border colour.");
             bool sun = false, sky = false;
             for (std::size_t i = 0; i + 3 < pixels.size(); i += 4) {
                 sun |= pixels[i] > 232 && pixels[i+1] > 155 && pixels[i+2] < 170;
@@ -129,6 +187,7 @@ private:
     Draw draw_;
     CanvasOptions options_;
     Logger logger_;
+    bool ready_ = false, unavailable_ = false;
     // Reverse destruction releases the device while its context and drawable still exist.
     std::unique_ptr<wxGLContext> context_;
     std::unique_ptr<GraphicsDevice> device_;
@@ -145,14 +204,39 @@ void verifyCanvasFrame(wxWindow& view)
 
 wxWindow* createCanvas(wxWindow* parent, Draw draw, CanvasOptions options)
 {
-    wxGLAttributes format;
-    format.PlatformDefaults().RGBA().DoubleBuffer().EndList();
-    wxLogNull quiet;
-    if (options.simulateFailure || !wxGLCanvas::IsDisplaySupported(format)) {
-        const std::string why = "OpenGL unavailable. Check your display and graphics driver.";
+    const auto reject = [&](const std::string& why) {
         options.report(false, why);
         return diagnostic(parent, Role::Error, text(why));
+    };
+    if (options.fault == PreviewFault::Unavailable)
+        return reject("OpenGL unavailable. Check your display and graphics driver.");
+    bool supported = options.fault != PreviewFault::Backend;
+#ifdef __WXGTK__
+    // wx 3.2 queries GLX even while building the attribute list.
+    supported = supported && GDK_IS_X11_DISPLAY(gdk_display_get_default());
+#endif
+    if (!supported)
+        return reject("Embedded previews require X11/Xwayland. Native Wayland is unsupported. "
+                      "Restart with GDK_BACKEND=x11 if Xwayland is available.");
+
+#ifdef __WXGTK__
+    int errorBase = 0, eventBase = 0;
+    if (!glXQueryExtension(GDK_DISPLAY_XDISPLAY(gdk_display_get_default()), &errorBase, &eventBase))
+        return reject("GLX is unavailable on this X11 display. Check your graphics driver.");
+#endif
+    wxLogNull quiet;
+    wxGLAttributes format;
+    format.PlatformDefaults().RGBA().DoubleBuffer().EndList();
+    if (options.fault == PreviewFault::Format || !wxGLCanvas::IsDisplaySupported(format))
+        return reject("Unsupported OpenGL display format. Double-buffered RGBA is required.");
+
+    // wx 3.2 only exposes constructing overloads on these ports. Check the
+    // resulting native window before transferring ownership to the page.
+    auto canvas = std::make_unique<Canvas>(parent, format, std::move(draw), options);
+    if (!canvas->ready()) {
+        canvas.reset();
+        return reject("Cannot create the native OpenGL canvas.");
     }
-    return new Canvas(parent, format, std::move(draw), std::move(options));
+    return canvas.release();
 }
 } // namespace kit

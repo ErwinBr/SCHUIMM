@@ -36,6 +36,8 @@ SCHUIMM_TEST(Editor_Project)
     CHECK(*fs::readFile(project->descriptor) == *original);
     CHECK(!associateGame(project->descriptor, project->assets, project->game));
     CHECK(*fs::readFile(project->descriptor) == *original);
+    const auto reserved = path::join(path::parent(project->descriptor), "CON.schuimm-project.json");
+    CHECK(!associateGame(reserved, project->assets, project->game));
     CHECK(!associateGame(path::join(parent, "Escape.schuimm-project.json"), "../Assets", project->game));
     CHECK(!associateGame(path::join(parent, "Escape.schuimm-project.json"), ".", "../Outside.game.json"));
     auto moved = path::join(parent, "Moved");
@@ -55,6 +57,25 @@ SCHUIMM_TEST(Editor_Project)
     CHECK(workspace.current()->descriptor == file);
     workspace.close();
     CHECK(!workspace.current());
+}
+
+SCHUIMM_TEST(Editor_PortableNames)
+{
+    const auto parent = scratch();
+    for (const std::string name : {"Intro", "東京 café", "Space & time!", "O'Neil-1_2", ".gitignore",
+                                  "COM10", "lpt1a", "CONSOLE", "auxiliary", "x.NUL", "a..b"})
+        CHECK(validatePortableFilename(name));
+    for (const std::string name : {"", ".", "..", "a/b", "a\\b", "a:b", "a?b", "a*b", "a<b", "a>b",
+                                  "a|b", "a\"b", "a\tb", "a\x7f", "a\xc2\x85", "a\xff", "a ", "a.",
+                                  "con", "aux", "PrN", "NUL.tar.gz", "CONIN$", "conout$.txt", "cOn .json",
+                                  "com1", "COM9.ext", "LPT1", "lPt9", "com¹", "LPT².log", "cOM³"}) {
+        CHECK(!validatePortableFilename(name));
+        CHECK(!createProject({parent, name, "valid"}));
+    }
+    CHECK(!validatePortableFilename(std::string_view("a\0b", 3)));
+    CHECK(!validatePortableFilename(std::string(256, 'x')));
+    REQUIRE(fs::listDirectory(parent));
+    CHECK(fs::listDirectory(parent)->empty());
 }
 
 SCHUIMM_TEST(Editor_Invalid)

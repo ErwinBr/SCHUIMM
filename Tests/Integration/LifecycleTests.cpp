@@ -7,6 +7,7 @@
 #include "Core/Logging/Logger.h"
 #include "Core/Logging/StandardSinks.h"
 #include "Graphics/OpenGL/OpenGLGraphicsDevice.h"
+#include "Graphics/OpenGL/GLFunctions.h"
 #include "Platform/NativePlatform.h"
 #include "TestFramework.h"
 
@@ -57,7 +58,7 @@ void renderFrames(Platform& platform, Window& window, GraphicsDevice& device, in
         platform.pollEvents();
         window.drainEvents(events);
         events.clear();
-        device.beginFrame();
+        REQUIRE(device.beginFrame());
         device.renderer().clear(Color{0.1f, 0.2f, 0.3f, 1.0f});
         device.endFrame();
         device.present();
@@ -133,5 +134,94 @@ SCHUIMM_TEST(Lifecycle_RecreatePlatform)
         auto device = createDevice(*window, logger);
         REQUIRE(device != nullptr);
         renderFrames(**platform, *window, *device, 2);
+    }
+}
+
+namespace {
+// Only the first device resolves these probes. Trap deletes instead of forwarding
+// them so even a regression cannot actually delete the second device's resources.
+thread_local int deletions = 0;
+void SCHUIMM_GLAPI countNames(gl::GLsizei n, const gl::GLuint*) { deletions += n; }
+void SCHUIMM_GLAPI countName(gl::GLuint) { ++deletions; }
+
+struct ActivationProbe final : OpenGLSurface {
+    std::unique_ptr<OpenGLSurface> native;
+    bool available = false;
+    bool makeCurrent() override { return available && native->makeCurrent(); }
+    void swapBuffers() override { native->swapBuffers(); }
+    bool supportsSwapControl() const override { return false; }
+    bool setSwapInterval(int) override { return false; }
+    Extent2D framebufferSize() const override { return native->framebufferSize(); }
+    OpenGLProc getProcAddress(const char* name) const override
+    {
+        const std::string_view function(name);
+        if (function == "glDeleteProgram" || function == "glDeleteShader")
+            return reinterpret_cast<OpenGLProc>(&countName);
+        if (function.starts_with("glDelete")) return reinterpret_cast<OpenGLProc>(&countNames);
+        return native->getProcAddress(name);
+    }
+};
+} // namespace
+
+SCHUIMM_TEST(Lifecycle_FailedInitialActivation)
+{
+    TestLogger log;
+    auto device = createOpenGLGraphicsDevice(std::make_unique<ActivationProbe>(), {}, log.logger);
+    REQUIRE(!device);
+    CHECK(device.error().code == ErrorCode::GraphicsFailure);
+}
+
+SCHUIMM_TEST(Lifecycle_UnsharedContextDeletion)
+{
+    TestLogger log;
+    auto platform = createNativePlatform(log.logger);
+    REQUIRE(platform);
+    enum class Failure { Never, Frame, Resource, Teardown };
+    for (auto failure : {Failure::Never, Failure::Frame, Failure::Resource, Failure::Teardown}) {
+        auto first = createWindow(**platform);
+        REQUIRE(first);
+        auto surface = first->createOpenGLSurface(defaultOpenGLSurfaceDescription());
+        REQUIRE(surface);
+        auto probe = std::make_unique<ActivationProbe>();
+        probe->native = std::move(*surface);
+        probe->available = true;
+        auto* control = probe.get();
+        auto device = createOpenGLGraphicsDevice(std::move(probe), {}, log.logger);
+        REQUIRE(device);
+        renderFrames(**platform, *first, **device, 1);
+        auto target = (*device)->renderer().createRenderTarget({{8, 8}, {}});
+        REQUIRE(target);
+        auto second = createWindow(**platform);
+        REQUIRE(second);
+        auto other = createDevice(*second, log.logger);
+        REQUIRE(other);
+        renderFrames(**platform, *second, *other, 1);
+        deletions = 0;
+        control->available = failure == Failure::Never;
+        if (failure == Failure::Frame) {
+            CHECK(!(*device)->beginFrame());
+            control->available = true; // Loss stays terminal even if binding would succeed again.
+        }
+        if (failure == Failure::Resource) {
+            CHECK(!(*device)->renderer().createRenderTarget({{8, 8}, {}}));
+            control->available = true;
+        }
+        if (failure == Failure::Teardown) control->available = true;
+        target->reset();
+        if (failure == Failure::Never || failure == Failure::Teardown) {
+            CHECK(deletions > 0);
+        } else {
+            CHECK(deletions == 0);
+        }
+        renderFrames(**platform, *second, *other, 1);
+        deletions = 0;
+        control->available = failure != Failure::Teardown;
+        device->reset();
+        if (failure == Failure::Never) {
+            CHECK(deletions > 0);
+        } else {
+            CHECK(deletions == 0);
+        }
+        renderFrames(**platform, *second, *other, 1);
     }
 }

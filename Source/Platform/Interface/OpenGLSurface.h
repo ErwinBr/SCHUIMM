@@ -24,7 +24,9 @@ class OpenGLSurface {
 public:
     virtual ~OpenGLSurface() = default;
 
-    virtual void makeCurrent() = 0;
+    // A false result forbids all GL calls, including glDelete*. Each surface
+    // owns an independent, unshared context. Destroying it reclaims orphaned names.
+    [[nodiscard]] virtual bool makeCurrent() = 0;
     virtual void swapBuffers() = 0;
 
     // 1 = wait for vertical blank, 0 = immediate. Returns false when the driver does not

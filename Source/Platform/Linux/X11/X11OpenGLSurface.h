@@ -27,7 +27,7 @@ public:
     X11OpenGLSurface(const X11OpenGLSurface&) = delete;
     X11OpenGLSurface& operator=(const X11OpenGLSurface&) = delete;
 
-    void makeCurrent() override;
+    [[nodiscard]] bool makeCurrent() override;
     void swapBuffers() override;
     bool setSwapInterval(int interval) override;
     [[nodiscard]] bool supportsSwapControl() const override;

@@ -97,7 +97,6 @@ bool preferences(wxWindow* parent, std::string& appearance)
 #ifdef __WXOSX__
     appearance = std::array{"system", "light", "dark"}[static_cast<std::size_t>(theme->GetSelection())];
     applyAppearance(appearance);
-    parent->Refresh();
 #endif
     return clear->IsChecked();
 }

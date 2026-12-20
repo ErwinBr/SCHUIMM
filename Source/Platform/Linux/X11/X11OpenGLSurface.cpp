@@ -159,9 +159,12 @@ X11OpenGLSurface::~X11OpenGLSurface()
     window_.setSurfaceAttached(false);
 }
 
-void X11OpenGLSurface::makeCurrent()
+bool X11OpenGLSurface::makeCurrent()
 {
-    glXMakeCurrent(platform_.display(), window_.handle(), context_);
+    if (glXGetCurrentContext() == context_ && glXGetCurrentDrawable() == window_.handle()) return true;
+    ScopedErrorTrap trap(platform_.display());
+    const bool bound = glXMakeCurrent(platform_.display(), window_.handle(), context_) == True;
+    return bound && trap.errorCode() == 0;
 }
 
 void X11OpenGLSurface::swapBuffers()

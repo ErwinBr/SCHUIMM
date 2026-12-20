@@ -20,6 +20,9 @@ struct Project {
     [[nodiscard]] std::string gameFile() const;
 };
 
+// Authoring policy for a single new component. Existing assets keep runtime rules.
+[[nodiscard]] Status validatePortableFilename(std::string_view name);
+
 struct NewProject {
     std::string parent;
     std::string name;

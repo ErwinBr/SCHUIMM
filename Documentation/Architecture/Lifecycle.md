@@ -63,7 +63,7 @@ if (running) {
     listener.onUpdate(app, dt);
     if (scripts) scripts->update(dt); // resume due script coroutines (cooperative, never blocks)
     if (framebuffer not empty) {
-        graphics.beginFrame();
+        if (!graphics.beginFrame()) break; // log failure, run shutdown and return the error
         listener.onRender(app, graphics.renderer());
         graphics.endFrame();
         graphics.present();       // swap; blocks for vblank when VSync is on

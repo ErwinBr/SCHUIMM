@@ -1,6 +1,7 @@
 #pragma once
 
 #include <wx/wx.h>
+#include <functional>
 
 namespace kit {
 inline wxString text(const std::string& value) { return wxString::FromUTF8(value); }
@@ -11,10 +12,13 @@ enum class Style { Body, Heading, Code };
 
 inline constexpr int gap = 8, margin = 16, icon = 20;
 wxColour colour(Role role);
+// Apply now and on system colour changes. The subscription belongs to the window.
+void onAppearance(wxWindow& window, std::function<void()> apply);
+void notifyAppearance();
 wxFont font(wxWindow& parent, Style style);
 wxStaticText* diagnostic(wxWindow* parent, Role role, const wxString& message);
 void property(wxFlexGridSizer* grid, wxWindow* control, const wxString& name);
-void gallery(wxWindow* parent);
+void populateGallery(wxDialog& dialog);
 void applyAppearance(const std::string& appearance);
 bool supportsAppearance();
 } // namespace kit

@@ -21,7 +21,7 @@ class Window {
 };
 
 class OpenGLSurface {       // the only seam between windowing and the OpenGL renderer
-    makeCurrent(), swapBuffers(), setSwapInterval(), supportsSwapControl()
+    bool makeCurrent(), swapBuffers(), setSwapInterval(), supportsSwapControl()
     getProcAddress(name), framebufferSize()
 };
 ```

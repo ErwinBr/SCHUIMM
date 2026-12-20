@@ -42,7 +42,8 @@ public:
 
     void reset() noexcept
     {
-        if (id_ != 0 && functions_ != nullptr) {
+        // Outside a frame a different device may have been used since creation.
+        if (id_ != 0 && functions_ && functions_->activate()) {
             Traits::destroy(*functions_, id_);
         }
         id_ = 0;

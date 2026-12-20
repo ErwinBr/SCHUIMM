@@ -47,6 +47,10 @@ Result<std::unique_ptr<OpenGLSurface>> CocoaOpenGLSurface::create(
 
         [context setView:window.contentView()];
         [context makeCurrentContext];
+        if ([NSOpenGLContext currentContext] != context) {
+            dlclose(library);
+            return makeError(ErrorCode::GraphicsFailure, "Cannot activate the Cocoa OpenGL context");
+        }
         [context update];
 
         logger.info("Platform", "Created NSOpenGLContext (core profile)");
@@ -77,9 +81,10 @@ CocoaOpenGLSurface::~CocoaOpenGLSurface()
     }
 }
 
-void CocoaOpenGLSurface::makeCurrent()
+bool CocoaOpenGLSurface::makeCurrent()
 {
-    [context_ makeCurrentContext];
+    if ([NSOpenGLContext currentContext] != context_) [context_ makeCurrentContext];
+    return context_ != nil && [NSOpenGLContext currentContext] == context_;
 }
 
 void CocoaOpenGLSurface::swapBuffers()

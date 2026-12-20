@@ -162,10 +162,17 @@ Result<std::unique_ptr<OpenGLSurface>> Win32OpenGLSurface::create(Win32Platform&
     if (!extensions->choosePixelFormat(dc, pixelAttributes, nullptr, 1, &format, &formatCount) || formatCount == 0) {
         return makeError(ErrorCode::GraphicsFailure, "wglChoosePixelFormatARB found no accelerated RGBA8 D24S8 format");
     }
-    PIXELFORMATDESCRIPTOR descriptor{};
-    DescribePixelFormat(dc, format, sizeof(descriptor), &descriptor);
-    if (!SetPixelFormat(dc, format, &descriptor)) {
-        return makeError(ErrorCode::GraphicsFailure, "SetPixelFormat failed: " + lastErrorMessage());
+    // WGL fixes the pixel format for the lifetime of the window, even
+    // when the original context has already been destroyed.
+    const int existing = GetPixelFormat(dc);
+    if (existing == 0) {
+        PIXELFORMATDESCRIPTOR descriptor{};
+        if (!DescribePixelFormat(dc, format, sizeof(descriptor), &descriptor) ||
+            !SetPixelFormat(dc, format, &descriptor)) {
+            return makeError(ErrorCode::GraphicsFailure, "Cannot set WGL pixel format: " + lastErrorMessage());
+        }
+    } else if (existing != format) {
+        return makeError(ErrorCode::GraphicsFailure, "The window already has a different WGL pixel format");
     }
 
     const int contextAttributes[] = {
@@ -220,9 +227,11 @@ Win32OpenGLSurface::~Win32OpenGLSurface()
     window_.setSurfaceAttached(false);
 }
 
-void Win32OpenGLSurface::makeCurrent()
+bool Win32OpenGLSurface::makeCurrent()
 {
-    wglMakeCurrent(window_.deviceContext(), context_);
+    const auto dc = window_.deviceContext();
+    if (wglGetCurrentContext() == context_ && wglGetCurrentDC() == dc) return true;
+    return wglMakeCurrent(dc, context_) == TRUE;
 }
 
 void Win32OpenGLSurface::swapBuffers()

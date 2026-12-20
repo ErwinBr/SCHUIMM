@@ -33,7 +33,7 @@ public:
     Win32OpenGLSurface(const Win32OpenGLSurface&) = delete;
     Win32OpenGLSurface& operator=(const Win32OpenGLSurface&) = delete;
 
-    void makeCurrent() override;
+    [[nodiscard]] bool makeCurrent() override;
     void swapBuffers() override;
     bool setSwapInterval(int interval) override;
     [[nodiscard]] bool supportsSwapControl() const override { return swapInterval_ != nullptr; }

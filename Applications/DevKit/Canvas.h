@@ -7,9 +7,10 @@
 namespace kit {
 // Editors provide a view, never a native graphics context. The renderer is borrowed for one paint.
 using Draw = std::function<schuimm::Status(schuimm::Renderer2D&)>;
+enum class PreviewFault { Off, Unavailable, Backend, Format, Native, Context, Activation, Device, Loss };
 struct CanvasOptions {
     bool verifyPixels = false;
-    bool simulateFailure = false;
+    PreviewFault fault = PreviewFault::Off;
     std::function<void(bool, std::string)> report;
 };
 wxWindow* createCanvas(wxWindow* parent, Draw draw, CanvasOptions options);

@@ -15,3 +15,27 @@ Use `Applications/DevKit/Design.h` and the `devkit_controls` target for shared v
 | Canvas and overlays | Use Canvas for the surround, Grid for guides and Selection and Focus for editor overlays. Keep the game's authored colours intact. |
 
 Resolve semantic colours when drawing or refreshing custom content. Re-evaluate metrics on display changes. Add missing roles and components centrally and demonstrate them in the gallery before introducing a second use. Future editors must share these controls and conventions.
+
+## Live appearance
+
+Resolve `colour(role)` during each paint. For an explicit property, use the window as
+the subscription owner. For example, an existing error label can follow changes with
+
+```cpp
+onAppearance(*label, [label] { label->SetForegroundColour(colour(Role::Error)); });
+```
+
+The helper applies the property immediately and binds to the window's native
+`wxEVT_SYS_COLOUR_CHANGED` event. Keep propagation enabled with `Skip()` in other
+handlers. Capture only objects that live at least as long as that window. Closing
+the window removes the binding.
+
+System is the default. wxWidgets resolves the effective application appearance on
+macOS, including an explicit override. Applying a preference also sends the system
+colour event to each live top-level window, including open dialogs and floating
+panes. GTK follows native settings. wxMSW 3.2 can report a dark preference while
+controls still use a light background. Resolve that palette from the actual window
+and text colours. Keep selection, focus and disabled
+colours tied to system roles. Repaint custom grids and overlays on notification.
+The preview resolves Canvas for both the scene surround and the presentation
+border every frame. Changing the theme preserves its context and device.

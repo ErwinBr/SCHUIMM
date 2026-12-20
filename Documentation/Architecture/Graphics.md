@@ -234,9 +234,19 @@ device member, not a global; no Khronos headers are vendored.
 **Context validation.** The device logs version, renderer, vendor, GLSL version, max texture size
 and texture units, and fails unless the context is a core profile of version 3.3 or newer.
 
+**Context ownership.** A device owns one unshared context through its surface or borrows
+one from an embedded host. Keep it exclusive on the creating thread from `beginFrame()`
+through `present()`. Between frames, resource creation, updates, deletion and swap interval
+changes reacquire the owning context. Release user textures and render targets before the
+device. Device destruction checks activation before destroying its internal objects.
+Once activation fails, handles drop their names without calling GL. CPU objects and counters
+still unwind normally. Context destruction reclaims remaining GPU objects. Any future
+context sharing scheme must revisit this assumption.
+
 **Frame.**
-1. `beginFrame()` makes the scene target the current target (framebuffer, viewport, projection,
-   premultiplied blending) and resets the statistics.
+1. Check the Status from `beginFrame()` before issuing draws. It activates the owning context,
+   selects the scene target (framebuffer, viewport, projection and premultiplied blending)
+   and resets the statistics. On failure, skip the rest of the frame and shut down the device.
 2. The application draws through `Renderer2D` (and may use further render targets).
 3. `endFrame()` flushes the scene, checks the target stack, then switches to the window's default
    framebuffer (blending off), clears it to the border colour and draws the scene texture into

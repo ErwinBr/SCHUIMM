@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 
 namespace kit {
@@ -86,6 +87,9 @@ public:
             manager_.AddPane(panel, info);
         }
         manager_.Update();
+        onAppearance(*panels_[3], [panel = panels_[3]] {
+            if (!panel->IsEmpty()) panel->SetForegroundColour(colour(Role::Error));
+        });
         defaults_ = manager_.SavePerspective();
         restore();
         updateProject();
@@ -242,6 +246,26 @@ private:
         updateProject();
     }
 
+    struct FailureCase {
+        const char* mode;
+        PreviewFault fault;
+        const char* expected;
+    };
+    static constexpr FailureCase failures[] = {
+        {"--test-failure", PreviewFault::Unavailable, "OpenGL unavailable"},
+        {"--test-backend", PreviewFault::Backend, "X11/Xwayland"},
+#ifdef __WXGTK__
+        // Opt-in check on a real Wayland display. No failure injection.
+        {"--test-wayland", PreviewFault::Off, "X11/Xwayland"},
+#endif
+        {"--test-format", PreviewFault::Format, "display format"},
+        {"--test-native", PreviewFault::Native, "native OpenGL canvas"},
+        {"--test-context", PreviewFault::Context, "create an OpenGL"},
+        {"--test-activation", PreviewFault::Activation, "activate the preview"},
+        {"--test-device", PreviewFault::Device, "SCHUIMM graphics device"},
+        {"--test-loss", PreviewFault::Loss, "activate OpenGL context"},
+    };
+
     void preview()
     {
         if (book_->GetPageCount() > 1) {
@@ -252,14 +276,17 @@ private:
         auto* stack = new wxBoxSizer(wxVERTICAL);
         auto* status = new wxStaticText(page, wxID_ANY, "Initialising renderer…",
                                         wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
-        canvas_ = createCanvas(page, landscape, {mode_ == "--test-preview", mode_ == "--test-failure",
+        auto fault = PreviewFault::Off;
+        for (const auto& test : failures)
+            if (mode_ == test.mode) fault = test.fault;
+        canvas_ = createCanvas(page, landscape, {!mode_.empty(), fault,
             [this, status](bool ok, const std::string& message) {
                 status->SetLabelText(text(message));
                 status->SetToolTip(text(message));
                 if (ok) ++frames_;
                 else {
                     failed_ = true;
-                    status->SetForegroundColour(colour(Role::Error));
+                    onAppearance(*status, [status] { status->SetForegroundColour(colour(Role::Error)); });
                     panels_[3]->SetForegroundColour(colour(Role::Error));
                     panels_[3]->AppendText("Preview: " + text(message) + "\n");
                 }
@@ -298,7 +325,12 @@ private:
                     updateRecent();
                 }
                 break;
-            case Gallery: gallery(this); break;
+            case Gallery: {
+                wxDialog dialog(this, wxID_ANY, "Component Gallery");
+                populateGallery(dialog);
+                dialog.ShowModal();
+                break;
+            }
             case Preview: preview(); break;
             case wxID_ABOUT: wxMessageBox("SCHUIMM DevKit\nDevelopment Kit · Application Foundations\n" wxVERSION_STRING,
                                           "About SCHUIMM DevKit", wxOK, this); break;
@@ -352,39 +384,167 @@ private:
                 prefs_.layout = "broken";
                 restore();
                 if (!manager_.GetPane(panels_[0]).IsShown()) return finish(false);
-                const auto folder = utf8(wxStandardPaths::Get().GetTempDir());
-                const auto token = std::chrono::steady_clock::now().time_since_epoch().count();
-                if (!open(editor::createProject({folder, "SCHUIMM-" + std::to_string(token), "test"}))) return finish(false);
-                const auto pathName = workspace_.current()->descriptor;
-                closeProject();
-                const bool ok = open(editor::loadProject(pathName));
-                closeProject();
-                return finish(ok && !workspace_.current());
+                return finish(checkProject());
             }
+            if (mode_ == "--test-appearance" || mode_ == "--test-dark" || mode_ == "--test-system") {
+                gallery_ = new wxDialog(this, wxID_ANY, "Component Gallery");
+                populateGallery(*gallery_);
+                gallery_->Show();
+                diagnostic_ = wxWindow::FindWindowByLabel("Error", gallery_);
+                if (!diagnostic_) return finish(false);
+                panels_[3]->ChangeValue("Error");
+                notifyAppearance();
+            }
+            if (mode_ == "--test-preview" && !createTestProject()) return finish(false);
             preview();
             return;
         }
-        if (mode_ == "--test-failure") return finish(failed_ && book_->GetPageCount() == 2);
+
+        for (const auto& test : failures) {
+            if (mode_ != test.mode) continue;
+            if (!failed_) {
+                verifyCanvasFrame(*canvas_);
+                return;
+            }
+            return finish(book_->GetPageCount() == 2 && panels_[3]->GetValue().Contains(test.expected)
+                          && (test.fault != PreviewFault::Loss || frames_ > 0) && checkProject());
+        }
         if (failed_) return finish(false);
+        if (stage_ == 2 || stage_ == 5 || stage_ == 7) {
+            if (canvas_->IsShownOnScreen()) return finish(false);
+            if (stage_ == 2) {
+                book_->SetSelection(1);
+                canvas_->Refresh();
+            } else if (stage_ == 5) {
+                const auto descriptor = workspace_.current()->descriptor;
+                if (!open(editor::loadProject(descriptor)) || canvas_) return finish(false);
+                preview();
+            } else {
+                closeProject();
+                if (canvas_ || workspace_.current()) return finish(false);
+                preview();
+            }
+            ++stage_;
+            frames_ = 0;
+            return;
+        }
         if (!frames_) {
             verifyCanvasFrame(*canvas_);
             return;
         }
         frames_ = 0;
+        if (gallery_) return checkAppearance();
         switch (++stage_) {
-            case 1: SetSize(FromDIP(wxSize(850, 580))); break;
-            case 2:
-                book_->SetSelection(0);
-                book_->SetSelection(1);
-                book_->GetPage(1)->Refresh();
+            case 1: {
+                SetSize(FromDIP(wxSize(850, 580)));
+                auto* page = canvas_->GetParent();
+                secondCanvas_ = createCanvas(page, landscape, {true, PreviewFault::Off,
+                    [this](bool ok, const std::string& message) {
+                        if (ok) ++secondFrames_;
+                        else {
+                            std::fprintf(stderr, "Second preview failed: %s\n", message.c_str());
+                            failed_ = true;
+                        }
+                    }});
+                page->GetSizer()->Insert(1, secondCanvas_, 1, wxEXPAND);
+                page->Layout();
                 break;
-            case 3: closePreview(); preview(); break;
+            }
+            case 2:
+                secondFrames_ = 0;
+                verifyCanvasFrame(*canvas_);
+                verifyCanvasFrame(*secondCanvas_);
+                verifyCanvasFrame(*canvas_);
+                if (failed_ || secondFrames_ != 1 || frames_ < 2) return finish(false);
+                secondCanvas_ = nullptr; // The page owns both until close.
+                book_->SetSelection(0);
+                break;
+            case 5: case 7: book_->SetSelection(0); break;
+            case 4: closePreview(); preview(); break;
             default: finish(true); break;
         }
     }
 
+    static double relativeLuminance(const wxColour& value)
+    {
+        const auto linear = [](double channel) {
+            channel /= 255.0;
+            return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(value.Red()) + 0.7152 * linear(value.Green()) + 0.0722 * linear(value.Blue());
+    }
+
+    void checkAppearance()
+    {
+        if (stage_ && mode_ == "--test-system" && previous_ == colour(Role::Canvas)) return;
+        if (diagnostic_->GetForegroundColour() != colour(Role::Error) ||
+            panels_[3]->GetForegroundColour() != colour(Role::Error)) return finish(false);
+        for (const auto& [name, role] : std::initializer_list<std::pair<const char*, Role>>{
+                 {"Canvas", Role::Canvas}, {"Selection", Role::Selection}, {"Focus", Role::Focus}}) {
+            auto* swatch = wxWindow::FindWindowByName(name, gallery_);
+            if (!swatch || swatch->GetBackgroundColour() != colour(role)) return finish(false);
+            if (!stage_) swatch->SetBackgroundColour(*wxBLACK);
+        }
+        std::fprintf(stderr, "Gallery background %s, error %s, canvas %s\n",
+                     utf8(gallery_->GetBackgroundColour().GetAsString(wxC2S_HTML_SYNTAX)).c_str(),
+                     utf8(colour(Role::Error).GetAsString(wxC2S_HTML_SYNTAX)).c_str(),
+                     utf8(colour(Role::Canvas).GetAsString(wxC2S_HTML_SYNTAX)).c_str());
+        const double background = relativeLuminance(gallery_->GetBackgroundColour());
+        for (const auto* name : {"Error", "Warning", "Success", "Modified *"}) {
+            auto* label = wxWindow::FindWindowByLabel(name, gallery_);
+            if (!label) return finish(false);
+            const double ink = relativeLuminance(label->GetForegroundColour());
+            const double ratio = (std::max(ink, background) + 0.05) / (std::min(ink, background) + 0.05);
+            if (ratio < 4.5) {
+                std::fprintf(stderr, "%s contrast too low (%.2f)\n", name, ratio);
+                return finish(false);
+            }
+        }
+        if (!stage_) {
+            previous_ = colour(Role::Canvas);
+            diagnostic_->SetForegroundColour(*wxBLACK);
+            panels_[3]->SetForegroundColour(*wxBLACK);
+            if (mode_ != "--test-system") applyAppearance(mode_ == "--test-dark" ? "light" : "dark");
+            ++stage_;
+            return;
+        }
+        if (supportsAppearance() && previous_ == colour(Role::Canvas)) return finish(false);
+        closePreview();
+        gallery_->Destroy();
+        applyAppearance("system");
+        return finish(true);
+    }
+
+    bool createTestProject()
+    {
+        const auto folder = utf8(wxStandardPaths::Get().GetTempDir());
+        const auto token = std::chrono::steady_clock::now().time_since_epoch().count();
+        auto created = editor::createProject({folder, "SCHUIMM-" + std::to_string(token), "test"});
+        if (!created) return false;
+        testProject_ = *created;
+        return open(std::move(created));
+    }
+
+    bool checkProject()
+    {
+        if (!createTestProject()) return false;
+        const auto pathName = workspace_.current()->descriptor;
+        closeProject();
+        const bool ok = open(editor::loadProject(pathName));
+        closeProject();
+        return ok && !workspace_.current() && !canvas_;
+    }
+
     void finish(bool ok)
     {
+        if (testProject_) {
+            const auto root = path::parent(testProject_->descriptor);
+            for (const auto& file : {testProject_->descriptor, testProject_->gameFile(), path::join(root, ".gitignore"),
+                                    path::join(root, "Assets/Scripts/Game.sch"), path::join(root, "Assets/Rooms/Start.room.json"),
+                                    path::join(root, "Assets/Scripts"), path::join(root, "Assets/Rooms"),
+                                    testProject_->assetRoot(), root})
+                if (!fs::remove(file)) ok = false;
+        }
         exitCode_ = ok ? 0 : 1;
         Close();
     }
@@ -404,6 +564,12 @@ private:
     wxTextCtrl* panels_[4]{};
     int ticks_ = 0, frames_ = 0, stage_ = 0;
     bool failed_ = false;
+    std::optional<editor::Project> testProject_;
+    wxWindow* secondCanvas_ = nullptr;
+    int secondFrames_ = 0;
+    wxDialog* gallery_ = nullptr;
+    wxWindow* diagnostic_ = nullptr;
+    wxColour previous_;
 };
 } // namespace
 
@@ -415,9 +581,9 @@ public:
         const wxString mode = argc > 1 && wxString(argv[1]).StartsWith("--test-") ? wxString(argv[1]) : wxString();
         auto file = mode.empty() ? configFile() : std::string();
         auto prefs = editor::loadPreferences(file);
-#ifdef __WXOSX__
+        if (mode == "--test-appearance") prefs.appearance = "light";
+        if (mode == "--test-dark") prefs.appearance = "dark";
         applyAppearance(prefs.appearance);
-#endif
         exitCode_ = mode.empty() ? 0 : 1;
         if (mode.empty() && file.empty()) wxLogWarning("Preferences directory unavailable. Changes will be temporary.");
         auto* frame = new Frame(std::move(prefs), std::move(file), mode, exitCode_);

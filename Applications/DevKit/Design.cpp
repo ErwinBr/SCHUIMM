@@ -1,9 +1,39 @@
 #include "Design.h"
 
 namespace kit {
+void onAppearance(wxWindow& window, std::function<void()> apply)
+{
+    apply();
+    window.Bind(wxEVT_SYS_COLOUR_CHANGED, [apply = std::move(apply)](wxSysColourChangedEvent& event) {
+        apply();
+        event.Skip(); // Preserve native handling and propagation to children.
+    });
+}
+
+void notifyAppearance()
+{
+    for (auto* window : wxTopLevelWindows) {
+        if (window->IsBeingDeleted()) continue;
+        wxSysColourChangedEvent event;
+        event.SetEventObject(window);
+        window->HandleWindowEvent(event);
+    }
+}
+
+#ifndef __WXOSX__
+bool supportsAppearance() { return false; }
+void applyAppearance(const std::string&) { notifyAppearance(); }
+#endif
+
 wxColour colour(Role role)
 {
+#ifdef __WXMSW__
+    // wxMSW 3.2 IsDark() reads AppsUseLightTheme even when native controls
+    // are still light. Match the actual window and text colours instead.
+    const bool dark = wxSystemSettings::GetAppearance().IsUsingDarkBackground();
+#else
     const bool dark = wxSystemSettings::GetAppearance().IsDark();
+#endif
     switch (role) {
         case Role::Canvas: return wxColour(dark ? "#171922" : "#E8EAF0");
         case Role::Grid: return wxColour(dark ? "#424759" : "#A1A7B4");
@@ -29,7 +59,7 @@ wxFont font(wxWindow& parent, Style style)
 wxStaticText* diagnostic(wxWindow* parent, Role role, const wxString& message)
 {
     auto* label = new wxStaticText(parent, wxID_ANY, message);
-    label->SetForegroundColour(colour(role));
+    onAppearance(*label, [label, role] { label->SetForegroundColour(colour(role)); });
     return label;
 }
 
@@ -39,9 +69,8 @@ void property(wxFlexGridSizer* grid, wxWindow* control, const wxString& name)
     grid->Add(control, 1, wxEXPAND);
 }
 
-void gallery(wxWindow* parent)
+void populateGallery(wxDialog& dialog)
 {
-    wxDialog dialog(parent, wxID_ANY, "Component Gallery");
     auto* stack = new wxBoxSizer(wxVERTICAL);
     const auto pad = dialog.FromDIP(margin);
     auto* title = new wxStaticText(&dialog, wxID_ANY, "DevKit components");
@@ -60,7 +89,8 @@ void gallery(wxWindow* parent)
             {Role::Disabled,"Disabled"}, {Role::Modified,"Modified *"}, {Role::Success,"Success"},
             {Role::Warning,"Warning"}, {Role::Error,"Error"}}) {
         auto* swatch = new wxPanel(&dialog, wxID_ANY, wxDefaultPosition, dialog.FromDIP(wxSize(48, icon)));
-        swatch->SetBackgroundColour(colour(role));
+        swatch->SetName(label);
+        onAppearance(*swatch, [swatch, role] { swatch->SetBackgroundColour(colour(role)); });
         grid->Add(swatch);
         if (role >= Role::Error) grid->Add(diagnostic(&dialog, role, label));
         else grid->Add(new wxStaticText(&dialog, wxID_ANY, label));
@@ -68,6 +98,5 @@ void gallery(wxWindow* parent)
     stack->Add(grid, 1, wxLEFT | wxRIGHT, pad);
     stack->Add(dialog.CreateButtonSizer(wxOK), 0, wxALL | wxEXPAND, pad);
     dialog.SetSizerAndFit(stack);
-    dialog.ShowModal();
 }
 } // namespace kit

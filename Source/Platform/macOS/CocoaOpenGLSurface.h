@@ -30,7 +30,7 @@ public:
     CocoaOpenGLSurface(const CocoaOpenGLSurface&) = delete;
     CocoaOpenGLSurface& operator=(const CocoaOpenGLSurface&) = delete;
 
-    void makeCurrent() override;
+    [[nodiscard]] bool makeCurrent() override;
     void swapBuffers() override;
     bool setSwapInterval(int interval) override;
     [[nodiscard]] bool supportsSwapControl() const override { return true; }

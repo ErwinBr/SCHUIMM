@@ -394,8 +394,8 @@ been run on a real 10.13 machine.
 * Fullscreen is borderless/desktop-resolution; exclusive fullscreen with mode changes is not implemented.
 * When VSync is "on", the actual behaviour depends on drivers and compositors, which may override
   the swap interval. The self-test reports this as a warning.
-* `OpenGLSurface::makeCurrent()` does not report failure; a context that cannot be made current
-  only shows up as GL errors.
+* A failed OpenGL activation ends rendering on that device. Its private context
+  reclaims abandoned objects on destruction. There is no automatic device recovery.
 
 **CI**
 * Hosted Windows and macOS runners have no usable OpenGL driver (Windows: GDI OpenGL 1.1 only;

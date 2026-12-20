@@ -39,3 +39,21 @@ The included `Applications/ActorDemo/ActorDemo.schuimm-project.json` already poi
 The new project folder must be absent. Creation reserves each directory exclusively and publishes files without replacement. The descriptor is written last. On failure cleanup only attempts the paths this operation created, in reverse order. A crash or failed cleanup can leave a partial directory. Inspect it before retrying. Association refuses an existing descriptor. Later descriptor updates use the engine's atomic replacement API. On POSIX, exclusive publication requires hard-link support on the target filesystem.
 
 Open Recent removes missing entries on startup and after an unsuccessful open. A failed replacement leaves the current project open.
+
+## Portable names for new files
+
+Use Editor Core's `validatePortableFilename` for each new directory or file component.
+Validate generated names including extensions before creating anything. Project creation
+checks the folder, game definition and descriptor. Association checks the new descriptor.
+Keep the designer's spelling, Unicode, internal spaces and permitted punctuation intact.
+
+Components must be valid UTF-8 of 1–255 bytes. This byte limit accommodates common Linux
+filesystems. The complete path is still subject to the destination filesystem's limits.
+Reject dot and dot-dot, separators, control characters, trailing spaces or periods and
+the characters `< > : " / \ | ? *`. Follow the [Windows filename rules](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file)
+for reserved device names, even with extensions or mixed case. These include CON, PRN,
+AUX, NUL, COM1–9 and LPT1–9, including superscript ¹, ² and ³. Also reserve the console
+aliases CONIN$ and CONOUT$. A space before the first dot cannot hide a device name.
+
+This policy applies when authoring new names. Opening existing projects, decoding game
+resources and resolving runtime AssetPaths retain their existing rules.

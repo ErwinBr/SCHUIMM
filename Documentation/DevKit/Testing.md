@@ -11,7 +11,7 @@ ctest --test-dir Build/kit -R '^(BareGame|DevKit-.*)$' -V
 On Debian use the following command for the display-dependent tests.
 
 ```sh
-GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir Build/kit -R '^(BareGame|DevKit-.*)$' -V
+GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" ctest --test-dir Build/kit -R '^(BareGame|DevKit-.*)$' -V
 ```
 
 | Check | Evidence |
@@ -20,8 +20,11 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1024x24" 
 | EditorTests | Headless descriptor, creation, damaged resource, relocation, preferences and replacement tests. |
 | BareGame | Generates a fresh project, runs `schuimmc --compiled-assets … --archive …` and launches the archive with a five-frame limit and audio disabled through the existing game player. No icon or branding step. |
 | DevKit-workspace | Starts wx, checks panes, restores saved and corrupt layouts, creates, closes and reopens a temporary project and exits. |
-| DevKit-failure | Simulates unavailable graphics, verifies the diagnostic path and clean shutdown. |
-| DevKit-preview | Checks actual engine output, resize, hide/show, repeated creation and destruction. Record the reported renderer and execution environment. |
+| DevKit-failure and backend | Inject failure before any GL operations. Verify the message and create, close and reopen a project. |
+| DevKit-format, native, context, activation, device and loss | Simulate successive failure points on a supported display. Loss requires a successful frame first. Each test checks project operations after failure. |
+| DevKit-preview | Read back sky, sun and border pixels. Resize, alternate between two live canvases, hide and show on separate ticks, recreate, replace and close a project with an inactive preview, then quit with a visible preview. |
+| DevKit-appearance and macOS DevKit-dark | Keep a preview and gallery open across appearance notifications. Check existing labels, Problems, selection, focus and Canvas swatches, then notify again after close. macOS starts in both Light and Dark. |
+| LifecycleTests | Use real independent contexts. Inject binding failure during initialisation, frame acquisition, resource creation and teardown. Intercept deletions on one device while another is current. |
 
 The separate DevKit workflow compiles on Windows, macOS and Linux and runs headless tests on each. Hosted Windows and macOS jobs run the workspace and simulated failure checks. Linux runs wx tests under Xvfb with Mesa software rendering. The existing engine jobs retain their coverage and include EditorTests and, on display-enabled builds, BareGame. A display-less SSH session may lack desktop OpenGL even if the same computer supports it locally.
 On Windows, a separate test copy of the executable beside Mesa's x64 opengl32.dll and
@@ -31,9 +34,32 @@ a frame directly on the UI thread when a noninteractive desktop defers paint eve
 For repeated platform creation under Xvfb, add -noreset to the X server arguments if
 the display resets between clients.
 
+## Native Linux display checks
+
+From a logged-in Wayland session with Xwayland available, run
+
+```sh
+GDK_BACKEND=wayland Build/kit/bin/DevKit --test-wayland
+GDK_BACKEND=x11 Build/kit/bin/DevKit --test-preview
+```
+
+The first command requires the real backend rejection and checks project operations.
+The second must report a renderer and pass pixel checks. Record the GPU or software
+renderer separately. Xvfb exercises GLX and cannot verify native Wayland rejection.
+
+The appearance tests check at least 4.5 to 1 contrast for the four diagnostic
+labels against the gallery background. For a live desktop test, launch DevKit with
+`--test-system`, then switch the desktop between light and dark within 25 seconds.
+Use an environment where native controls support both appearances. This test waits
+for a change in the effective Canvas colour and checks the existing controls.
+
 ## Manual checks on each desktop
 
-1. Inspect the gallery, native menus, toolbar, focus order and shortcuts. Switch system appearance and the available preferences. Check contrast and label alignment.
+1. Inspect the gallery, native menus, toolbar, focus order and shortcuts. Switch system appearance and the available preferences. Keep the gallery and a populated Problems pane open. Check contrast and label alignment.
+   With System selected, change the desktop appearance and accent colour. Verify the
+   selection and focus samples, diagnostic text and preview borders. On macOS repeat
+   with a fixed override and verify the selected appearance survives a system change.
+   Close the gallery and preview and switch once more.
 2. Create a game with spaces and non-ASCII characters, close it and reopen through Recent. Try an existing folder and a damaged descriptor. Check that the open project survives. Introduce a game JSON error in a scratch copy and verify Problems.
 3. Open the included ActorDemo descriptor. Test association on a game without a descriptor as described in [Projects](Projects.md). Compare the asset tree before and after. Only the adjacent descriptor should be new.
 4. Dock, float, close and reopen each pane, resize splitters, maximise, quit and relaunch. Check normal and maximised bounds and restore the default layout. Repeat after disconnecting an external display.

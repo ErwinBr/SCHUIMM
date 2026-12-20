@@ -10,6 +10,24 @@
 2. On the first visible paint, the canvas requests a double-buffered core context. Windows uses WGL with an opengl32 fallback, macOS uses the 4.1 core pixel format and dynamic symbol lookup, and GTK uses GLX. wx 3.2's Cocoa CoreProfile helper requests 3.2, below the renderer's 3.3 requirement.
 3. The canvas owns the context. The engine device owns the `OpenGLSurface` adapter, which borrows the canvas and context. Make the context current before initialisation and each frame. Convert client units to framebuffer pixels using the current content scale. The device presents through wx's buffer swap.
 4. The example flushes queued sprites before releasing its temporary textures. Page deletion destroys the device first, then its context, then the native drawable. Project close, replacement and application exit all remove the preview. Rendering errors appear in the preview and Problems. The rest of the application remains available.
-5. The preview smoke test alone requests readback to check for distinct sky and sun colours. Normal painting never reads frames back. A successful window creation alone cannot prove rendering.
+5. Smoke tests request readback to check sky, sun and letterbox colours. Normal painting never reads frames back. A successful window creation alone cannot prove rendering.
 
 The preview stays in the central notebook. Docking a side panel resizes the drawable without reparenting it. Use X11 or Xwayland with `GDK_BACKEND=x11` and GLX on Linux. Native Wayland, driver reset recovery and alternative GPU APIs are outside Part I. See [Testing](Testing.md).
+
+## Failure boundaries
+
+On GTK check the actual GDK display with `GDK_IS_X11_DISPLAY` before building
+wxGLAttributes. Those attributes already query GLX. Xwayland works when GTK selected
+X11. Native Wayland shows a diagnostic and leaves project management available.
+An X11 display also needs GLX and a compatible double-buffered format. wx 3.2.9
+requires constructing a canvas on these ports. Hold it in a unique owner and
+check its native state before adding it to the page. A failed canvas is disposed
+of before substituting a diagnostic.
+
+Context creation, activation and device initialisation report separate errors.
+After an unrecoverable frame failure the canvas stops drawing, releases its device
+and private context and retains the error in the page and Problems. Hidden pages
+can bind a realised drawable directly. If binding fails, the device abandons GL
+names and still destroys the C++ owners as described in [Graphics](../Architecture/Graphics.md).
+Cocoa explicitly clears the preview's current context and drawable before wx releases
+it. A different current context remains untouched on the abandonment path.

@@ -1,6 +1,7 @@
 #include "Editor/Project.h"
 
 #include "Adventure/GameResource.h"
+#include "Core/Text/Utf8.h"
 #include "Editor/Storage.h"
 #include "Platform/FileSystem/Path.h"
 
@@ -66,18 +67,55 @@ Status saveProject(const Project& project) { return writeDescriptor(project, fal
 
 Result<Project> associateGame(std::string descriptor, std::string assets, std::string game)
 {
+    if (auto result = validatePortableFilename(path::fileName(descriptor)); !result)
+        return std::unexpected(result.error());
     Project project{std::move(descriptor), std::move(assets), std::move(game), {}};
     if (auto result = writeDescriptor(project, true); !result) return std::unexpected(result.error());
     return loadProject(project.descriptor);
 }
 
+Status validatePortableFilename(std::string_view name)
+{
+    if (name.empty() || name == "." || name == "..")
+        return makeError(ErrorCode::InvalidArgument, "Enter a filename other than . or ..");
+    if (!utf8::isValid(name)) return makeError(ErrorCode::InvalidArgument, "Filename must be valid UTF-8.");
+    if (name.size() > 255) return makeError(ErrorCode::InvalidArgument, "Filename exceeds 255 UTF-8 bytes.");
+    if (name.find_first_of("<>:\"/\\|?*") != std::string_view::npos)
+        return makeError(ErrorCode::InvalidArgument, "Filenames cannot contain < > : \" / \\ | ? *");
+    if (name.back() == '.' || name.back() == ' ')
+        return makeError(ErrorCode::InvalidArgument, "Filenames cannot end with a space or period.");
+    auto remaining = name;
+    char32_t cp = 0;
+    while (utf8::decodeNext(remaining, cp)) {
+        if (cp < 32 || (cp >= 127 && cp <= 159))
+            return makeError(ErrorCode::InvalidArgument, "Filenames cannot contain control characters.");
+    }
+
+    // Win32 resolves devices before extensions, including superscript port numbers.
+    // Compare the ASCII portion without applying locale conversions to UTF-8.
+    std::string stem(name.substr(0, name.find('.')));
+    while (!stem.empty() && stem.back() == ' ') stem.pop_back();
+    for (char& ch : stem)
+        if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+    const bool port = stem.starts_with("COM") || stem.starts_with("LPT");
+    const auto number = port ? std::string_view(stem).substr(3) : std::string_view{};
+    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" ||
+        stem == "CONOUT$" || (number.size() == 1 && number[0] >= '1' && number[0] <= '9') ||
+        number == "¹" || number == "²" || number == "³")
+        return makeError(ErrorCode::InvalidArgument, "Reserved Windows device name: " + stem);
+    return {};
+}
+
 Result<Project> createProject(const NewProject& options)
 {
     const auto& name = options.name;
-    auto component = AssetPath::parse(name);
-    if (!path::isAbsolute(options.parent) || !component || component->fileName() != name ||
-        name.find_first_of("<>\"|?*") != std::string::npos || name.back() == '.' || name.back() == ' ')
-        return makeError(ErrorCode::InvalidArgument, "Choose a parent folder and a valid game folder name.");
+    if (!path::isAbsolute(options.parent))
+        return makeError(ErrorCode::InvalidArgument, "Choose an absolute parent folder.");
+    const auto file = name + ".game.json";
+    const auto descriptor = name + std::string(projectSuffix);
+    for (const auto* part : {&name, &file, &descriptor}) {
+        if (auto result = validatePortableFilename(*part); !result) return std::unexpected(result.error());
+    }
     if (!isValidIdentifier(options.id))
         return makeError(ErrorCode::InvalidArgument, "Use letters A-Z, a-z, digits and _ for the ID. Do not start with a digit.");
     const Json size{{"width", options.width}, {"height", options.height}};
@@ -85,7 +123,6 @@ Result<Project> createProject(const NewProject& options)
                     {"program", "Scripts/Game.schb"}, {"global_scripts", {"Scripts/Game.sch"}},
                     {"rooms", {"Rooms/Start.room.json"}}};
     const auto text = game.dump(2) + "\n";
-    const auto file = name + ".game.json";
     if (auto check = adventure::decodeGameResource(std::as_bytes(std::span(text)), file); !check)
         return std::unexpected(check.error());
 
@@ -111,7 +148,7 @@ Result<Project> createProject(const NewProject& options)
         if (auto result = publish(dest, contents, true); !result) return fail(result.error());
         created.push_back(dest);
     }
-    Project project{path::join(root, name + std::string(projectSuffix)), "Assets", file, {}};
+    Project project{path::join(root, descriptor), "Assets", file, {}};
     if (auto result = writeDescriptor(project, true); !result) return fail(result.error());
     return project;
 }

@@ -4,6 +4,7 @@ The UI links `devkit_controls`. Its public surface is [Design.h](../../Applicati
 
 * `property(grid, control, label)` adds a native label and an already-parented control to a two-column flexible grid. The dialog owns its controls. Use the same parent for labels and editors. The new project form demonstrates text, folder, numeric and checkbox rows.
 * `diagnostic(parent, role, message)` creates a native label with semantic foreground colour. Pass a self-contained message that makes sense without colour. The gallery demonstrates the status roles alongside swatches and text styles.
+* `onAppearance(window, apply)` applies semantic properties immediately and when system colours change. Bind to the control that owns the property.
 * `font`, `colour`, `gap`, `margin` and `icon` are shared design decisions. See [Design System](DesignSystem.md).
 * `createCanvas` is the [rendering boundary](EmbeddedRendering.md). A specialised editor should supply a draw callback and handle diagnostics. Keep device setup out of editor panels.
 
