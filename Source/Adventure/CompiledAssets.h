@@ -113,6 +113,7 @@ public:
     // Every compiled kind of `sources` through the cache. The cache must outlive the sources.
     [[nodiscard]] GameResourceSources sources(const AssetLocator& sources);
 
+    std::function<void(const AssetPath&, std::uint64_t)> onSource;
     std::function<void(const AssetPath&, bool)> onResource;
     // A nested loader may add context when propagating the error.
     const std::optional<Error>& conversionFailure() const { return failure_; }

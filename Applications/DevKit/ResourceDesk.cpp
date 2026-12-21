@@ -489,6 +489,8 @@ void ResourceDesk::activated() { if (session_) pending_ = 1; }
 
 void ResourceDesk::timer(wxTimerEvent&)
 {
+    // Native pipe draining and exit monitoring continue independently. Defer
+    // session changes, diagnostic navigation and launches during modal commands.
     if (!session_ || busy_) return;
     const auto state = build_->state();
     const auto revision = session_->revision();

@@ -40,22 +40,43 @@ int gameEvents(int argc, char** argv)
     send({{"event", "start"}});
     std::map<std::string, std::string> flags;
     for (int i = 2; i + 1 < argc; i += 2) flags.emplace(argv[i], argv[i + 1]);
-    if (argc != 10 || flags.size() != 4 || !flags.contains("--game") || !flags.contains("--assets") ||
+    const bool restricted = flags.contains("--inputs");
+    if (argc != (restricted ? 12 : 10) || flags.size() != (restricted ? 5u : 4u) || !flags.contains("--game") || !flags.contains("--assets") ||
         !flags.contains("--compiled-assets") || !flags.contains("--archive"))
         return failure({ErrorCode::InvalidArgument, "Expected --game, --assets, --compiled-assets and --archive"}, 2);
     auto game = AssetPath::parse(flags.at("--game"));
     auto locator = AssetLocator::create(flags.at("--assets"));
     if (!game || !locator) return failure(!game ? game.error() : locator.error());
+    if (restricted) {
+        const auto& file = flags.at("--inputs");
+        auto bytes = fs::readFile(file);
+        if (!bytes) return failure(bytes.error());
+        auto inventory = json::Decoder(file).parse(*bytes);
+        if (!inventory || !inventory->is_object()) return failure({ErrorCode::InvalidData, "Invalid project inventory"});
+        AssetLocator::Inputs allowed;
+        for (const auto& [name, hash] : inventory->items()) {
+            if (!hash.is_number_unsigned()) return failure({ErrorCode::InvalidData, "Invalid project input fingerprint"});
+            allowed.emplace(name, hash.get<std::uint64_t>());
+        }
+        locator->restrictInputs(std::move(allowed));
+    }
     send({{"event", "info"}, {"message", "Opening incremental cache"}});
     auto cache = adventure::CompiledAssetCache::open(flags.at("--compiled-assets"));
     if (!cache) return failure(cache.error());
     if (auto status = cache->publishArchive(flags.at("--archive")); !status) return failure(status.error(), 2);
     send({{"event", "phase"}, {"message", "Discovering resources and compiling scripts"}});
+    AssetLocator::Inputs revisions;
+    cache->onSource = [&](const AssetPath& source, std::uint64_t revision) { revisions[source.string()] = revision; };
     cache->onResource = [](const AssetPath& resource, bool converted) {
         send({{"event", "progress"}, {"message", (converted ? "Converted " : "Reused ") + resource.string()}});
     };
     auto built = adventure::compileGame(*locator, *game, true, &*cache);
-    if (!built) return failure(cache->conversionFailure().value_or(built.error()));
+    if (!built) {
+        auto error = cache->conversionFailure().value_or(built.error());
+        auto& at = error.location;
+        if (auto it = revisions.find(at.asset); !at.revision && it != revisions.end()) at.revision = it->second;
+        return failure(error);
+    }
     const auto& build = **built;
     for (const auto& issue : build.result.diagnostics.all()) {
         Json event{{"event", "diagnostic"}, {"severity", script::toString(issue.severity)},

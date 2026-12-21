@@ -118,6 +118,12 @@ Status Build::prepare(bool cleaning, bool rebuild)
     if (auto s = generated(cache, false); !s) return s;
     if (auto info = fs::linkInfo(archive_); info && info->type != fs::FileType::Regular)
         return invalid("Unexpected archive path " + archive_);
+    const auto inventory = path::join(root_, "Inputs.json");
+    if (auto info = fs::linkInfo(inventory); info && info->type != fs::FileType::Regular)
+        return invalid("Unexpected input manifest path " + inventory);
+    if (cleaning && regular(inventory)) {
+        if (auto s = fs::remove(inventory); !s) return s;
+    }
     if (cleaning || rebuild) {
         if (auto s = generated(cache, true); !s) return s;
         if (cleaning && regular(archive_)) return fs::remove(archive_);
@@ -170,10 +176,16 @@ Status Build::begin()
     if (auto status = session_.refresh(); !status) return status;
     for (const auto& [name, doc] : session_.documents())
         if (doc->missing || doc->conflict || doc->modified()) return invalid("Input changed while saving: " + name);
-    for (const auto& [name, entry] : session_.index()) inputs_[name] = {entry.stamp, entry.fingerprint};
+    auto manifest = json::Json::object();
+    for (const auto& [name, entry] : session_.index()) {
+        inputs_[name] = {entry.stamp, entry.fingerprint};
+        if (entry.kind != Kind::Folder && entry.issue.empty()) manifest[name] = entry.fingerprint;
+    }
+    const auto inventory = path::join(root_, "Inputs.json");
+    if (auto saved = publish(inventory, manifest.dump(), false); !saved) return saved;
     const auto& project = session_.project();
     auto status = process_.start(tools_.compiler, {"--events", "--game", project.game, "--assets", project.assetRoot(),
-        "--compiled-assets", path::join(root_, "CompiledAssets"), "--archive", archive_}, root_);
+        "--compiled-assets", path::join(root_, "CompiledAssets"), "--archive", archive_, "--inputs", inventory}, root_, &lease_);
     if (status) state_ = State::Building;
     return status;
 }
@@ -244,7 +256,7 @@ Status Build::launch()
     write("\nPlaytest  " + archive_ + "\n");
     deadline_ = Clock::now() + std::chrono::seconds(60);
     return process_.start(tools_.player, {"--development-v1", data_, session_.project().game,
-                          "--game", archive_, "--save-dir", path::join(data_, "Saves")}, data_);
+                          "--game", archive_, "--save-dir", path::join(data_, "Saves")}, data_, &lease_);
 }
 
 void Build::write(std::string_view message)
@@ -355,6 +367,9 @@ void Build::tick()
     write("Compiler exit " + std::to_string(*exit) + ", " + std::to_string(duration.count()) + " ms\n");
     if (state_ == State::Cancelling) return finish(State::Cancelled, "Build cancelled");
     if (!events_.successful(*exit)) {
+        // A guarded read may already have rejected a changed source.
+        if (!session_.refresh()) stale_ = true;
+        observeInputs();
         const auto reason = !events_.error.empty() ? events_.error :
             events_.reports.empty() ? "Compiler failed or did not complete protocol v1. Check the bundled compiler." :
                                       "See Problems and Output.";

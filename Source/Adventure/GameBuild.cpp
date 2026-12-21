@@ -199,6 +199,12 @@ void validateGameProgram(GameBuild& build)
     }
 }
 
+std::unexpected<Error> located(std::string_view asset, std::string property, std::unexpected<Error> failure)
+{
+    failure.error().location = {std::string(asset), std::move(property)};
+    return failure;
+}
+
 // The authored identities of the discovered resources, in a fixed order: actors, layers and
 // objects room by room, then items, then interfaces with their layers and objects.
 Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources& sources)
@@ -211,20 +217,20 @@ Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources&
     std::map<std::string, Identity, std::less<>> seen;
     std::vector<script::ExternalSymbol> out;
     const auto add = [&](const std::string& id, script::ScriptType type, std::string kind, std::string_view where,
-                         std::string resource = {}) -> Status {
+                         std::string property = "id", std::string resource = {}) -> Status {
         std::string origin = concat(kind, " '", id, "' (", where, ")");
         if (const auto existing = seen.find(id); existing != seen.end()) {
             const Identity& first = existing->second;
             if (type == script::ScriptType::Actor && first.type == type) {
                 if (first.resource == resource) return {}; // A recurring actor: the same identity.
-                return makeError(ErrorCode::InvalidData,
+                return located(where, std::move(property), makeError(ErrorCode::InvalidData,
                                  concat(origin, " uses the actor resource '", resource, "', but ", first.origin,
                                         " uses '", first.resource,
-                                        "': placements with the same id must be the same actor"));
+                                        "': placements with the same id must be the same actor")));
             }
-            return makeError(ErrorCode::InvalidData,
+            return located(where, std::move(property), makeError(ErrorCode::InvalidData,
                              concat(origin, " has the same id as ", first.origin,
-                                    ": every entity needs its own id, because scripts name it directly"));
+                                    ": every entity needs its own id, because scripts name it directly")));
         }
         seen.emplace(id, Identity{type, origin, std::move(resource)});
         out.push_back({id, type, std::move(origin)});
@@ -236,20 +242,26 @@ Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources&
         }
     }
     for (const GameRoom& room : sources.rooms) {
-        for (const room::ActorPlacement& placement : room.resource->actors) {
+        for (std::size_t j = 0; j < room.resource->actors.size(); ++j) {
+            const auto& placement = room.resource->actors[j];
             if (auto status = add(placement.id, script::ScriptType::Actor, "actor", room.path.view(),
+                                  concat("actors[", j, "].id"),
                                   std::string(placement.actor.view()));
                 !status) {
                 return std::unexpected(status.error());
             }
         }
-        for (const room::SceneryLayerDefinition& layer : room.resource->layers) {
-            if (auto status = add(layer.id, script::ScriptType::Layer, "layer", room.path.view()); !status) {
+        for (std::size_t j = 0; j < room.resource->layers.size(); ++j) {
+            const auto& layer = room.resource->layers[j];
+            if (auto status = add(layer.id, script::ScriptType::Layer, "layer", room.path.view(),
+                                  concat("layers[", j, "].id")); !status) {
                 return std::unexpected(status.error());
             }
         }
-        for (const room::RoomObjectDefinition& object : room.resource->objects) {
-            if (auto status = add(object.id, script::ScriptType::Object, "object", room.path.view()); !status) {
+        for (std::size_t j = 0; j < room.resource->objects.size(); ++j) {
+            const auto& object = room.resource->objects[j];
+            if (auto status = add(object.id, script::ScriptType::Object, "object", room.path.view(),
+                                  concat("objects[", j, "].id")); !status) {
                 return std::unexpected(status.error());
             }
         }
@@ -265,13 +277,17 @@ Result<std::vector<script::ExternalSymbol>> collectIdentities(const GameSources&
         if (auto status = add(scene.id, script::ScriptType::Interface, "interface", where); !status) {
             return std::unexpected(status.error());
         }
-        for (const room::SceneryLayerDefinition& layer : scene.layers) {
-            if (auto status = add(layer.id, script::ScriptType::Layer, "interface layer", where); !status) {
+        for (std::size_t j = 0; j < scene.layers.size(); ++j) {
+            const auto& layer = scene.layers[j];
+            if (auto status = add(layer.id, script::ScriptType::Layer, "interface layer", where,
+                                  concat("layers[", j, "].id")); !status) {
                 return std::unexpected(status.error());
             }
         }
-        for (const room::RoomObjectDefinition& object : scene.objects) {
-            if (auto status = add(object.id, script::ScriptType::Object, "interface object", where); !status) {
+        for (std::size_t j = 0; j < scene.objects.size(); ++j) {
+            const auto& object = scene.objects[j];
+            if (auto status = add(object.id, script::ScriptType::Object, "interface object", where,
+                                  concat("objects[", j, "].id")); !status) {
                 return std::unexpected(status.error());
             }
         }
@@ -301,9 +317,9 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
     const auto add = [&](const AssetPath& path, script::ScriptRole role, const std::string& by) -> Status {
         if (const auto existing = roles.find(path.view()); existing != roles.end()) {
             if (existing->second.first != role) {
-                return makeError(ErrorCode::InvalidData,
+                return located(by, "script", makeError(ErrorCode::InvalidData,
                                  concat(by, ": '", path.view(), "' is used as ", roleName(role), ", but ",
-                                        existing->second.second, " uses it as ", roleName(existing->second.first)));
+                                        existing->second.second, " uses it as ", roleName(existing->second.first))));
             }
             return {}; // Shared: it takes part once.
         }
@@ -342,8 +358,9 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
             const room::ActorPlacement& placement = placements[i];
             auto actor = actors.load(placement.actor);
             if (!actor) {
-                return makeError(actor.error().code, concat(roomName, ": actors[", i, "] ('", placement.id, "'): ",
-                                                            actor.error().message));
+                return located(roomName, concat("actors[", i, "].actor"),
+                    makeError(actor.error().code, concat(roomName, ": actors[", i, "] ('", placement.id, "'): ",
+                                                            actor.error().message)));
             }
             if ((*actor)->script) {
                 if (auto status = add(*(*actor)->script, script::ScriptRole::Actor, std::string(placement.actor.view()));
@@ -356,7 +373,8 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
         // The placements against their actor resources: the same check as when the room loads.
         const room::LoadedRoom placed{gameRoom.resource, nullptr, gameRoom.actors, nullptr, {}, {}};
         if (auto status = room::validateRoomActors(placed); !status) {
-            return makeError(status.error().code, concat(roomName, ": ", status.error().message));
+            return located(roomName, "actors",
+                    makeError(status.error().code, concat(roomName, ": ", status.error().message)));
         }
         out.rooms.push_back(std::move(gameRoom));
     }
@@ -389,8 +407,9 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
         const auto resolve = [&](const auto& element, std::string_view kind, std::size_t i) -> Status {
             if (!element.animation) return {};
             if (auto set = room::resolveObjectAnimations(*element.animation, loadAnimation); !set) {
-                return makeError(set.error().code,
-                                 concat(where, ": ", kind, "[", i, "] ('", element.id, "'): ", set.error().message));
+                return located(where, concat(kind, "[", i, "].animations"),
+                    makeError(set.error().code,
+                                 concat(where, ": ", kind, "[", i, "] ('", element.id, "'): ", set.error().message)));
             }
             return {};
         };
@@ -414,20 +433,23 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
     const auto checkFonts = [&](const std::vector<room::RoomObjectDefinition>& objects, std::string_view where) -> Status {
         for (std::size_t i = 0; i < objects.size(); ++i) {
             if (objects[i].text && out.game.findFont(objects[i].text->font) == nullptr) {
-                return makeError(ErrorCode::InvalidData, concat(where, ": objects[", i, "] ('", objects[i].id, "'): text.font: unknown font '",
-                                                                objects[i].text->font, "' (declare it in the game's \"fonts\")"));
+                return located(where, concat("objects[", i, "].text.font"),
+                    makeError(ErrorCode::InvalidData, concat(where, ": objects[", i, "] ('", objects[i].id, "'): text.font: unknown font '",
+                                                                objects[i].text->font, "' (declare it in the game's \"fonts\")")));
             }
             if (objects[i].speech.font && out.game.findFont(*objects[i].speech.font) == nullptr) {
-                return makeError(ErrorCode::InvalidData, concat(where, ": objects[", i, "] ('", objects[i].id, "'): speech.font: unknown font '",
-                                                                *objects[i].speech.font, "' (declare it in the game's \"fonts\")"));
+                return located(where, concat("objects[", i, "].speech.font"),
+                    makeError(ErrorCode::InvalidData, concat(where, ": objects[", i, "] ('", objects[i].id, "'): speech.font: unknown font '",
+                                                                *objects[i].speech.font, "' (declare it in the game's \"fonts\")")));
             }
         }
         return {};
     };
     const auto checkSpeechFont = [&](const room::SpeechStyle& speech, std::string_view where) -> Status {
         if (speech.font && out.game.findFont(*speech.font) == nullptr) {
-            return makeError(ErrorCode::InvalidData, concat(where, ": speech.font: unknown font '", *speech.font,
-                                                            "' (declare it in the game's \"fonts\")"));
+            return located(where, "speech.font",
+                    makeError(ErrorCode::InvalidData, concat(where, ": speech.font: unknown font '", *speech.font,
+                                                            "' (declare it in the game's \"fonts\")")));
         }
         return {};
     };
@@ -469,7 +491,10 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
         }
     }
     auto identities = collectIdentities(out);
-    if (!identities) return makeError(identities.error().code, concat(gameName, ": ", identities.error().message));
+    if (!identities) {
+        identities.error().message = concat(gameName, ": ", identities.error().message);
+        return std::unexpected(identities.error());
+    }
     out.identities = std::move(*identities);
     return out;
 }

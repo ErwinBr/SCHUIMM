@@ -537,6 +537,7 @@ Result<T> CompiledAssetCache::compile(const Kind& kind, const AssetLocator& sour
         failure_->location.asset = source.string();
         return std::unexpected(*failure_);
     }
+    if (onSource) onSource(source, fnv1a64({reinterpret_cast<const char*>(bytes->data()), bytes->size()}));
     const Sha256Digest key = reuseKey(kind, source, *bytes);
 
     // Reuse: the same key, the same dependencies and an intact output.

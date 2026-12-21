@@ -4,6 +4,9 @@
 #include "Platform/FileSystem/Path.h"
 #include <algorithm>
 #include <thread>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 using namespace schuimm;
 using namespace schuimm::editor;
@@ -122,6 +125,60 @@ SCHUIMM_TEST(Editor_FullGameBuild)
     CHECK(std::ranges::any_of(session.problems(), [&](const auto& p) {
         return p.origin == Origin::Compiler && p.path == project->game && p.line == 1 && p.revision == sourceRevision("{");
     }));
+    const std::string roomPath = "Rooms/Start.room.json";
+    auto room = *session.open(roomPath);
+    auto validRoom = room->text;
+    auto badFont = validRoom;
+    badFont.insert(badFont.find('{') + 1,
+        R"("objects":[{"id":"label","position":[10,10],"interactive":false,"text":{"font":"missing","value":"hello"}}],)");
+    REQUIRE(session.edit(project->game, validGame));
+    REQUIRE(session.edit(roomPath, badFont));
+    for (int i = 0; i < 2; ++i) {
+        REQUIRE(job.start(Operation::Build));
+        waitForExit(job);
+        CHECK(std::ranges::any_of(session.problems(), [&](const auto& issue) {
+            return issue.origin == Origin::Compiler && issue.path == roomPath &&
+                issue.pointer == "/objects/0/text/font" && issue.revision == sourceRevision(badFont);
+        }));
+    }
+    REQUIRE(session.edit(roomPath, validRoom));
+    REQUIRE(fs::createDirectory(session.absolute("Build")));
+    writeText(session.absolute("Build/Hidden.sch"), good);
+    auto hidden = validGame;
+    hidden.replace(hidden.find(scriptName), std::string_view(scriptName).size(), "Build/Hidden.sch");
+    REQUIRE(session.edit(project->game, hidden));
+    REQUIRE(job.start(Operation::Run));
+    waitForExit(job);
+    CHECK(job.state() == State::Failed && !session.index().contains("Build/Hidden.sch"));
+    CHECK(std::ranges::any_of(job.events().reports, [](const auto& issue) {
+        return issue.path == "Build/Hidden.sch" && issue.message.contains("excluded");
+    }));
+    CHECK(*fs::readFile(job.archive()) == *archive);
+    auto picture = fs::readFile(path::join(ACTOR_ROOT, "Assets/Rooms/Hall/background.png"));
+    REQUIRE(picture);
+    REQUIRE(fs::writeFile(session.absolute("Build/background.png"), *picture));
+    REQUIRE(session.edit(project->game, validGame));
+    auto withImage = validRoom;
+    withImage.insert(withImage.find('{') + 1,
+        R"("layers":[{"id":"back","position":[0,0],"sprite":"Build/background.png"}],)");
+    REQUIRE(session.edit(roomPath, withImage));
+    REQUIRE(job.start(Operation::Build));
+    waitForExit(job);
+    CHECK(job.state() == State::Failed);
+    CHECK(std::ranges::any_of(job.events().reports, [](const auto& issue) {
+        return issue.message.contains("Build/background.png") && issue.message.contains("excluded");
+    }));
+    REQUIRE(session.edit(roomPath, validRoom));
+#ifndef _WIN32
+    REQUIRE(::symlink(session.absolute("Scripts").c_str(), session.absolute("Linked").c_str()) == 0);
+    auto linked = validGame;
+    linked.replace(linked.find(scriptName), std::string_view(scriptName).size(), "Linked/Game.sch");
+    REQUIRE(session.edit(project->game, linked));
+    REQUIRE(job.start(Operation::Build));
+    waitForExit(job);
+    CHECK(job.state() == State::Failed && !session.index().contains("Linked/Game.sch"));
+    REQUIRE(::unlink(session.absolute("Linked").c_str()) == 0);
+#endif
     auto missingScript = validGame;
     missingScript.replace(missingScript.find(scriptName), std::string_view(scriptName).size(), "Scripts/Absent.sch");
     REQUIRE(session.edit(project->game, missingScript));
@@ -180,7 +237,13 @@ SCHUIMM_TEST(Editor_ChildProcess)
     Process probe;
     const std::string argument = "星 café $() & | \"quoted\" \\";
     CHECK(!probe.start("relative", {}, EDITOR_TEST_ROOT));
-    REQUIRE(probe.start(TEST_PROBE, {argument}, EDITOR_TEST_ROOT));
+    const auto marker = path::join(EDITOR_TEST_ROOT, "drained-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(probe.start(TEST_PROBE, {argument, marker}, EDITOR_TEST_ROOT));
+    // Simulate a blocked GUI thread. Both writes exceed native pipe capacity.
+    for (int i = 0; i < 1500 && !fs::fileInfo(marker); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    REQUIRE(fs::fileInfo(marker));
+    REQUIRE(fs::remove(marker));
     std::string output, errors;
     auto run = [&] {
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
@@ -196,4 +259,33 @@ SCHUIMM_TEST(Editor_ChildProcess)
     REQUIRE(probe.start(TEST_PROBE, {"wait"}, EDITOR_TEST_ROOT));
     REQUIRE(probe.terminate());
     CHECK(run() > 0);
+}
+
+SCHUIMM_TEST(Editor_OrphanLease)
+{
+    using namespace std::chrono_literals;
+    auto root = path::join(EDITOR_TEST_ROOT, "orphan-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(fs::createDirectory(root, true));
+    Process parent;
+    REQUIRE(parent.start(TEST_PROBE, {"parent", root}, root));
+    for (int i = 0; i < 1500 && !fs::fileInfo(root + "/ready"); ++i) std::this_thread::sleep_for(10ms);
+    REQUIRE(fs::fileInfo(root + "/ready"));
+    REQUIRE(parent.terminate());
+    std::string output, errors;
+    std::optional<int> exit;
+    for (int i = 0; i < 1500 && !exit; ++i) {
+        exit = parent.poll(output, errors);
+        std::this_thread::sleep_for(10ms);
+    }
+    REQUIRE(exit && *exit != 0);
+    Lease next;
+    CHECK(!next.acquire(root + "/lease"));
+    next.release();
+    REQUIRE(fs::writeFile(root + "/finish", {}));
+    for (int i = 0; i < 1500; ++i) {
+        if (next.acquire(root + "/lease")) return;
+        std::this_thread::sleep_for(10ms);
+    }
+    CHECK(false);
 }

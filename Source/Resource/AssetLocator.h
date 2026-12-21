@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,10 @@ public:
     // Fails with InvalidArgument if `root` is relative and `baseDirectory` is not absolute,
     // NotFound if the root does not exist, InvalidArgument if it is not a directory.
     [[nodiscard]] static Result<AssetLocator> create(std::string_view root, std::string_view baseDirectory = {});
+    // A project build accepts only indexed regular files with the expected content.
+    using Inputs = std::map<std::string, std::uint64_t, std::less<>>;
+    void restrictInputs(Inputs inputs) { inputs_ = std::make_shared<const Inputs>(std::move(inputs)); }
+
     // Mounts the game archive `file` (absolute): its header and index are read and validated
     // now (openGameArchive: an unsupported version, a truncated or damaged file fail here), and
     // each entry is read from the file when asked for and checked against its CRC-32.
@@ -59,6 +64,8 @@ private:
     explicit AssetLocator(std::string root, std::shared_ptr<const GameArchiveIndex> archive = nullptr);
     [[nodiscard]] Error describeFailure(const AssetPath& asset, const Error& error) const;
 
+    Status checkInput(const AssetPath& asset) const;
+    std::shared_ptr<const Inputs> inputs_;
     std::string root_;
     std::shared_ptr<const GameArchiveIndex> archive_; // Immutable; shared by copies.
 };

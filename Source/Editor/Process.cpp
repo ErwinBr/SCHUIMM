@@ -2,6 +2,9 @@
 #include "Platform/FileSystem/Path.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <mutex>
+#include <thread>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -109,15 +112,78 @@ struct Process::Native {
 #else
     pid_t pid = -1;
 #endif
-    std::optional<int> exit;
+    std::mutex mutex;
+    std::optional<int> statusCode;
+    std::string out, err;
+    bool finished = false, quit = false;
+    std::thread reader;
+
+    // Retain startup output (including the player handshake) and a recent tail.
+    // The omission marker deliberately invalidates a truncated compiler stream.
+    static void bound(std::string& stream)
+    {
+        if (stream.size() > 2 * 1024 * 1024) {
+            stream.replace(128 * 1024, stream.size() - 1024 * 1024,
+                           "\n[child output omitted while editor was busy]\n");
+        }
+    }
+
+    bool pump()
+    {
+        std::lock_guard lock(mutex);
+        if (quit) return true;
+        if (!statusCode) {
+#ifdef _WIN32
+            if (WaitForSingleObject(process.h, 0) == WAIT_OBJECT_0) {
+                DWORD code = 1;
+                GetExitCodeProcess(process.h, &code);
+                statusCode = static_cast<int>(code);
+            }
+#else
+            int status = 0;
+            const auto result = waitpid(pid, &status, WNOHANG);
+            if (result > 0) statusCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+            else if (result < 0 && errno != EINTR) statusCode = -1;
+#endif
+        }
+        const bool drainedOut = drain(output.h, out);
+        const bool drainedErr = drain(errors.h, err);
+        bound(out);
+        bound(err);
+        finished = statusCode && drainedOut && drainedErr;
+        return finished;
+    }
+
+    bool stop()
+    {
+        std::lock_guard lock(mutex);
+        if (statusCode) return true;
+#ifdef _WIN32
+        return TerminateProcess(process.h, 1) || WaitForSingleObject(process.h, 0) == WAIT_OBJECT_0;
+#else
+        return kill(pid, SIGKILL) == 0 || errno == ESRCH;
+#endif
+    }
+
+    ~Native()
+    {
+        if (!reader.joinable()) return;
+        {
+            std::lock_guard lock(mutex);
+            quit = true;
+        }
+        reader.join();
+    }
 };
 
 Process::Process() = default;
 Process::~Process()
 {
-    if (!child_ || child_->exit) return;
+    if (!child_) return;
     closeInput();
     if (!terminate()) return;
+    std::lock_guard lock(child_->mutex);
+    if (child_->statusCode) return;
 #ifdef _WIN32
     WaitForSingleObject(child_->process.h, 3000);
 #else
@@ -125,8 +191,10 @@ Process::~Process()
 #endif
 }
 
-Status Process::start(const std::string& executable, const std::vector<std::string>& arguments, const std::string& directory)
+Status Process::start(const std::string& executable, const std::vector<std::string>& arguments, const std::string& directory,
+                      const Lease* lease)
 {
+    if (lease && lease->handle_ == -1) return makeError(ErrorCode::InvalidState, "No build lease.");
     if (child_ || !path::isAbsolute(executable) || !path::isAbsolute(directory))
         return makeError(ErrorCode::InvalidArgument, "Process busy or paths not absolute.");
     if (executable.contains('\0') || directory.contains('\0') ||
@@ -143,14 +211,34 @@ Status Process::start(const std::string& executable, const std::vector<std::stri
 #ifdef _WIN32
     auto command = quoteArgument(executable);
     for (const auto& arg : arguments) command += L" " + quoteArgument(arg);
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
+    End inherited;
+    if (lease && !DuplicateHandle(GetCurrentProcess(), reinterpret_cast<HANDLE>(lease->handle_),
+                                  GetCurrentProcess(), &inherited.h, 0, TRUE, DUPLICATE_SAME_ACCESS))
+        return makeError(ErrorCode::PlatformFailure, "Cannot share build lease.");
+    // Restrict inheritance to this child's streams and optional output lease.
+    HANDLE handles[]{input.h, output.h, errors.h, inherited.h};
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<std::byte> storage(size);
+    STARTUPINFOEXW extended{};
+    extended.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    if (!InitializeProcThreadAttributeList(extended.lpAttributeList, 1, 0, &size))
+        return makeError(ErrorCode::PlatformFailure, "Cannot initialise child handle list.");
+    struct Attributes {
+        LPPROC_THREAD_ATTRIBUTE_LIST list;
+        ~Attributes() { DeleteProcThreadAttributeList(list); }
+    } attributes{extended.lpAttributeList};
+    if (!UpdateProcThreadAttribute(attributes.list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles,
+                                   (lease ? 4u : 3u) * sizeof(HANDLE), nullptr, nullptr))
+        return makeError(ErrorCode::PlatformFailure, "Cannot set child handle list.");
+    auto& startup = extended.StartupInfo;
+    startup.cb = sizeof(extended);
     startup.dwFlags = STARTF_USESTDHANDLES;
     startup.hStdInput = input.h;
     startup.hStdOutput = output.h;
     startup.hStdError = errors.h;
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(wide(executable).c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+    if (!CreateProcessW(wide(executable).c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
                         nullptr, wide(directory).c_str(), &startup, &process))
         return makeError(ErrorCode::PlatformFailure, "Cannot start " + executable + " (Windows " + std::to_string(GetLastError()) + ")");
     CloseHandle(process.hThread);
@@ -161,10 +249,13 @@ Status Process::start(const std::string& executable, const std::vector<std::stri
     args.push_back(nullptr);
     auto** argv = args.data();
     const auto* cwd = directory.c_str();
+    const int lock = lease ? static_cast<int>(lease->handle_) : -1;
     const auto pid = fork();
     if (pid < 0) return makeError(ErrorCode::PlatformFailure, "Cannot start " + executable);
     if (!pid) {
-        if (dup2(input.h, 0) >= 0 && dup2(output.h, 1) >= 0 && dup2(errors.h, 2) >= 0 && chdir(cwd) == 0)
+        // F_DUPFD creates a non-CLOEXEC reference above stderr, even if the
+        // original lease occupied a closed standard descriptor.
+        if ((lock < 0 || fcntl(lock, F_DUPFD, 3) >= 0) && dup2(input.h, 0) >= 0 && dup2(output.h, 1) >= 0 && dup2(errors.h, 2) >= 0 && chdir(cwd) == 0)
             execv(argv[0], argv);
         constexpr char message[] = "Cannot execute bundled tool. Check permissions and installation.\n";
         const auto ignored = write(2, message, sizeof(message) - 1);
@@ -174,6 +265,18 @@ Status Process::start(const std::string& executable, const std::vector<std::stri
     child->pid = pid;
 #endif
     child_ = std::move(child);
+    try {
+        child_->reader = std::thread([native = child_.get()] {
+            while (!native->pump()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        });
+    } catch (const std::system_error&) {
+        child_->stop();
+#ifndef _WIN32
+        while (waitpid(child_->pid, nullptr, 0) < 0 && errno == EINTR) {}
+#endif
+        child_.reset();
+        return makeError(ErrorCode::PlatformFailure, "Cannot start process monitor.");
+    }
     return {};
 }
 
@@ -181,39 +284,23 @@ void Process::closeInput() { if (child_) child_->input.reset(); }
 
 bool Process::terminate()
 {
-    if (!child_ || child_->exit) return true;
-#ifdef _WIN32
-    return TerminateProcess(child_->process.h, 1) || WaitForSingleObject(child_->process.h, 0) == WAIT_OBJECT_0;
-#else
-    return kill(child_->pid, SIGKILL) == 0 || errno == ESRCH;
-#endif
+    return !child_ || child_->stop();
 }
 
 std::optional<int> Process::poll(std::string& output, std::string& errors)
 {
     if (!child_) return {};
-    auto& c = *child_;
-    if (!c.exit) {
-#ifdef _WIN32
-        if (WaitForSingleObject(c.process.h, 0) == WAIT_OBJECT_0) {
-            DWORD code = 1;
-            GetExitCodeProcess(c.process.h, &code);
-            c.exit = static_cast<int>(code);
-        }
-#else
-        int status = 0;
-        const auto result = waitpid(c.pid, &status, WNOHANG);
-        if (result > 0) c.exit = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-        else if (result < 0 && errno != EINTR) c.exit = -1;
-#endif
+    std::optional<int> result;
+    {
+        std::lock_guard lock(child_->mutex);
+        output += child_->out;
+        errors += child_->err;
+        child_->out.clear();
+        child_->err.clear();
+        if (child_->finished) result = child_->statusCode;
     }
-    const bool done = drain(c.output.h, output);
-    if (drain(c.errors.h, errors) && done && c.exit) {
-        const auto code = c.exit;
-        child_.reset();
-        return code;
-    }
-    return {};
+    if (result) child_.reset();
+    return result;
 }
 
 Lease::~Lease() { release(); }

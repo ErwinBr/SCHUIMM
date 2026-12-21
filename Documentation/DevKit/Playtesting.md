@@ -56,6 +56,7 @@ org.schuimm.devkit/
   Builds/<key>.lock
   Builds/<key>/
     Project
+    Inputs.json
     CompiledAssets/
       Objects/
       Records/
@@ -70,7 +71,7 @@ org.schuimm.devkit/
 
 This layout keeps generated files outside the ordinary project and source
 control even when the descriptor directory is the asset root. Reserve the cache
-tree for the compiler. Cleaning keeps the owner file and lock and leaves all
+tree for the compiler. Cleaning removes Inputs.json, keeps the owner file and lock and leaves all
 playtesting data intact. The game archive is the normal SCHUIMM format.
 A build does not change resource references to point into this directory.
 
@@ -87,6 +88,10 @@ the DevKit are planned for Part V.
 
 * If a host tool is absent, restore the matching [Tools directory](Building.md).
   The editor never searches PATH or chooses another game archive.
+* If a dependency is missing or excluded, check the exact name and case.
+  Place the original file under the asset root outside reserved directories
+  such as Build and Cache. Replace links with regular files and update the
+  resource reference.
 * If an input changes externally, refresh, resolve conflicts and build again.
   A report marked out of date can still locate unchanged text. It no longer
   describes the whole current game.

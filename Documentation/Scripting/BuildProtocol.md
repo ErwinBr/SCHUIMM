@@ -1,12 +1,20 @@
 # schuimmc build events, version 1
 
 Use the host compiler as a child process with the following argument vector.
-Pass each path as a single argument. `--events` is the first option. The four
+Pass each path as a single argument. `--events` is the first option. The four required
 option/value pairs may follow in any order, exactly once each.
 
 ```text
 schuimmc --events --game Harbour.game.json --assets /project/Assets --compiled-assets /cache/CompiledAssets --archive /cache/Game.schuimm
 ```
+
+The DevKit adds a fifth pair, `--inputs /cache/Inputs.json`. This optional
+UTF-8 JSON object maps exact asset-relative paths to unsigned 64-bit FNV-1a
+fingerprints of their original bytes. For example, an empty script has the
+entry `{"Scripts/Empty.sch":14695981039346656037}`. When supplied, the
+compiler rejects unlisted dependencies, links, non-regular inputs and content
+mismatches. Keep the manifest private to the build. Omit this option for
+ordinary standalone builds.
 
 The game name is an asset-relative path. The other paths are absolute.
 Use a private cache and archive per project. This mode performs an optimised

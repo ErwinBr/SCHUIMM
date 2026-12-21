@@ -46,8 +46,12 @@ calling thread and checks cancellation between files.
 ## Build ownership and lifetime
 
 `ResourceDesk` owns one `editor::Build` per attached session. It maps menu,
-toolbar and keyboard actions to the same operations. A 50 ms timer drains
-bounded chunks of stdout and stderr. The existing watcher and document timer
+toolbar and keyboard actions to the same operations. A private monitor drains
+stdout and stderr and watches for exit independently of the GUI. A 50 ms
+timer transfers buffered output and applies state changes on the GUI thread.
+Modal commands can defer session work without blocking the child. Each
+stream buffers up to 2 MiB between transfers. Overflow preserves the opening
+and recent output with an omission marker that fails compiler framing. The existing watcher and document timer
 continue reconciling the inventory. Build and playtesting operations use no
 callbacks into a closed project.
 
@@ -55,8 +59,10 @@ callbacks into a closed project.
 build number, [event stream](../Scripting/BuildProtocol.md) and process. It
 refreshes the session, checks conflicts and calls the existing Save All before
 starting the compiler. An OS file lease protects the generated directory through
-the end of the player session. Only the local, marked project cache and archive
-are eligible for cleaning. Links, reparse points, unexpected cache roots and
+the end of the player session. Each child inherits a reference to the same
+locked file description (POSIX flock) or exclusive file handle (Windows).
+A parent crash leaves surviving tools protected until their handles close.
+Cleaning targets only the owned cache, input manifest and archive. Links, reparse points, unexpected cache roots and
 multiply linked cache files fail preflight. Use a private, trusted local
 filesystem. The checks cannot exclude a second writer racing a checked path.
 
@@ -70,7 +76,13 @@ Saving, directory inspection, final inventory refresh and archive index decoding
 are synchronous and can take time on large projects.
 
 The pre-build inventory captures paths, file identities, modification times and
-content fingerprints. The final refresh rechecks these before launch. Changes
+content fingerprints. The editor publishes Inputs.json with exact relative
+paths and fingerprints of eligible files. The compiler checks membership and
+each path component before reading and checks the actual bytes against that
+fingerprint, including on incremental builds. Script, resource and media
+reads use the same restricted asset locator. Resource revisions for cross-file
+errors come from the decoder input or the source read before cache reuse.
+The final refresh rechecks these before launch. Changes
 to any indexed asset conservatively invalidate the result, including edits to
 other scripts with global declarations. The player runs from the archive and
 continues using it after editor changes. These checks run against a live filesystem. An external edit restored between observations

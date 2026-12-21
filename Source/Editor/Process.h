@@ -6,12 +6,15 @@
 #include <vector>
 
 namespace schuimm::editor {
-// Single owner. poll() drains both pipes in bounded slices before reporting exit.
+class Lease;
+// A private monitor drains both streams and reaps the child even when the GUI
+// cannot pump timers. poll() transfers buffered output before reporting exit.
 class Process {
 public:
     Process();
     ~Process();
-    Status start(const std::string& executable, const std::vector<std::string>& arguments, const std::string& directory);
+    Status start(const std::string& executable, const std::vector<std::string>& arguments, const std::string& directory,
+                 const Lease* lease = nullptr);
     std::optional<int> poll(std::string& output, std::string& errors);
     void closeInput();
     bool terminate();
@@ -20,7 +23,7 @@ private:
     std::unique_ptr<Native> child_;
 };
 
-// The kernel releases this lease even after a crash.
+// Each tool inherits the same kernel lease. Only the last close releases it.
 class Lease {
 public:
     Lease() = default;
@@ -29,6 +32,7 @@ public:
     bool acquire(const std::string& path);
     void release();
 private:
+    friend class Process;
     std::intptr_t handle_ = -1;
 };
 } // namespace schuimm::editor
