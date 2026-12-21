@@ -1,4 +1,5 @@
 #include "Dialogs.h"
+#include <wx/spinctrl.h>
 #include "Design.h"
 #include "Platform/FileSystem/Path.h"
 #include <array>
@@ -70,8 +71,10 @@ Candidate associate(wxWindow* parent)
     return editor::associateGame(file, path::fileName(root), game.substr(root.size()+1));
 }
 
-bool preferences(wxWindow* parent, std::string& appearance)
+bool preferences(wxWindow* parent, schuimm::editor::Preferences& prefs)
 {
+    auto& appearance = prefs.appearance;
+    auto source = prefs.source;
     wxDialog dialog(parent, wxID_ANY, "Preferences");
     auto* layout = new wxBoxSizer(wxVERTICAL);
     const int pad = dialog.FromDIP(margin);
@@ -88,6 +91,26 @@ bool preferences(wxWindow* parent, std::string& appearance)
     theme->Enable(selectable);
     theme->SetSelection(!selectable ? 0 : appearance == "dark" ? 2 : appearance == "light" ? 1 : 0);
     property(fields, theme, "Appearance");
+    auto number = [&](const char* label, int value, int lo, int hi) {
+        auto* field = new wxSpinCtrl(&dialog, wxID_ANY);
+        field->SetRange(lo, hi);
+        field->SetValue(value);
+        property(fields, field, label);
+        return field;
+    };
+    auto* size = number("Source font size", source.points, 8, 36);
+    auto* width = number("Tab display width", source.tabs, 1, 12);
+    auto option = [&](const char* label, bool& value) {
+        auto* field = new wxCheckBox(&dialog, wxID_ANY, label);
+        field->SetValue(value);
+        field->Bind(wxEVT_CHECKBOX, [&value](wxCommandEvent& event) { value = event.IsChecked(); });
+        property(fields, field, "Source");
+    };
+    option("Line numbers", source.numbers);
+    option("Show whitespace", source.whitespace);
+    option("Highlight current line", source.current);
+    option("Wrap text", source.wrap);
+    option("Script folding", source.folding);
     auto* clear = new wxCheckBox(&dialog, wxID_ANY, "Clear recent projects on OK");
     property(fields, clear, "History");
     layout->Add(fields, 1, wxALL | wxEXPAND, pad);
@@ -98,6 +121,10 @@ bool preferences(wxWindow* parent, std::string& appearance)
     appearance = std::array{"system", "light", "dark"}[static_cast<std::size_t>(theme->GetSelection())];
     applyAppearance(appearance);
 #endif
+    source.points = size->GetValue();
+    source.tabs = width->GetValue();
+    prefs.source = source;
+    notifyAppearance();
     return clear->IsChecked();
 }
 } // namespace kit

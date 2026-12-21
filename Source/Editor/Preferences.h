@@ -5,7 +5,13 @@
 
 namespace schuimm::editor {
 
+struct SourcePreferences {
+    int points = 12, tabs = 4;
+    bool numbers = true, whitespace = false, current = true, wrap = false, folding = true;
+};
+
 struct Preferences {
+    SourcePreferences source;
     int x = 0, y = 0, width = 1180, height = 780;
     bool placed = false, maximised = false;
     std::string appearance = "system";

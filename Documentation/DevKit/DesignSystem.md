@@ -43,3 +43,11 @@ and text colours. Keep selection, focus and disabled
 colours tied to system roles. Repaint custom grids and overlays on notification.
 The preview resolves Canvas for both the scene surround and the presentation
 border every frame. Changing the theme preserves its context and device.
+
+## Source controls
+
+JSON and [script](Scripts.md) editors use the code font, system text and window
+colours and native selection colours. Refresh Scintilla styles, caret, fold markers
+and indicators when the appearance changes. Keep token styling separate from
+diagnostic indicators. Pair error squiggles and warning dots with text in Problems.
+Use the workspace tree and report list conventions for the outline and search results.

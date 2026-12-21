@@ -136,10 +136,15 @@ SCHUIMM_TEST(Editor_Preferences)
     CHECK(prefs.recent.size() == 2);
     prefs.appearance = "dark";
     prefs.placed = true;
+    prefs.source.points = 16;
+    prefs.source.tabs = 6;
+    prefs.source.numbers = false;
+    prefs.source.wrap = true;
     prefs.x = -20;
     prefs.layout = "layout2|name=Output;|";
     REQUIRE(savePreferences(file, prefs));
     auto restored = loadPreferences(file);
+    CHECK(restored.source.points == 16 && restored.source.tabs == 6 && !restored.source.numbers && restored.source.wrap);
     CHECK(restored.x == -20 && restored.appearance == "dark" && restored.layout == prefs.layout);
     REQUIRE(restored.recent.size() == 1);
     CHECK(restored.recent.front() == p->descriptor);

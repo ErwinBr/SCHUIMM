@@ -11,8 +11,6 @@
 
 namespace schuimm::script {
 
-namespace {
-
 const std::unordered_map<std::string_view, TokenKind>& keywords()
 {
     static const std::unordered_map<std::string_view, TokenKind> table{
@@ -26,6 +24,8 @@ const std::unordered_map<std::string_view, TokenKind>& keywords()
     };
     return table;
 }
+
+namespace {
 
 bool isIdentifierStart(char c) noexcept { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
 bool isDigit(char c) noexcept { return c >= '0' && c <= '9'; }

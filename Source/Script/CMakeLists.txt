@@ -1,4 +1,4 @@
-# Scripting: three platform-independent libraries (no platform, graphics or audio dependency).
+# Scripting: platform-independent libraries (no platform, graphics or audio dependency).
 #
 #   schuimm_script_bytecode   <- schuimm_core              format, opcodes, shared semantics, reader/validator
 #   schuimm_script_compiler   <- schuimm_script_bytecode   source -> tokens -> AST -> types -> IR -> bytecode
@@ -18,22 +18,25 @@ add_library(Schuimm::ScriptBytecode ALIAS schuimm_script_bytecode)
 target_link_libraries(schuimm_script_bytecode PUBLIC Schuimm::Core)
 schuimm_configure_target(schuimm_script_bytecode)
 
+# Shared source coordinates, tokens and diagnostics. No parser or code generator.
+add_library(schuimm_script_lexer STATIC Compiler/Lexer.cpp Compiler/Token.cpp
+    Compiler/Diagnostics.cpp Compiler/SourceFile.cpp)
+add_library(Schuimm::ScriptLexer ALIAS schuimm_script_lexer)
+target_link_libraries(schuimm_script_lexer PUBLIC Schuimm::Core)
+schuimm_configure_target(schuimm_script_lexer)
+
 add_library(schuimm_script_compiler STATIC
     Compiler/AstPrinter.cpp
     Compiler/CodeGen.cpp
     Compiler/Compiler.cpp
-    Compiler/Diagnostics.cpp
     Compiler/Ir.cpp
     Compiler/IrBuilder.cpp
-    Compiler/Lexer.cpp
     Compiler/Optimizer.cpp
     Compiler/Parser.cpp
-    Compiler/SourceFile.cpp
-    Compiler/Token.cpp
     Compiler/TypeChecker.cpp
     Compiler/Types.cpp)
 add_library(Schuimm::ScriptCompiler ALIAS schuimm_script_compiler)
-target_link_libraries(schuimm_script_compiler PUBLIC Schuimm::ScriptBytecode)
+target_link_libraries(schuimm_script_compiler PUBLIC Schuimm::ScriptBytecode Schuimm::ScriptLexer)
 schuimm_configure_target(schuimm_script_compiler)
 
 add_library(schuimm_script_runtime STATIC

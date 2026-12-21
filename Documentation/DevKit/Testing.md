@@ -19,7 +19,8 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1024x24 -
 | DevKit compilation | Validates the wx and engine link on the selected platform. |
 | EditorTests | Headless project, inventory, reference, editing, validation, recovery and preferences checks. Includes injected transaction and rollback failures, simulated rename hints, combined external moves and edits, deferred recovery in open tabs, blocked checkpoint writes and strict resource suffixes. |
 | BareGame | Generates a fresh project, edits resolution through the property API, saves, runs `schuimmc --compiled-assets … --archive …` and launches the archive with a five-frame limit and audio disabled through the existing game player. No icon or branding step. |
-| DevKit-actor | Opens ActorDemo, switches explorer views and visits each JSON family in source and structured modes without publishing changes. |
+| DevKit-actor | Opens ActorDemo, switches explorer views and visits each JSON family in source and structured modes and each script in the source editor without publishing changes. |
+| DevKit-scripts | Opens a bare project script via the explorer, follows a resource link, checks outline, completion, history, folding, indentation, appearance, UTF-8 search and synthetic warning navigation, cancels closing and saves. |
 | DevKit-documents | Edits a temporary project, checks shared undo and exact selection of a nested decoder error, moves a room and tests an external conflict. Simulates picker input and cancellation of a close with unsaved edits. |
 | DevKit-workspace | Starts wx, checks panes, restores saved and corrupt layouts, creates, closes and reopens a temporary project and exits. |
 | DevKit-failure and backend | Inject failure before any GL operations. Verify the message and create, close and reopen a project. |
@@ -71,4 +72,9 @@ for a change in the effective Canvas colour and checks the existing controls.
 7. With the document modified, edit its file externally. Check both versions before choosing how to resolve the conflict. Move a referenced file outside the editor and decline repair, then locate it and confirm repair. Verify the affected paths and undo the repair.
 8. With a disposable unsaved edit, wait for a checkpoint and terminate the test instance. Defer recovery on the next launch, reopen the recovery list, restore and save. Verify the original file changed only on explicit save.
 
-Build, playtesting and export commands remain outside Part II. The sample scene is a renderer diagnostic. Artwork and fonts for games remain the designer's choice.
+9. In a bare project and a disposable copy of ActorDemo, follow a script link with F12. Check the [script commands](Scripts.md), including signature tips, selection indentation, replace and previous match. Repeat under light and dark appearance where available. Check caret and selection contrast after changing font size and tab width.
+10. Add the same Unicode phrase to a script and JSON tab. Find both before Save All. Move the dirty script and verify the referring resource and saved script separately. Undo, then test an external rename combined with an external edit. Resolve before repairing references. Repeat the recovery check with unfinished script text and a deferred copy.
+
+The headless `Editor_Script*` cases cover document lifecycle, moves, conflicts, recovery, tolerant analysis, API metadata, search and diagnostic freshness. Compiler reports are synthetic until Part IV.
+
+Build, playtesting and export commands remain outside Part III. The sample scene is a renderer diagnostic. Artwork and fonts for games remain the designer's choice.

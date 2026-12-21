@@ -2,9 +2,11 @@
 
 `schuimm_script_compiler` (`Source/Script/Compiler`) turns source text into a bytecode
 [module](Bytecode.md): one file on its own, or the scripts of a whole game into one program
-([Project compilation](#project-compilation)). It depends only on `schuimm_core` and `schuimm_script_bytecode`: no
+([Project compilation](#project-compilation)). It depends on `schuimm_core`, `schuimm_script_bytecode` and the shared `schuimm_script_lexer`. It includes no
 platform, graphics or audio code, no file I/O, and nothing of the game runtime. The game does not
 link it; scripts are compiled ahead of time with `schuimmc`.
+
+The [DevKit](../DevKit/Scripts.md) shares source locations, tokens, diagnostics, the keyword table and tokenisation through `Schuimm::ScriptLexer`. Parsing, type checking and code generation stay in the compiler.
 
 ## Pipeline
 

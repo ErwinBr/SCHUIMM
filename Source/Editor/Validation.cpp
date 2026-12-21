@@ -148,8 +148,8 @@ std::vector<std::string> Session::dependents(const std::string& path) const
 
 void Session::validate()
 {
-    ++revision_;
-    problems_.clear();
+    std::erase_if(problems_, [](const auto& p) { return p.origin != Origin::Compiler; });
+    validateScripts();
     std::map<std::string, std::string> spelling;
     for (auto& [path, entry] : index_) {
         entry.reachable = entry.registered = false;

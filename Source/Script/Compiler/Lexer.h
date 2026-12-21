@@ -6,6 +6,7 @@
 
 #include <string_view>
 #include <vector>
+#include <unordered_map>
 
 namespace schuimm::script {
 
@@ -21,6 +22,8 @@ namespace schuimm::script {
 //   * At the end of the file a final Newline and Dedents back to level 0 are emitted.
 //   * Tabs anywhere else, outside string literals and comments, are an error.
 [[nodiscard]] std::vector<Token> tokenize(const SourceFile& source, Diagnostics& diagnostics);
+
+[[nodiscard]] const std::unordered_map<std::string_view, TokenKind>& keywords();
 
 // Whether `text` would be read as one identifier token: a letter or '_' followed by letters,
 // digits and '_', and not a keyword.

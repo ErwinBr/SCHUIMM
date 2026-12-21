@@ -1,5 +1,6 @@
 #pragma once
 #include "Properties.h"
+#include "Editor/Preferences.h"
 #include <wx/stc/stc.h>
 #include <wx/treectrl.h>
 #include <wx/simplebook.h>
@@ -8,11 +9,22 @@ namespace kit {
 class DocumentPage final : public wxPanel {
 public:
     DocumentPage(wxWindow* parent, schuimm::editor::Session& owner,
-                 std::shared_ptr<schuimm::editor::Document> document, std::function<void()> changed);
+                 std::shared_ptr<schuimm::editor::Document> document,
+                 const schuimm::editor::SourcePreferences& prefs, std::function<void()> changed);
     std::shared_ptr<schuimm::editor::Document> doc;
     void sync();
     void navigate(const schuimm::editor::Problem& problem);
-    void find(bool replace);
+    void find(bool replace, bool all = false);
+    void repeat(bool backwards);
+    void complete();
+    void signature();
+    void indent(bool out);
+    bool selectSymbol(std::size_t index);
+    void setupSource();
+    void refreshStyle();
+    void renderScript();
+    void updateCaret();
+    bool script() const { return script_; }
     void goTo();
     void showSource(bool visible);
     wxStyledTextCtrl* editor() { return source_; }
@@ -22,7 +34,11 @@ private:
     std::function<void()> changed_;
     wxStyledTextCtrl* source_;
     wxTreeCtrl* tree_;
-    wxChoice* mode_;
+    const schuimm::editor::SourcePreferences& prefs_;
+    bool script_ = false, choosing_ = false;
+    wxStaticText* position_ = nullptr;
+    std::vector<wxTreeItemId> symbols_;
+    wxChoice* mode_ = nullptr;
     wxSimplebook* pages_;
     wxStaticText* state_;
     bool syncing_ = false;

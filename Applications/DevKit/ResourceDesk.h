@@ -7,7 +7,7 @@
 namespace kit {
 class ResourceDesk final : public wxPanel {
 public:
-    ResourceDesk(wxWindow* parent, wxNotebook* book);
+    ResourceDesk(wxWindow* parent, wxNotebook* book, const schuimm::editor::SourcePreferences& prefs);
     static void menus(wxMenuBar* bar, wxMenu* file);
     void connect(wxTextCtrl* inspector, wxTextCtrl* problems);
     bool command(int id);
@@ -15,6 +15,7 @@ public:
     void attach(std::unique_ptr<schuimm::editor::Session> session);
     void activated();
     bool smoke();
+    bool scriptSmoke();
     bool inspectDemo();
 private:
     using Session = schuimm::editor::Session;
@@ -41,7 +42,13 @@ private:
     void importFiles(const wxArrayString& files);
     void moveFile(const std::string& from, const std::string& to);
     void showProblem();
+    bool jumpTo(const schuimm::editor::Problem& target);
+    std::vector<schuimm::editor::Problem> displayed_;
+    bool resourcePending_ = false;
+    const schuimm::editor::SourcePreferences& prefs_;
     wxNotebook* book_;
+    void findFiles();
+    void related();
     wxTextCtrl *inspector_ = nullptr, *problems_ = nullptr;
     wxChoice* view_;
     wxSearchCtrl* search_;

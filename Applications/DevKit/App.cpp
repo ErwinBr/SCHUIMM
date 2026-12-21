@@ -80,7 +80,7 @@ public:
         book_->AddPage(home, "Overview");
         for (int i = 0; i < 4; ++i) {
             auto& panel = panes_[i];
-            if (i == 0) panel = desk_ = new ResourceDesk(this, book_);
+            if (i == 0) panel = desk_ = new ResourceDesk(this, book_, prefs_.source);
             else panel = panels_[i] = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
                                                      wxTE_READONLY | wxTE_MULTILINE | wxBORDER_NONE | (i == 3 ? wxTE_DONTWRAP : 0));
             auto info = wxAuiPaneInfo().Name(names[i]).Caption(names[i]).CloseButton().MinSize(FromDIP(wxSize(110, 75)));
@@ -340,7 +340,7 @@ private:
             case wxID_EXIT: Close(); break;
             case ResetLayout: prefs_.layout.clear(); restore(); break;
             case wxID_PREFERENCES:
-                if (preferences(this, prefs_.appearance)) {
+                if (preferences(this, prefs_)) {
                     prefs_.recent.clear();
                     updateRecent();
                 }
@@ -397,6 +397,8 @@ private:
                 if (wxTheApp->argc < 3) return finish(false);
                 return finish(open(editor::loadProject(utf8(wxTheApp->argv[2]))) && desk_->inspectDemo());
             }
+            if (mode_ == "--test-scripts")
+                return finish(createTestProject() && desk_->scriptSmoke() && closeProject());
             if (mode_ == "--test-documents") {
                 if (!createTestProject() || !desk_->smoke()) return finish(false);
                 preview();
@@ -569,6 +571,8 @@ private:
     {
         if (testProject_) {
             const auto root = path::parent(testProject_->descriptor);
+            if (mode_ == "--test-scripts" && !fs::remove(path::join(root, "Assets/Scripts/Example file.sch")))
+                ok = false;
             for (const auto& file : {testProject_->descriptor, testProject_->gameFile(), path::join(root, ".gitignore"),
                                     path::join(root, "Assets/Scripts/Game.sch"), path::join(root, "Assets/Rooms/Start.room.json"),
                                     path::join(root, "Assets/Scripts"), path::join(root, "Assets/Rooms"),

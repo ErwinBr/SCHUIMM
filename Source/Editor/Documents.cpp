@@ -29,8 +29,8 @@ Result<std::shared_ptr<Document>> Session::open(const std::string& path)
             if (stamp->sameFile(e.stamp)) { name = key; break; }
     }
     if (docs_.contains(name)) return docs_.at(name);
-    if (!index_.contains(name) || !fold(name).ends_with(".json") || index_.at(name).kind == Kind::Folder)
-        return makeError(ErrorCode::InvalidArgument, "Choose an indexed JSON document.");
+    if (!index_.contains(name) || !editable(name) || index_.at(name).kind == Kind::Folder)
+        return makeError(ErrorCode::InvalidArgument, "Choose an indexed JSON or script document.");
     if (stamp->links > 1) return makeError(ErrorCode::InvalidState, "Hard-linked files are protected.");
     auto content = readText(absolute(name));
     if (!content) return std::unexpected(content.error());
@@ -41,6 +41,7 @@ Result<std::shared_ptr<Document>> Session::open(const std::string& path)
     doc->text = doc->baseline = std::move(*content);
     doc->model = analyse(name, doc->text);
     docs_[name] = doc;
+    if (classify(name) == Kind::Script) validateScripts();
     ++revision_;
     return doc;
 }
@@ -86,6 +87,26 @@ void Session::record(Command command)
     prune();
 }
 
+Status Session::replaceAll(const std::string& path, std::string_view term, std::string_view replacement)
+{
+    if (!docs_.contains(path) || term.empty())
+        return makeError(ErrorCode::InvalidArgument, "Choose an open document and enter search text.");
+    std::string_view remaining = docs_.at(path)->text;
+    std::string result;
+    for (;;) {
+        const auto pos = remaining.find(term);
+        const auto prefix = remaining.substr(0, pos);
+        if (prefix.size() > textLimit - result.size() ||
+            (pos != remaining.npos && replacement.size() > textLimit - result.size() - prefix.size()))
+            return makeError(ErrorCode::InvalidArgument, "Replacement would exceed the 8 MiB document limit.");
+        result.append(prefix);
+        if (pos == remaining.npos) break;
+        result.append(replacement);
+        remaining.remove_prefix(pos + term.size());
+    }
+    return edit(path, std::move(result));
+}
+
 Status Session::edit(const std::string& path, std::string text, bool typing)
 {
     if (!docs_.contains(path)) return makeError(ErrorCode::InvalidState, "Open the document first.");
@@ -95,7 +116,7 @@ Status Session::edit(const std::string& path, std::string text, bool typing)
         return makeError(ErrorCode::InvalidArgument, "Use UTF-8 text up to 8 MiB without NUL.");
     const auto time = now();
     if (typing && typed_ && time - typed_ < 650 && cursor_ && cursor_ == history_.size() &&
-        history_.back().path == path && doc.modified()) {
+        history_.back().path == path) {
         history_.back().after = text;
     } else {
         Command command;
@@ -106,6 +127,7 @@ Status Session::edit(const std::string& path, std::string text, bool typing)
         record(std::move(command));
     }
     typed_ = typing ? time : 0;
+    std::erase_if(problems_, [&](const auto& issue) { return issue.path == path && issue.revision.has_value(); });
     doc.text = std::move(text);
     doc.model = analyse(path, doc.text);
     ++revision_;
@@ -126,7 +148,7 @@ Status Session::save(const std::string& path)
     auto& doc = *docs_.at(path);
     if (doc.missing || doc.conflict)
         return makeError(ErrorCode::InvalidState, "Resolve the conflict or save a separate copy of " + path);
-    if (!doc.modified()) return {};
+    if (!doc.modified()) { endTyping(); return {}; }
     auto unchanged = [&]() -> Status {
         if (auto s = guard(); !s) return s;
         if (auto s = checkChain(project_.assetRoot(), path); !s) {
@@ -311,7 +333,7 @@ Result<std::vector<Recovery>> Session::recoveries(bool deferredOnly) const
         auto asset = AssetPath::parse(copy.path);
         const auto prefix = std::to_string(fnv1a64(copy.path)) + ".";
         if (!asset || asset->string() != copy.path || !file.name.starts_with(prefix) || copy.text.size() > textLimit ||
-            copy.baseline.size() > textLimit || !fold(copy.path).ends_with(".json") ||
+            copy.baseline.size() > textLimit || !editable(copy.path) ||
             copy.text.find('\0') != copy.text.npos) copy.path.clear();
         result.push_back(std::move(copy));
     }

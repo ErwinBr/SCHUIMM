@@ -529,3 +529,177 @@ SCHUIMM_TEST(Editor_StrictNamesAndDiagnosticPointers)
         return p.path == start && p.pointer == "/extra.a~1b~0c";
     }));
 }
+
+SCHUIMM_TEST(Editor_ScriptDocuments)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string file = "Scripts/Game.sch";
+    auto doc = *s.open(file);
+    CHECK(*s.open(file) == doc);
+    auto room = *s.open(start);
+    const auto unchanged = fs::fileStamp(s.absolute(file));
+    REQUIRE(s.save(file));
+    CHECK(*fs::fileStamp(s.absolute(file)) == *unchanged);
+    const std::string invalid = "func café(:\r\n\tprint(\"半";
+    REQUIRE(s.edit(file, invalid));
+    REQUIRE(s.edit(start, room->text + " "));
+    REQUIRE(s.checkpoint());
+    CHECK(s.recoveries()->size() == 2);
+    Session next(ex.project, path::join(ex.base, "Recovery"));
+    REQUIRE(next.refresh());
+    auto copies = *next.recoveries(true);
+    for (const auto& copy : copies) {
+        if (copy.path == file) REQUIRE(next.recover(copy));
+    }
+    CHECK(next.source(file) == invalid);
+    CHECK(next.documents().at(file)->modified());
+    CHECK(next.recoveries(true)->size() == 1);
+    CHECK(!s.close(file));
+    REQUIRE(s.saveAll());
+    CHECK(!room->modified() && !doc->modified());
+    CHECK(get(s.absolute(file)) == invalid);
+    REQUIRE(s.undo());
+    CHECK(room->modified() && !doc->modified());
+    REQUIRE(s.undo());
+    CHECK(doc->modified());
+    REQUIRE(s.redo());
+    CHECK(!doc->modified() && doc->text == invalid);
+    REQUIRE(s.close(file));
+    CHECK(room->modified());
+}
+
+SCHUIMM_TEST(Editor_ScriptRelocation)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string name = "Scripts/Game.sch", moved = "Scripts/Été game.sch", other = "Other.sch";
+    auto doc = *s.open(name);
+    const auto disk = doc->text;
+    REQUIRE(s.edit(name, disk + "# unsaved"));
+    REQUIRE(s.checkpoint());
+    REQUIRE(s.move(name, moved));
+    CHECK(doc == *s.open(moved));
+    CHECK(doc->modified() && doc->text == disk + "# unsaved");
+    CHECK(get(s.absolute(moved)) == disk);
+    CHECK(get(ex.project.gameFile()).find(moved) != std::string::npos);
+    REQUIRE(s.undo());
+    CHECK(doc->path == name && doc->modified());
+    REQUIRE(s.undo());
+    CHECK(doc->text == disk);
+    REQUIRE(s.redo());
+    REQUIRE(s.redo());
+    REQUIRE(fs::rename(s.absolute(moved), s.absolute(other)));
+    put(s.absolute(other), "# changed");
+    REQUIRE(s.refresh());
+    CHECK(doc->missing && !s.save(moved));
+    REQUIRE(s.confirmRelocation(moved, other));
+    CHECK(doc->path == other && doc->modified() && doc->conflict);
+    CHECK(!s.save(other));
+    CHECK(!s.move(moved, other, true));
+    CHECK(get(s.absolute(other)) == "# changed");
+    REQUIRE(s.resolve(other, false));
+    CHECK(doc->text == "# changed" && !doc->modified());
+    REQUIRE(s.move(moved, other, true));
+    put(s.absolute(other), "func fresh():\n\tpass\n");
+    REQUIRE(s.refresh());
+    CHECK(doc->script.outline.size() == 1 && doc->script.outline.front().name == "fresh");
+    REQUIRE(fs::remove(s.absolute(other)));
+    REQUIRE(s.refresh());
+    CHECK(doc->missing && !s.close(other));
+}
+
+SCHUIMM_TEST(Editor_ScriptAnalysis)
+{
+    const std::string code =
+        "# object fake:\r\nvar x: string = \"# func no():\"\r\n"
+        "enum State:\n\tON\n\tOFF\nfunc begin():\n\tif True:\n\t\tspawn other(2.5)\n"
+        "room:\n\tvar y: int = 0\n\tfunc ready():\n\t\tpass\n"
+        "actor:\n\tfunc enter():\n\t\tpass\nitem:\n\tfunc use():\n\t\tpass\n"
+        "interface:\n\tfunc init():\n\t\tpass\nobject lamp:\n\tfunc click():\n\t\tpass\nfunc partial(";
+    auto info = inspectScript("Test.sch", code);
+    CHECK(nextIndent("\tif True: # comment") == "\t\t");
+    CHECK(nextIndent("\tprint(\"#:\")") == "\t");
+    REQUIRE(info.outline.size() == 17);
+    CHECK(info.outline[0].name == "x" && info.outline[0].line == 2);
+    CHECK(info.outline[2].parent == 1 && info.outline[2].name == "ON");
+    CHECK(info.outline[6].parent == 5 && info.outline[7].kind == "handler");
+    CHECK(info.outline.back().name == "partial");
+    CHECK(info.folds[5].header && info.folds[6].header && info.folds[7].level == 2);
+    for (const auto& symbol : info.outline)
+        CHECK(code.substr(static_cast<std::size_t>(symbol.offset), symbol.name.size()) == symbol.name);
+    for (const auto ink : {Ink::Keyword, Ink::Literal, Ink::Number, Ink::Declaration, Ink::Comment, Ink::String, Ink::Type})
+        CHECK(std::ranges::any_of(info.spans, [ink](const auto& span) { return span.ink == ink; }));
+    const auto options = suggestions(info, "");
+    for (auto item : {"func", "spawn", "vec2", "Direction.NORTH_EAST", "begin", "change_room", "print"})
+        CHECK(std::ranges::find(options, item) != options.end());
+    CHECK(std::ranges::find(options, "def") == options.end());
+    CHECK(signatures("change_room").find('\n') != std::string::npos);
+    CHECK(!inspectScript("A.sch", "var name: string = 'unfinished").issues.empty());
+}
+
+SCHUIMM_TEST(Editor_ScriptReplaceAll)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string name = "Scripts/Game.sch";
+    auto doc = *s.open(name);
+    REQUIRE(s.edit(name, "# 星星\r\n# 星"));
+    REQUIRE(s.replaceAll(name, "星", "é"));
+    CHECK(doc->text == "# éé\r\n# é");
+    REQUIRE(s.undo());
+    CHECK(doc->text == "# 星星\r\n# 星");
+    REQUIRE(s.edit(name, std::string(4096, 'a')));
+    CHECK(!s.replaceAll(name, "a", std::string(4096, 'b')));
+    CHECK(doc->text == std::string(4096, 'a'));
+    REQUIRE(s.undo());
+    CHECK(doc->text == "# 星星\r\n# 星");
+}
+
+SCHUIMM_TEST(Editor_ScriptSearchAndDiagnostics)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string name = "Scripts/Game.sch";
+    const std::string source = "# 🌙\r\n\tprint(\"星 café CAFÉ cafe Cafeteria\")";
+    put(s.absolute("closed.sch"), "# Cafe");
+    REQUIRE(fs::createDirectory(s.absolute("Build")));
+    put(s.absolute("Build/generated.sch"), "cafe");
+    REQUIRE(s.refresh());
+    auto doc = *s.open(name);
+    REQUIRE(s.edit(name, source));
+    auto room = *s.open(start);
+    REQUIRE(s.edit(start, "{\"label\":\"CAFE\"}"));
+    CHECK(s.search("cafe", false, false).size() == 4);
+    CHECK(s.search("cafe", false, true).size() == 3);
+    CHECK(s.search("cafe", true, true).size() == 1);
+    CHECK(s.search("cafe", false, false, [] { return true; }).empty());
+    auto matches = s.search("星", true, false);
+    REQUIRE(matches.size() == 1);
+    auto issue = matches.front();
+    CHECK(issue.line == 2 && issue.length == 3);
+    CHECK(sourceOffset(source, issue) == source.find("星"));
+    ++issue.column;
+    CHECK(!sourceOffset(source, issue));
+    issue.column = 0;
+    CHECK(!sourceOffset(source, issue));
+    issue = matches.front();
+    issue.line = 100;
+    CHECK(!sourceOffset(source, issue));
+    issue = matches.front();
+    issue.severity = Severity::Warning;
+    issue.message = "Synthetic warning";
+    auto unsafe = issue;
+    unsafe.path = "../Outside.sch";
+    s.setCompilerProblems({issue, unsafe});
+    s.validate();
+    const auto compiler = [](const auto& p) { return p.origin == Origin::Compiler; };
+    CHECK(std::ranges::count_if(s.problems(), compiler) == 1);
+    REQUIRE(s.edit(name, "var broken: string = '"));
+    s.validateScripts();
+    CHECK(!sourceOffset(doc->text, issue));
+    CHECK(std::ranges::none_of(s.problems(), compiler));
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) { return p.origin == Origin::Lexer; }));
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) { return p.origin == Origin::Resource; }));
+    CHECK(room->modified());
+}

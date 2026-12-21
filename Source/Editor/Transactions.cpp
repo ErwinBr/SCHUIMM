@@ -102,10 +102,14 @@ Status Session::destination(const std::string& name, const std::string& replacin
     return {};
 }
 
-Status Session::ready(const std::string& path) const
+Status Session::ready(const std::string& path, bool moving) const
 {
     for (const auto& [name, doc] : docs_) {
         if (!within(name, path)) continue;
+        // Script moves transfer the saved file verbatim. Keep unsaved source
+        // in the same document, including when undo reverses the move.
+        if (moving && classify(name) == Kind::Script && !doc->missing && !doc->conflict &&
+            index_.contains(name) && index_.at(name).disk == doc->baseline) continue;
         if (doc->modified() || doc->conflict || doc->missing)
             return invalid("Save or resolve the affected document first: " + name);
     }
@@ -160,7 +164,7 @@ Status Session::apply(Command& c, bool forward)
     }
     json::Json journal = json::Json::array();
     for (const auto& step : steps) {
-        if (auto s = ready(step.from); !s) return s;
+        if (auto s = ready(step.from, !fromPath.empty() && step.from == fromPath); !s) return s;
         if (auto s = ready(step.to); !s && !within(step.to, store_)) {
             // An unmodified tab may outlive deletion and be restored by Undo.
             for (const auto& [name, doc] : docs_)
@@ -431,6 +435,8 @@ Status Session::move(std::string from, std::string to, bool external)
         c.steps.push_back({temp, to, *hash});
     }
     for (const auto& [key, doc] : docs_) {
+        if (external && within(key, to) && (doc->conflict || doc->missing))
+            return invalid("Resolve the relocated document first: " + key);
         if (classify(key) <= Kind::Clip && (!doc->model.supported || doc->conflict || doc->missing))
             return invalid("Resolve or repair " + key + " first.");
         for (const auto& ref : doc->model.references)

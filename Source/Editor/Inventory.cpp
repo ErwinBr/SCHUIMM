@@ -11,7 +11,7 @@ using fs::FileType;
 bool excluded(std::string_view name)
 {
     const auto lower = fold(name);
-    for (auto reserved : {".git", ".schuimm", "build", "exports", "compiledassets", "compiled-assets", ".cache"})
+    for (auto reserved : {".git", ".schuimm", "build", "exports", "cache", "compiledassets", "compiled-assets", ".cache"})
         if (lower == reserved) return true;
     for (auto extension : {projectSuffix, std::string_view(".schuimm"), std::string_view(".schb")})
         if (lower.ends_with(extension)) return true;
@@ -133,7 +133,7 @@ Status collect(const Session& session, Index& next, const std::string& folder, b
             e = old->second;
             continue;
         }
-        if (e.kind <= Kind::Clip || fold(name).ends_with(".json")) {
+        if (editable(name)) {
             auto text = readText(file);
             if (!text) { e.issue = text.error().message; continue; }
             e.disk = std::move(*text);

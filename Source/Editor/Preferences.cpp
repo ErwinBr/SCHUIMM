@@ -46,6 +46,20 @@ Preferences loadPreferences(const std::string& file)
         result.height = w[3].get<int>();
         result.maximised = w[4].get<bool>();
     }
+    auto& source = (*doc)["source"];
+    if (source.is_object()) {
+        auto& p = result.source;
+        if (integer(source["points"], 8, 36)) p.points = source["points"].get<int>();
+        if (integer(source["tabs"], 1, 12)) p.tabs = source["tabs"].get<int>();
+        auto flag = [&](const char* key, bool& value) {
+            if (source[key].is_boolean()) value = source[key].get<bool>();
+        };
+        flag("numbers", p.numbers);
+        flag("whitespace", p.whitespace);
+        flag("current", p.current);
+        flag("wrap", p.wrap);
+        flag("folding", p.folding);
+    }
     const auto& appearance = (*doc)["appearance"];
     if (appearance == "dark" || appearance == "light") result.appearance = appearance.get<std::string>();
     const auto& recent = (*doc)["recent"];
@@ -68,6 +82,9 @@ Status savePreferences(const std::string& file, const Preferences& prefs)
     Json data{{"version", 1}, {"layoutVersion", 1}, {"layout", prefs.layout},
               {"checksum", std::to_string(fnv1a64(prefs.layout))},
               {"recent", prefs.recent}, {"appearance", prefs.appearance}};
+    const auto& p = prefs.source;
+    data["source"] = {{"points", p.points}, {"tabs", p.tabs}, {"numbers", p.numbers},
+                      {"whitespace", p.whitespace}, {"current", p.current}, {"wrap", p.wrap}, {"folding", p.folding}};
     if (prefs.placed) data["window"] = {prefs.x, prefs.y, prefs.width, prefs.height, prefs.maximised};
     return publish(file, data.dump(2) + "\n", false);
 }

@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <memory>
 #include <vector>
 
@@ -55,15 +56,46 @@ struct Entry {
     Analysis saved;
     bool registered = false, reachable = false;
 };
+enum class Origin { Resource, Lexer, Compiler, Search };
+enum class Severity { Error, Warning, Info };
+struct Problem {
+    std::string path, message, pointer;
+    // One-based UTF-8 byte columns and lines. Length is in bytes.
+    int line = 0, column = 0;
+    Origin origin = Origin::Resource;
+    Severity severity = Severity::Error;
+    std::size_t length = 0;
+    std::optional<std::uint64_t> revision{};
+};
+bool editable(std::string_view path);
+std::uint64_t sourceRevision(std::string_view text);
+std::optional<std::size_t> sourceOffset(std::string_view text, const Problem& problem);
+
+enum class Ink { Plain, Keyword, Type, Number, String, Comment, Operator, Declaration, Literal, Native };
+struct Span { int begin, end; Ink ink; };
+struct Symbol {
+    std::string kind, name;
+    int line, offset, parent;
+};
+struct FoldLine { int level = 0; bool header = false; };
+struct ScriptInfo {
+    std::optional<std::uint64_t> revision;
+    std::vector<Span> spans;
+    std::vector<FoldLine> folds;
+    std::vector<Symbol> outline;
+    std::vector<Problem> issues;
+};
+ScriptInfo inspectScript(const std::string& path, const std::string& text);
+std::vector<std::string> suggestions(const ScriptInfo& info, std::string_view prefix);
+std::string signatures(std::string_view name);
+std::string nextIndent(std::string_view line);
+
 struct Document {
     std::string path, text, baseline;
     Analysis model;
+    ScriptInfo script;
     bool conflict = false, missing = false;
     bool modified() const { return text != baseline; }
-};
-struct Problem {
-    std::string path, message, pointer; // RFC 6901, empty for document-level problems.
-    int line = 0, column = 0;
 };
 struct Relocation {
     std::string from, to;
@@ -96,8 +128,14 @@ public:
     // Hints only. A complete inventory also covers lost notifications.
     Status refresh(bool verify = true, const std::vector<Relocation>& hints = {});
     void validate();
+    void validateScripts();
+    void setCompilerProblems(std::vector<Problem> reports);
+    std::vector<Problem> search(std::string term, bool matchCase, bool wholeWord,
+                                const std::function<bool()>& cancel = {}) const;
     Result<std::shared_ptr<Document>> open(const std::string& path);
     Status close(const std::string& path, bool discard = false);
+    Status replaceAll(const std::string& path, std::string_view term, std::string_view replacement);
+    void endTyping() { typed_ = 0; }
     Status edit(const std::string& path, std::string text, bool typing = false);
     Status property(const std::string& path, std::size_t field, Change action,
                     const std::string& json = {}, const std::string& key = {});
@@ -145,7 +183,7 @@ private:
     Status guard() const;
     Status destination(const std::string& path, const std::string& replacing = {}) const;
     Status unchangedTree(const std::string& path) const;
-    Status ready(const std::string& path) const;
+    Status ready(const std::string& path, bool moving = false) const;
     Status stage(Command& command, const std::string& path, const std::string& data, const std::string& original = {});
     Status registrationStep(Command& command, const std::string& path, bool add);
     Status prepare();

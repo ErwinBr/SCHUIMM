@@ -6,9 +6,12 @@
 #include <wx/artprov.h>
 #include <wx/dnd.h>
 #include <wx/imaglist.h>
+#include <wx/listctrl.h>
+#include <wx/progdlg.h>
 #include <wx/tokenzr.h>
 #include <algorithm>
 #include <set>
+#include <cstdio>
 
 namespace kit {
 using namespace schuimm;
@@ -16,7 +19,8 @@ using namespace schuimm::editor;
 namespace {
 enum Action {
     SaveAll = wxID_HIGHEST + 100, CloseOthers, CloseAll, Jump, RefreshIndex, NewFolder, NewResource, Import, ImportFolder,
-    Rename, MoveResource, Duplicate, Delete, Register, Unregister, External, Reveal, Resolve, Repair, Recover
+    Rename, MoveResource, Duplicate, Delete, Register, Unregister, External, Reveal, Resolve, Repair, Recover,
+    FindNext, FindPrevious, ReplaceEvery, FindFiles, IndentBlock, UnindentBlock, Complete, Signature, Related
 };
 void resources(wxMenu& menu)
 {
@@ -85,7 +89,21 @@ void ResourceDesk::menus(wxMenuBar* bar, wxMenu* file)
     edit->Append(wxID_SELECTALL);
     edit->AppendSeparator();
     edit->Append(wxID_FIND, "Find…\tCtrl+F");
-    edit->Append(wxID_REPLACE, "Replace All…\tCtrl+Shift+F");
+    edit->Append(FindNext, "Find Next\tF3");
+    edit->Append(FindPrevious, "Find Previous\tShift+F3");
+    edit->Append(wxID_REPLACE, "Replace…\tCtrl+Alt+F");
+    edit->Append(ReplaceEvery, "Replace All…\tCtrl+Alt+R");
+    edit->Append(FindFiles, "Find in Files…\tCtrl+Shift+F");
+    edit->Append(IndentBlock, "Indent\tCtrl+]");
+    edit->Append(UnindentBlock, "Unindent\tCtrl+[");
+#ifdef __WXOSX__
+    edit->Append(Complete, "Complete Script Name\tRawCtrl+Space");
+    edit->Append(Signature, "Native Signature\tRawCtrl+Shift+Space");
+#else
+    edit->Append(Complete, "Complete Script Name\tCtrl+Space");
+    edit->Append(Signature, "Native Signature\tCtrl+Shift+Space");
+#endif
+    edit->Append(Related, "Open Related Script or Resource…\tF12");
     edit->Append(Jump, "Go to Line…\tCtrl+G");
     bar->Append(edit, "&Edit");
     auto* menu = new wxMenu;
@@ -97,8 +115,8 @@ void ResourceDesk::menus(wxMenuBar* bar, wxMenu* file)
     bar->Append(menu, "&Resources");
 }
 
-ResourceDesk::ResourceDesk(wxWindow* parent, wxNotebook* book)
-    : wxPanel(parent), book_(book), timer_(this)
+ResourceDesk::ResourceDesk(wxWindow* parent, wxNotebook* book, const SourcePreferences& prefs)
+    : wxPanel(parent), prefs_(prefs), book_(book), timer_(this)
 {
     auto* layout = new wxBoxSizer(wxVERTICAL);
     view_ = new wxChoice(this, wxID_ANY);
@@ -126,7 +144,7 @@ ResourceDesk::ResourceDesk(wxWindow* parent, wxNotebook* book)
         if (!item || !session_) return;
         const auto name = item->path;
         const auto pointer = item->property;
-        if (fold(name).ends_with(".json")) {
+        if (editable(name)) {
             if (auto* page = show(name); page && !pointer.empty()) page->navigate({name, {}, pointer});
         } else if (session_->index().at(name).kind == Kind::Folder) tree_->Toggle(e.GetItem());
         else operation(External);
@@ -176,12 +194,24 @@ void ResourceDesk::showProblem()
     if (!session_) return;
     long x = 0, y = 0;
     if (!problems_->PositionToXY(problems_->GetInsertionPoint(), &x, &y) || y < 0 ||
-        static_cast<std::size_t>(y) >= session_->problems().size()) return;
-    const auto problem = session_->problems()[static_cast<std::size_t>(y)];
-    select(problem.path);
-    if (fold(problem.path).ends_with(".json")) {
-        if (auto* page = show(problem.path)) page->navigate(problem);
+        static_cast<std::size_t>(y) >= displayed_.size()) return;
+    const auto target = displayed_[static_cast<std::size_t>(y)];
+    jumpTo(target);
+}
+
+bool ResourceDesk::jumpTo(const Problem& target)
+{
+    if (!session_ || (!session_->index().contains(target.path) && !session_->documents().contains(target.path))) return false;
+    select(target.path);
+    if (!editable(target.path)) return false;
+    auto* page = show(target.path);
+    if (!page) return false;
+    if (target.revision && sourceRevision(page->doc->text) != target.revision) {
+        wxMessageBox("The source changed. Refresh the results before navigating.", "Source Changed", wxOK, this);
+        return false;
     }
+    page->navigate(target);
+    return true;
 }
 
 std::string ResourceDesk::selection() const
@@ -299,12 +329,16 @@ DocumentPage* ResourceDesk::show(const std::string& name)
         auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
         if (page && page->doc == *doc) { book_->SetSelection(i); return page; }
     }
-    auto* page = new DocumentPage(book_, *session_, *doc, [this] {
+    auto* page = new DocumentPage(book_, *session_, *doc, prefs_, [this] {
         idle_ = 2;
-        if (auto* current = active()) label(current);
+        if (auto* current = active()) {
+            resourcePending_ |= !current->script();
+            label(current);
+        }
     });
     book_->AddPage(page, text(path::fileName(name)), true);
     label(page);
+    if (page->script()) update();
     return page;
 }
 
@@ -312,10 +346,17 @@ void ResourceDesk::update()
 {
     if (!session_) return;
     wxString errors;
-    for (const auto& problem : session_->problems()) {
+    displayed_ = session_->problems();
+    for (const auto& problem : displayed_) {
         auto line = text(problem.message);
         line.Replace("\n", " ");
-        errors += text(problem.path) + "  " + text(problem.pointer) + "  " + line + "\n";
+        const wxString origin = problem.origin == Origin::Lexer ? "Lexer" :
+                                problem.origin == Origin::Compiler ? "Compiler" : "Resource";
+        const wxString severity = problem.severity == Severity::Warning ? "warning" :
+                                  problem.severity == Severity::Info ? "info" : "error";
+        auto location = text(problem.path);
+        if (problem.line) location += wxString::Format(":%d:%d", problem.line, problem.column);
+        errors += origin + " " + severity + "  " + location + "  " + text(problem.pointer) + "  " + line + "\n";
     }
     for (const auto& move : session_->moves())
         errors += "Missing " + text(move.from) + " → " + text(move.to) + "  ·  Resources → Repair External Move\n";
@@ -347,6 +388,7 @@ bool ResourceDesk::saveAffected(const std::string& path, bool includeUsers)
     wxString names;
     for (const auto& [key, document] : session_->documents()) {
         if (!within(key, path) && std::ranges::find(files, key) == files.end()) continue;
+        if (includeUsers && classify(key) == Kind::Script) continue;
         if (document->modified()) {
             dirty.push_back(key);
             names += "\n• " + text(key);
@@ -391,6 +433,9 @@ bool ResourceDesk::release()
     hints_.clear();
     watched_.clear();
     selected_.clear();
+    displayed_.clear();
+    idle_ = 0;
+    resourcePending_ = false;
     session_.reset();
     updateTree();
     return true;
@@ -436,7 +481,12 @@ void ResourceDesk::timer(wxTimerEvent&)
     }
     ++ticks_;
     bool repaint = false;
-    if (idle_ && !--idle_) { session_->validate(); repaint = true; }
+    if (idle_ && !--idle_) {
+        if (resourcePending_) session_->validate();
+        else session_->validateScripts();
+        resourcePending_ = false;
+        repaint = true;
+    }
     if ((pending_ && !--pending_) || ticks_ % 30 == 0) {
         const auto previous = session_->revision();
         auto status = session_->refresh(ticks_ % 200 == 0, hints_);
@@ -660,8 +710,7 @@ void ResourceDesk::operation(int id)
         if (add && !saveAffected(session_->project().game, false)) return;
         if (report(session_->create(file, contents, add))) {
             selected_ = file;
-            if (kind != Kind::Script) show(file);
-            else wxLaunchDefaultApplication(text(session_->absolute(file)));
+            show(file);
         }
         return;
     }
@@ -702,9 +751,11 @@ bool ResourceDesk::command(int id)
     if (id == wxID_CLOSE && !page) return false;
     if (id == wxID_COPY || id == wxID_CUT || id == wxID_PASTE || id == wxID_SELECTALL) {
         if (!page || wxWindow::FindFocus() != page->editor()) return false;
+        session_->endTyping();
         if (id == wxID_COPY) page->editor()->Copy();
         if (id == wxID_CUT) page->editor()->Cut();
         if (id == wxID_PASTE) page->editor()->Paste();
+        session_->endTyping();
         if (id == wxID_SELECTALL) page->editor()->SelectAll();
         return true;
     }
@@ -726,12 +777,19 @@ bool ResourceDesk::command(int id)
             break;
         case wxID_UNDO: report(session_->undo()); break;
         case wxID_REDO: report(session_->redo()); break;
+        case Related: related(); break;
+        case FindFiles: findFiles(); break;
+        case Complete: if (page) page->complete(); break;
+        case Signature: if (page) page->signature(); break;
+        case IndentBlock: case UnindentBlock: if (page) page->indent(id == UnindentBlock); break;
+        case FindNext: case FindPrevious: if (page) page->repeat(id == FindPrevious); break;
+        case ReplaceEvery: if (page) page->find(true, true); break;
         case wxID_FIND: case wxID_REPLACE: if (page) page->find(id == wxID_REPLACE); break;
         case Jump: if (page) page->goTo(); break;
         default: handled = false; break;
     }
     busy_ = false;
-    if (handled) { session_->validate(); update(); }
+    if (handled && id != Complete && id != Signature) { session_->validate(); update(); }
     return handled;
 }
 
@@ -752,6 +810,15 @@ bool ResourceDesk::inspectDemo()
         if (utf8(page->editor()->GetText()) != page->doc->baseline) return false;
         page->showSource(false);
         if (page->doc->modified()) return false;
+    }
+    const auto scripts = session_->choices(Kind::Script);
+    if (scripts.empty()) return false;
+    for (const auto& file : scripts) {
+        auto* page = show(file);
+        if (!page || !page->script() || page->doc->modified() || !page->doc->script.issues.empty()) return false;
+        if (!page->doc->script.outline.empty() && !page->selectSymbol(0)) return false;
+        if (!session_->close(file)) return false;
+        book_->DeletePage(static_cast<std::size_t>(book_->FindPage(page)));
     }
     notifyAppearance();
     return closePages(true);
@@ -809,5 +876,155 @@ bool ResourceDesk::smoke()
     update();
     return page->doc->text == external && !page->doc->modified();
 }
-} // namespace kit
+bool ResourceDesk::scriptSmoke()
+{
+    auto check = [](bool ok, const char* stage) {
+        if (!ok) std::fprintf(stderr, "Script check failed at %s\n", stage);
+        return ok;
+    };
+    const std::string file = "Scripts/Game.sch";
+    select(file);
+    wxTreeEvent activate(wxEVT_TREE_ITEM_ACTIVATED, tree_, tree_->GetSelection());
+    tree_->GetEventHandler()->ProcessEvent(activate);
+    auto* page = active();
+    if (!check(page && page->script() && page == show(file), "explorer")) return false;
+    auto* view = page->editor();
+    if (!check(page->selectSymbol(0) && view->GetSelectedText() == "start_game" &&
+               view->GetStyleAt(0) == static_cast<int>(Ink::Keyword), "outline")) return false;
+    if (!check(show(session_->project().game) != page, "resource")) return false;
+    related();
+    if (!check(active() == page, "reference")) return false;
+    view->GotoPos(view->GetTextLength());
+    view->AddText("change_ro");
+    command(Complete);
+    if (!check(view->AutoCompActive(), "completion")) return false;
+    view->AutoCompCancel();
+    if (!page->doc->text.ends_with("change_ro")) return false;
+    command(Complete);
+    view->AutoCompSelect("change_room");
+    view->AutoCompComplete();
+    if (!check(page->doc->text.ends_with("change_room") && session_->undo() &&
+               page->doc->text.ends_with("change_ro"), "accept and undo completion")) return false;
+    update();
+    if (!check(session_->undo().has_value() && !page->doc->modified(), "undo")) return false;
+    update();
+    if (!session_->redo() || !page->doc->modified()) return false;
+    update();
+    if (!session_->undo()) return false;
+    update();
+    const std::string extra = "Scripts/Example file.sch";
+    if (!session_->create(extra, "")) return false;
+    auto* added = show(extra);
+    if (!added || !added->script()) return false;
+    added->editor()->SetText(text("func example():\n\tprint(\"星 café\")\n"));
+    session_->validateScripts();
+    update();
+    auto* code = added->editor();
+    if (!check((code->GetFoldLevel(0) & wxSTC_FOLDLEVELHEADERFLAG) != 0, "fold header")) return false;
+    code->SetSelection(0, code->GetLineEndPosition(1));
+    added->indent(false);
+    if (!check(added->doc->text.starts_with("\tfunc example():\n\t\tprint") && session_->undo(), "indent")) return false;
+    session_->validateScripts();
+    update();
+    auto hits = session_->search("café", true, false);
+    if (!check(hits.size() == 1 && jumpTo(hits.front()) && utf8(added->editor()->GetSelectedText()) == "café", "search"))
+        return false;
+    auto report = hits.front();
+    report.message = "Synthetic diagnostic";
+    report.severity = Severity::Warning;
+    session_->setCompilerProblems({report});
+    update();
+    const auto warnings = displayed_;
+    const auto warning = std::ranges::find_if(warnings, [](const auto& p) { return p.origin == Origin::Compiler; });
+    if (!check(warning != warnings.end() && jumpTo(*warning) &&
+               utf8(added->editor()->GetSelectedText()) == "café", "diagnostic")) return false;
+    if (supportsAppearance()) {
+        for (const auto* theme : {"dark", "light"}) {
+            applyAppearance(theme);
+            notifyAppearance();
+            if (!check(code->StyleGetForeground(static_cast<int>(Ink::Keyword)) == colour(Role::Modified),
+                       "keyword colour")) return false;
+        }
+        applyAppearance("system");
+    }
+    notifyAppearance();
+    if (closePages(true, false, true) || !added->doc->modified()) return false;
+    return session_->saveAll() && !added->doc->modified();
+}
 
+void ResourceDesk::related()
+{
+    auto* page = active();
+    if (!page) return;
+    std::vector<std::string> paths;
+    if (page->script()) paths = session_->dependents(page->doc->path);
+    else {
+        for (const auto& ref : page->doc->model.references)
+            if (ref.expected == Kind::Script && session_->index().contains(ref.target)) paths.push_back(ref.target);
+    }
+    if (paths.empty()) { wxMessageBox("No related files found.", "Related Files", wxOK, this); return; }
+    if (paths.size() == 1) show(paths.front());
+    else if (auto name = pickResource(this, paths, "Related Files")) show(*name);
+}
+
+void ResourceDesk::findFiles()
+{
+    wxDialog dialog(this, wxID_ANY, "Find in Files", wxDefaultPosition, wxDefaultSize,
+                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+    const int pad = FromDIP(gap);
+    auto* layout = new wxBoxSizer(wxVERTICAL);
+    auto* bar = new wxBoxSizer(wxHORIZONTAL);
+    auto* term = new wxTextCtrl(&dialog, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
+    auto* exact = new wxCheckBox(&dialog, wxID_ANY, "Match case");
+    auto* whole = new wxCheckBox(&dialog, wxID_ANY, "Whole word");
+    auto* find = new wxButton(&dialog, wxID_FIND, "Find");
+    bar->Add(term, 1, wxALIGN_CENTER_VERTICAL);
+    bar->Add(exact, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, pad);
+    bar->Add(whole, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, pad);
+    bar->Add(find, 0, wxLEFT, pad);
+    layout->Add(bar, 0, wxALL | wxEXPAND, pad);
+    auto* list = new wxListCtrl(&dialog, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(760, 340)),
+                                wxLC_REPORT | wxLC_SINGLE_SEL);
+    list->InsertColumn(0, "Asset", wxLIST_FORMAT_LEFT, FromDIP(250));
+    list->InsertColumn(1, "Line", wxLIST_FORMAT_RIGHT, FromDIP(60));
+    list->InsertColumn(2, "Source", wxLIST_FORMAT_LEFT, FromDIP(430));
+    layout->Add(list, 1, wxEXPAND | wxLEFT | wxRIGHT, pad);
+    auto* count = new wxStaticText(&dialog, wxID_ANY, "Search scripts and JSON, including open edits.");
+    layout->Add(count, 0, wxALL, pad);
+    auto* buttons = dialog.CreateButtonSizer(wxOK | wxCANCEL);
+    dialog.FindWindow(wxID_OK)->SetLabel("Open");
+    layout->Add(buttons, 0, wxEXPAND | wxALL, pad);
+    std::vector<Problem> hits;
+    auto run = [&](wxCommandEvent&) {
+        bool cancelled = false;
+        {
+            wxProgressDialog progress("Find in Files", "Searching project documents…", 100, &dialog,
+                                      wxPD_APP_MODAL | wxPD_CAN_ABORT);
+            hits = session_->search(utf8(term->GetValue()), exact->GetValue(), whole->GetValue(),
+                                    [&] { cancelled = !progress.Pulse(); return cancelled; });
+        }
+        list->Freeze();
+        list->DeleteAllItems();
+        for (const auto& hit : hits) {
+            const auto row = list->InsertItem(list->GetItemCount(), text(hit.path));
+            list->SetItem(row, 1, wxString::Format("%d", hit.line));
+            list->SetItem(row, 2, text(hit.message));
+        }
+        list->Thaw();
+        if (!hits.empty()) list->SetItemState(0, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+        count->SetLabel(cancelled ? wxString("Cancelled. Showing partial results.") :
+                        hits.size() == 2000 ? wxString("Showing the first 2,000 matches.") :
+                        wxString::Format("%d matches", list->GetItemCount()));
+        dialog.Layout();
+    };
+    find->Bind(wxEVT_BUTTON, run);
+    term->Bind(wxEVT_TEXT_ENTER, run);
+    list->Bind(wxEVT_LIST_ITEM_ACTIVATED, [&](wxListEvent&) { dialog.EndModal(wxID_OK); });
+    dialog.SetSizerAndFit(layout);
+    term->SetFocus();
+    if (dialog.ShowModal() == wxID_OK) {
+        const auto row = list->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+        if (row >= 0) jumpTo(hits.at(static_cast<std::size_t>(row)));
+    }
+}
+} // namespace kit

@@ -149,7 +149,7 @@ Kind classify(std::string_view path)
     if (lower.ends_with(".otf") || lower.ends_with(".ttc")) return Kind::Font;
     for (std::size_t i = 0; i < static_cast<std::size_t>(Kind::Other); ++i) {
         const auto kind = static_cast<Kind>(i);
-        if (hasResourceSuffix(kind <= Kind::Clip ? path : std::string_view(lower), endings[i])) return kind;
+        if (hasResourceSuffix(kind <= Kind::Script ? path : std::string_view(lower), endings[i])) return kind;
     }
     return Kind::Other;
 }
@@ -211,6 +211,7 @@ Status portablePath(std::string_view relative)
 Analysis analyse(const std::string& path, const std::string& source, Kind kind)
 {
     Analysis result;
+    if (classify(path) == Kind::Script) { result.supported = true; return result; }
     auto parsed = json::Decoder(path).parse(std::as_bytes(std::span(source)));
     if (!parsed) {
         result.syntax = parsed.error().message;

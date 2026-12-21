@@ -40,7 +40,7 @@ jobs:
         run: ctest --preset ${{ matrix.preset }}-release -R "^EditorTests$" --output-on-failure
       - name: Workspace and failure recovery
         if: runner.os != 'Linux'
-        run: ctest --preset ${{ matrix.preset }}-release -R "^DevKit-(workspace|documents|actor|failure|backend)$" --output-on-failure
+        run: ctest --preset ${{ matrix.preset }}-release -R "^DevKit-(workspace|documents|scripts|actor|failure|backend)$" --output-on-failure
       - name: Workspace and software OpenGL integration
         if: runner.os == 'Linux'
         env:
