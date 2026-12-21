@@ -95,8 +95,13 @@ void DocumentPage::sync()
     std::string status = doc->missing ? "File missing" : doc->conflict ? "External conflict" :
                          !a.syntax.empty() ? a.syntax : !a.supported ? "Unsupported version. Use JSON." : "";
     if (status.empty()) {
-        for (const auto& p : session_.problems())
-            if (p.path == doc->path) { status = p.message; break; }
+        const auto highest = session_.severity(doc->path);
+        for (const auto& p : session_.problems()) {
+            if (p.path != doc->path || p.severity != highest) continue;
+            status = (p.severity == Severity::Error ? "Error: " :
+                      p.severity == Severity::Warning ? "Warning: " : "Info: ") + p.message;
+            break;
+        }
     }
     state_->SetLabelText(text(status));
     state_->SetToolTip(text(status));
@@ -188,7 +193,8 @@ void DocumentPage::modify(Change action, bool setNull)
 void DocumentPage::navigate(const Problem& problem)
 {
     showSource(true);
-    if (problem.path != doc->path) return;
+    if (problem.path != doc->path || !problem.hasTrustedLocation() ||
+        (problem.revision && sourceRevision(doc->text) != problem.revision)) return;
     if (problem.line) {
         if (auto offset = sourceOffset(doc->text, problem)) {
             const int pos = static_cast<int>(*offset);

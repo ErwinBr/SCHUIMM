@@ -66,6 +66,8 @@ struct Problem {
     Severity severity = Severity::Error;
     std::size_t length = 0;
     std::optional<std::uint64_t> revision{};
+    std::optional<std::uint64_t> build{};
+    bool hasTrustedLocation() const { return origin != Origin::Compiler || revision.has_value(); }
 };
 bool editable(std::string_view path);
 std::uint64_t sourceRevision(std::string_view text);
@@ -129,7 +131,9 @@ public:
     Status refresh(bool verify = true, const std::vector<Relocation>& hints = {});
     void validate();
     void validateScripts();
-    void setCompilerProblems(std::vector<Problem> reports);
+    void setCompilerProblems(std::uint64_t build, std::vector<Problem> reports);
+    std::optional<Severity> severity(const std::string& path) const;
+    bool needsSaveConfirmation(const Document& doc) const;
     std::vector<Problem> search(std::string term, bool matchCase, bool wholeWord,
                                 const std::function<bool()>& cancel = {}) const;
     Result<std::shared_ptr<Document>> open(const std::string& path);
@@ -162,7 +166,9 @@ public:
 private:
     struct Step { std::string from, to; std::uint64_t digest = 0; };
     struct Command {
-        std::string label, path, before, after, from, to;
+        std::string label, before, after, from, to;
+        std::optional<std::weak_ptr<Document>> document;
+        std::map<std::string, std::vector<std::pair<std::string, std::uint64_t>>> directories;
         std::vector<Step> steps;
     };
     Project project_;
@@ -174,7 +180,7 @@ private:
     std::vector<Relocation> moves_;
     std::vector<Command> history_;
     std::size_t cursor_ = 0, serial_ = 0;
-    std::uint64_t revision_ = 0;
+    std::uint64_t revision_ = 0, compilerBuild_ = 0;
     std::int64_t typed_ = 0;
     bool blocked_ = false, committing_ = false, createdStoreParent_ = false;
     struct Checkpoint { std::string file; std::uint64_t key; };
@@ -192,6 +198,7 @@ private:
     Status apply(Command& command, bool forward);
     Status travel(bool forward);
     void record(Command command);
+    void savedScript(const std::string& path, std::uint64_t before, std::uint64_t after);
     void invalidate(const std::string& path);
     void remap(const std::string& from, const std::string& to);
     void prune();

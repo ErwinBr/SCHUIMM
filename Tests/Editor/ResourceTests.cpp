@@ -691,15 +691,126 @@ SCHUIMM_TEST(Editor_ScriptSearchAndDiagnostics)
     issue.message = "Synthetic warning";
     auto unsafe = issue;
     unsafe.path = "../Outside.sch";
-    s.setCompilerProblems({issue, unsafe});
+    s.setCompilerProblems(1, {issue, unsafe});
     s.validate();
     const auto compiler = [](const auto& p) { return p.origin == Origin::Compiler; };
-    CHECK(std::ranges::count_if(s.problems(), compiler) == 1);
+    CHECK(std::ranges::count_if(s.problems(), compiler) == 2);
     REQUIRE(s.edit(name, "var broken: string = '"));
     s.validateScripts();
     CHECK(!sourceOffset(doc->text, issue));
-    CHECK(std::ranges::none_of(s.problems(), compiler));
+    REQUIRE(std::ranges::count_if(s.problems(), compiler) == 1);
+    CHECK(std::ranges::find_if(s.problems(), compiler)->path == unsafe.path);
     CHECK(std::ranges::any_of(s.problems(), [](const auto& p) { return p.origin == Origin::Lexer; }));
     CHECK(std::ranges::any_of(s.problems(), [](const auto& p) { return p.origin == Origin::Resource; }));
     CHECK(room->modified());
+}
+
+SCHUIMM_TEST(Editor_SavedScriptMoveHistory)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string original = "Scripts/Game.sch", moved = "Scripts/Main.sch";
+    auto doc = *s.open(original);
+    const auto initial = doc->text;
+    REQUIRE(s.edit(original, "# mine"));
+    REQUIRE(s.move(original, moved));
+    REQUIRE(s.save(moved));
+    REQUIRE(s.undo());
+    CHECK(doc->path == original && !doc->modified());
+    CHECK(get(s.absolute(original)) == "# mine");
+    CHECK(get(ex.project.gameFile()).contains(original));
+    REQUIRE(s.undo());
+    CHECK(doc->text == initial && doc->modified());
+    REQUIRE(s.save(original));
+    REQUIRE(s.redo());
+    REQUIRE(s.redo());
+    CHECK(doc->path == moved && doc->modified() && get(s.absolute(moved)) == initial);
+    REQUIRE(s.saveAll());
+    put(s.absolute(moved), "# external");
+    CHECK(!s.undo());
+    CHECK(get(s.absolute(moved)) == "# external");
+    CHECK(get(ex.project.gameFile()).contains(moved));
+}
+
+SCHUIMM_TEST(Editor_DiscardMovedScriptHistory)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string original = "Scripts/Game.sch", moved = "Scripts/Main.sch";
+    auto room = *s.open(start);
+    REQUIRE(s.edit(start, room->text + "\n"));
+    auto doc = *s.open(original);
+    REQUIRE(s.edit(original, "# first"));
+    REQUIRE(s.move(original, moved));
+    REQUIRE(s.edit(moved, "# next"));
+    REQUIRE(s.undo());
+    REQUIRE(s.close(moved, true));
+    CHECK(s.historyLabel(true).empty());
+    REQUIRE(s.undo());
+    REQUIRE(s.undo());
+    CHECK(!room->modified() && s.historyLabel(false).empty());
+    REQUIRE(s.redo());
+    REQUIRE(s.redo());
+    CHECK((*s.open(moved))->text == doc->baseline);
+}
+
+SCHUIMM_TEST(Editor_SavedScriptFolderHistory)
+{
+    Example ex;
+    auto& s = ex.session;
+    put(s.absolute("Scripts/Other.sch"), "# other");
+    REQUIRE(s.refresh());
+    REQUIRE(s.open("Scripts/Game.sch"));
+    REQUIRE(s.edit("Scripts/Game.sch", "# saved"));
+    REQUIRE(s.move("Scripts", "Source"));
+    REQUIRE(s.move("Source/Game.sch", "Source/Main.sch"));
+    put(s.absolute("Source/Other.sch"), "# external");
+    REQUIRE(s.save("Source/Main.sch"));
+    REQUIRE(s.undo());
+    CHECK(!s.undo());
+    CHECK(get(s.absolute("Source/Other.sch")) == "# external");
+    put(s.absolute("Source/Other.sch"), "# other");
+    REQUIRE(s.undo());
+    CHECK(get(s.absolute("Scripts/Game.sch")) == "# saved");
+}
+
+SCHUIMM_TEST(Editor_BuildProblems)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string name = "Scripts/Game.sch";
+    auto doc = *s.open(name);
+    REQUIRE(s.edit(name, std::string(256 * 1024 + 1, ' ')));
+    s.validateScripts();
+    CHECK(s.severity(name) == Severity::Info && !s.needsSaveConfirmation(*doc));
+    Problem script{name, "Unknown revision", {}, 1, 1};
+    script.severity = Severity::Warning;
+    Problem room{start, "Check width", "/size/width"};
+    room.revision = sourceRevision(s.source(start));
+    put(s.absolute("Image.png"), "data");
+    REQUIRE(s.refresh());
+    s.setCompilerProblems(5, {script, room, {"Image.png", "Invalid media", {}},
+                              {"Missing.actor.json", "File missing", {}}, {{}, "Build failed", {}}});
+    s.setCompilerProblems(4, {});
+    s.validate();
+    const auto compiler = [](const auto& p) { return p.origin == Origin::Compiler; };
+    REQUIRE(std::ranges::count_if(s.problems(), compiler) == 5);
+    for (const auto& p : s.problems()) {
+        if (!compiler(p)) continue;
+        CHECK(p.build == 5);
+        if (p.path == name) CHECK(!p.revision && !sourceOffset(doc->text, p));
+        if (p.path == start) CHECK(p.pointer == room.pointer && p.revision == room.revision);
+    }
+    CHECK(s.severity(name) == Severity::Warning && !s.needsSaveConfirmation(*doc));
+    REQUIRE(s.open(start));
+    REQUIRE(s.edit(start, s.source(start) + "\n"));
+    CHECK(std::ranges::count_if(s.problems(), compiler) == 4);
+    script.severity = Severity::Error;
+    script.revision = sourceRevision(doc->text);
+    s.setCompilerProblems(6, {script});
+    CHECK(s.needsSaveConfirmation(*doc));
+    REQUIRE(s.edit(name, "# changed"));
+    s.setCompilerProblems(7, {script});
+    CHECK(std::ranges::none_of(s.problems(), compiler));
+    CHECK(!s.needsSaveConfirmation(*doc));
 }

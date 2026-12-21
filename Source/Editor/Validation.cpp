@@ -146,6 +146,19 @@ std::vector<std::string> Session::dependents(const std::string& path) const
     return {found.begin(), found.end()};
 }
 
+std::optional<Severity> Session::severity(const std::string& path) const
+{
+    std::optional<Severity> highest;
+    for (const auto& issue : problems_)
+        if (issue.path == path && (!highest || issue.severity < *highest)) highest = issue.severity;
+    return highest;
+}
+
+bool Session::needsSaveConfirmation(const Document& doc) const
+{
+    return doc.modified() && severity(doc.path) == Severity::Error;
+}
+
 void Session::validate()
 {
     std::erase_if(problems_, [](const auto& p) { return p.origin != Origin::Compiler; });

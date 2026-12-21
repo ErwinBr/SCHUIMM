@@ -91,8 +91,10 @@ public:
         manager_.Update();
         desk_->connect(panels_[1], panels_[3]);
         Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& e) { if (e.GetActive()) desk_->activated(); e.Skip(); });
-        onAppearance(*panels_[3], [panel = panels_[3]] {
-            if (!panel->IsEmpty()) panel->SetForegroundColour(colour(Role::Error));
+        onAppearance(*panels_[3], [this, panel = panels_[3]] {
+            // A project report can mix errors, warnings and informational rows.
+            panel->SetForegroundColour(!workspace_.current() && !panel->IsEmpty()
+                ? colour(Role::Error) : wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
         });
         defaults_ = manager_.SavePerspective();
         restore();
@@ -305,7 +307,7 @@ private:
                 else {
                     failed_ = true;
                     onAppearance(*status, [status] { status->SetForegroundColour(colour(Role::Error)); });
-                    panels_[3]->SetForegroundColour(colour(Role::Error));
+                    if (panels_[3]->IsEmpty()) panels_[3]->SetForegroundColour(colour(Role::Error));
                     panels_[3]->AppendText("Preview: " + text(message) + "\n");
                 }
                 if (!mode_.empty()) std::fprintf(stderr, "Preview: %s\n", message.c_str());

@@ -75,6 +75,6 @@ for a change in the effective Canvas colour and checks the existing controls.
 9. In a bare project and a disposable copy of ActorDemo, follow a script link with F12. Check the [script commands](Scripts.md), including signature tips, selection indentation, replace and previous match. Repeat under light and dark appearance where available. Check caret and selection contrast after changing font size and tab width.
 10. Add the same Unicode phrase to a script and JSON tab. Find both before Save All. Move the dirty script and verify the referring resource and saved script separately. Undo, then test an external rename combined with an external edit. Resolve before repairing references. Repeat the recovery check with unfinished script text and a deferred copy.
 
-The headless `Editor_Script*` cases cover document lifecycle, moves, conflicts, recovery, tolerant analysis, API metadata, search and diagnostic freshness. Compiler reports are synthetic until Part IV.
+The headless `Editor_Script*` cases cover document lifecycle, moves, conflicts, recovery, tolerant analysis, API metadata, search and diagnostic freshness. Additional tests cover saving or discarding after script moves, folder undo with an externally edited sibling, out-of-order build results, JSON pointer navigation and warning-only or informational saves. Compiler reports are synthetic until Part IV.
 
 Build, playtesting and export commands remain outside Part III. The sample scene is a renderer diagnostic. Artwork and fonts for games remain the designer's choice.

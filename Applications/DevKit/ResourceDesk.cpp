@@ -203,7 +203,8 @@ bool ResourceDesk::jumpTo(const Problem& target)
 {
     if (!session_ || (!session_->index().contains(target.path) && !session_->documents().contains(target.path))) return false;
     select(target.path);
-    if (!editable(target.path)) return false;
+    if (!editable(target.path) || (session_->index().contains(target.path) &&
+        session_->index().at(target.path).kind == Kind::Folder)) return false;
     auto* page = show(target.path);
     if (!page) return false;
     if (target.revision && sourceRevision(page->doc->text) != target.revision) {
@@ -314,8 +315,10 @@ void ResourceDesk::label(DocumentPage* page)
     const auto& d = *page->doc;
     auto title = text(path::fileName(d.path));
     if (d.modified()) title += " *";
-    if (d.conflict || d.missing || !d.model.supported || std::ranges::any_of(session_->problems(),
-        [&](const auto& issue) { return issue.path == d.path; })) title += " !";
+    const auto severity = session_->severity(d.path);
+    if (d.conflict || d.missing || !d.model.supported || severity == Severity::Error) title += " !";
+    else if (severity == Severity::Warning) title += " [warning]";
+    else if (severity == Severity::Info) title += " [info]";
     const auto index = book_->FindPage(page);
     if (index != wxNOT_FOUND) book_->SetPageText(static_cast<std::size_t>(index), title);
     page->SetToolTip(text(d.path));
@@ -354,13 +357,14 @@ void ResourceDesk::update()
                                 problem.origin == Origin::Compiler ? "Compiler" : "Resource";
         const wxString severity = problem.severity == Severity::Warning ? "warning" :
                                   problem.severity == Severity::Info ? "info" : "error";
-        auto location = text(problem.path);
+        auto location = problem.path.empty() ? wxString("Project") : text(problem.path);
+        if (problem.build) location = text("Build " + std::to_string(*problem.build) + "  ") + location;
         if (problem.line) location += wxString::Format(":%d:%d", problem.line, problem.column);
         errors += origin + " " + severity + "  " + location + "  " + text(problem.pointer) + "  " + line + "\n";
     }
     for (const auto& move : session_->moves())
         errors += "Missing " + text(move.from) + " → " + text(move.to) + "  ·  Resources → Repair External Move\n";
-    if (!errors.empty()) problems_->SetForegroundColour(colour(Role::Error));
+    problems_->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
     problems_->ChangeValue(errors);
     for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
         if (auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i))) {
@@ -376,7 +380,7 @@ bool ResourceDesk::save(DocumentPage* page)
 {
     if (!page) return false;
     auto& d = *page->doc;
-    if (d.modified() && std::ranges::any_of(session_->problems(), [&](const auto& p) { return p.path == d.path; }) &&
+    if (session_->needsSaveConfirmation(d) &&
         !confirm(this, "Save " + text(d.path) + " with errors? It may not compile.")) return false;
     return report(session_->save(d.path));
 }
@@ -772,7 +776,9 @@ bool ResourceDesk::command(int id)
         case wxID_SAVE: session_->validate(); save(page); break;
         case SaveAll:
             session_->validate();
-            if (session_->problems().empty() || confirm(this, "Save All including unfinished documents with errors?"))
+            if (std::ranges::none_of(session_->documents(), [&](const auto& item) {
+                    return session_->needsSaveConfirmation(*item.second);
+                }) || confirm(this, "Save All including unfinished documents with errors?"))
                 report(session_->saveAll());
             break;
         case wxID_UNDO: report(session_->undo()); break;
@@ -932,12 +938,21 @@ bool ResourceDesk::scriptSmoke()
     auto report = hits.front();
     report.message = "Synthetic diagnostic";
     report.severity = Severity::Warning;
-    session_->setCompilerProblems({report});
+    Problem resource{session_->project().game, "Check ID", "/id"};
+    resource.revision = sourceRevision(session_->source(resource.path));
+    auto unsafe = report;
+    unsafe.path = "../Outside.sch";
+    session_->setCompilerProblems(1, {report, resource, unsafe, {{}, "Build failed", {}}});
     update();
     const auto warnings = displayed_;
     const auto warning = std::ranges::find_if(warnings, [](const auto& p) { return p.origin == Origin::Compiler; });
     if (!check(warning != warnings.end() && jumpTo(*warning) &&
                utf8(added->editor()->GetSelectedText()) == "café", "diagnostic")) return false;
+    const auto json = std::ranges::find_if(warnings, [&](const auto& p) {
+        return p.origin == Origin::Compiler && p.path == resource.path;
+    });
+    if (!check(json != warnings.end() && jumpTo(*json) && !active()->editor()->GetSelectedText().empty() &&
+               !jumpTo(unsafe) && jumpTo(*warning), "compiler resource navigation")) return false;
     if (supportsAppearance()) {
         for (const auto* theme : {"dark", "light"}) {
             applyAppearance(theme);
@@ -949,7 +964,13 @@ bool ResourceDesk::scriptSmoke()
     }
     notifyAppearance();
     if (closePages(true, false, true) || !added->doc->modified()) return false;
-    return session_->saveAll() && !added->doc->modified();
+    command(SaveAll);
+    if (added->doc->modified() || !session_->edit(extra, std::string(256 * 1024 + 1, ' '))) return false;
+    session_->validateScripts();
+    update();
+    if (!check(session_->severity(extra) == Severity::Info && active() == added, "analysis limit")) return false;
+    command(wxID_SAVE);
+    return !added->doc->modified();
 }
 
 void ResourceDesk::related()

@@ -83,7 +83,7 @@ std::uint64_t sourceRevision(std::string_view text) { return fnv1a64(text); }
 
 std::optional<std::size_t> sourceOffset(std::string_view text, const Problem& problem)
 {
-    if (problem.line < 1 || problem.column < 1 ||
+    if (!problem.hasTrustedLocation() || problem.line < 1 || problem.column < 1 ||
         (problem.revision && sourceRevision(text) != *problem.revision)) return {};
     std::size_t start = 0;
     for (int n = 1; n < problem.line; ++n) {
@@ -217,14 +217,14 @@ ScriptInfo inspectScript(const std::string& path, const std::string& text)
     return out;
 }
 
-void Session::setCompilerProblems(std::vector<Problem> reports)
+void Session::setCompilerProblems(std::uint64_t build, std::vector<Problem> reports)
 {
+    if (build < compilerBuild_) return;
+    compilerBuild_ = build;
     std::erase_if(problems_, [](const auto& p) { return p.origin == Origin::Compiler; });
     for (auto& p : reports) {
-        if (!index_.contains(p.path) || classify(p.path) != Kind::Script) continue;
         p.origin = Origin::Compiler;
-        p.pointer.clear();
-        if (!p.revision) p.revision = sourceRevision(source(p.path));
+        p.build = build;
         problems_.push_back(std::move(p));
     }
     validateScripts();
@@ -233,8 +233,12 @@ void Session::setCompilerProblems(std::vector<Problem> reports)
 void Session::validateScripts()
 {
     std::erase_if(problems_, [&](const auto& p) {
-        return p.origin == Origin::Lexer || (p.origin == Origin::Compiler &&
-               (!index_.contains(p.path) || p.revision != sourceRevision(source(p.path))));
+        if (p.origin == Origin::Lexer) return true;
+        if (p.origin != Origin::Compiler || !p.revision || !editable(p.path)) return false;
+        const auto entry = index_.find(p.path);
+        const bool available = docs_.contains(p.path) || (entry != index_.end() &&
+            entry->second.kind != Kind::Folder && entry->second.issue.empty());
+        return available && p.revision != sourceRevision(source(p.path));
     });
     for (auto& [name, doc] : docs_) {
         if (classify(name) != Kind::Script) continue;

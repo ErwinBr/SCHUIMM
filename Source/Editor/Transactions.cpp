@@ -131,6 +131,46 @@ Status Session::stage(Command& c, const std::string& name, const std::string& da
     return {};
 }
 
+// Follow the saved script backwards through applied moves and forwards through
+// redoable ones. Rehash only recorded ancestors, never adopt other disk changes.
+void Session::savedScript(const std::string& path, std::uint64_t before, std::uint64_t after)
+{
+    for (bool forward : {false, true}) {
+        auto name = path;
+        for (auto i = cursor_; forward ? i < history_.size() : i > 0;) {
+            auto& c = history_[forward ? i++ : --i];
+            const auto& root = forward ? c.from : c.to;
+            if (root.empty() || !within(name, root)) {
+                // A create, delete or replacement ends this file's lineage.
+                if (std::ranges::any_of(c.steps, [&](const Step& step) {
+                    return within(name, step.from) || within(name, step.to);
+                })) break;
+                continue;
+            }
+            auto expected = before, updated = after;
+            auto relative = name == root ? std::string{} : name.substr(root.size() + 1);
+            while (!relative.empty()) {
+                const auto slash = relative.rfind('/');
+                const auto parent = slash == relative.npos ? std::string{} : relative.substr(0, slash);
+                auto directory = c.directories.find(parent);
+                if (directory == c.directories.end()) break;
+                auto& entries = directory->second;
+                const auto leaf = relative.substr(slash + 1);
+                auto child = std::ranges::find_if(entries, [&](const auto& e) { return e.first == leaf; });
+                if (child == entries.end() || child->second != expected) break;
+                expected = directoryDigest(entries);
+                child->second = updated;
+                updated = directoryDigest(entries);
+                relative = parent;
+            }
+            if (!relative.empty() || c.steps.front().digest != expected) break;
+            // A move stages the tree and then publishes it before reference edits.
+            c.steps[0].digest = c.steps[1].digest = updated;
+            name = (forward ? c.to : c.from) + name.substr(root.size());
+        }
+    }
+}
+
 void Session::remap(const std::string& from, const std::string& to)
 {
     Documents result;
@@ -398,9 +438,6 @@ Status Session::confirmRelocation(std::string from, std::string to)
     }
     if (!open) return {};
     remap(from, to);
-    for (auto& previous : history_)
-        if (!previous.path.empty() && within(previous.path, from))
-            previous.path = to + previous.path.substr(from.size());
     for (auto& hint : moves_)
         if (within(hint.from, from)) hint.to = to + hint.from.substr(from.size());
     // Normal refresh reloads clean buffers and flags diverged dirty buffers.
@@ -427,7 +464,7 @@ Status Session::move(std::string from, std::string to, bool external)
         c.from = from;
         c.to = to;
         if (auto s = checkChain(project_.assetRoot(), from); !s) return s;
-        auto hash = digest(absolute(from));
+        auto hash = digest(absolute(from), &c.directories);
         if (!hash) return std::unexpected(hash.error());
         if (auto s = unchangedTree(from); !s) return s;
         const auto temp = slot();

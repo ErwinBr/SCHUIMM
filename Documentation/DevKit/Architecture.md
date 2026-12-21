@@ -26,9 +26,18 @@ Problems carry a severity, origin, asset path and message. JSON pointers identif
 resource fields. Source locations use one-based lines and UTF-8 byte columns with
 a byte length for the selection. These can differ from displayed columns after
 tabs or multibyte characters. Search matches and diagnostics carry a content
-fingerprint to reject stale locations. `Session::setCompilerProblems` accepts
-reports for indexed scripts. Part IV should supply the fingerprint of the actual
-compiler input. Tests use synthetic reports. Search walks the inventory on the
+fingerprint to reject stale locations. `Session::setCompilerProblems(build, reports)`
+replaces the compiler batch and leaves other origins intact. Use increasing build
+numbers within a session. A late batch from an older build is ignored.
+
+Reports can identify JSON properties, script ranges, media, missing assets or
+the project as a whole (empty path). File navigation requires an exact match
+in the project index or open documents. A compiler location needs the fingerprint
+of the actual input to select text or mark a range. Reports without it remain
+visible as build results. The editor never fills in a revision from a newer buffer.
+Tests use synthetic reports until Part IV.
+
+Search walks the inventory on the
 calling thread and checks cancellation between files.
 
 ## Local state

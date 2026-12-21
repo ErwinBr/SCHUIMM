@@ -52,21 +52,32 @@ Result<std::string> readText(const std::string& name, std::size_t limit)
 
 // A transaction guards directory membership as well as file contents. Never
 // silently move a skipped subtree or clean up additions from an external tool.
-Result<std::uint64_t> digest(const std::string& name, int depth)
+std::uint64_t directoryDigest(const Manifest& entries)
+{
+    std::string manifest = "directory\n";
+    for (const auto& [name, hash] : entries) manifest += name + '\0' + std::to_string(hash) + '\n';
+    return fnv1a64(manifest);
+}
+
+Result<std::uint64_t> digest(const std::string& name, std::map<std::string, Manifest>* directories,
+                             const std::string& relative, int depth)
 {
     auto info = fs::linkInfo(name);
     if (!info) return std::unexpected(info.error());
     if (info->type == FileType::Directory && depth < 128) {
         auto children = fs::listDirectory(name);
         if (!children) return std::unexpected(children.error());
-        std::string manifest = "directory\n";
+        Manifest entries;
         for (const auto& child : *children) {
             if (excluded(child.name)) return makeError(ErrorCode::InvalidArgument, "Protected entry " + child.name);
-            auto value = digest(path::join(name, child.name), depth + 1);
+            auto value = digest(path::join(name, child.name), directories,
+                                relative.empty() ? child.name : relative + "/" + child.name, depth + 1);
             if (!value) return std::unexpected(value.error());
-            manifest += child.name + '\0' + std::to_string(*value) + '\n';
+            entries.emplace_back(child.name, *value);
         }
-        return fnv1a64(manifest);
+        const auto hash = directoryDigest(entries);
+        if (directories) directories->emplace(relative, std::move(entries));
+        return hash;
     }
     if (info->type != FileType::Regular) return makeError(ErrorCode::InvalidArgument, "Unsafe entry " + name);
     std::uint64_t hash = 14695981039346656037ull;

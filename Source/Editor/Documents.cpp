@@ -50,7 +50,7 @@ void Session::invalidate(const std::string& path)
 {
     if (committing_) return;
     for (auto i = history_.size(); i-- > 0;) {
-        if (history_[i].path == path) {
+        if (history_[i].document && history_[i].document->lock() == docs_.at(path)) {
             history_.erase(history_.begin() + i);
             if (i < cursor_) --cursor_;
         }
@@ -116,12 +116,11 @@ Status Session::edit(const std::string& path, std::string text, bool typing)
         return makeError(ErrorCode::InvalidArgument, "Use UTF-8 text up to 8 MiB without NUL.");
     const auto time = now();
     if (typing && typed_ && time - typed_ < 650 && cursor_ && cursor_ == history_.size() &&
-        history_.back().path == path) {
+        history_.back().document && history_.back().document->lock() == docs_.at(path)) {
         history_.back().after = text;
     } else {
         Command command;
-        command.path = path;
-        command.label = "Edit " + path;
+        command.document = docs_.at(path);
         command.before = doc.text;
         command.after = text;
         record(std::move(command));
@@ -168,6 +167,7 @@ Status Session::save(const std::string& path)
     options.verify = [&](std::string_view) { return unchanged(); };
     auto write = fs::writeFileAtomically(absolute(path), std::as_bytes(std::span(doc.text)), options);
     if (!write) return std::unexpected(write.error());
+    if (classify(path) == Kind::Script) savedScript(path, fnv1a64(doc.baseline), fnv1a64(doc.text));
     doc.baseline = doc.text;
     doc.missing = doc.conflict = false;
     typed_ = 0;
@@ -214,7 +214,10 @@ Status Session::resolve(const std::string& path, bool keepMine)
 std::string Session::historyLabel(bool forward) const
 {
     if (forward ? cursor_ == history_.size() : cursor_ == 0) return {};
-    return history_[forward ? cursor_ : cursor_ - 1].label;
+    const auto& c = history_[forward ? cursor_ : cursor_ - 1];
+    if (c.document)
+        if (auto doc = c.document->lock()) return "Edit " + doc->path;
+    return c.label;
 }
 
 Status Session::travel(bool forward)
@@ -222,15 +225,16 @@ Status Session::travel(bool forward)
     typed_ = 0;
     if (historyLabel(forward).empty()) return makeError(ErrorCode::InvalidState, "No command available.");
     auto& c = history_[forward ? cursor_ : cursor_ - 1];
-    if (c.path.empty()) {
+    if (!c.document) {
         if (auto s = apply(c, forward); !s) return s;
     } else {
-        if (!docs_.contains(c.path)) return makeError(ErrorCode::InvalidState, "Reopen " + c.path);
-        auto& doc = *docs_.at(c.path);
+        auto target = c.document->lock();
+        if (!target) return makeError(ErrorCode::InvalidState, "Document is closed.");
+        auto& doc = *target;
         if (doc.text != (forward ? c.before : c.after))
             return makeError(ErrorCode::InvalidState, "Document changed since this edit.");
         doc.text = forward ? c.after : c.before;
-        doc.model = analyse(c.path, doc.text);
+        doc.model = analyse(doc.path, doc.text);
         validate();
     }
     if (forward) ++cursor_;
