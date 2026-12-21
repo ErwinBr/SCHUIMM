@@ -338,6 +338,7 @@ Status CompiledAssetCache::prepare(const AssetLocator& sources, const AssetPath&
     report_.leftover = false;
     report_.archivePublished = false;
     report_.archiveBytes = 0;
+    report_.archiveFingerprint = 0;
     report_.changedFiles.clear();
     report_.removedFiles.clear();
     report_.outputFiles = 0;
@@ -410,6 +411,7 @@ Status CompiledAssetCache::prepare(const AssetLocator& sources, const AssetPath&
         auto encoded = encodeGameArchive(inputs);
         if (!encoded) return failed(encoded.error());
         report_.archiveBytes = encoded->size();
+        report_.archiveFingerprint = fnv1a64({reinterpret_cast<const char*>(encoded->data()), encoded->size()});
         auto existing = fs::readFile(archive_, encoded->size() + 1);
         if (!existing || *existing != *encoded) pendingArchive_ = std::move(*encoded);
     }
@@ -501,6 +503,7 @@ void CompiledAssetCache::abandon() noexcept
 void CompiledAssetCache::count(const AssetPath& source, bool converted)
 {
     if (!counted_.insert(source).second) return;
+    if (onResource) onResource(source, converted);
     if (converted) {
         ++report_.converted;
         report_.convertedAssets.push_back(source);
@@ -529,7 +532,11 @@ Result<T> CompiledAssetCache::compile(const Kind& kind, const AssetLocator& sour
     const std::string recordFile = path::join(records_, concat(source.view(), ".record"));
 
     auto bytes = sources.readBytes(source, maxSourceBytes);
-    if (!bytes) return std::unexpected(bytes.error());
+    if (!bytes) {
+        failure_ = bytes.error();
+        failure_->location.asset = source.string();
+        return std::unexpected(*failure_);
+    }
     const Sha256Digest key = reuseKey(kind, source, *bytes);
 
     // Reuse: the same key, the same dependencies and an intact output.
@@ -552,7 +559,15 @@ Result<T> CompiledAssetCache::compile(const Kind& kind, const AssetLocator& sour
 
     // Convert: the JSON loader validates and reports source fields.
     auto value = convert(std::span<const std::byte>(*bytes));
-    if (!value) return std::unexpected(value.error());
+    if (!value) {
+        if (!failure_) {
+            failure_ = value.error();
+            auto& at = failure_->location;
+            at.asset = source.string();
+            at.revision = fnv1a64({reinterpret_cast<const char*>(bytes->data()), bytes->size()});
+        }
+        return std::unexpected(*failure_);
+    }
     if (auto status = validate(*value); !status) return std::unexpected(status.error());
     const std::vector<std::byte> encoded = encode(*value);
     // Resources with resolved references (actors) compare by what is stored: their encoding.

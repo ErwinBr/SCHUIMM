@@ -28,7 +28,7 @@ add_library(devkit_controls STATIC Design.cpp)
 target_link_libraries(devkit_controls PUBLIC wx::core wx::base)
 schuimm_configure_target(devkit_controls)
 
-add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp SourceView.cpp ResourceDesk.cpp)
+add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp SourceView.cpp ResourceDesk.cpp BuildDesk.cpp)
 target_link_libraries(DevKit PRIVATE devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL wx::aui wx::stc wx::gl wx::core wx::base)
 if(APPLE)
     target_sources(DevKit PRIVATE Mac.mm)
@@ -46,10 +46,27 @@ elseif(UNIX)
     target_link_options(DevKit PRIVATE "LINKER:--exclude-libs,ALL")
 endif()
 schuimm_configure_target(DevKit)
+add_executable(DevelopmentPlayer ../GamePlayer/Development.cpp)
+target_link_libraries(DevelopmentPlayer PRIVATE schuimm_game_player)
+schuimm_configure_target(DevelopmentPlayer)
+# Always refresh bundled tools, even if only a tool was relinked.
+set(host_tools "$<TARGET_FILE_DIR:DevKit>/Tools")
+add_custom_target(DevKitTools
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${host_tools}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:schuimmc>" "$<TARGET_FILE:DevelopmentPlayer>" "${host_tools}"
+    DEPENDS schuimmc DevelopmentPlayer VERBATIM)
+add_dependencies(DevKit DevKitTools)
 if(SCHUIMM_BUILD_TESTS)
     add_test(NAME DevKit-actor COMMAND DevKit --test-actor
         "${PROJECT_SOURCE_DIR}/Applications/ActorDemo/ActorDemo.schuimm-project.json")
     set_tests_properties(DevKit-actor PROPERTIES LABELS "integration;devkit" RUN_SERIAL TRUE TIMEOUT 60)
+    add_test(NAME DevKit-bundle COMMAND "${CMAKE_COMMAND}"
+        "-DAPP=$<TARGET_FILE:DevKit>" "-DROOT=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${PROJECT_SOURCE_DIR}/Tests/Editor/Bundle.cmake")
+    add_test(NAME DevKit-build COMMAND DevKit --test-build)
+    add_test(NAME DevKit-play-actor COMMAND DevKit --test-play-actor
+        "${PROJECT_SOURCE_DIR}/Applications/ActorDemo/ActorDemo.schuimm-project.json")
+    set_tests_properties(DevKit-bundle DevKit-build DevKit-play-actor PROPERTIES LABELS "integration;devkit" RUN_SERIAL TRUE TIMEOUT 120)
     set(devkit_modes workspace documents scripts preview failure backend format native context activation device loss appearance)
     if(APPLE)
         list(APPEND devkit_modes dark)

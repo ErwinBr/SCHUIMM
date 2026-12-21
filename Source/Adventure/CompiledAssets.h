@@ -60,6 +60,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -95,7 +96,7 @@ struct CompiledAssetReport {
     // The game archive (publishArchive()): whether it was written (false: up to date, or not
     // requested or committed) and its size.
     bool archivePublished = false;
-    std::uint64_t archiveBytes = 0;
+    std::uint64_t archiveBytes = 0, archiveFingerprint = 0;
     std::size_t outputFiles = 0;
     std::vector<std::string> changedFiles;
     std::vector<std::string> removedFiles;
@@ -112,6 +113,9 @@ public:
     // Every compiled kind of `sources` through the cache. The cache must outlive the sources.
     [[nodiscard]] GameResourceSources sources(const AssetLocator& sources);
 
+    std::function<void(const AssetPath&, bool)> onResource;
+    // A nested loader may add context when propagating the error.
+    const std::optional<Error>& conversionFailure() const { return failure_; }
     [[nodiscard]] const CompiledAssetReport& report() const noexcept { return report_; }
     [[nodiscard]] const std::string& directory() const noexcept { return directory_; }
     // DIR/Output: the published game, the compiled asset root for the runtime.
@@ -165,6 +169,7 @@ private:
     std::string records_;
     std::string output_;
     CompiledAssetReport report_;
+    std::optional<Error> failure_;
     bool pending_ = false;
     std::string archive_;
     std::optional<std::vector<std::byte>> pendingArchive_;

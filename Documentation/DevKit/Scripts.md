@@ -76,8 +76,8 @@ edit, save, undo and recover it.
 
 The shared lexer catches problems such as malformed tokens. It cannot establish
 whether a call is well typed or a game compiles. The [compiler](../Scripting/Compiler.md)
-is authoritative. **Build and Run** and compiler process diagnostics are planned for
-Part IV. Live analysis covers scripts up to 256 KiB and reports up to 100 lexical
+is authoritative. [Build and Run](Playtesting.md) saves the open changes and invokes the full
+compiler. Check the build number in Problems when reviewing errors. Live analysis covers scripts up to 256 KiB and reports up to 100 lexical
 issues per script. Larger files remain editable within the 8 MiB UTF-8 document limit.
 
 ## Keeping work safe

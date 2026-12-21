@@ -32,9 +32,6 @@ std::vector<std::string> valueChoices(std::string_view property)
 }
 
 
-namespace {
-using namespace animation;
-
 // Match the decoder's member/index spelling against the parsed tree. Reuse
 // its escaped pointer, even for keys containing dots, slashes or tildes.
 // A missing property navigates to the nearest existing container.
@@ -60,6 +57,8 @@ std::string diagnosticPointer(const Analysis& model, std::string_view location)
     return model.fields[closest].pointer;
 }
 
+namespace {
+using namespace animation;
 template<class T> Result<std::shared_ptr<const T>> share(Result<T> decoded)
 {
     if (!decoded) return std::unexpected(decoded.error());

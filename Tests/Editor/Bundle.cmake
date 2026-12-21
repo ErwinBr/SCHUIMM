@@ -1,0 +1,26 @@
+# Copy only the application and its two host tools. Keep the working directory unrelated.
+string(RANDOM LENGTH 12 token)
+set(folder "${ROOT}/Relocated café & game ${token}")
+file(MAKE_DIRECTORY "${folder}")
+get_filename_component(bin "${APP}" DIRECTORY)
+get_filename_component(name "${APP}" NAME)
+if(APPLE)
+    get_filename_component(bundle "${bin}/../.." ABSOLUTE)
+    file(COPY "${bundle}" DESTINATION "${folder}" USE_SOURCE_PERMISSIONS)
+    set(bin "${folder}/DevKit.app/Contents/MacOS")
+else()
+    file(COPY "${APP}" "${bin}/Tools" DESTINATION "${folder}" USE_SOURCE_PERMISSIONS)
+    set(bin "${folder}")
+endif()
+if(WIN32)
+    set(ext ".exe")
+endif()
+execute_process(COMMAND "${bin}/${name}" --test-compile WORKING_DIRECTORY "${ROOT}"
+                TIMEOUT 90 COMMAND_ERROR_IS_FATAL ANY)
+# Reject incompatible launch arguments before requiring graphics on a CI host.
+execute_process(COMMAND "${bin}/Tools/DevelopmentPlayer${ext}" --development-v0
+                WORKING_DIRECTORY "${ROOT}" RESULT_VARIABLE rejected TIMEOUT 10)
+if(NOT rejected EQUAL 2)
+    message(FATAL_ERROR "Unexpected player protocol result ${rejected}")
+endif()
+file(REMOVE_RECURSE "${folder}")

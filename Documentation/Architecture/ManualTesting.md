@@ -823,4 +823,5 @@ and `RoomGraphics_DrawsProjectionRotationTintAndOpacity` cover projection and ap
 ## DevKit
 
 Use the [desktop verification checklist](../DevKit/Testing.md) for the native workspace,
-project lifecycle and embedded preview. Record the graphics driver used.
+project lifecycle, build cancellation, diagnostic navigation, isolated save and reload,
+and embedded preview. Record the graphics driver used.

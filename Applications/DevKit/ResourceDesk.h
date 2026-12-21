@@ -1,5 +1,6 @@
 #pragma once
 #include "DocumentPage.h"
+#include "Editor/Build.h"
 #include <wx/fswatcher.h>
 #include <wx/notebook.h>
 #include <wx/srchctrl.h>
@@ -9,7 +10,11 @@ class ResourceDesk final : public wxPanel {
 public:
     ResourceDesk(wxWindow* parent, wxNotebook* book, const schuimm::editor::SourcePreferences& prefs);
     static void menus(wxMenuBar* bar, wxMenu* file);
-    void connect(wxTextCtrl* inspector, wxTextCtrl* problems);
+    enum BuildCommand { BuildGame = wxID_HIGHEST + 200, Rebuild, CancelBuild, RunGame, StopGame,
+                        Clean, OpenData, FollowOutput, ClearOutput };
+    void connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCtrl* output);
+    bool available(int id) const;
+    bool buildSmoke(int& stage, bool actor, bool compileOnly, bool& done);
     bool command(int id);
     bool release();
     void attach(std::unique_ptr<schuimm::editor::Session> session);
@@ -55,6 +60,13 @@ private:
     wxTreeCtrl* tree_;
     wxTimer timer_;
     std::unique_ptr<Session> session_;
+    std::unique_ptr<schuimm::editor::Build> build_;
+    wxTextCtrl* output_ = nullptr;
+    bool follow_ = true;
+    int pulse_ = 0;
+    void flushOutput();
+    void buildCommand(int id);
+    bool stopBeforeClosing();
     std::unique_ptr<wxFileSystemWatcher> watcher_;
     std::vector<schuimm::editor::Relocation> hints_;
     std::vector<std::string> watched_;

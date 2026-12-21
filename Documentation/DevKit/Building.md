@@ -10,6 +10,16 @@ cmake --build Build/kit --target DevKit EditorTests
 ctest --test-dir Build/kit -R '^EditorTests$' --output-on-failure
 ```
 
+The DevKit target also builds the host compiler and generic development
+player, including when the optional standalone tools are disabled. Keep
+`Tools/schuimmc` and `Tools/DevelopmentPlayer` beside the actual DevKit
+executable (both have `.exe` on Windows). On macOS this directory is
+`DevKit.app/Contents/MacOS/Tools`. Move the entire bundle on macOS, or
+the executable and its Tools folder together elsewhere. Discovery uses
+`fs::executableDirectory()`. No source tree, PATH override or developer shell
+is needed for [building games](Playtesting.md). The host OS still needs the
+normal desktop libraries and a supported graphics driver.
+
 Launch `Build/kit/bin/DevKit.exe`, `Build/kit/bin/DevKit.app` or `Build/kit/bin/DevKit`. With the existing multi-config presets, add `-DSCHUIMM_BUILD_DEVKIT=ON` at configure time and use the matching Release build preset and `bin/Release`. CI uses that variant. A DevKit-only configuration can turn off `SCHUIMM_BUILD_DEMO`, `SCHUIMM_BUILD_TOOLS` and `SCHUIMM_BUILD_TESTS` and build the `DevKit` target alone.
 
 * Windows requires the desktop C++ workload and Windows SDK. The application manifest requests per-monitor DPI awareness.

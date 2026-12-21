@@ -1,4 +1,4 @@
-schuimm_add_test(EditorTests SOURCES EditorTests.cpp ResourceTests.cpp LIBRARIES Schuimm::Editor LABELS unit)
+schuimm_add_test(EditorTests SOURCES EditorTests.cpp ResourceTests.cpp BuildTests.cpp LIBRARIES Schuimm::Editor LABELS unit)
 target_compile_definitions(EditorTests PRIVATE
     EDITOR_TEST_ROOT="${CMAKE_CURRENT_BINARY_DIR}"
     ACTOR_ROOT="${PROJECT_SOURCE_DIR}/Applications/ActorDemo")
@@ -12,3 +12,11 @@ if(TARGET schuimmc AND TARGET schuimm_game_player)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/Launch.cmake")
     set_tests_properties(BareGame PROPERTIES LABELS integration RUN_SERIAL TRUE TIMEOUT 60)
 endif()
+if(TARGET schuimmc)
+    add_dependencies(EditorTests schuimmc)
+    target_compile_definitions(EditorTests PRIVATE TEST_COMPILER="$<TARGET_FILE:schuimmc>")
+endif()
+add_executable(EditorProcessProbe ProcessProbe.cpp)
+schuimm_configure_target(EditorProcessProbe)
+add_dependencies(EditorTests EditorProcessProbe)
+target_compile_definitions(EditorTests PRIVATE TEST_PROBE="$<TARGET_FILE:EditorProcessProbe>")

@@ -1,13 +1,13 @@
 # SCHUIMM DevKit
 
-The native DevKit provides project setup, [resource and document management](Resources.md), [script editing](Scripts.md), a dockable workspace and an embedded rendering example. See [Building](Building.md), [Projects](Projects.md), [Design System](DesignSystem.md), [Controls](UIComponents.md), [Embedded Rendering](EmbeddedRendering.md) and [Testing](Testing.md).
+The native DevKit provides project setup, [resource and document management](Resources.md), [script editing](Scripts.md), [build and playtesting](Playtesting.md), a dockable workspace and an embedded rendering example. See [Building](Building.md), [Projects](Projects.md), [Design System](DesignSystem.md), [Controls](UIComponents.md), [Embedded Rendering](EmbeddedRendering.md) and [Testing](Testing.md).
 
 ## Ownership
 
 * The wx application owns windows, menus and the event loop. ResourceDesk connects the two explorer views, tabbed editors, Properties and Problems to an Editor Core session. The frame manages project changes and workspace preferences.
 * `Source/Editor` builds `Schuimm::Editor` with the DevKit or the headless tests. It uses SCHUIMM filesystem operations, `AssetPath`, the strict JSON decoder and `decodeGameResource`. No wx types, graphics device, compiler or running game are required. The UI converts strings at its boundary and handles `Result` and `Status`.
 * The frame prepares a candidate session before asking to close open tabs. A failed candidate leaves the current session intact. On close the controller stops monitoring and releases views before disposing of the session.
-* The DevKit links the OpenGL device directly. Only the test fixture links the game launcher. The runtime, compiler, standalone player and exported games have no dependency on the DevKit.
+* The DevKit links the OpenGL device directly. The separate DevelopmentPlayer and test fixture link the game launcher. The runtime, compiler, standalone player and exported games have no dependency on the DevKit.
 
 ## Source documents
 
@@ -35,10 +35,58 @@ the project as a whole (empty path). File navigation requires an exact match
 in the project index or open documents. A compiler location needs the fingerprint
 of the actual input to select text or mark a range. Reports without it remain
 visible as build results. The editor never fills in a revision from a newer buffer.
-Tests use synthetic reports until Part IV.
+The compiler supplies actual input revisions for script ranges and converted
+JSON decoder failures. The project build number identifies a complete batch.
+Editor Core republishes accumulated compiler reports together, preserving
+earlier messages from the same process. Local validation remains independent.
 
 Search walks the inventory on the
 calling thread and checks cancellation between files.
+
+## Build ownership and lifetime
+
+`ResourceDesk` owns one `editor::Build` per attached session. It maps menu,
+toolbar and keyboard actions to the same operations. A 50 ms timer drains
+bounded chunks of stdout and stderr. The existing watcher and document timer
+continue reconciling the inventory. Build and playtesting operations use no
+callbacks into a closed project.
+
+`Build` holds the resolved host tools, output paths, operation, input identities,
+build number, [event stream](../Scripting/BuildProtocol.md) and process. It
+refreshes the session, checks conflicts and calls the existing Save All before
+starting the compiler. An OS file lease protects the generated directory through
+the end of the player session. Only the local, marked project cache and archive
+are eligible for cleaning. Links, reparse points, unexpected cache roots and
+multiply linked cache files fail preflight. Use a private, trusted local
+filesystem. The checks cannot exclude a second writer racing a checked path.
+
+The state machine runs from saving and preparation through compilation and
+archive verification. Verification checks the archive header and index, size and
+fingerprint, reading at most 4 MiB of payload per timer turn. Cancellation takes
+precedence until verification accepts the result. It terminates the owned
+compiler process or abandons verification and never launches a game. Atomic
+archive publication and cache recovery belong to the existing game compiler.
+Saving, directory inspection, final inventory refresh and archive index decoding
+are synchronous and can take time on large projects.
+
+The pre-build inventory captures paths, file identities, modification times and
+content fingerprints. The final refresh rechecks these before launch. Changes
+to any indexed asset conservatively invalidate the result, including edits to
+other scripts with global declarations. The player runs from the archive and
+continues using it after editor changes. These checks run against a live filesystem. An external edit restored between observations
+or a change after the final check can escape detection. Avoid concurrent writers.
+
+`Process` uses explicit arguments and a working directory with POSIX exec or
+Windows CreateProcessW. Polling both pipes avoids blocking on a full output
+stream. The development launcher accepts `--development-v1 DATA DEFINITION`
+followed by `--game ARCHIVE --save-dir DATA/Saves`. It validates the asset path
+and uses the shared launcher to read the definition from the archive. The
+player reports readiness after game-session initialisation. Until then the UI
+is launching, with a 60-second timeout. Stop closes the parent's input pipe.
+The game requests ordinary shutdown on its next update. After three seconds
+the controller can forcibly terminate that child, including a suspended game.
+On close the workspace waits for exit with an option to stay open. The
+controller owns the process and discards its stream before releasing the session.
 
 ## Local state
 
@@ -50,6 +98,6 @@ Preference version 1 stores normal window bounds (screen position and DIP dimens
 
 Future visual editors should follow the [Editor Core contract](Resources.md#editor-core-contract). The current text, saved baseline, schema references and undo commands belong to the session. Recreate views from that state.
 
-Build, Run and Export will save changes first. A separate `schuimmc` process will provide structured diagnostics and progress. Playtesting will use an external player and isolated configuration and saves. Future lifecycle checks must run before replacing or closing a project.
+Export should reuse the build controller, validated artifacts and project lifecycle checks.
 
-A future GUI-independent Export Manager will select platform exporters and compatible bundled runtimes for Windows x86-64, macOS Intel and ARM64, and Linux x86-64. Desktop exports will be release directories assembled on any host without a toolchain or extra runtime downloads. Keep platform output formats open for other targets. These workflows are outside Part III.
+A future GUI-independent Export Manager will select platform exporters and compatible bundled runtimes for Windows x86-64, macOS Intel and ARM64, and Linux x86-64. Desktop exports will be release directories assembled on any host without a toolchain or extra runtime downloads. Keep platform output formats open for other targets. These workflows are planned for Part V.

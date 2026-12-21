@@ -450,5 +450,8 @@ been run on a real 10.13 machine.
 
 ## Development Kit
 
-Part I provides project setup and a diagnostic preview. See the [DevKit checklist](../DevKit/Testing.md)
+[Playtesting](../DevKit/Playtesting.md) runs one game per DevKit instance. Builds read
+a live asset tree. Stop the player before rebuilding, and avoid concurrent external
+edits during compilation. Cache and inventory checks can take time on large projects.
+The editor does not yet package release games. See the [DevKit checklist](../DevKit/Testing.md)
 for coverage and the [rendering notes](../DevKit/EmbeddedRendering.md) for X11 and graphics requirements.

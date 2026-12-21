@@ -1,6 +1,8 @@
 #pragma once
 
 #include <expected>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -25,9 +27,16 @@ enum class ErrorCode {
 
 [[nodiscard]] const char* toString(ErrorCode code) noexcept;
 
+struct ErrorLocation {
+    std::string asset{}, property{};
+    std::size_t line = 0, column = 0;
+    std::optional<std::uint64_t> revision{};
+};
+
 struct Error {
     ErrorCode code = ErrorCode::Unknown;
     std::string message;
+    ErrorLocation location{};
 };
 
 // All fallible engine operations return Result<T> (or Status when there is no value).

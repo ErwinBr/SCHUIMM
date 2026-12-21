@@ -103,11 +103,12 @@ Result<std::string> defaultGameFile(std::string_view file)
 class PlayerListener final : public ApplicationListener {
 public:
     PlayerListener(const AssetLocator& game, AssetPath definition, std::optional<std::string> saveDirectory,
-                   std::uint64_t frames)
+                   std::uint64_t frames, bool (*stopRequested)())
         : game_(game)
         , definition_(std::move(definition))
         , saveDirectory_(std::move(saveDirectory))
         , frames_(frames)
+        , stopRequested_(stopRequested)
     {
     }
 
@@ -135,6 +136,7 @@ public:
                                                        }});
         if (!session) return std::unexpected(session.error());
         session_ = std::move(*session);
+        if (stopRequested_) std::puts("SCHUIMM-PLAYER-READY 1");
         if (session_->saves() != nullptr) app.logger().info(category, concat("Saves: ", session_->saves()->directory()));
         return {};
     }
@@ -146,6 +148,7 @@ public:
 
     void onUpdate(Application& app, double deltaSeconds) override
     {
+        if (stopRequested_ && stopRequested_()) app.requestQuit();
         if (session_) {
             session_->update(deltaSeconds);
             if (session_->quitRequested()) app.requestQuit();
@@ -179,6 +182,7 @@ private:
     AssetPath definition_;
     std::optional<std::string> saveDirectory_;
     std::uint64_t frames_ = 0;
+    bool (*stopRequested_)();
     std::unique_ptr<ResourceCache<Image>> images_;
     std::unique_ptr<TextureCache> textures_;
     std::optional<adventure::AdventureNatives> natives_;
@@ -205,7 +209,14 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
     Logger logger(LogLevel::Info);
     logger.addSink(std::make_unique<ConsoleSink>());
     // A release has no console: the log also goes to <user data>/<identifier>/Launcher.log.
-    if (auto base = fs::userDataDirectory()) {
+    if (!identity.developmentLogs.empty()) {
+        auto sink = FileSink::open(path::join(identity.developmentLogs, "Launcher.log"));
+        if (!sink) {
+            logger.error(category, describe(sink.error()));
+            return 1;
+        }
+        logger.addSink(std::move(*sink));
+    } else if (auto base = fs::userDataDirectory()) {
         const std::string directory = path::join(*base, identity.identifier);
         if (fs::createDirectories(directory)) {
             if (auto sink = FileSink::open(path::join(directory, "Launcher.log"))) logger.addSink(std::move(*sink));
@@ -268,7 +279,7 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
     {
         std::optional<std::string> saves;
         if (!options->saveDirectory.empty()) saves = options->saveDirectory;
-        PlayerListener listener(*game, *definitionPath, std::move(saves), options->frames);
+        PlayerListener listener(*game, *definitionPath, std::move(saves), options->frames, identity.stopRequested);
         Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener);
         if (auto status = application.run(); !status) {
             exitCode = launchError("The game stopped", status.error());

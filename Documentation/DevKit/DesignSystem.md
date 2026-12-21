@@ -51,3 +51,13 @@ colours and native selection colours. Refresh Scintilla styles, caret, fold mark
 and indicators when the appearance changes. Keep token styling separate from
 diagnostic indicators. Pair error squiggles and warning dots with text in Problems.
 Use the workspace tree and report list conventions for the outline and search results.
+
+## Build commands and output
+
+The Build menu and toolbar share command IDs and availability. Keep separate
+Cancel and Stop actions for compilation and playtesting. Use stock icons with
+labels and tooltips. Show phase names and resource counts in the existing
+Output pane using the code font. Prefix player and stderr lines. Keep previous
+messages available after exit and provide Follow Output and Clear Output.
+Problems uses neutral text with explicit severity, origin, build number and
+freshness. Source indicators retain the semantic error and warning roles.

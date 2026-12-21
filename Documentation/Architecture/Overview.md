@@ -285,4 +285,6 @@ that could overflow), never through locks (see [Audio.md](Audio.md#threading-mod
 
 The [DevKit](../DevKit/Architecture.md) is a separate wxWidgets application. Its headless
 Editor Core reuses the resource and filesystem libraries. The [embedded preview](../DevKit/EmbeddedRendering.md)
-hosts the engine renderer inside a wx-owned surface. The player and compiler build independently.
+hosts the engine renderer inside a wx-owned surface. The [build controller](../DevKit/Playtesting.md)
+launches the bundled host compiler and development player as separate processes.
+Both tools and the game runtime build independently of wxWidgets.

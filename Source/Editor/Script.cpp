@@ -225,6 +225,9 @@ void Session::setCompilerProblems(std::uint64_t build, std::vector<Problem> repo
     for (auto& p : reports) {
         p.origin = Origin::Compiler;
         p.build = build;
+        if (!p.property.empty() && p.revision && (docs_.contains(p.path) || index_.contains(p.path)) &&
+            sourceRevision(source(p.path)) == p.revision)
+            p.pointer = diagnosticPointer(model(p.path), p.property);
         problems_.push_back(std::move(p));
     }
     validateScripts();

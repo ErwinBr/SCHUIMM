@@ -42,7 +42,7 @@ endif()
 add_subdirectory(ThirdParty)
 add_subdirectory(Source)
 
-if(SCHUIMM_BUILD_TOOLS OR SCHUIMM_BUILD_DEMO)
+if(SCHUIMM_BUILD_TOOLS OR SCHUIMM_BUILD_DEMO OR SCHUIMM_BUILD_DEVKIT)
     # The demos compile their scripts with schuimmc at build time; exported games
     # (schuimm_export_game) are launched by the game player.
     add_subdirectory(Applications/ScriptCompiler)

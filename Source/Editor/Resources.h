@@ -67,8 +67,10 @@ struct Problem {
     std::size_t length = 0;
     std::optional<std::uint64_t> revision{};
     std::optional<std::uint64_t> build{};
+    std::string property{}; // Decoder path, resolved against matching input only.
     bool hasTrustedLocation() const { return origin != Origin::Compiler || revision.has_value(); }
 };
+std::string diagnosticPointer(const Analysis& model, std::string_view location);
 bool editable(std::string_view path);
 std::uint64_t sourceRevision(std::string_view text);
 std::optional<std::size_t> sourceOffset(std::string_view text, const Problem& problem);

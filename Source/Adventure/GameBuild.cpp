@@ -289,7 +289,9 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
     // found now rather than when the game is exported.
     if (resource->exportSettings) {
         if (auto status = checkExportIconImage(locator, resource->exportSettings->icon); !status) {
-            return makeError(status.error().code, concat(game.view(), ": export.icon: ", status.error().message));
+            auto failure = makeError(status.error().code, concat(game.view(), ": export.icon: ", status.error().message));
+            failure.error().location.asset = resource->exportSettings->icon.string();
+            return failure;
         }
     }
     GameSources out{std::move(*resource), {}, {}, {}};
@@ -307,7 +309,9 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
         }
         auto bytes = locator.readBytes(path, maxSourceBytes);
         if (!bytes) {
-            return makeError(bytes.error().code, concat(by, ": script '", path.view(), "': ", bytes.error().message));
+            auto failure = makeError(bytes.error().code, concat(by, ": script '", path.view(), "': ", bytes.error().message));
+            failure.error().location.asset = path.string();
+            return failure;
         }
         roles.emplace(std::string(path.view()), std::make_pair(role, by));
         out.files.push_back(std::make_unique<script::SourceFile>(
@@ -448,7 +452,9 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
         const AudioDefinition& audio = out.game.audio[i];
         auto bytes = locator.readBytes(audio.file);
         if (!bytes) {
-            return makeError(bytes.error().code, concat(gameName, ": audio[", i, "] ('", audio.id, "'): ", bytes.error().message));
+            auto failure = makeError(bytes.error().code, concat(gameName, ": audio[", i, "] ('", audio.id, "'): ", bytes.error().message));
+            failure.error().location.asset = audio.file.string();
+            return failure;
         }
         std::optional<Error> problem;
         if (audio.file.extension() == ".ogg") {
@@ -457,7 +463,9 @@ Result<GameSources> discoverGameSources(const AssetLocator& locator, const Asset
             problem = decoded.error();
         }
         if (problem) {
-            return makeError(problem->code, concat(gameName, ": audio[", i, "] ('", audio.id, "'): ", problem->message));
+            auto failure = makeError(problem->code, concat(gameName, ": audio[", i, "] ('", audio.id, "'): ", problem->message));
+            failure.error().location.asset = audio.file.string();
+            return failure;
         }
     }
     auto identities = collectIdentities(out);

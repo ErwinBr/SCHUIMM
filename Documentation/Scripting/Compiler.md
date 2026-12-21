@@ -8,6 +8,9 @@ link it; scripts are compiled ahead of time with `schuimmc`.
 
 The [DevKit](../DevKit/Scripts.md) shares source locations, tokens, diagnostics, the keyword table and tokenisation through `Schuimm::ScriptLexer`. Parsing, type checking and code generation stay in the compiler.
 
+For full game builds, `--events` selects the [versioned build event protocol](BuildProtocol.md).
+It keeps default human-readable output available to ordinary CLI callers.
+
 ## Pipeline
 
 ```text

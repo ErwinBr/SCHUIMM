@@ -257,6 +257,7 @@ void DocumentPage::signature()
 
 void DocumentPage::indent(bool out)
 {
+    if (source_->GetReadOnly()) return;
     showSource(true);
     int first = source_->LineFromPosition(source_->GetSelectionStart());
     int last = source_->LineFromPosition(source_->GetSelectionEnd());

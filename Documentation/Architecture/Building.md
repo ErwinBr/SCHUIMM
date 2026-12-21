@@ -147,5 +147,5 @@ additionally `-Werror=unguarded-availability-new`.
 
 ## Optional desktop tools
 
-See [DevKit build instructions](../DevKit/Building.md) for the opt-in wxWidgets build.
+See [DevKit build instructions](../DevKit/Building.md) for the opt-in wxWidgets build and its relocatable host tools.
 The default presets continue to build without that dependency.

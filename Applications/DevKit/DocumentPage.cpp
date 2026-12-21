@@ -110,7 +110,10 @@ void DocumentPage::sync()
         const int pos = source_->GetCurrentPos(), top = source_->GetFirstVisibleLine();
         source_->SetEOLMode(doc->text.contains("\r\n") ? wxSTC_EOL_CRLF :
                             doc->text.contains('\r') ? wxSTC_EOL_CR : wxSTC_EOL_LF);
+        const bool locked = source_->GetReadOnly();
+        if (locked) source_->SetReadOnly(false);
         source_->SetTextRaw(doc->text.c_str());
+        if (locked) source_->SetReadOnly(true);
         if (script_) rendered_.clear();
         source_->GotoPos(std::min(pos, source_->GetTextLength()));
         source_->SetFirstVisibleLine(top);
@@ -148,6 +151,7 @@ void DocumentPage::sync()
 
 void DocumentPage::modify(Change action, bool setNull)
 {
+    if (source_->GetReadOnly()) return;
     auto item = tree_->GetSelection();
     if (!item.IsOk() || !doc->model.supported) return;
     const auto index = static_cast<Row*>(tree_->GetItemData(item))->index;

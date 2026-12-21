@@ -39,7 +39,7 @@ void resources(wxMenu& menu)
     menu.AppendSeparator();
     menu.Append(External, "Open Externally");
     menu.Append(Reveal, "Show Containing Folder");
-    menu.Append(RefreshIndex, "Refresh and Validate\tF5");
+    menu.Append(RefreshIndex, "Refresh and Validate\tCtrl+Shift+V");
 }
 
 struct Node final : wxTreeItemData {
@@ -182,8 +182,10 @@ ResourceDesk::ResourceDesk(wxWindow* parent, wxNotebook* book, const SourcePrefe
     });
 }
 
-void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems)
+void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCtrl* output)
 {
+    output_ = output;
+    output_->SetFont(font(*output, Style::Code));
     inspector_ = inspector;
     problems_ = problems;
     problems_->Bind(wxEVT_LEFT_DCLICK, [this](wxMouseEvent&) { showProblem(); });
@@ -340,6 +342,7 @@ DocumentPage* ResourceDesk::show(const std::string& name)
         }
     });
     book_->AddPage(page, text(path::fileName(name)), true);
+    page->editor()->SetReadOnly(build_->locked());
     label(page);
     if (page->script()) update();
     return page;
@@ -348,6 +351,7 @@ DocumentPage* ResourceDesk::show(const std::string& name)
 void ResourceDesk::update()
 {
     if (!session_) return;
+    build_->observeInputs();
     wxString errors;
     displayed_ = session_->problems();
     for (const auto& problem : displayed_) {
@@ -358,6 +362,7 @@ void ResourceDesk::update()
         const wxString severity = problem.severity == Severity::Warning ? "warning" :
                                   problem.severity == Severity::Info ? "info" : "error";
         auto location = problem.path.empty() ? wxString("Project") : text(problem.path);
+        if (problem.build && build_->stale()) location = "Out of date  " + location;
         if (problem.build) location = text("Build " + std::to_string(*problem.build) + "  ") + location;
         if (problem.line) location += wxString::Format(":%d:%d", problem.line, problem.column);
         errors += origin + " " + severity + "  " + location + "  " + text(problem.pointer) + "  " + line + "\n";
@@ -369,6 +374,7 @@ void ResourceDesk::update()
     for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
         if (auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i))) {
             page->sync();
+            page->editor()->SetReadOnly(build_->locked());
             label(page);
         }
     }
@@ -431,7 +437,7 @@ bool ResourceDesk::closePages(bool all, bool except, bool simulateCancel)
 bool ResourceDesk::release()
 {
     if (!session_) return true;
-    if (!closePages(true)) return false;
+    if (!stopBeforeClosing() || !closePages(true)) return false;
     timer_.Stop();
     watcher_.reset();
     hints_.clear();
@@ -440,6 +446,7 @@ bool ResourceDesk::release()
     displayed_.clear();
     idle_ = 0;
     resourcePending_ = false;
+    build_.reset();
     session_.reset();
     updateTree();
     return true;
@@ -448,12 +455,16 @@ bool ResourceDesk::release()
 void ResourceDesk::attach(std::unique_ptr<Session> session)
 {
     session_ = std::move(session);
+    auto bin = fs::executableDirectory();
+    auto base = fs::userDataDirectory();
+    build_ = std::make_unique<Build>(*session_, bin ? HostTools::beside(*bin) : HostTools{},
+                                     base ? path::join(*base, "org.schuimm.devkit") : std::string{});
     search_->ChangeValue("");
     selected_ = session_->project().game;
     idle_ = pending_ = ticks_ = 0;
     recover();
     update();
-    timer_.Start(300);
+    timer_.Start(50);
 }
 
 void ResourceDesk::watch()
@@ -479,6 +490,12 @@ void ResourceDesk::activated() { if (session_) pending_ = 1; }
 void ResourceDesk::timer(wxTimerEvent&)
 {
     if (!session_ || busy_) return;
+    const auto state = build_->state();
+    const auto revision = session_->revision();
+    build_->tick();
+    flushOutput();
+    if (build_->state() != state || session_->revision() != revision) update();
+    if (++pulse_ % 6) return;
     for (auto* window : wxTopLevelWindows) {
         auto* dialog = dynamic_cast<wxDialog*>(window);
         if (dialog && dialog->IsModal()) return;
@@ -503,7 +520,10 @@ void ResourceDesk::timer(wxTimerEvent&)
         }
         repaint |= previous != session_->revision();
     }
-    if (repaint) update();
+    if (repaint) {
+        build_->observeInputs();
+        update();
+    }
     if (ticks_ % 15 == 0) {
         if (auto s = session_->checkpoint(); !s) problems_->AppendText("\nRecovery failed. " + text(s.error().message));
     }
@@ -609,6 +629,7 @@ std::string ResourceDesk::destination() const
 
 void ResourceDesk::moveFile(const std::string& from, const std::string& to)
 {
+    if (build_->locked()) return;
     if (!confirm(this, "Move " + text(from) + " to " + text(to) + "?\nUpdate these references on disk" +
                  users(*session_, from) + "\nScript strings require manual review.")) return;
     if (saveAffected(from, true) && report(session_->move(from, to))) selected_ = to;
@@ -617,6 +638,7 @@ void ResourceDesk::moveFile(const std::string& from, const std::string& to)
 
 void ResourceDesk::importFiles(const wxArrayString& files)
 {
+    if (build_->locked()) return;
     auto dir = wxGetTextFromUser("Asset folder (. for the root)", "Import Files",
                                   destination().empty() ? wxString(".") : text(destination()), this);
     if (dir.empty()) return;
@@ -645,6 +667,7 @@ void ResourceDesk::importFiles(const wxArrayString& files)
 
 void ResourceDesk::operation(int id)
 {
+    if (build_->locked()) return;
     const auto name = selection();
     if (id == RefreshIndex) { report(session_->refresh()); return; }
     if (id == Resolve) { resolve(); return; }
@@ -751,6 +774,14 @@ void ResourceDesk::operation(int id)
 bool ResourceDesk::command(int id)
 {
     if (!session_ || busy_) return false;
+    if (id >= BuildGame && id <= ClearOutput) {
+        if (available(id)) buildCommand(id);
+        return true;
+    }
+    if (build_->locked() && ((id >= SaveAll && id <= Recover && id != RefreshIndex) ||
+        id == wxID_SAVE || id == wxID_UNDO || id == wxID_REDO || id == wxID_PASTE || id == wxID_CUT ||
+        id == wxID_REPLACE || id == ReplaceEvery || id == IndentBlock || id == UnindentBlock || id == Complete ||
+        id == wxID_CLOSE)) return true;
     auto* page = active();
     if (id == wxID_CLOSE && !page) return false;
     if (id == wxID_COPY || id == wxID_CUT || id == wxID_PASTE || id == wxID_SELECTALL) {

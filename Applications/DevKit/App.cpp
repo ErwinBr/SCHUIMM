@@ -89,7 +89,7 @@ public:
             manager_.AddPane(panel, info);
         }
         manager_.Update();
-        desk_->connect(panels_[1], panels_[3]);
+        desk_->connect(panels_[1], panels_[3], panels_[2]);
         Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& e) { if (e.GetActive()) desk_->activated(); e.Skip(); });
         onAppearance(*panels_[3], [this, panel = panels_[3]] {
             // A project report can mix errors, warnings and informational rows.
@@ -146,6 +146,22 @@ private:
         auto* project = new wxMenu;
         project->Append(Associate, "Associate Existing &Game…");
         bar->Append(project, "&Project");
+        auto* build = new wxMenu;
+        build->Append(ResourceDesk::BuildGame, "Build Game\tF7");
+        build->Append(ResourceDesk::Rebuild, "Rebuild Game");
+        build->Append(ResourceDesk::CancelBuild, "Cancel Build");
+        build->AppendSeparator();
+        build->Append(ResourceDesk::RunGame, "Build and Run\tF5");
+        build->Append(ResourceDesk::StopGame, "Stop Game\tShift+F5");
+        build->Append(ResourceDesk::OpenData, "Open Playtesting Data");
+        build->AppendSeparator();
+        build->Append(ResourceDesk::Clean, "Clean Build Output…");
+        build->AppendCheckItem(ResourceDesk::FollowOutput, "Follow Output")->Check();
+        build->Append(ResourceDesk::ClearOutput, "Clear Output");
+        bar->Append(build, "&Build");
+        Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& e) {
+            e.Enable(desk_ && desk_->available(e.GetId()));
+        }, ResourceDesk::BuildGame, ResourceDesk::ClearOutput);
         auto* tools = new wxMenu;
         tools->Append(Preview, "Rendering Preview");
         tools->Append(Gallery, "Component Gallery…");
@@ -162,6 +178,11 @@ private:
         toolbar->AddTool(wxID_OPEN, "Open", wxArtProvider::GetBitmapBundle(wxART_FILE_OPEN, wxART_TOOLBAR), "Open project");
         toolbar->AddSeparator();
         toolbar->AddTool(Preview, "Preview", wxArtProvider::GetBitmapBundle(wxART_FIND, wxART_TOOLBAR), "Rendering preview");
+        toolbar->AddSeparator();
+        toolbar->AddTool(ResourceDesk::BuildGame, "Build", wxArtProvider::GetBitmapBundle(wxART_EXECUTABLE_FILE, wxART_TOOLBAR), "Build Game (F7)");
+        toolbar->AddTool(ResourceDesk::RunGame, "Run", wxArtProvider::GetBitmapBundle(wxART_GO_FORWARD, wxART_TOOLBAR), "Build and Run (F5)");
+        toolbar->AddTool(ResourceDesk::CancelBuild, "Cancel", wxArtProvider::GetBitmapBundle(wxART_CROSS_MARK, wxART_TOOLBAR), "Cancel build");
+        toolbar->AddTool(ResourceDesk::StopGame, "Stop", wxArtProvider::GetBitmapBundle(wxART_QUIT, wxART_TOOLBAR), "Stop game (Shift+F5)");
         toolbar->Realize();
     }
 
@@ -321,6 +342,11 @@ private:
     void command(wxCommandEvent& event)
     {
         const int id = event.GetId();
+        if (id >= ResourceDesk::BuildGame && id <= ResourceDesk::StopGame) {
+            manager_.GetPane(panes_[2]).Show();
+            manager_.GetPane(panes_[3]).Show();
+            manager_.Update();
+        }
         if (desk_->command(id)) return;
         // wxEVT_TOOL and wxEVT_MENU are the same command event in wx 3.2.
         if (id >= Panel && id < Panel+4) {
@@ -387,6 +413,24 @@ private:
 
     void testStep(wxTimerEvent&)
     {
+        if (mode_ == "--test-build" || mode_ == "--test-compile" || mode_ == "--test-play-actor") {
+            const bool actor = mode_ == "--test-play-actor";
+            if (++ticks_ == 1) {
+                if (actor ? (wxTheApp->argc < 3 || !open(editor::loadProject(utf8(wxTheApp->argv[2]))))
+                          : !createTestProject()) return finish(false);
+            }
+            bool done = false;
+            if (ticks_ > 420 || !desk_->buildSmoke(stage_, actor, mode_ == "--test-compile", done)) {
+                std::fprintf(stderr, "Build workflow failed at stage %d\n%s\n", stage_, utf8(panels_[2]->GetValue()).c_str());
+                // Test failures must not wait on a designer confirmation.
+                exitCode_ = 1;
+                timer_.Stop();
+                Destroy();
+                return;
+            }
+            if (done) finish(closeProject());
+            return;
+        }
         if (++ticks_ > 100) {
             std::fprintf(stderr, "No preview paint at step %d (shown=%d, size=%dx%d)\n", stage_,
                          canvas_ && canvas_->IsShownOnScreen(), canvas_ ? canvas_->GetSize().x : 0,
