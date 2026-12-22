@@ -49,7 +49,7 @@ void Events::line(std::string_view text)
     try {
         const auto kind = j.at("event").get<std::string>();
         if (started == (kind == "start")) return;
-        if (!started) started = true;
+        if (!started) { started = true; compatibility = j.value("compatibility", ""); }
         else if (kind == "complete") {
             success = j.at("success").get<bool>();
             completed = true;

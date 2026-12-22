@@ -21,3 +21,19 @@ target_link_libraries(EditorProcessProbe PRIVATE Schuimm::Editor)
 schuimm_configure_target(EditorProcessProbe)
 add_dependencies(EditorTests EditorProcessProbe)
 target_compile_definitions(EditorTests PRIVATE TEST_PROBE="$<TARGET_FILE:EditorProcessProbe>")
+
+if(SCHUIMM_BUILD_DEVKIT)
+    add_executable(ExportTests ExportTests.cpp)
+    target_link_libraries(ExportTests PRIVATE Schuimm::Editor)
+    schuimm_configure_target(ExportTests)
+    if(SCHUIMM_RUNTIMES)
+        add_test(NAME ExportMatrix COMMAND "${CMAKE_COMMAND}"
+            "-DTEST=$<TARGET_FILE:ExportTests>" "-DBIN=$<TARGET_FILE_DIR:DevKit>"
+            "-DACTOR=${PROJECT_SOURCE_DIR}/Applications/ActorDemo/ActorDemo.schuimm-project.json"
+            "-DROOT=${CMAKE_CURRENT_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Matrix.cmake")
+        add_test(NAME DevKit-export COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:DevKit>"
+            "-DROOT=${CMAKE_CURRENT_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/ExportDesk.cmake")
+        set_tests_properties(DevKit-export PROPERTIES RUN_SERIAL TRUE LABELS "integration;devkit" TIMEOUT 150)
+        set_tests_properties(ExportMatrix PROPERTIES LABELS "integration;devkit" TIMEOUT 300)
+    endif()
+endif()

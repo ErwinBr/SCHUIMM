@@ -17,6 +17,8 @@ struct Preferences {
     std::string appearance = "system";
     std::vector<std::string> recent;
     std::string layout;
+    std::string exportFolder;
+    std::vector<std::string> exportTargets;
 
     void remember(std::string file);
     void pruneMissing();

@@ -121,7 +121,10 @@ int main(int argc, char** argv)
     int exitCode = 0;
     {
         demo::DemoListener listener(*options, *assets);
-        Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener);
+        // Occluded Mac windows normally suspend. Unattended smoke runs must still advance.
+        ApplicationSettings settings;
+        settings.suspendWhenMinimized = !options->frameLimit;
+        Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener, settings);
         if (auto status = application.run(); !status) {
             logger.error("Demo", concat("Application failed: ", describe(status.error())));
             exitCode = 1;

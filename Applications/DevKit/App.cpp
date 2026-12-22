@@ -80,7 +80,7 @@ public:
         book_->AddPage(home, "Overview");
         for (int i = 0; i < 4; ++i) {
             auto& panel = panes_[i];
-            if (i == 0) panel = desk_ = new ResourceDesk(this, book_, prefs_.source);
+            if (i == 0) panel = desk_ = new ResourceDesk(this, book_, prefs_);
             else panel = panels_[i] = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
                                                      wxTE_READONLY | wxTE_MULTILINE | wxBORDER_NONE | (i == 3 ? wxTE_DONTWRAP : 0));
             auto info = wxAuiPaneInfo().Name(names[i]).Caption(names[i]).CloseButton().MinSize(FromDIP(wxSize(110, 75)));
@@ -149,10 +149,15 @@ private:
         auto* build = new wxMenu;
         build->Append(ResourceDesk::BuildGame, "Build Game\tF7");
         build->Append(ResourceDesk::Rebuild, "Rebuild Game");
-        build->Append(ResourceDesk::CancelBuild, "Cancel Build");
+        build->Append(ResourceDesk::CancelBuild, "Cancel Build or Export");
         build->AppendSeparator();
         build->Append(ResourceDesk::RunGame, "Build and Run\tF5");
         build->Append(ResourceDesk::StopGame, "Stop Game\tShift+F5");
+        build->AppendSeparator();
+        build->Append(ResourceDesk::ReleaseSettings, "Export Settings…");
+        build->Append(ResourceDesk::ExportGame, "Export Game…");
+        build->Append(ResourceDesk::OpenExport, "Open Export Folder");
+        build->AppendSeparator();
         build->Append(ResourceDesk::OpenData, "Open Playtesting Data");
         build->AppendSeparator();
         build->Append(ResourceDesk::Clean, "Clean Build Output…");
@@ -342,7 +347,7 @@ private:
     void command(wxCommandEvent& event)
     {
         const int id = event.GetId();
-        if (id >= ResourceDesk::BuildGame && id <= ResourceDesk::StopGame) {
+        if (id >= ResourceDesk::BuildGame && id <= ResourceDesk::ExportGame) {
             manager_.GetPane(panes_[2]).Show();
             manager_.GetPane(panes_[3]).Show();
             manager_.Update();
@@ -413,6 +418,34 @@ private:
 
     void testStep(wxTimerEvent&)
     {
+        if (mode_ == "--test-export") {
+            if (++ticks_ == 1) {
+                timer_.Stop();
+                if (wxTheApp->argc != 3) return finish(false);
+                const auto folder = path::normalise(utf8(wxTheApp->argv[2]));
+                if (!path::isAbsolute(folder) || !fs::createDirectory(folder,true)) return finish(false);
+                prefs_.exportFolder = path::join(folder,"Releases");
+                prefs_.exportTargets.clear();
+                if (!fs::createDirectory(prefs_.exportFolder,true) ||
+                    !open(editor::createProject({folder,"Harbour","keeper_game",640,360,true,true})) ||
+                    !desk_->command(ResourceDesk::ReleaseSettings) || !desk_->command(ResourceDesk::ExportGame))
+                    return finish(false);
+                timer_.Start(250);
+                return;
+            }
+            if (!desk_->available(ResourceDesk::ExportGame)) {
+                if (ticks_ < 420) return;
+                timer_.Stop();
+                exitCode_ = 1;
+                Destroy();
+                return;
+            }
+            bool ok = desk_->available(ResourceDesk::OpenExport);
+            for (auto target : editor::releaseTargets)
+                ok = ok && fs::fileInfo(path::join(path::join(prefs_.exportFolder,target),"Release.json")).has_value();
+            if (!ok) std::fprintf(stderr,"%s\n",utf8(panels_[2]->GetValue()).c_str());
+            return finish(closeProject() && ok);
+        }
         if (mode_ == "--test-build" || mode_ == "--test-compile" || mode_ == "--test-play-actor") {
             const bool actor = mode_ == "--test-play-actor";
             if (++ticks_ == 1) {

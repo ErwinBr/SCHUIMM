@@ -36,6 +36,12 @@ Preferences loadPreferences(const std::string& file)
     if (file.empty()) return result;
     auto doc = readDocument(file);
     if (!doc || !doc->is_object() || !integer((*doc)["version"], 1, 1)) return result;
+    if (const auto& destination = (*doc)["exportFolder"]; destination.is_string()) {
+        auto folder = destination.get<std::string>();
+        if (path::isAbsolute(folder) && !folder.contains('\0')) result.exportFolder = folder;
+    }
+    if (const auto& targets = (*doc)["exportTargets"]; targets.is_array() && targets.size() <= 4)
+        for (const auto& t : targets) if (t.is_string()) result.exportTargets.push_back(t.get<std::string>());
     const auto& w = (*doc)["window"];
     if (w.is_array() && w.size() == 5 && integer(w[0], -100000, 100000) && integer(w[1], -100000, 100000) &&
         integer(w[2], 400, 16384) && integer(w[3], 300, 16384) && w[4].is_boolean()) {
@@ -82,6 +88,8 @@ Status savePreferences(const std::string& file, const Preferences& prefs)
     Json data{{"version", 1}, {"layoutVersion", 1}, {"layout", prefs.layout},
               {"checksum", std::to_string(fnv1a64(prefs.layout))},
               {"recent", prefs.recent}, {"appearance", prefs.appearance}};
+    data["exportFolder"] = prefs.exportFolder;
+    data["exportTargets"] = prefs.exportTargets;
     const auto& p = prefs.source;
     data["source"] = {{"points", p.points}, {"tabs", p.tabs}, {"numbers", p.numbers},
                       {"whitespace", p.whitespace}, {"current", p.current}, {"wrap", p.wrap}, {"folding", p.folding}};

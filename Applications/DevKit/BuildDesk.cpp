@@ -11,7 +11,8 @@ bool ResourceDesk::available(int id) const
 {
     if (!build_ || busy_) return false;
     switch (id) {
-        case CancelBuild: return build_->state() == State::Building || build_->state() == State::Verifying;
+        case CancelBuild: return build_->locked() && build_->state() != State::Cancelling;
+        case OpenExport: return !build_->lastExport().empty();
         case StopGame: return build_->state() == State::Launching || build_->state() == State::Playing;
         case OpenData: case ClearOutput: case FollowOutput: return true;
         default: return !build_->active();
@@ -44,6 +45,12 @@ void ResourceDesk::flushOutput()
 void ResourceDesk::buildCommand(int id)
 {
     switch (id) {
+        case OpenExport: wxLaunchDefaultApplication(text(build_->lastExport())); return;
+        case ReleaseSettings: case ExportGame:
+            busy_ = true;
+            exportDialog(id == ReleaseSettings);
+            busy_ = false;
+            break;
         case ClearOutput: output_->ChangeValue(""); return;
         case FollowOutput:
             follow_ = !follow_;

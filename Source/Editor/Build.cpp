@@ -66,7 +66,8 @@ Build::Build(Session& session, HostTools tools, const std::string& localData)
 
 bool Build::locked() const
 {
-    return state_ == State::Saving || state_ == State::Preparing || state_ == State::Building ||
+    return state_ == State::Checking || state_ == State::Exporting || state_ == State::Publishing ||
+           state_ == State::Saving || state_ == State::Preparing || state_ == State::Building ||
            state_ == State::Verifying || state_ == State::Cancelling;
 }
 
@@ -147,6 +148,19 @@ Status Build::clean()
 Status Build::start(Operation operation)
 {
     if (active()) return invalid("Stop the current operation first.");
+    return startBuild(operation);
+}
+
+Status Build::exportGame(ExportPlan plan)
+{
+    if (active()) return invalid("Stop the current operation first.");
+    const auto installation = path::parent(path::parent(tools_.compiler));
+    export_ = std::make_unique<ExportJob>(std::move(plan),session_.project(),path::join(installation,"Runtimes"),local_);
+    return startBuild(Operation::Build);
+}
+
+Status Build::startBuild(Operation operation)
+{
     ++id_;
     operation_ = operation;
     stale_ = ready_ = timedOut_ = false;
@@ -158,7 +172,13 @@ Status Build::start(Operation operation)
     started_ = Clock::now();
     state_ = State::Saving;
     report();
-    write("\nBuild " + std::to_string(id_) + "  " + session_.project().game + "\nSaving documents\n");
+    write("\nBuild " + std::to_string(id_) + "  " + session_.project().game + "\n");
+    if (export_) {
+        state_ = State::Checking;
+        write("Checking export settings, packages and destinations\n");
+        export_->preflight(session_.source(session_.project().game));
+        return {};
+    }
     auto status = begin();
     if (!status) finish(State::Failed, "Build failed. " + status.error().message);
     return status;
@@ -166,6 +186,7 @@ Status Build::start(Operation operation)
 
 Status Build::begin()
 {
+    write("Saving documents\n");
     if (auto status = session_.refresh(); !status) return status;
     for (const auto& [name, doc] : session_.documents())
         if (doc->missing || doc->conflict) return invalid("Resolve or close " + name + " before building.");
@@ -244,6 +265,14 @@ void Build::checkArchive()
     if (!stamp || *stamp != archiveStamp_ || hash_ != events_.fingerprint)
         return finish(State::Failed, "Game archive differs from compiler output.");
     write("Build succeeded. " + archive_ + "\n");
+    if (export_) {
+        if (events_.compatibility != SCHUIMM_COMPAT) return finish(State::Failed,"Mismatched host compiler.");
+        state_ = State::Exporting;
+        std::map<std::string,std::uint64_t> inputs;
+        for (const auto& [name,entry] : inputs_) inputs.emplace(name,entry.second);
+        export_->prepare(archive_,events_.bytes,events_.fingerprint,std::move(inputs));
+        return;
+    }
     if (operation_ != Operation::Run) return finish(State::Succeeded, "Ready");
     if (auto status = launch(); !status) finish(State::Failed, "Launch failed. " + status.error().message);
 }
@@ -255,8 +284,10 @@ Status Build::launch()
     if (auto s = prepareData(); !s) return s;
     write("\nPlaytest  " + archive_ + "\n");
     deadline_ = Clock::now() + std::chrono::seconds(60);
-    return process_.start(tools_.player, {"--development-v1", data_, session_.project().game,
-                          "--game", archive_, "--save-dir", path::join(data_, "Saves")}, data_, &lease_);
+    std::vector<std::string> arguments{"--development-v1", data_, session_.project().game,
+                                       "--game", archive_, "--save-dir", path::join(data_, "Saves")};
+    if (tools_.smokeFrames) arguments.insert(arguments.end(), {"--frames", std::to_string(tools_.smokeFrames)});
+    return process_.start(tools_.player, arguments, data_, &lease_);
 }
 
 void Build::write(std::string_view message)
@@ -310,11 +341,17 @@ void Build::finish(State state, std::string message)
     }
     state_ = state;
     write(message + "\n");
+    if (export_ && state != State::Succeeded) write(export_->unpublished());
+    export_.reset();
     lease_.release();
 }
 
 void Build::cancel()
 {
+    if (state_ == State::Checking || state_ == State::Exporting || state_ == State::Publishing) {
+        export_->cancel();
+        return;
+    }
     if (state_ == State::Verifying) return finish(State::Cancelled, "Build cancelled");
     if (state_ == State::Building) {
         state_ = State::Cancelling;
@@ -331,6 +368,28 @@ void Build::cancel()
 void Build::tick()
 {
     if (!active()) return;
+    if (state_ == State::Checking || state_ == State::Exporting || state_ == State::Publishing) {
+        write(export_->output());
+        auto result = export_->poll();
+        if (!result) return;
+        write(export_->output());
+        if (export_->cancelled() && (!*result || state_ != State::Publishing))
+            return finish(State::Cancelled,"Export cancelled. See Output for published targets and staging paths.");
+        if (!*result) return finish(State::Failed,"Export failed. "+result->error().message);
+        if (state_ == State::Checking) {
+            if (auto s=begin(); !s) finish(State::Failed,"Build failed. "+s.error().message);
+        } else if (state_ == State::Exporting) {
+            if (auto s=session_.refresh(); !s) return finish(State::Failed,s.error().message);
+            observeInputs();
+            if (stale_) return finish(State::Failed,"Project changed during export. Export again.");
+            state_ = State::Publishing;
+            export_->commit();
+        } else {
+            lastExport_ = export_->destination();
+            finish(State::Succeeded,"Export complete. "+lastExport_);
+        }
+        return;
+    }
     if (state_ == State::Verifying) return checkArchive();
     if (state_ == State::Launching && Clock::now() >= deadline_) {
         timedOut_ = true;

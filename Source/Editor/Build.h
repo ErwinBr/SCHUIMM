@@ -1,24 +1,25 @@
 #pragma once
 #include "Editor/Resources.h"
-#include "Editor/Process.h"
+#include "Editor/Export.h"
 #include <chrono>
 
 namespace schuimm::editor {
 
 struct HostTools {
     std::string compiler, player;
+    unsigned smokeFrames = 0;
     static HostTools beside(const std::string& executableDirectory);
 };
 
 enum class Operation { Build, Rebuild, Run };
-enum class State { Idle, Saving, Preparing, Building, Verifying, Cancelling, Succeeded, Failed, Cancelled,
+enum class State { Idle, Checking, Exporting, Publishing, Saving, Preparing, Building, Verifying, Cancelling, Succeeded, Failed, Cancelled,
                    Launching, Playing, Stopping, Stopped };
 
 struct Events {
     void consume(std::string_view chunk);
     bool successful(int exit) const;
     std::vector<Problem> reports;
-    std::string log, error;
+    std::string log, error, compatibility;
     std::uint64_t bytes = 0, fingerprint = 0, converted = 0, reused = 0;
     bool published = false;
 private:
@@ -33,6 +34,8 @@ class Build {
 public:
     Build(Session& session, HostTools tools, const std::string& localData);
     Status start(Operation operation);
+    Status exportGame(ExportPlan plan);
+    const std::string& lastExport() const { return lastExport_; }
     Status clean();
     Status prepareData();
     void cancel();
@@ -66,6 +69,9 @@ private:
     std::map<std::string, std::pair<fs::FileStamp, std::uint64_t>> inputs_;
     Lease lease_;
     Process process_;
+    std::string lastExport_;
+    std::unique_ptr<ExportJob> export_;
+    Status startBuild(Operation operation);
     Status prepare(bool clean, bool rebuild);
     Status begin();
     Status launch();

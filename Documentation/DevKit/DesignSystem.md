@@ -61,3 +61,8 @@ Output pane using the code font. Prefix player and stderr lines. Keep previous
 messages available after exit and provide Follow Output and Clear Output.
 Problems uses neutral text with explicit severity, origin, build number and
 freshness. Source indicators retain the semantic error and warning roles.
+
+Export Settings uses the shared property grid, native controls, image picker
+and dialog buttons. Export Game labels each target with the proposed launcher
+path and disables unavailable packages. Progress uses Output and failures
+use Problems. No additional colour palette or workspace panel is introduced.

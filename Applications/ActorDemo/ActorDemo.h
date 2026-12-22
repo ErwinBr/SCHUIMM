@@ -30,6 +30,7 @@ namespace schuimm::actordemo {
 
 struct Options {
     std::uint64_t frames = 0; // Quit after this many frames (0: run until closed).
+    bool unattended = false;
     bool automatic = false;   // Start the game's auto_tour() (the graphical smoke run).
     bool audio = true;        // --no-audio: no output device (sounds run silently).
     std::string assetRoot;

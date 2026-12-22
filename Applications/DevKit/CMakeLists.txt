@@ -28,7 +28,7 @@ add_library(devkit_controls STATIC Design.cpp)
 target_link_libraries(devkit_controls PUBLIC wx::core wx::base)
 schuimm_configure_target(devkit_controls)
 
-add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp SourceView.cpp ResourceDesk.cpp BuildDesk.cpp)
+add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp SourceView.cpp ResourceDesk.cpp BuildDesk.cpp ExportDialog.cpp)
 target_link_libraries(DevKit PRIVATE devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL wx::aui wx::stc wx::gl wx::core wx::base)
 if(APPLE)
     target_sources(DevKit PRIVATE Mac.mm)
@@ -75,4 +75,22 @@ if(SCHUIMM_BUILD_TESTS)
         add_test(NAME DevKit-${mode} COMMAND DevKit --test-${mode})
         set_tests_properties(DevKit-${mode} PROPERTIES LABELS "integration;devkit" RUN_SERIAL TRUE TIMEOUT 40)
     endforeach()
+endif()
+
+# Packaging is explicit. Developer builds may have only a subset of targets.
+if(SCHUIMM_RUNTIMES)
+    add_custom_target(DevKitPackages
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${SCHUIMM_RUNTIMES}" "$<TARGET_FILE_DIR:DevKit>/Runtimes"
+        VERBATIM)
+    add_dependencies(DevKit DevKitPackages)
+    add_executable(CheckRuntimes EXCLUDE_FROM_ALL CheckRuntimes.cpp)
+    target_link_libraries(CheckRuntimes PRIVATE Schuimm::Editor)
+    schuimm_configure_target(CheckRuntimes)
+    add_custom_target(DevKitDistribution
+        COMMAND "$<TARGET_FILE:CheckRuntimes>" "${SCHUIMM_RUNTIMES}"
+        COMMAND "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}" "-DAPP=$<TARGET_FILE:DevKit>"
+            "-DCHECK=$<TARGET_FILE:CheckRuntimes>" "-DWX=${wxWidgets_SOURCE_DIR}" "-DPACKAGES=${SCHUIMM_RUNTIMES}"
+            "-DOUT=${CMAKE_BINARY_DIR}/Distribution/$<CONFIG>" "-DCONFIG=$<CONFIG>"
+            -P "${PROJECT_SOURCE_DIR}/cmake/Distribution.cmake"
+        DEPENDS DevKit CheckRuntimes VERBATIM)
 endif()

@@ -1,0 +1,6 @@
+#pragma once
+namespace schuimm::editor {
+inline constexpr char plistTemplate[] = R"TMPL(@PLIST@)TMPL";
+inline constexpr char desktopTemplate[] = R"TMPL(@DESKTOP@)TMPL";
+inline constexpr char installTemplate[] = R"TMPL(@INSTALL_SCRIPT@)TMPL";
+}

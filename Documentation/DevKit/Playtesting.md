@@ -12,7 +12,7 @@ Its empty starting room has no artwork or controls. Close the game window or use
 | --- | --- |
 | Build Game (F7) | Save changes, compile the complete game and publish its archive. |
 | Rebuild Game | Save changes and discard the conversion cache and generated resource directory before compiling again. The previous archive stays in place until publication. |
-| Cancel Build | Cancel compilation or verification. A cancelled operation can never start a game. |
+| Cancel Build or Export | Cancel compilation or verification. A cancelled operation can never start a game. |
 | Build and Run (F5) | Perform the same incremental build as F7, verify its archive and launch the development player. |
 | Stop Game (Shift+F5) | Request shutdown of this playtest. |
 | Open Playtesting Data | Open the development saves, configuration and logs for this project. |
@@ -81,8 +81,7 @@ to the existing game session and opens the development log before creating the
 platform. Configuration is reserved for future player settings. Development
 saves persist between runs and remain subject to the runtime's compatibility
 checks. A branded [release player](../Architecture/Releasing.md) uses the game's
-own identity and ordinary storage. Release packaging and platform export from
-the DevKit are planned for Part V.
+own identity and ordinary storage. Use [Export Game](Export.md) to prepare releases from the DevKit.
 
 ## Failure and recovery
 

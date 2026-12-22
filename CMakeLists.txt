@@ -34,6 +34,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
 include(PlatformSelection)
 include(SchuimmExport)
+include(Runtime)
 
 if(SCHUIMM_BUILD_TESTS)
     enable_testing()

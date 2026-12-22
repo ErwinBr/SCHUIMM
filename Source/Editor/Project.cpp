@@ -1,4 +1,5 @@
 #include "Editor/Project.h"
+#include "Editor/Starter.h"
 
 #include "Resource/ResourceName.h"
 #include "Adventure/GameResource.h"
@@ -120,9 +121,14 @@ Result<Project> createProject(const NewProject& options)
     if (!isValidIdentifier(options.id))
         return makeError(ErrorCode::InvalidArgument, "Use letters A-Z, a-z, digits and _ for the ID. Do not start with a digit.");
     const Json size{{"width", options.width}, {"height", options.height}};
-    const Json game{{"version", 1}, {"id", options.id}, {"resolution", size}, {"pixel_perfect", options.pixelPerfect},
+    Json game{{"version", 1}, {"id", options.id}, {"resolution", size}, {"pixel_perfect", options.pixelPerfect},
                     {"program", "Scripts/Game.schb"}, {"global_scripts", {"Scripts/Game.sch"}},
                     {"rooms", {"Rooms/Start.room.json"}}};
+    Json room{{"version", 1}, {"id", "start"}, {"size", size}};
+    std::map<std::string,std::string> files{{"Scripts/Game.sch","func start_game():\n\tchange_room(start)\n"}};
+    if (options.adventure) {
+        if (auto result = starter(options, game, room, files); !result) return std::unexpected(result.error());
+    }
     const auto text = game.dump(2) + "\n";
     if (auto check = adventure::decodeGameResource(std::as_bytes(std::span(text)), file); !check)
         return std::unexpected(check.error());
@@ -139,13 +145,13 @@ Result<Project> createProject(const NewProject& options)
         if (auto result = fs::createDirectory(dir, true); !result) return fail(result.error());
         created.push_back(dir);
     }
-    const Json room{{"version", 1}, {"id", "start"}, {"size", size}};
-    for (const auto& [relative, contents] : std::vector<std::pair<std::string, std::string>>{
-             {".gitignore", "/Build/\n/Exports/\n.schuimm/\n"},
-             {"Assets/" + file, text},
-             {"Assets/Rooms/Start.room.json", room.dump(2) + "\n"},
-             {"Assets/Scripts/Game.sch", "func start_game():\n\tchange_room(start)\n"}}) {
-        const auto dest = path::join(root, relative);
+    files[file] = text;
+    files["Rooms/Start.room.json"] = room.dump(2) + "\n";
+    const auto ignore = path::join(root, ".gitignore");
+    if (auto s=publish(ignore,"/Build/\n/Exports/\n.schuimm/\n",true); !s) return fail(s.error());
+    created.push_back(ignore);
+    for (const auto& [relative, contents] : files) {
+        const auto dest = path::join(root, "Assets/" + relative);
         if (auto result = publish(dest, contents, true); !result) return fail(result.error());
         created.push_back(dest);
     }

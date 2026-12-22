@@ -2,7 +2,7 @@
 // UTF-8 bytes, which both systems treat as the native encoding.
 
 #include "Core/Common/StringBuilder.h"
-#include "Platform/FileSystem/FileSystem.h"
+#include "Platform/FileSystem/Transfer.h"
 #include "Platform/FileSystem/FileStamp.h"
 #include "Platform/FileSystem/Path.h"
 
@@ -413,6 +413,30 @@ Status writeFile(std::string_view path, std::span<const std::byte> data)
         return std::unexpected(systemError(errno, "cannot create file", path));
     }
     return writeAll(file.get(), data, path);
+}
+
+Status copyNew(std::string_view source, std::string_view target, std::uint64_t size,
+               const std::function<bool()>& cancelled)
+{
+    const FileDescriptor file(::open(std::string(target).c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644));
+    if (file.get() < 0) return std::unexpected(systemError(errno, "cannot create file", target));
+    for (std::uint64_t offset = 0; offset < size;) {
+        if (cancelled()) return makeError(ErrorCode::InvalidState, "Export cancelled.");
+        auto bytes = readFileRange(source, offset, 4 * 1024 * 1024);
+        if (!bytes) return std::unexpected(bytes.error());
+        if (bytes->empty() || bytes->size() > size - offset) return makeError(ErrorCode::IoFailure, "Source size changed.");
+        if (auto result = writeAll(file.get(), *bytes, target); !result) return result;
+        offset += bytes->size();
+    }
+    return {};
+}
+
+Status executable(std::string_view file)
+{
+    const FileDescriptor fd(::open(std::string(file).c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    if (fd.get() < 0 || fchmod(fd.get(), 0755) || access(std::string(file).c_str(), X_OK))
+        return std::unexpected(systemError(errno, "cannot set executable mode", file));
+    return {};
 }
 
 Status createDirectory(std::string_view path, bool exclusive)

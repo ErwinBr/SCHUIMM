@@ -83,4 +83,22 @@ The headless `Editor_Script*` cases cover document lifecycle, moves, conflicts, 
 11. Follow [Build and playtest](Playtesting.md) with a bare project and a disposable copy of ActorDemo. Try invalid text, repair it through Problems and build twice to check reuse. Change a script externally during a build. Confirm a stale build cannot launch.
 12. With a build or playtest active, decline closing, then accept it. Open another project and check for late output. Verify the Playtesting directory contains saves and logs after cleaning. Check a released copy of the same game retains its own data.
 
-Release export from the editor is planned for Part V. The sample scene is a renderer diagnostic. Artwork and fonts for games remain the designer's choice.
+With SCHUIMM_RUNTIMES configured, build ExportTests and run ExportMatrix.
+It uses all four real packages from one installation and exports a configured
+bare game, Starter Adventure and ActorDemo. Tests cover damaged packages,
+failed build preservation, replacement confirmation, cancellation, extra
+files, competing exports, interrupted publication, changed destinations,
+platform metadata, permissions and linked destinations on POSIX. The distribution workflow reuses
+the driver against assembled applications and runs transferred samples.
+
+On each desktop, test Export Settings from an empty game. Import an icon,
+choose it, apply, undo, redo, save and reopen the project. Test the target
+list with a damaged runtime. Cancel during preparation, confirm replacement,
+verify a backup and simulate an interrupted publication by moving the
+destination to its previous name. Follow [recovery](Export.md#recovery).
+Run the relocated release without arguments, check its icon, metadata,
+window class and ordinary saves and verify playtesting data is unchanged.
+Check Mac Gatekeeper on a separately signed and notarized copy. Test the
+Linux desktop helper using a temporary XDG_DATA_HOME.
+
+The sample scene is a renderer diagnostic. Artwork and fonts for games remain the designer's choice.

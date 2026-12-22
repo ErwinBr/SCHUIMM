@@ -110,6 +110,9 @@ Preference version 1 stores normal window bounds (screen position and DIP dimens
 
 Future visual editors should follow the [Editor Core contract](Resources.md#editor-core-contract). The current text, saved baseline, schema references and undo commands belong to the session. Recreate views from that state.
 
-Export should reuse the build controller, validated artifacts and project lifecycle checks.
+## Cross-platform export
 
-A future GUI-independent Export Manager will select platform exporters and compatible bundled runtimes for Windows x86-64, macOS Intel and ARM64, and Linux x86-64. Desktop exports will be release directories assembled on any host without a toolchain or extra runtime downloads. Keep platform output formats open for other targets. These workflows are planned for Part V.
+[Export Game](Export.md) adds package preflight, preparation and publication
+to the existing build controller. Editor Core has no wxWidgets dependency.
+The last output directory and target selection are local preference fields.
+The empty and starter project generators are compiled into the application.

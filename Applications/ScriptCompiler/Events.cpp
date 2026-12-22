@@ -37,7 +37,7 @@ int failure(const Error& error, int code = 1)
 
 int gameEvents(int argc, char** argv)
 {
-    send({{"event", "start"}});
+    send({{"event", "start"}, {"compatibility", SCHUIMM_COMPAT}});
     std::map<std::string, std::string> flags;
     for (int i = 2; i + 1 < argc; i += 2) flags.emplace(argv[i], argv[i + 1]);
     const bool restricted = flags.contains("--inputs");

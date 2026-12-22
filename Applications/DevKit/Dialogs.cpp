@@ -30,6 +30,17 @@ Candidate newProject(wxWindow* parent)
     auto* height = dimension(360);
     auto* pixels = new wxCheckBox(&dialog, wxID_ANY, "Pixel-perfect rendering");
     pixels->SetValue(true);
+    auto* choice = new wxChoice(&dialog, wxID_ANY);
+    choice->Append("Empty Game");
+    choice->Append("Starter Adventure");
+    choice->SetSelection(0);
+    choice->Bind(wxEVT_CHOICE, [=](wxCommandEvent&) {
+        const bool fixed = choice->GetSelection() == 1;
+        if (fixed) { width->SetValue(640); height->SetValue(360); }
+        width->Enable(!fixed);
+        height->Enable(!fixed);
+    });
+    property(fields, choice, "Template");
     property(fields, name, "Game name");
     property(fields, id, "Game ID");
     property(fields, folder, "Parent folder");
@@ -44,7 +55,7 @@ Candidate newProject(wxWindow* parent)
     dialog.SetSizerAndFit(layout);
     while (dialog.ShowModal() == wxID_OK) {
         auto result = editor::createProject({utf8(folder->GetPath()), utf8(name->GetValue()), utf8(id->GetValue()),
-                                             width->GetValue(), height->GetValue(), pixels->GetValue()});
+                                             width->GetValue(), height->GetValue(), pixels->GetValue(), choice->GetSelection() == 1});
         if (result) return result;
         wxMessageBox(text(result.error().message), "Cannot create project", wxOK | wxICON_ERROR, parent);
     }

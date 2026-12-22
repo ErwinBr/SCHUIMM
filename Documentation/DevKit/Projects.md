@@ -2,7 +2,17 @@
 
 Choose **File → New Project**, enter a game name, an identifier, an existing parent directory and a virtual resolution, then choose pixel-perfect rendering. The name becomes the new folder and filename stem. The ID uses the engine identifier rules. The existing [game decoder](../Architecture/ResourceFormats.md) checks the resolution (16–8192 per axis) and other game settings.
 
-For a game named `Harbour`, commit the following files.
+Select **Empty Game** for a bare project or **Starter Adventure** for an
+editable 640 × 360 harbour. Click the pier to move the keeper or click the
+lantern to collect it. The startup and mouse scripts, walkable area, actor,
+sprite sheet, animation clips and room are ordinary project files. Both
+templates are embedded in Editor Core. Starter artwork is generated locally,
+with a CC0 notice in Assets/Artwork.txt. Every new project gets independent
+files. The game name and ID supply the initial display name, game ID, filename
+stem and example application identifier. Review [Export Settings](Export.md)
+before distribution.
+
+For an **Empty Game** named `Harbour`, commit the following files.
 
 ```text
 Harbour/

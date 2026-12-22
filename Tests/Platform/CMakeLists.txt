@@ -29,7 +29,7 @@ if(SCHUIMM_BUILD_DEMO)
                          FAIL_REGULAR_EXPRESSION "CHECK FAILED")
     # A new process loads the save the tour made: the rest of the tour runs from it (nothing of
     # the first process is left) and quits the game. Fails when the save does not load.
-    add_test(NAME ActorDemoRelaunch COMMAND ActorDemo --load tour --save-dir "${SCHUIMM_ACTOR_DEMO_SAVES}")
+    add_test(NAME ActorDemoRelaunch COMMAND ActorDemo --unattended --load tour --save-dir "${SCHUIMM_ACTOR_DEMO_SAVES}")
     set_tests_properties(ActorDemoRelaunch PROPERTIES LABELS integration RUN_SERIAL TRUE TIMEOUT 60 FIXTURES_REQUIRED ActorDemoSaves
                          FAIL_REGULAR_EXPRESSION "CHECK FAILED")
     # The exported ActorDemo (schuimm_export_game), moved and launched as a player would.

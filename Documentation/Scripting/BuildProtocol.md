@@ -91,3 +91,8 @@ more than 512 diagnostic events or more than 1 MiB of diagnostic payloads.
 A compiler event too large to transmit becomes an error diagnostic. Avoid
 inferring any protocol state from stderr.
 
+
+For release export the bundled compiler includes a string `compatibility`
+on the start event. The editor requires the exact source contract of the
+installed release packages before using the archive for export. See
+[Export](../DevKit/Export.md#implementation-and-package-contract).

@@ -115,7 +115,7 @@ void ResourceDesk::menus(wxMenuBar* bar, wxMenu* file)
     bar->Append(menu, "&Resources");
 }
 
-ResourceDesk::ResourceDesk(wxWindow* parent, wxNotebook* book, const SourcePreferences& prefs)
+ResourceDesk::ResourceDesk(wxWindow* parent, wxNotebook* book, Preferences& prefs)
     : wxPanel(parent), prefs_(prefs), book_(book), timer_(this)
 {
     auto* layout = new wxBoxSizer(wxVERTICAL);
@@ -334,7 +334,7 @@ DocumentPage* ResourceDesk::show(const std::string& name)
         auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
         if (page && page->doc == *doc) { book_->SetSelection(i); return page; }
     }
-    auto* page = new DocumentPage(book_, *session_, *doc, prefs_, [this] {
+    auto* page = new DocumentPage(book_, *session_, *doc, prefs_.source, [this] {
         idle_ = 2;
         if (auto* current = active()) {
             resourcePending_ |= !current->script();
@@ -457,7 +457,9 @@ void ResourceDesk::attach(std::unique_ptr<Session> session)
     session_ = std::move(session);
     auto bin = fs::executableDirectory();
     auto base = fs::userDataDirectory();
-    build_ = std::make_unique<Build>(*session_, bin ? HostTools::beside(*bin) : HostTools{},
+    auto tools = bin ? HostTools::beside(*bin) : HostTools{};
+    if (wxTheApp->argc > 1 && wxString(wxTheApp->argv[1]).StartsWith("--test-")) tools.smokeFrames = 100000;
+    build_ = std::make_unique<Build>(*session_, std::move(tools),
                                      base ? path::join(*base, "org.schuimm.devkit") : std::string{});
     search_->ChangeValue("");
     selected_ = session_->project().game;

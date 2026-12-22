@@ -28,6 +28,7 @@ namespace {
 constexpr const char* usage =
     "Usage: ActorDemo [options]\n"
     "  --frames N      quit after N frames\n"
+    "  --unattended   continue the test when the window is hidden\n"
     "  --auto          start the game's auto_tour() (a scripted tour of the game)\n"
     "  --assets PATH   asset root (default: next to the executable)\n"
     "  --compiled-assets PATH\n"
@@ -51,6 +52,8 @@ Result<actordemo::Options> parseOptions(int argc, char** argv)
         const std::string_view argument = argv[i];
         if (argument == "--help" || argument == "-h") {
             options.showHelp = true;
+        } else if (argument == "--unattended") {
+            options.unattended = true;
         } else if (argument == "--auto") {
             options.automatic = true;
         } else if (argument == "--no-audio") {
@@ -216,7 +219,10 @@ int main(int argc, char** argv)
     int exitCode = 0;
     {
         actordemo::ActorDemoListener listener(*options, *root, compiled);
-        Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener);
+        // Occluded Mac windows normally suspend. Unattended smoke runs must still advance.
+        ApplicationSettings settings;
+        settings.suspendWhenMinimized = !options->automatic && !options->unattended && !options->frames;
+        Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener, settings);
         if (auto status = application.run(); !status) {
             logger.error("ActorDemo", concat("Application failed: ", describe(status.error())));
             exitCode = 1;

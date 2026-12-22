@@ -1,6 +1,8 @@
 #include "GamePlayer.h"
 
 #include "Adventure/AdventureRuntime.h"
+#include "Adventure/GameRecords.h"
+#include "Resource/GameArchive.h"
 #include "Adventure/GameResourceSources.h"
 #include "Adventure/GameSession.h"
 #include "Audio/Miniaudio/MiniaudioAudioDevice.h"
@@ -190,9 +192,44 @@ private:
     int exitCode_ = 0;
 };
 
+struct Release {
+    adventure::ExportSettings settings;
+    std::string definition;
+};
+
+Result<Release> identify(const Options& options)
+{
+    auto executable = fs::executablePath();
+    if (!executable) return std::unexpected(executable.error());
+    std::string stem(path::fileName(*executable));
+#ifdef _WIN32
+    if (stem.size() > 4) stem.resize(stem.size() - 4);
+#endif
+    auto archive = defaultGameFile(stem);
+    if (!archive) return std::unexpected(archive.error());
+    if (!options.gameFile.empty()) *archive = options.gameFile;
+    auto index = openGameArchive(*archive);
+    if (!index) return std::unexpected(index.error());
+    const GameArchiveEntry* record = nullptr;
+    for (const auto& entry : (*index)->entries()) {
+        if (!entry.path.view().ends_with(".gameb")) continue;
+        if (record) return makeError(ErrorCode::InvalidData, "Ambiguous game definition.");
+        record = &entry;
+    }
+    if (!record || record->size > adventure::maxCompiledGameBytes)
+        return makeError(ErrorCode::InvalidData, "Missing or oversized compiled game definition.");
+    auto bytes = readGameArchiveEntry(**index, *record);
+    if (!bytes) return std::unexpected(bytes.error());
+    auto game = adventure::decodeGameRecord(*bytes, record->path.view());
+    if (!game) return std::unexpected(game.error());
+    if (!game->exportSettings || game->exportSettings->file != stem)
+        return makeError(ErrorCode::InvalidData, "The game does not match this launcher filename.");
+    return Release{*game->exportSettings, std::string(record->path.view().substr(0, record->path.view().size() - 6)) + ".game.json"};
+}
+
 } // namespace
 
-int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
+int runGamePlayer(int argc, char** argv, const PlayerIdentity& supplied)
 {
     auto options = parseOptions(argc, argv);
     const char* program = argc > 0 ? argv[0] : "player";
@@ -204,6 +241,21 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
     if (options->showHelp) {
         std::printf(usage, program);
         return 0;
+    }
+
+    auto identity = supplied;
+    std::optional<Release> release;
+    std::optional<Error> launchFailure;
+    if (identity.game.empty()) {
+        auto result = identify(*options);
+        if (!result) {
+            launchFailure = result.error();
+            identity = {"SCHUIMM", "org.schuimm.launcher", {}, {}};
+        } else {
+            release = std::move(*result);
+            const auto& settings = release->settings;
+            identity = {settings.name, settings.identifier, settings.file, release->definition};
+        }
     }
 
     Logger logger(LogLevel::Info);
@@ -236,6 +288,7 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
         return 1;
     };
 
+    if (launchFailure) return launchError("Cannot identify the exported game", *launchFailure);
     std::string gameFile = options->gameFile;
     if (gameFile.empty()) {
         auto found = defaultGameFile(identity.file);
@@ -248,6 +301,8 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
     if (!definitionPath) return launchError("The launcher names no valid game", definitionPath.error());
     auto definition = adventure::readGameDefinition(*game, *definitionPath, true);
     if (!definition) return launchError("The game could not be read", definition.error());
+    if (release && definition->exportSettings != release->settings)
+        return launchError("Game changed", Error{ErrorCode::InvalidData, "The release identity changed during startup."});
     logger.info(category, concat("Game file: ", gameFile));
 
     WindowDescription windowDescription;
@@ -280,7 +335,10 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
         std::optional<std::string> saves;
         if (!options->saveDirectory.empty()) saves = options->saveDirectory;
         PlayerListener listener(*game, *definitionPath, std::move(saves), options->frames, identity.stopRequested);
-        Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener);
+        ApplicationSettings settings;
+        // A finite smoke run must finish even on an occluded CI desktop.
+        settings.suspendWhenMinimized = options->frames == 0;
+        Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener, settings);
         if (auto status = application.run(); !status) {
             exitCode = launchError("The game stopped", status.error());
         } else {

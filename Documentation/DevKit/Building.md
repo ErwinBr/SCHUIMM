@@ -33,3 +33,40 @@ Launch `Build/kit/bin/DevKit.exe`, `Build/kit/bin/DevKit.app` or `Build/kit/bin/
 For offline builds verify `wxWidgets-3.2.9.tar.bz2` against `fb90f9538bffd6a02edbf80037a0c14c2baf9f509feac8f76ab2a5e4321f112b`, unpack it and pass `-DFETCHCONTENT_SOURCE_DIR_WXWIDGETS=/absolute/path/to/unpacked/source`. This override bypasses CMake's archive verification. Use a clean build directory when changing the dependency.
 
 Review the [wxWindows Library Licence 3.1](https://github.com/wxWidgets/wxWidgets/blob/v3.2.9/docs/licence.txt), including its binary distribution exception, before distributing the DevKit. Retain the applicable notices and check the separate terms of the bundled libraries and any changes to wx source. Game releases do not include wxWidgets.
+
+## Assemble a distribution
+
+Engine developers build the Release configuration of `RuntimePackage` on
+each target with the same source tree. No wxWidgets is needed for this
+step. Set CMAKE_OSX_ARCHITECTURES to x86_64 or arm64 in separate Mac build
+trees. The output is `<build>/Runtimes/<target>` with a manifest, player and
+notices. Use the supported release baselines in [Export](Export.md), including
+Ubuntu 24.04 with GCC 14 for the Linux CI package. Check symbol requirements
+with readelf if changing the toolchain. Do not mix packages from unrelated
+builds. Keep binaries in ignored build directories.
+
+Collect the four folders under one Packages directory. Configure each host
+as above with `-DSCHUIMM_RUNTIMES=/absolute/path/to/Packages`. Build
+`DevKitDistribution` in Release. The target checks all four source and
+staged packages, then publishes `Distribution/Release/SCHUIMM` inside the
+build tree. Move any existing distribution aside first. With tests enabled,
+build ExportTests too and run `ctest -R ExportMatrix`. A developer build
+may omit packages. It is then unsuitable for distribution.
+
+Windows and Linux ship DevKit and its Tools, Runtimes, Documentation and
+Licences directories together. On Mac these are under DevKit.app/Contents/MacOS.
+Static wxWidgets and the project generators are built in. Retain the notices.
+For Windows release configurations use
+`-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` for both player and host, plus
+`-DwxBUILD_USE_STATIC_RUNTIME=ON` for the host, as in CI. Dynamic developer
+builds need the matching Visual C++ x64 runtime installed.
+The host needs its ordinary graphical desktop and graphics drivers. Linux
+requires GTK 3, X11, GLX and the
+matching C++ runtime on Linux. The Mac artifacts use the native build
+architecture. Verify platform signing requirements before sharing publicly.
+
+The DevKit workflow builds and collects four target artifacts in a single
+run, builds each native host, validates the assembled distribution, exports
+the three test games and transfers Windows-generated examples to macOS and
+Linux for startup checks. Tar preserves host permissions during CI artifact
+transport. It is not a game export option. No automatic public release occurs.

@@ -9,7 +9,41 @@ permissions:
   contents: read
 
 jobs:
+  players:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2022, preset: windows-msvc, target: Windows-x64}
+          - {os: ubuntu-24.04, preset: linux-gcc, target: Linux-x64}
+          - {os: macos-15, preset: macos-clang, target: macOS-x64, arch: x86_64}
+          - {os: macos-15, preset: macos-clang, target: macOS-arm64, arch: arm64}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 ninja-build libgl-dev libglx-dev libopengl-dev libx11-dev
+      - name: Build native runtime without wxWidgets
+        shell: bash
+        run: |
+          args=()
+          if [[ "$RUNNER_OS" == Windows ]]; then args+=(-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded); fi
+          if [[ "$RUNNER_OS" == Linux ]]; then args+=(-DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14); fi
+          if [[ "$RUNNER_OS" == macOS ]]; then args+=(-DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }}); fi
+          cmake --preset ${{ matrix.preset }} -DSCHUIMM_BUILD_DEMO=OFF "${args[@]}"
+          cmake --build --preset ${{ matrix.preset }}-release --target RuntimePackage EditorTests --parallel 4
+          ctest --preset ${{ matrix.preset }}-release -R '^EditorTests$' --output-on-failure
+          test -s Build/${{ matrix.preset }}/Runtimes/${{ matrix.target }}/Player
+      - uses: actions/upload-artifact@v4
+        with:
+          name: player-${{ matrix.target }}
+          path: Build/${{ matrix.preset }}/Runtimes/
+          if-no-files-found: error
+
   native:
+    needs: players
     strategy:
       fail-fast: false
       matrix:
@@ -23,19 +57,27 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: player-*
+          merge-multiple: true
+          path: Build/Packages
       - name: Install GTK, GCC 14 and Mesa
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends g++-14 ninja-build libgtk-3-dev libgl-dev libglx-dev libopengl-dev libglu1-mesa-dev libx11-dev xvfb xauth libgl1-mesa-dri
       - name: Configure DevKit
-        if: runner.os != 'Linux'
-        run: cmake --preset ${{ matrix.preset }} -DSCHUIMM_BUILD_DEVKIT=ON
+        if: runner.os == 'Windows'
+        run: cmake --preset windows-msvc -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DwxBUILD_USE_STATIC_RUNTIME=ON -DSCHUIMM_BUILD_DEVKIT=ON "-DSCHUIMM_RUNTIMES=${{ github.workspace }}/Build/Packages"
+      - name: Configure Mac DevKit
+        if: runner.os == 'macOS'
+        run: cmake --preset ${{ matrix.preset }} -DSCHUIMM_BUILD_DEVKIT=ON "-DSCHUIMM_RUNTIMES=${{ github.workspace }}/Build/Packages"
       - name: Configure DevKit with GCC 14
         if: runner.os == 'Linux'
-        run: cmake --preset linux-gcc -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DSCHUIMM_BUILD_DEVKIT=ON
+        run: cmake --preset linux-gcc -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DSCHUIMM_BUILD_DEVKIT=ON "-DSCHUIMM_RUNTIMES=${{ github.workspace }}/Build/Packages"
       - name: Compile desktop application and headless tests
-        run: cmake --build --preset ${{ matrix.preset }}-release --target DevKit EditorTests --parallel 4
+        run: cmake --build --preset ${{ matrix.preset }}-release --target DevKitDistribution EditorTests ExportTests --parallel 4
       - name: Editor Core
         run: ctest --preset ${{ matrix.preset }}-release -R "^EditorTests$" --output-on-failure
       - name: Workspace and failure recovery
@@ -50,3 +92,63 @@ jobs:
           GDK_BACKEND: x11
           LIBGL_ALWAYS_SOFTWARE: 1
         run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" ctest --preset linux-gcc-release -L devkit -V
+
+      - name: Exercise all targets from the assembled distribution
+        shell: bash
+        run: |
+          base=Build/${{ matrix.preset }}
+          bin=$base/Distribution/Release/SCHUIMM
+          ext=
+          if [[ "$RUNNER_OS" == macOS ]]; then bin+=/DevKit.app/Contents/MacOS; fi
+          if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a "$bin/DevKit" --test-compile
+            xvfb-run -a "$bin/DevKit" --test-export "${{ github.workspace }}/Build/Studio"
+          else
+            "$bin/DevKit$ext" --test-compile
+            "$bin/DevKit$ext" --test-export "${{ github.workspace }}/Build/Studio"
+          fi
+          "$base/bin/Release/ExportTests$ext" "${{ github.workspace }}/$bin" "${{ github.workspace }}/Build/Trials" "${{ github.workspace }}/Applications/ActorDemo/ActorDemo.schuimm-project.json"
+          # CI transport only. Preserve POSIX permissions of the host tools.
+          tar -cf Build/DevKit.tar -C "$base/Distribution/Release" SCHUIMM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DevKit-${{ runner.os }}
+          path: Build/DevKit.tar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: cross-host-samples
+          path: |
+            Build/Trials/Starter/macOS-arm64/
+            Build/Trials/Demo/Linux-x64/
+          if-no-files-found: error
+
+  transferred:
+    needs: native
+    strategy:
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-host-samples
+          path: samples
+      - name: Run Windows-generated Mac game
+        if: runner.os == 'macOS'
+        run: |
+          exe="$PWD/samples/Starter/macOS-arm64/Gameharbour.app/Contents/MacOS/Gameharbour"
+          chmod +x "$exe"
+          cd "$RUNNER_TEMP"
+          "$exe" --no-error-dialog --no-audio --frames 8
+      - name: Run Windows-generated Linux game
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+          exe="$PWD/samples/Demo/Linux-x64/ActorDemo"
+          chmod +x "$exe"
+          cd "$RUNNER_TEMP"
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$exe" --no-error-dialog --no-audio --frames 8

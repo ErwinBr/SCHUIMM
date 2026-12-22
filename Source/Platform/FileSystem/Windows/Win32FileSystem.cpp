@@ -3,7 +3,7 @@
 // exceed MAX_PATH get the "\\?\" prefix so long paths work without a manifest opt-in.
 
 #include "Core/Common/StringBuilder.h"
-#include "Platform/FileSystem/FileSystem.h"
+#include "Platform/FileSystem/Transfer.h"
 #include "Platform/FileSystem/FileStamp.h"
 #include "Platform/FileSystem/Path.h"
 
@@ -455,6 +455,31 @@ Status writeFile(std::string_view path, std::span<const std::byte> data)
         return std::unexpected(systemError(GetLastError(), "cannot create file", path));
     }
     return writeAll(file.get(), data, path);
+}
+
+Status copyNew(std::string_view source, std::string_view target, std::uint64_t size,
+               const std::function<bool()>& cancelled)
+{
+    auto native = nativePath(target);
+    if (!native) return std::unexpected(native.error());
+    const Handle file(CreateFileW(native->c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (file.get() == INVALID_HANDLE_VALUE)
+        return std::unexpected(systemError(GetLastError(), "cannot create file", target));
+    for (std::uint64_t offset = 0; offset < size;) {
+        if (cancelled()) return makeError(ErrorCode::InvalidState, "Export cancelled.");
+        auto bytes = readFileRange(source, offset, 4 * 1024 * 1024);
+        if (!bytes) return std::unexpected(bytes.error());
+        if (bytes->empty() || bytes->size() > size - offset) return makeError(ErrorCode::IoFailure, "Source size changed.");
+        if (auto result = writeAll(file.get(), *bytes, target); !result) return result;
+        offset += bytes->size();
+    }
+    return {};
+}
+
+Status executable(std::string_view file)
+{
+    (void)file; // POSIX mode bits must be restored on the destination system.
+    return {};
 }
 
 Status createDirectory(std::string_view path, bool exclusive)

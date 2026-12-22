@@ -8,10 +8,10 @@
 namespace kit {
 class ResourceDesk final : public wxPanel {
 public:
-    ResourceDesk(wxWindow* parent, wxNotebook* book, const schuimm::editor::SourcePreferences& prefs);
+    ResourceDesk(wxWindow* parent, wxNotebook* book, schuimm::editor::Preferences& prefs);
     static void menus(wxMenuBar* bar, wxMenu* file);
     enum BuildCommand { BuildGame = wxID_HIGHEST + 200, Rebuild, CancelBuild, RunGame, StopGame,
-                        Clean, OpenData, FollowOutput, ClearOutput };
+                        ReleaseSettings, ExportGame, OpenExport, Clean, OpenData, FollowOutput, ClearOutput };
     void connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCtrl* output);
     bool available(int id) const;
     bool buildSmoke(int& stage, bool actor, bool compileOnly, bool& done);
@@ -50,7 +50,7 @@ private:
     bool jumpTo(const schuimm::editor::Problem& target);
     std::vector<schuimm::editor::Problem> displayed_;
     bool resourcePending_ = false;
-    const schuimm::editor::SourcePreferences& prefs_;
+    schuimm::editor::Preferences& prefs_;
     wxNotebook* book_;
     void findFiles();
     void related();
@@ -65,6 +65,7 @@ private:
     bool follow_ = true;
     int pulse_ = 0;
     void flushOutput();
+    void exportDialog(bool settings);
     void buildCommand(int id);
     bool stopBeforeClosing();
     std::unique_ptr<wxFileSystemWatcher> watcher_;

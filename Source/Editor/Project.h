@@ -30,6 +30,7 @@ struct NewProject {
     int width = 640;
     int height = 360;
     bool pixelPerfect = true;
+    bool adventure = false;
 };
 
 [[nodiscard]] Result<Project> loadProject(std::string descriptor);

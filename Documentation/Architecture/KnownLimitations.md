@@ -453,5 +453,5 @@ been run on a real 10.13 machine.
 [Playtesting](../DevKit/Playtesting.md) runs one game per DevKit instance. Builds read
 a live asset tree. Stop the player before rebuilding, and avoid concurrent external
 edits during compilation. Cache and inventory checks can take time on large projects.
-The editor does not yet package release games. See the [DevKit checklist](../DevKit/Testing.md)
+[Export](../DevKit/Export.md) produces release directories. Signing, installers and notarization remain manual. See the [DevKit checklist](../DevKit/Testing.md)
 for coverage and the [rendering notes](../DevKit/EmbeddedRendering.md) for X11 and graphics requirements.
