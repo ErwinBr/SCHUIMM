@@ -23,11 +23,18 @@
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #include <sysdir.h>
+#include <sys/mount.h>
+#include <sys/xattr.h>
+#include <CoreFoundation/CFString.h>
+#else
+#include <sys/vfs.h>
 #endif
 
 namespace schuimm::fs {
 
 namespace {
+
+thread_local bool forceCopy = false;
 
 Error systemError(int error, std::string_view operation, std::string_view path)
 {
@@ -131,6 +138,10 @@ Result<std::string> homeDirectory()
 }
 
 } // namespace
+
+static Status exclusiveMove(std::string_view from, std::string_view to, bool& atomic);
+
+void simulateUnsupportedRename(bool enabled) { forceCopy = enabled; }
 
 Result<FileStamp> fileStamp(std::string_view path)
 {
@@ -255,19 +266,19 @@ Result<AtomicWriteOutcome> writeFileAtomically(std::string_view path, std::span<
     if (auto status = step(AtomicWriteStep::Rename); !status) {
         return abandon(status.error());
     }
+    AtomicWriteOutcome outcome;
     if (options.createOnly) {
-        // link publishes the complete inode without replacing a concurrent creator.
-        if (::link(temporary.c_str(), target.c_str()) != 0) {
-            return abandon(systemError(errno, "cannot create", target));
+        if (auto result = exclusiveMove(temporary,target,outcome.atomic); !result) {
+            if (outcome.atomic || result.error().code == ErrorCode::AlreadyExists) return abandon(result.error());
+            return makeError(result.error().code,result.error().message + ". Inspect " + target +
+                             " and verified temporary file " + temporary);
         }
-        ::unlink(temporary.c_str());
     } else if (::rename(temporary.c_str(), target.c_str()) != 0) {
         return abandon(systemError(errno, "cannot replace", target));
     }
 
     // Committed: the path now names the new file. Syncing the directory makes the rename itself
     // durable; a failure here cannot be undone and is only reported.
-    AtomicWriteOutcome outcome;
     Status synced = step(AtomicWriteStep::SyncDirectory);
     if (synced) {
         const FileDescriptor dir(::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
@@ -323,6 +334,60 @@ Result<FileInfo> fileInfo(std::string_view path)
     return info;
 }
 
+#ifdef __APPLE__
+namespace {
+// The macOS exFAT driver decomposes UTF-8 names in readdir even when
+// the stored name (and project descriptor) uses composed characters.
+std::string composedName(const std::string& name)
+{
+    auto text = CFStringCreateWithCString(nullptr,name.c_str(),kCFStringEncodingUTF8);
+    if (!text) return name;
+    auto normal = CFStringCreateMutableCopy(nullptr,0,text);
+    CFRelease(text);
+    if (!normal) return name;
+    CFStringNormalize(normal,kCFStringNormalizationFormC);
+    char bytes[NAME_MAX*4+1];
+    const bool ok = CFStringGetCString(normal,bytes,sizeof(bytes),kCFStringEncodingUTF8);
+    CFRelease(normal);
+    return ok ? std::string(bytes) : name;
+}
+
+// On removable media the kernel can materialise a sibling even for a
+// newly created file. Only coalesce the provenance-only AppleDouble form.
+// macOS creates/removes this stream with its owner. Copying it as a second
+// ordinary file would collide with the destination's own stream.
+bool provenanceStream(const std::string& directory, const std::string& name)
+{
+    if (!name.starts_with("._") || name.size() == 2) return false;
+    const auto owner = path::join(directory,name.substr(2));
+    const auto file = path::join(directory,name);
+    struct stat st {};
+    struct statfs volume {};
+    if (::lstat(file.c_str(),&st) || !S_ISREG(st.st_mode) || st.st_nlink!=1 || st.st_size!=4096 ||
+        ::statfs(directory.c_str(),&volume) || std::string_view(volume.f_fstypename)!="exfat") return false;
+    char provenance[11];
+    if (::getxattr(owner.c_str(),"com.apple.provenance",provenance,sizeof(provenance),0,XATTR_NOFOLLOW)!=11)
+        return false;
+    const FileDescriptor fd(::open(file.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC));
+    char bytes[4096];
+    if (fd.get()<0 || ::read(fd.get(),bytes,sizeof(bytes))!=4096) return false;
+    constexpr char header[] = "\0\5\26\7\0\2\0\0Mac OS X        \0\2\0\0\0\11\0\0\0\62\0\0\16\260\0\0\0\2\0\0\16\342\0\0\1\36";
+    constexpr char attrs[] = "ATTR\0\0\0\0\0\0\16\342\0\0\0\230\0\0\0\13";
+    constexpr char key[] = "\0\1\0\0\0\230\0\0\0\13\0\0\25com.apple.provenance";
+    constexpr char emptyFork[] = "\0\0\1\0\0\0\1\0\0\0\0\0\0\0\0\36This resource fork intentionally left blank   ";
+    constexpr char footer[] = "\0\0\1\0\0\0\1\0\0\0\0\0\0\0\0\36\0\0\0\0\0\0\0\0\0\34\0\36\377\377";
+    char expected[4096]{};
+    std::memcpy(expected,header,sizeof(header)-1);
+    std::memcpy(expected+84,attrs,sizeof(attrs)-1);
+    std::memcpy(expected+118,key,sizeof(key));
+    std::memcpy(expected+152,provenance,11);
+    std::memcpy(expected+3810,emptyFork,sizeof(emptyFork)-1);
+    std::memcpy(expected+4066,footer,sizeof(footer)-1);
+    return std::memcmp(bytes,expected,sizeof(bytes))==0;
+}
+} // namespace
+#endif
+
 Result<std::vector<DirectoryEntry>> listDirectory(std::string_view path)
 {
     const std::string native(path);
@@ -330,6 +395,10 @@ Result<std::vector<DirectoryEntry>> listDirectory(std::string_view path)
     if (directory == nullptr) {
         return std::unexpected(systemError(errno, "cannot open directory", path));
     }
+#ifdef __APPLE__
+    struct statfs volume {};
+    const bool compose = ::fstatfs(::dirfd(directory),&volume)==0 && std::string_view(volume.f_fstypename)=="exfat";
+#endif
     std::vector<DirectoryEntry> entries;
     for (;;) {
         errno = 0;
@@ -341,7 +410,13 @@ Result<std::vector<DirectoryEntry>> listDirectory(std::string_view path)
         if (name == "." || name == "..") {
             continue;
         }
+#ifdef __APPLE__
+        if (provenanceStream(native,std::string(name))) continue;
+#endif
         DirectoryEntry result{std::string(name), FileType::Other};
+#ifdef __APPLE__
+        if (compose) result.name = composedName(result.name);
+#endif
         // d_type is not reliable on every file system; fall back to stat() when unknown.
         if (entry->d_type == DT_REG) {
             result.type = FileType::Regular;
@@ -431,12 +506,26 @@ Status copyNew(std::string_view source, std::string_view target, std::uint64_t s
     return {};
 }
 
-Status executable(std::string_view file)
+Result<bool> executable(std::string_view file)
 {
     const FileDescriptor fd(::open(std::string(file).c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
-    if (fd.get() < 0 || fchmod(fd.get(), 0755) || access(std::string(file).c_str(), X_OK))
-        return std::unexpected(systemError(errno, "cannot set executable mode", file));
-    return {};
+    if (fd.get() < 0) return std::unexpected(systemError(errno,"cannot open",file));
+    struct statfs volume {};
+    if (::fstatfs(fd.get(), &volume) == 0) {
+#ifdef __APPLE__
+        const std::string_view type(volume.f_fstypename);
+        if (type == "exfat" || type == "msdos") return false;
+#else
+        if (volume.f_type == 0x2011bab0 || volume.f_type == 0x4d44) return false; // exFAT, FAT
+#endif
+    }
+    if (::fchmod(fd.get(),0755)) {
+        if (errno == ENOTSUP || errno == EOPNOTSUPP) return false;
+        return std::unexpected(systemError(errno,"cannot set executable mode",file));
+    }
+    struct stat info {};
+    if (::fstat(fd.get(),&info)) return std::unexpected(systemError(errno,"cannot inspect mode",file));
+    return (info.st_mode & 0111) == 0111 && ::access(std::string(file).c_str(),X_OK) == 0;
 }
 
 Status createDirectory(std::string_view path, bool exclusive)
@@ -471,24 +560,113 @@ Status remove(std::string_view path)
     return {};
 }
 
-Status rename(std::string_view from, std::string_view to)
+namespace {
+// No exclusive rename support. Build a disjoint copy first. A failed operation
+// deliberately leaves evidence for recovery, never recursively removes a target.
+struct MoveEntry {
+    std::string from, to;
+    FileStamp original, copy;
+    bool directory;
+};
+
+Status copyTree(const std::string& from, const std::string& to, std::vector<MoveEntry>& entries, int depth)
 {
-    const std::string source(from);
-    const std::string target(to);
-    struct stat status {};
-    if (::lstat(target.c_str(), &status) == 0) {
-        return makeError(ErrorCode::AlreadyExists, concat("cannot rename '", from, "' to '", to, "': the target exists"));
+    if (depth > 64) return makeError(ErrorCode::InvalidArgument,"Move too deep.");
+    auto info = linkInfo(from);
+    auto stamp = fileStamp(from);
+    if (!info || !stamp) return makeError(ErrorCode::IoFailure,"Cannot inspect " + from);
+    const bool directory = info->type == FileType::Directory;
+    if (directory) {
+        auto children = listDirectory(from);
+        if (!children) return std::unexpected(children.error());
+        if (auto s = createDirectory(to,true); !s) return s;
+        for (const auto& child : *children) {
+            if (auto s = copyTree(path::join(from,child.name),path::join(to,child.name),entries,depth+1); !s) return s;
+        }
+    } else {
+        if (info->type != FileType::Regular || stamp->links != 1)
+            return makeError(ErrorCode::InvalidArgument,"Unsafe move source " + from);
+        auto result = copyNew(from,to,info->size,[]{ return false; });
+        if (!result) return result;
+        const FileDescriptor file(::open(to.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+        if (file.get()<0 || syncToDevice(file.get())) return std::unexpected(systemError(errno,"cannot sync copy",to));
+        if (::access(from.c_str(),X_OK)==0) {
+            if (auto mode=executable(to); !mode) return std::unexpected(mode.error());
+        }
     }
-#if defined(__APPLE__)
-    if (::renamex_np(source.c_str(), target.c_str(), RENAME_EXCL) != 0) {
-#elif defined(__linux__)
-    if (::renameat2(AT_FDCWD, source.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) != 0) {
-#else
-    if (::rename(source.c_str(), target.c_str()) != 0) {
-#endif
-        return std::unexpected(systemError(errno, "cannot rename", from));
+    auto copy = fileStamp(to);
+    if (!copy) return std::unexpected(copy.error());
+    entries.push_back({from,to,*stamp,*copy,directory});
+    return {};
+}
+
+Status copyMove(const std::string& source,const std::string& target)
+{
+    if (path::normalise(target).starts_with(path::normalise(source)+"/"))
+        return makeError(ErrorCode::InvalidArgument,"Cannot move into the source tree.");
+    std::vector<MoveEntry> entries;
+    if (auto s = copyTree(source,target,entries,0); !s) return s;
+    for (const auto& entry : entries) {
+        if (fileStamp(entry.from) != entry.original || fileStamp(entry.to) != entry.copy)
+            return makeError(ErrorCode::IoFailure,"Move changed during copy: " + entry.from);
+        if (entry.directory) {
+            auto a = listDirectory(entry.from), b = listDirectory(entry.to);
+            if (!a || !b || a->size()!=b->size()) return makeError(ErrorCode::IoFailure,"Copy membership changed.");
+            for (std::size_t i=0; i<a->size(); ++i)
+                if ((*a)[i].name!=(*b)[i].name) return makeError(ErrorCode::IoFailure,"Unexpected copy entry.");
+            continue;
+        }
+        auto src = linkInfo(entry.from), dst = linkInfo(entry.to);
+        if (!src || !dst || src->size != dst->size) return makeError(ErrorCode::IoFailure,"Copy size changed.");
+        for (std::uint64_t offset=0; offset<src->size;) {
+            auto a = readFileRange(entry.from,offset,1<<20), b = readFileRange(entry.to,offset,1<<20);
+            if (!a || !b || a->empty() || *a != *b) return makeError(ErrorCode::IoFailure,"Copy differs: " + entry.to);
+            offset += a->size();
+        }
+    }
+    // Postorder. Never enumerate again to delete new or unrelated files.
+    for (const auto& entry : entries) {
+        auto current = fileStamp(entry.from);
+        if (!current || (entry.directory ? !current->sameFile(entry.original) : *current != entry.original) ||
+            fileStamp(entry.to) != entry.copy || (entry.directory ? ::rmdir(entry.from.c_str()) : ::unlink(entry.from.c_str())))
+            return makeError(ErrorCode::IoFailure,"Verified copy at " + target + ". Check remaining source " + source);
     }
     return {};
+}
+} // namespace
+
+static Status exclusiveMove(std::string_view from, std::string_view to, bool& atomic)
+{
+    const std::string source(from), target(to);
+    int error = ENOTSUP;
+    if (!forceCopy) {
+#if defined(__APPLE__)
+        if (::renamex_np(source.c_str(),target.c_str(),RENAME_EXCL)==0) return {};
+        error = errno;
+#elif defined(__linux__)
+        if (::renameat2(AT_FDCWD,source.c_str(),AT_FDCWD,target.c_str(),RENAME_NOREPLACE)==0) return {};
+        error = errno;
+#endif
+    }
+    if (error != ENOTSUP && error != EOPNOTSUPP && error != ENOSYS)
+        return std::unexpected(systemError(error,"cannot rename",from));
+    // Preserve atomic file publication on volumes supporting hard links.
+    struct stat st {};
+    if (::lstat(source.c_str(),&st)) return std::unexpected(systemError(errno,"cannot inspect",from));
+    if (!forceCopy && S_ISREG(st.st_mode) && st.st_nlink == 1) {
+        if (::link(source.c_str(),target.c_str())==0) return remove(from);
+        const int reason = errno;
+        if (reason != ENOTSUP && reason != EOPNOTSUPP && reason != ENOSYS)
+            return std::unexpected(systemError(reason,"cannot link",to));
+    }
+    atomic = false;
+    return copyMove(source,target);
+}
+
+Status rename(std::string_view from, std::string_view to)
+{
+    bool atomic = true;
+    return exclusiveMove(from,to,atomic);
 }
 
 Result<std::string> executablePath()

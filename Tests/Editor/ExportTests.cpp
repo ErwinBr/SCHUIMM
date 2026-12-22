@@ -7,6 +7,7 @@
 #include "Core/Common/Sha256.h"
 #ifndef _WIN32
 #include <unistd.h>
+#include <cerrno>
 #endif
 #include <thread>
 
@@ -27,6 +28,18 @@ int toolMain(int argc, char** argv)
     auto empty = createProject({root,"Minimal","minimal"});
     auto actor = loadProject(path::normalise(argv[3]));
     REQUIRE_EXPORT(empty && actor);
+    {
+        Session sample(*starter);
+        REQUIRE_EXPORT(sample.refresh());
+        auto moved = sample.move("Rooms","Scenes");
+        if (!moved) std::fprintf(stderr,"Move: %s\n",moved.error().message.c_str());
+        REQUIRE_EXPORT(moved);
+        REQUIRE_EXPORT(sample.undo());
+        auto script = sample.open("Scripts/Game.sch");
+        REQUIRE_EXPORT(script);
+        REQUIRE_EXPORT(sample.edit("Scripts/Game.sch",(*script)->text+"\n"));
+        REQUIRE_EXPORT(sample.save("Scripts/Game.sch"));
+    }
     const auto runtimes = path::join(argv[1],"Runtimes");
     REQUIRE_EXPORT(!checkRuntime(runtimes,"../Windows-x64"));
     for (const auto* name : releaseTargets) {
@@ -54,7 +67,7 @@ int toolMain(int argc, char** argv)
     REQUIRE_EXPORT(revision != std::string::npos);
     malformed[revision] = 'X';
     REQUIRE_EXPORT(fs::writeFile(metadata,std::as_bytes(std::span(malformed))) && !checkRuntime(root,windows));
-    for (std::string_view key : {"\"format\": ","\"archive\": ","\"compatibility\": \""}) {
+    for (std::string_view key : {"\"build\": \"","\"toolchain\": \"","\"source\": \"","\"configuration\": \"","\"requirements\": \"","\"format\": ","\"archive\": ","\"compatibility\": \""}) {
         malformed = *manifest;
         const auto start = malformed.find(key);
         REQUIRE_EXPORT(start != std::string::npos);
@@ -119,10 +132,13 @@ int toolMain(int argc, char** argv)
             std::puts(output.c_str());
             return build.state() == State::Succeeded;
         };
+        REQUIRE_EXPORT(session.startScan(true));
         REQUIRE_EXPORT(build.exportGame(plan) && !build.clean() && wait() && build.id() == 1 && !(*game)->modified());
         auto stem = releaseStem((*game)->text);
         auto archive = fs::readFile(build.archive());
         REQUIRE_EXPORT(stem && archive);
+        const auto verified = toHex(Sha256::of(*archive));
+        REQUIRE_EXPORT(fs::writeFile(path::join(dest,"Archive.sha256"),std::as_bytes(std::span(verified))));
         for (const auto& target : plan.targets) {
             const auto directory = path::join(dest,target);
             const auto prefix = target.starts_with("macOS") ? *stem+".app/Contents/Resources/" : "";
@@ -155,6 +171,27 @@ int toolMain(int argc, char** argv)
         plan.targets = {"Linux-x64"};
         REQUIRE_EXPORT(build.exportGame(plan) && !wait());
         plan.replace.insert("Linux-x64");
+        const auto folder = path::join(dest,"Linux-x64");
+        for (auto file : {".DS_Store","desktop.ini","icons/hicolor/Thumbs.db"})
+            REQUIRE_EXPORT(fs::writeFile(path::join(folder,file),{}));
+        REQUIRE_EXPORT(build.exportGame(plan) && wait());
+        const auto unsafe = path::join(folder,".DS_Store");
+        REQUIRE_EXPORT(fs::createDirectory(unsafe,true));
+        REQUIRE_EXPORT(build.exportGame(plan) && !wait() && fs::remove(unsafe));
+        const auto hidden = path::join(folder,".DS_Store.mine");
+        REQUIRE_EXPORT(fs::writeFile(hidden,{}) && build.exportGame(plan) && !wait() && fs::remove(hidden));
+        const auto program = path::join(folder,*stem);
+#ifndef _WIN32
+        if (::symlink(program.c_str(),unsafe.c_str())==0) {
+            REQUIRE_EXPORT(build.exportGame(plan) && !wait() && ::unlink(unsafe.c_str())==0);
+        } else REQUIRE_EXPORT(errno == ENOTSUP || errno == EOPNOTSUPP);
+        if (::link(program.c_str(),unsafe.c_str())==0) {
+            REQUIRE_EXPORT(build.exportGame(plan) && !wait() && ::unlink(unsafe.c_str())==0);
+        } else REQUIRE_EXPORT(errno == ENOTSUP || errno == EOPNOTSUPP);
+#endif
+        auto saved = fs::readFile(program);
+        REQUIRE_EXPORT(saved && fs::writeFile(program,{}) && build.exportGame(plan) && !wait());
+        REQUIRE_EXPORT(fs::writeFile(program,*saved));
         REQUIRE_EXPORT(build.exportGame(plan) && wait());
         REQUIRE_EXPORT(build.exportGame(plan));
         build.cancel();
@@ -204,10 +241,11 @@ int toolMain(int argc, char** argv)
         REQUIRE_EXPORT(!wait() && build.state() == State::Cancelled && readText(receipt).value_or("") == *before);
 #ifndef _WIN32
         auto linked = path::join(root,"Link");
-        REQUIRE_EXPORT(::symlink(dest.c_str(),linked.c_str()) == 0);
-        plan.destination = linked;
-        REQUIRE_EXPORT(build.exportGame(plan) && !wait());
-        REQUIRE_EXPORT(::unlink(linked.c_str()) == 0);
+        if (::symlink(dest.c_str(),linked.c_str()) == 0) {
+            plan.destination = linked;
+            REQUIRE_EXPORT(build.exportGame(plan) && !wait());
+            REQUIRE_EXPORT(::unlink(linked.c_str()) == 0);
+        } else REQUIRE_EXPORT(errno == ENOTSUP || errno == EOPNOTSUPP);
 #endif
         plan.destination = project->assetRoot();
         REQUIRE_EXPORT(build.exportGame(plan) && !wait());

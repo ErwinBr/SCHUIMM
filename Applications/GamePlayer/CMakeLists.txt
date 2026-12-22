@@ -36,11 +36,13 @@ elseif(APPLE)
     endif()
 else()
     set(platform Linux-x64)
-    set(minimum "Linux X11, glibc 2.38, GLIBCXX 3.4.31")
+    set(minimum "Linux X11, glibc 2.38, GLIBCXX 3.4.31, CXXABI 1.3.15")
 endif()
 add_custom_target(RuntimePackage
     COMMAND "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}" "-DPLAYER=$<TARGET_FILE:ReleasePlayer>"
         "-DOUT=${CMAKE_BINARY_DIR}/Runtimes/${platform}" "-DTARGET_ID=${platform}"
         "-DMINIMUM=${minimum}" "-DVERSION=${PROJECT_VERSION}" "-DCOMPAT=${SCHUIMM_COMPAT}"
+        "-DPROVENANCE=${SCHUIMM_PROVENANCE}" "-DTOOLCHAIN=${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}"
+        "-DCONFIG=$<CONFIG>" "-DLINKER=${CMAKE_LINKER}"
         -P "${PROJECT_SOURCE_DIR}/cmake/PackageRuntime.cmake"
     DEPENDS ReleasePlayer VERBATIM)

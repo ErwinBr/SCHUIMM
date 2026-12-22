@@ -78,7 +78,7 @@ bool Build::active() const
 
 Status Build::prepareData()
 {
-    if (!path::isAbsolute(local_)) return invalid("No local application data directory.");
+    if (auto s = ensureDataDirectory(local_); !s) return s;
     for (const auto& dir : {local_, path::join(local_, "Playtesting"), data_})
         if (auto status = directory(dir); !status) return status;
     const auto owner = path::join(data_, "Project");
@@ -92,7 +92,7 @@ Status Build::prepareData()
 
 Status Build::prepare(bool cleaning, bool rebuild)
 {
-    if (!path::isAbsolute(local_)) return invalid("No local application data directory.");
+    if (auto s = ensureDataDirectory(local_); !s) return s;
     const auto base = path::join(local_, "Builds");
     for (const auto& dir : {local_, base})
         if (auto s = directory(dir); !s) return s;

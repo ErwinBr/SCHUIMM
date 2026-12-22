@@ -89,7 +89,7 @@ if(SCHUIMM_RUNTIMES)
     add_custom_target(DevKitDistribution
         COMMAND "$<TARGET_FILE:CheckRuntimes>" "${SCHUIMM_RUNTIMES}"
         COMMAND "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}" "-DAPP=$<TARGET_FILE:DevKit>"
-            "-DCHECK=$<TARGET_FILE:CheckRuntimes>" "-DWX=${wxWidgets_SOURCE_DIR}" "-DPACKAGES=${SCHUIMM_RUNTIMES}"
+            "-DLINKER=${CMAKE_LINKER}" "-DCHECK=$<TARGET_FILE:CheckRuntimes>" "-DWX=${wxWidgets_SOURCE_DIR}" "-DPACKAGES=${SCHUIMM_RUNTIMES}"
             "-DOUT=${CMAKE_BINARY_DIR}/Distribution/$<CONFIG>" "-DCONFIG=$<CONFIG>"
             -P "${PROJECT_SOURCE_DIR}/cmake/Distribution.cmake"
         DEPENDS DevKit CheckRuntimes VERBATIM)

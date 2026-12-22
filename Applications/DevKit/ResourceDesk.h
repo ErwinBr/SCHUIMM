@@ -72,6 +72,8 @@ private:
     std::vector<schuimm::editor::Relocation> hints_;
     std::vector<std::string> watched_;
     std::string dragged_, selected_;
+    std::vector<std::string> dirty_;
+    bool verifyPending_ = false;
     int idle_ = 0, pending_ = 0, ticks_ = 0;
     bool updating_ = false, busy_ = false;
 };

@@ -12,5 +12,5 @@ Result<std::string> readText(const std::string& path, std::size_t limit = textLi
 using Manifest = std::vector<std::pair<std::string, std::uint64_t>>;
 std::uint64_t directoryDigest(const Manifest& entries);
 Result<std::uint64_t> digest(const std::string& path, std::map<std::string, Manifest>* directories = nullptr,
-                             const std::string& relative = {}, int depth = 0);
+                             const std::string& relative = {}, int depth = 0, const std::atomic_bool* stop = {});
 } // namespace schuimm::editor

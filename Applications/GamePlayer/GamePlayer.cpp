@@ -1,4 +1,5 @@
 #include "GamePlayer.h"
+#include "Core/Common/Crc32.h"
 
 #include "Adventure/AdventureRuntime.h"
 #include "Adventure/GameRecords.h"
@@ -55,6 +56,7 @@ struct Options {
     bool audio = true;
     std::uint64_t frames = 0;
     bool errorDialog = true;
+    bool validateRelease = false;
     bool showHelp = false;
 };
 
@@ -65,6 +67,9 @@ Result<Options> parseOptions(int argc, char** argv)
         const std::string_view argument = argv[i];
         if (argument == "--help" || argument == "-h") {
             options.showHelp = true;
+        } else if (argument == "--validate-release") {
+            options.validateRelease = true;
+            options.errorDialog = false;
         } else if (argument == "--no-error-dialog") {
             options.errorDialog = false;
         } else if (argument == "--no-audio") {
@@ -212,7 +217,19 @@ Result<Release> identify(const Options& options)
     if (!index) return std::unexpected(index.error());
     const GameArchiveEntry* record = nullptr;
     for (const auto& entry : (*index)->entries()) {
-        if (!entry.path.view().ends_with(".gameb")) continue;
+        if (!entry.path.view().ends_with(".gameb")) {
+            if (options.validateRelease) {
+                std::uint32_t crc = 0;
+                for (std::uint64_t at=0; at<entry.size;) {
+                    auto data = fs::readFileRange(*archive,entry.offset+at,std::min<std::uint64_t>(1<<20,entry.size-at));
+                    if (!data || data->empty()) return makeError(ErrorCode::InvalidData,"Truncated archive.");
+                    crc = crc32(*data,crc);
+                    at += data->size();
+                }
+                if (crc != entry.crc) return makeError(ErrorCode::InvalidData,"Damaged release asset.");
+            }
+            continue;
+        }
         if (record) return makeError(ErrorCode::InvalidData, "Ambiguous game definition.");
         record = &entry;
     }
@@ -243,6 +260,7 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& supplied)
         return 0;
     }
 
+    if (options->validateRelease && (!supplied.game.empty() || !options->gameFile.empty())) return 2;
     auto identity = supplied;
     std::optional<Release> release;
     std::optional<Error> launchFailure;
@@ -275,10 +293,13 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& supplied)
         }
     }
 
-    auto platform = createNativePlatform(logger);
-    if (!platform) {
-        logger.error(category, concat("Platform initialisation failed: ", describe(platform.error())));
-        return 1;
+    Result<std::unique_ptr<Platform>> platform{std::unique_ptr<Platform>{}};
+    if (!options->validateRelease) {
+        platform = createNativePlatform(logger);
+        if (!platform) {
+            logger.error(category, concat("Platform initialisation failed: ", describe(platform.error())));
+            return 1;
+        }
     }
     // A launch error: logged, and shown, since a player started from the desktop sees no console.
     const auto launchError = [&](std::string_view what, const Error& error) {
@@ -305,6 +326,10 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& supplied)
         return launchError("Game changed", Error{ErrorCode::InvalidData, "The release identity changed during startup."});
     logger.info(category, concat("Game file: ", gameFile));
 
+    if (options->validateRelease) {
+        logger.info(category,concat("Validated release without graphics: ",identity.identifier));
+        return 0;
+    }
     WindowDescription windowDescription;
     windowDescription.title = std::string(identity.name);
     windowDescription.applicationId = std::string(identity.identifier);

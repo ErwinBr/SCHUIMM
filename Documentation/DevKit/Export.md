@@ -39,10 +39,10 @@ and logs stay in [Playtesting](Playtesting.md).
 
 | Target | Contents | Requirements |
 | --- | --- | --- |
-| Windows-x64 | Harbour.exe, Harbour.schuimm | x86-64, Windows 7 API target, Visual C++ x64 runtime for dynamic developer builds, OpenGL 3.3 driver |
+| Windows-x64 | Harbour.exe, Harbour.schuimm | x86-64, Windows 7 API target, static CRT in distributed players, OpenGL 3.3 driver |
 | macOS-x64 | Harbour.app | Intel, macOS 10.13 target |
 | macOS-arm64 | Harbour.app | Apple Silicon, macOS 11 target |
-| Linux-x64 | Harbour, Harbour.schuimm, icons/hicolor, desktop template and helper | x86-64 Linux, X11 or Xwayland, GLX and OpenGL 3.3, glibc 2.38 and GLIBCXX 3.4.31 or newer for the tested player |
+| Linux-x64 | Harbour, Harbour.schuimm, icons/hicolor, desktop template and helper | x86-64 Linux, X11 or Xwayland, GLX and OpenGL 3.3, glibc 2.38 and GLIBCXX 3.4.31, CXXABI 1.3.15 and GCC_3.0 or newer for the tested player |
 
 Treat these as build baselines. Test on your intended hardware and OS
 versions. CI uses Ubuntu 24.04 with GCC 14. Other Linux toolchains can
@@ -86,14 +86,17 @@ asset notices in your distribution.
 
 Preparation uses new `.preparing-<target>-<token>` folders beside the
 destinations. An exclusive `.schuimm-export.lock` protects this directory.
-The empty lock file can remain after a run. Every selected target is
+The empty lock file can remain after a run. Regular single-link .DS_Store, Thumbs.db and desktop.ini files are
+permitted inside existing release folders. They remain in the previous copy.
+Additional directories and other unexpected files block replacement.
+Every selected target is
 prepared and verified before publishing begins. A modified release, unknown
 file, redirected path or missing receipt prevents replacement. Choose a
 fresh destination for releases that have been signed or edited.
 
 Replacement moves the previous folder to `<target>.previous-<token>` before
 renaming its verified replacement into place. A failed second rename attempts
-to restore the old folder. Each rename is independent. A crash or cancellation
+to restore the old folder. Each move is independent. See [removable media](#removable-media) for non-atomic publication. A crash or cancellation
 can leave some targets published and others unchanged. Check Output and the
 actual folders. After stopping all exporters, if a target is absent, rename
 its last known good previous folder back to the original target name. Keep
@@ -113,10 +116,15 @@ locator. The session refreshes again before publication. Avoid simultaneous
 external writers. The filesystem is live and these checks assume a trusted
 local installation and destination.
 
-`Runtimes/<target>/Package.json` format 1 identifies the exact target,
+`Runtimes/<target>/Package.json` format 2 identifies the exact target,
 minimum runtime, engine version, archive and game record major versions and
 a SHA-256 compatibility identifier over the engine, compiler and player source
-paths and contents. Rebuild all packages together after source changes.
+paths, contents and vendored dependency inputs, including patches. The
+source fingerprint also covers the build recipes and source revision when
+supplied. Each package has its own build fingerprint over this provenance,
+target, configuration, toolchain, minimum and runtime requirements. This
+allows target toolchains to differ. SHA-256 file digests protect the actual
+payloads independently. Rebuild all packages together after source changes.
 The only permitted files beside the manifest are `Player` (launcher role,
 0755) and `Notices.txt` (notices role, 0644). Both have SHA-256 digests.
 Package permissions describe the output roles. The installed player is data
@@ -140,3 +148,40 @@ checks ELF64 and emits the desktop files and hicolor sizes. These exporters
 reuse the engine icon code and the CMake export templates. To add a target,
 define its package contract, architecture check, layout function, native
 package CI job and transferred launch tests. No plugin loading is involved.
+
+## Removable media
+
+Use a local filesystem with native exclusive rename when possible. The
+POSIX backend tries native exclusive rename first and can publish regular
+files by hard link. On volumes lacking both capabilities, such as the tested
+macOS exFAT volume, it creates destination files and directories exclusively,
+checks the new tree and compares file contents in chunks before retiring
+the source entries. Collisions and ordinary I/O or permission errors stop
+the operation. Updates of an existing document continue to use ordinary
+atomic replacement of a flushed temporary file.
+
+The exclusive copy fallback needs space for both trees. Other readers can
+see an incomplete destination. An interruption can leave a partial copy,
+both trees, or a complete copy with part of the source still present.
+Stop all writers, preserve both paths and inspect the release receipts,
+previous folders, temporary files and transaction journal before moving
+anything. If the previous release was being backed up, use the intact
+original or verified backup. If the new release was being published, move
+the incomplete destination aside first. Restore a verified copy to a fresh
+destination. Never combine partial trees blindly. No multi-file operation
+guarantees power-loss durability. Eject removable media cleanly.
+
+On macOS exFAT the filesystem backend recognises a kernel-generated
+AppleDouble sibling only when its entire layout matches the empty resource
+fork and the owner's provenance attribute. Other hidden files remain subject
+to validation. Check for additional metadata after copying between systems.
+
+Windows and some mounted volumes cannot persist Unix modes. Follow the
+per-target chmod command in Output on the destination Mac or Linux machine
+before signing or distributing. Use a filesystem that supports execution.
+
+The tested Linux release imports libX11.so.6, libGLX.so.0, libstdc++.so.6,
+libgcc_s.so.1, libm.so.6 and libc.so.6. Package.json records actual maximum
+symbol versions and direct dependencies. The release build checks the
+agreed ABI ceilings. Compatible drivers, GLX and X11 or Xwayland remain
+necessary. Verify the intended distribution independently.

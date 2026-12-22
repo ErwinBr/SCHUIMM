@@ -8,6 +8,29 @@
 #include "Platform/FileSystem/Path.h"
 
 namespace schuimm::editor {
+Status ensureDataDirectory(const std::string& directory)
+{
+    if (!path::isAbsolute(directory) || path::normalise(directory) != directory)
+        return makeError(ErrorCode::InvalidArgument,"Expected absolute data directory.");
+    std::vector<std::string> chain;
+    for (auto current=directory;;current=path::parent(current)) {
+        chain.push_back(current);
+        if (path::parent(current)==current) break;
+    }
+    for (auto i=chain.rbegin(); i!=chain.rend(); ++i) {
+        auto info = fs::linkInfo(*i);
+        if (!info && info.error().code == ErrorCode::NotFound) {
+            auto result = fs::createDirectory(*i,true);
+            if (!result && result.error().code != ErrorCode::AlreadyExists) return result;
+            info = fs::linkInfo(*i);
+        }
+        if (!info) return std::unexpected(info.error());
+        if (info->type != fs::FileType::Directory)
+            return makeError(ErrorCode::InvalidState,"Unsafe data directory " + *i);
+    }
+    return {};
+}
+
 namespace {
 using json::Json;
 

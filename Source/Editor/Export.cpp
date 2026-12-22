@@ -21,7 +21,7 @@ std::string minimum(const std::string& target)
     if (target == "macOS-x64") return "10.13";
     if (target == "macOS-arm64") return "11.0";
     if (target == "Windows-x64") return "7";
-    return "Linux X11, glibc 2.38, GLIBCXX 3.4.31";
+    return "Linux X11, glibc 2.38, GLIBCXX 3.4.31, CXXABI 1.3.15";
 }
 
 bool regular(const std::string& file)
@@ -58,7 +58,21 @@ Result<Runtime> package(const std::string& packages, const std::string& target)
     auto bytes = fs::readFile(join(root,"Player"),128u<<20);
     auto notices = fs::readFile(join(root,"Notices.txt"),4u<<20);
     if (!doc || !bytes || bytes->size() < 512 || !notices || notices->empty()) return invalid("Cannot read runtime files.");
-    const Json expected{{"format",1},{"target",target},{"minimum",minimum(target)},{"engine",SCHUIMM_VERSION},
+    if (!doc->is_object() || !(*doc)["toolchain"].is_string() || !(*doc)["requirements"].is_string())
+        return invalid("Missing package provenance.");
+    const auto compiler = (*doc)["toolchain"].get<std::string>();
+    const auto requirements = (*doc)["requirements"].get<std::string>();
+    const bool linuxTarget = target == "Linux-x64";
+    if (compiler.empty() || compiler.size()>96 ||
+        (linuxTarget ? (!requirements.starts_with("GLIBC_") || !requirements.contains(" GLIBCXX_") ||
+                        !requirements.contains(" CXXABI_") || !requirements.contains("libX11.so.6") ||
+                        !requirements.contains("libGLX.so.0") || requirements.size()>512)
+                     : requirements != (target == "Windows-x64" ? "static-crt" : "system")))
+        return invalid("Unsupported runtime requirements.");
+    const auto build = toHex(Sha256::of(SCHUIMM_PROVENANCE "|" + target + "|Release|" + compiler +
+                                         "|" + minimum(target) + "|" + requirements));
+    const Json expected{{"format",2},{"build",build},{"source",SCHUIMM_PROVENANCE},{"configuration","Release"},
+        {"toolchain",compiler},{"requirements",requirements},{"target",target},{"minimum",minimum(target)},{"engine",SCHUIMM_VERSION},
         {"compatibility",SCHUIMM_COMPAT},{"archive",1},{"gameRecord",2},
         {"files",{{"Player",{{"role","launcher"},{"mode",493},{"sha256",toHex(Sha256::of(*bytes))}}},
                   {"Notices.txt",{{"role","notices"},{"mode",420},{"sha256",toHex(Sha256::of(*notices))}}}}}};
@@ -232,8 +246,14 @@ Result<std::string> verify(const std::string& folder, const std::string& target,
             const auto file = join(folder,key);
             auto info = fs::linkInfo(file);
             if (!info || files.size()>64 || !validatePortableFilename(entry.name)) return invalid("Unexpected entry " + file);
+            if (entry.name == ".DS_Store" || entry.name == "desktop.ini" || entry.name == "Thumbs.db") {
+                if (!regular(file)) return invalid("Unsafe metadata " + file);
+                continue;
+            }
             if (info->type == fs::FileType::Directory) {
+                const auto before = files.size();
                 if (auto s=self(self,key,depth+1); !s) return s;
+                if (before == files.size()) return invalid("Unexpected directory " + file);
             } else {
                 auto hash = checksum(file,stop);
                 if (!hash) return std::unexpected(hash.error());
@@ -377,7 +397,10 @@ void ExportJob::prepare(std::string archive, std::uint64_t size, std::uint64_t f
                 options.createOnly = true;
                 if (auto s=fs::writeFileAtomically(file,data,options); !s) return std::unexpected(s.error());
                 if (key == layout.program || key == "install-desktop-entry.sh") {
-                    if (auto s=fs::executable(file); !s) return s;
+                    if (auto mode=fs::executable(file); !mode) return std::unexpected(mode.error());
+                    else if (!*mode && key == layout.program && t.name != "Windows-x64")
+                        log(t.name+": before signing or distributing, run in the target folder: chmod +x "+
+                            key+(t.name == "Linux-x64" ? " install-desktop-entry.sh" : ""));
                 }
                 files[key] = toHex(Sha256::of(data));
             }
@@ -429,9 +452,7 @@ Status ExportJob::publishAll()
         }
         ++published_;
         log("Published "+t.folder);
-#ifdef _WIN32
-        if (t.name != "Windows-x64") log("Restore executable permissions on the target system before launching.");
-#endif
+
     }
     return {};
 }

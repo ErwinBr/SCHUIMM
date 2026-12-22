@@ -476,10 +476,10 @@ Status copyNew(std::string_view source, std::string_view target, std::uint64_t s
     return {};
 }
 
-Status executable(std::string_view file)
+Result<bool> executable(std::string_view file)
 {
     (void)file; // POSIX mode bits must be restored on the destination system.
-    return {};
+    return false;
 }
 
 Status createDirectory(std::string_view path, bool exclusive)

@@ -62,11 +62,20 @@ For Windows release configurations use
 builds need the matching Visual C++ x64 runtime installed.
 The host needs its ordinary graphical desktop and graphics drivers. Linux
 requires GTK 3, X11, GLX and the
-matching C++ runtime on Linux. The Mac artifacts use the native build
-architecture. Verify platform signing requirements before sharing publicly.
+matching C++ runtime. DevKit-macOS-x64 and DevKit-macOS-arm64 each ship
+the matching host tools and all four targets. Intel CI builds run under
+Rosetta on an Apple Silicon runner. The target floors of 10.13 and 11.0
+describe the release players. The editor also needs compatible wxWidgets
+and desktop services. Native Intel and oldest host OS testing remain separate. Verify platform signing requirements before sharing publicly.
 
 The DevKit workflow builds and collects four target artifacts in a single
 run, builds each native host, validates the assembled distribution, exports
 the three test games and transfers Windows-generated examples to macOS and
-Linux for startup checks. Tar preserves host permissions during CI artifact
+Linux and a Linux-generated example to Windows. CI sets SCHUIMM_REVISION
+to the checkout SHA across every job. For local builds, set this cache variable
+consistently or leave it empty to compare the source and build recipe directly.
+Packaging uses readelf on Linux and the MSVC linker import dump on Windows.
+A dynamically linked Windows host can build DevKit for development. Complete
+distribution assembly rejects VC runtime DLL imports in the host, compiler,
+development player and Windows player package. Tar preserves host permissions during CI artifact
 transport. It is not a game export option. No automatic public release occurs.

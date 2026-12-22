@@ -116,3 +116,22 @@ Future visual editors should follow the [Editor Core contract](Resources.md#edit
 to the existing build controller. Editor Core has no wxWidgets dependency.
 The last output directory and target selection are local preference fields.
 The empty and starter project generators are compiled into the application.
+
+## Inventory monitoring
+
+A session owns at most one scan. The worker receives project paths, a
+cancellation flag and a private index cache for lightweight scans. Watcher
+notifications invalidate matching cached entries. Periodic full checks
+fingerprint files off the UI thread, checking for cancellation between
+files and at most one MiB of media hashing at a time. Session closure
+requests cancellation. A replacement session cannot receive the old result.
+
+The GUI checks the initiating revision, project guard and a metadata-only
+snapshot before applying results through the normal conflict and relocation
+logic. Synchronous refresh invalidates outstanding work. The build and export
+pipeline still performs mandatory full input checks. Copying cached models,
+checking directory membership and stamps, and updating validation and views
+remain foreground work. These costs grow with file count and document size.
+Closing may wait for an in-progress read or decoder. Avoid concurrent writers
+on removable media. Application data initialization checks each parent for
+links and non-directory entries independently of preference loading.

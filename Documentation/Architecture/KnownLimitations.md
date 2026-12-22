@@ -431,7 +431,7 @@ been run on a real 10.13 machine.
   against 10.13; the x86_64 build was run under Rosetta on a current macOS. arm64 binaries
   require macOS 11 by definition.
 * A fully occluded window (e.g. a locked screen or a covered window) suspends the application.
-  Integration tests that render frames, such as `EngineDemoSmoke`, therefore time out on a locked Mac.
+  Unattended smoke runs continue while occluded. They still require a usable graphics context.
   During the native fullscreen animation the window is briefly reported as occluded, so the
   application pauses for about half a second while AppKit animates its own snapshot.
 * With `OBJC_DEBUG_MISSING_POOLS=YES`, a fixed number of objects (about 500, independent of run

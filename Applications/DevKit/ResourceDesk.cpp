@@ -173,9 +173,12 @@ ResourceDesk::ResourceDesk(wxWindow* parent, wxNotebook* book, Preferences& pref
     Bind(wxEVT_FSWATCHER, [this](wxFileSystemWatcherEvent& event) {
         if (!session_) return;
         pending_ = 2;
-        if (event.GetChangeType() != wxFSW_EVENT_RENAME) return;
+        session_->cancelScan();
         const auto prefix = session_->project().assetRoot() + "/";
         auto from = path::normalise(utf8(event.GetPath().GetFullPath()));
+        if (from.starts_with(prefix) && dirty_.size()<1024) dirty_.push_back(from.substr(prefix.size()));
+        else verifyPending_ = true;
+        if (event.GetChangeType() != wxFSW_EVENT_RENAME) return;
         auto to = path::normalise(utf8(event.GetNewPath().GetFullPath()));
         if (from != to && from.starts_with(prefix) && to.starts_with(prefix) && hints_.size() < 1024)
             hints_.push_back({from.substr(prefix.size()), to.substr(prefix.size()), true});
@@ -440,6 +443,8 @@ bool ResourceDesk::release()
     if (!stopBeforeClosing() || !closePages(true)) return false;
     timer_.Stop();
     watcher_.reset();
+    dirty_.clear();
+    verifyPending_ = false;
     hints_.clear();
     watched_.clear();
     selected_.clear();
@@ -512,10 +517,12 @@ void ResourceDesk::timer(wxTimerEvent&)
         resourcePending_ = false;
         repaint = true;
     }
-    if ((pending_ && !--pending_) || ticks_ % 30 == 0) {
+    if (ticks_ % 200 == 0) verifyPending_ = true;
+    if (build_->active()) session_->cancelScan();
+    if (session_->scanning()) {
         const auto previous = session_->revision();
-        auto status = session_->refresh(ticks_ % 200 == 0, hints_);
-        hints_.clear();
+        auto status = session_->pollScan(hints_);
+        if (!session_->scanning() && !pending_) hints_.clear();
         if (!status) {
             problems_->ChangeValue(text(status.error().message));
             problems_->SetForegroundColour(colour(Role::Error));
@@ -523,6 +530,13 @@ void ResourceDesk::timer(wxTimerEvent&)
             return;
         }
         repaint |= previous != session_->revision();
+    }
+    if (!build_->active() && !session_->scanning() &&
+        ((pending_ && !--pending_) || verifyPending_ || ticks_ % 30 == 0)) {
+        if (session_->startScan(verifyPending_,dirty_)) {
+            dirty_.clear();
+            verifyPending_ = false;
+        }
     }
     if (repaint) {
         build_->observeInputs();

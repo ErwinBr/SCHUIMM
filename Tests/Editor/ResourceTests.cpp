@@ -4,6 +4,7 @@
 #include "Platform/FileSystem/Path.h"
 
 #include <chrono>
+#include <thread>
 #include <algorithm>
 #ifndef _WIN32
 #include <unistd.h>
@@ -814,3 +815,77 @@ SCHUIMM_TEST(Editor_BuildProblems)
     CHECK(std::ranges::none_of(s.problems(), compiler));
     CHECK(!s.needsSaveConfirmation(*doc));
 }
+
+SCHUIMM_TEST(Editor_BackgroundInventory)
+{
+    Example example;
+    auto& session = example.session;
+    auto opened = session.open(start);
+    REQUIRE(opened);
+    auto finish = [&] {
+        const auto limit = std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        while (session.scanning() && std::chrono::steady_clock::now()<limit) {
+            REQUIRE(session.pollScan());
+            std::this_thread::yield();
+        }
+        REQUIRE(!session.scanning());
+    };
+    const auto original = (*opened)->text;
+    REQUIRE(session.startScan(true));
+    CHECK(!session.startScan(false));
+    REQUIRE(session.edit(start,original+" "));
+    put(session.absolute(start),original+"\n");
+    finish();
+    CHECK((*opened)->text == original+" " && !(*opened)->conflict);
+    REQUIRE(session.startScan(false,{start}));
+    finish();
+    CHECK((*opened)->conflict && (*opened)->text == original+" ");
+    put(session.absolute(start),original);
+    REQUIRE(session.startScan(true));
+    session.cancelScan();
+    finish();
+    CHECK((*opened)->conflict);
+    REQUIRE(session.startScan(true));
+    finish();
+    CHECK(!(*opened)->conflict && (*opened)->modified());
+    {
+        Example closing;
+        REQUIRE(closing.session.startScan(true));
+    }
+    Example replacement;
+    CHECK(!replacement.session.scanning());
+}
+
+#ifndef _WIN32
+#include "Platform/FileSystem/Transfer.h"
+SCHUIMM_TEST(Editor_ExclusiveCopyFallback)
+{
+    struct Reset { ~Reset() { fs::simulateUnsupportedRename(false); } } reset;
+    fs::simulateUnsupportedRename(true);
+    Example example;
+    auto& session = example.session;
+    const auto source = session.absolute(start);
+    const auto bytes = get(source);
+    fs::AtomicWriteOptions options;
+    options.createOnly = true;
+    auto copied = fs::writeFileAtomically(path::join(example.base,"exclusive"),{},options);
+    REQUIRE(copied && !copied->atomic);
+    CHECK(!fs::writeFileAtomically(source,{},options));
+    CHECK(get(source)==bytes);
+    REQUIRE(session.refresh());
+    auto moved = session.move("Rooms","Scenes");
+    if (!moved) std::fprintf(stderr,"Move: %s\n",moved.error().message.c_str());
+    REQUIRE(moved);
+    REQUIRE(session.undo());
+    CHECK(get(source)==bytes);
+    auto target = session.absolute("occupied");
+    put(target,"keep");
+    CHECK(!fs::rename(source,target));
+    CHECK(get(source)==bytes && get(target)=="keep");
+    REQUIRE(fs::remove(target));
+    REQUIRE(::symlink(source.c_str(),target.c_str())==0);
+    CHECK(!fs::rename(source,target));
+    CHECK(get(source)==bytes);
+    REQUIRE(::unlink(target.c_str())==0);
+}
+#endif

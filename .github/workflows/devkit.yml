@@ -25,6 +25,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y g++-14 ninja-build libgl-dev libglx-dev libopengl-dev libx11-dev
+      - name: Verify dependency and revision identity
+        shell: bash
+        run: mkdir -p Build && cd Build && cmake -P ../Tests/Editor/RuntimeIdentity.cmake
       - name: Build native runtime without wxWidgets
         shell: bash
         run: |
@@ -32,7 +35,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then args+=(-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded); fi
           if [[ "$RUNNER_OS" == Linux ]]; then args+=(-DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14); fi
           if [[ "$RUNNER_OS" == macOS ]]; then args+=(-DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }}); fi
-          cmake --preset ${{ matrix.preset }} -DSCHUIMM_BUILD_DEMO=OFF "${args[@]}"
+          cmake --preset ${{ matrix.preset }} -DSCHUIMM_REVISION=${{ github.sha }} -DSCHUIMM_BUILD_DEMO=OFF "${args[@]}"
           cmake --build --preset ${{ matrix.preset }}-release --target RuntimePackage EditorTests --parallel 4
           ctest --preset ${{ matrix.preset }}-release -R '^EditorTests$' --output-on-failure
           test -s Build/${{ matrix.preset }}/Runtimes/${{ matrix.target }}/Player
@@ -48,15 +51,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2022
-            preset: windows-msvc
-          - os: macos-15
-            preset: macos-clang
-          - os: ubuntu-24.04
-            preset: linux-gcc
+          - {os: windows-2022, preset: windows-msvc, host: Windows-x64}
+          - {os: macos-15, preset: macos-clang, host: macOS-arm64, arch: arm64}
+          - {os: macos-15, preset: macos-clang, host: macOS-x64, arch: x86_64}
+          - {os: ubuntu-24.04, preset: linux-gcc, host: Linux-x64}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           pattern: player-*
@@ -69,23 +73,20 @@ jobs:
           sudo apt-get install -y --no-install-recommends g++-14 ninja-build libgtk-3-dev libgl-dev libglx-dev libopengl-dev libglu1-mesa-dev libx11-dev xvfb xauth libgl1-mesa-dri
       - name: Configure DevKit
         if: runner.os == 'Windows'
-        run: cmake --preset windows-msvc -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DwxBUILD_USE_STATIC_RUNTIME=ON -DSCHUIMM_BUILD_DEVKIT=ON "-DSCHUIMM_RUNTIMES=${{ github.workspace }}/Build/Packages"
-      - name: Configure Mac DevKit
+        run: cmake --preset windows-msvc -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DwxBUILD_USE_STATIC_RUNTIME=ON -DSCHUIMM_REVISION=${{ github.sha }} -DSCHUIMM_BUILD_DEVKIT=ON "-DSCHUIMM_RUNTIMES=${{ github.workspace }}/Build/Packages"
+      - name: Configure Mac DevKit (Intel runs under Rosetta on Apple Silicon)
         if: runner.os == 'macOS'
-        run: cmake --preset ${{ matrix.preset }} -DSCHUIMM_BUILD_DEVKIT=ON "-DSCHUIMM_RUNTIMES=${{ github.workspace }}/Build/Packages"
+        run: cmake --preset ${{ matrix.preset }} -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} -DSCHUIMM_REVISION=${{ github.sha }} -DSCHUIMM_BUILD_DEVKIT=ON "-DSCHUIMM_RUNTIMES=${{ github.workspace }}/Build/Packages"
       - name: Configure DevKit with GCC 14
         if: runner.os == 'Linux'
-        run: cmake --preset linux-gcc -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DSCHUIMM_BUILD_DEVKIT=ON "-DSCHUIMM_RUNTIMES=${{ github.workspace }}/Build/Packages"
+        run: cmake --preset linux-gcc -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DSCHUIMM_REVISION=${{ github.sha }} -DSCHUIMM_BUILD_DEVKIT=ON "-DSCHUIMM_RUNTIMES=${{ github.workspace }}/Build/Packages"
       - name: Compile desktop application and headless tests
-        run: cmake --build --preset ${{ matrix.preset }}-release --target DevKitDistribution EditorTests ExportTests --parallel 4
+        run: cmake --build --preset ${{ matrix.preset }}-release --target DevKitDistribution EditorTests ExportTests BarePlayer --parallel 4
       - name: Editor Core
         run: ctest --preset ${{ matrix.preset }}-release -R "^EditorTests$" --output-on-failure
       - name: Workspace and failure recovery
         if: runner.os != 'Linux'
-        run: ctest --preset ${{ matrix.preset }}-release -R "^DevKit-(bundle|workspace|documents|scripts|actor|failure|backend)$" --output-on-failure
-      - name: Native Mac playtesting
-        if: runner.os == 'macOS'
-        run: ctest --preset macos-clang-release -R "^DevKit-(build|play-actor)$" --output-on-failure
+        run: ctest --preset ${{ matrix.preset }}-release -R "^DevKit-(bundle|workspace|documents|scripts|actor|failure|backend|export)$" --output-on-failure
       - name: Workspace and software OpenGL integration
         if: runner.os == 'Linux'
         env:
@@ -109,18 +110,31 @@ jobs:
             "$bin/DevKit$ext" --test-export "${{ github.workspace }}/Build/Studio"
           fi
           "$base/bin/Release/ExportTests$ext" "${{ github.workspace }}/$bin" "${{ github.workspace }}/Build/Trials" "${{ github.workspace }}/Applications/ActorDemo/ActorDemo.schuimm-project.json"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            for tool in DevKit Tools/schuimmc Tools/DevelopmentPlayer; do
+              test "$(lipo -archs "$bin/$tool")" = "${{ matrix.arch }}"
+            done
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 Tests/Editor/NativeRelease.py Build/Trials/Bare Build/Packages Linux-x64
+            env -u XDG_DATA_HOME HOME="$(mktemp -d)" xvfb-run -a "$bin/DevKit" --test-compile
+            XDG_DATA_HOME="$RUNNER_TEMP/new/data/home" xvfb-run -a "$bin/DevKit" --test-compile
+          else
+            python3 Tests/Editor/NativeRelease.py Build/Trials/Bare Build/Packages ${{ matrix.host }}
+          fi
           # CI transport only. Preserve POSIX permissions of the host tools.
           tar -cf Build/DevKit.tar -C "$base/Distribution/Release" SCHUIMM
       - uses: actions/upload-artifact@v4
         with:
-          name: DevKit-${{ runner.os }}
+          name: DevKit-${{ matrix.host }}
           path: Build/DevKit.tar
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
+        if: runner.os != 'macOS'
         with:
-          name: cross-host-samples
+          name: samples-${{ matrix.host }}
           path: |
+            Build/Trials/Bare/
             Build/Trials/Starter/macOS-arm64/
             Build/Trials/Demo/Linux-x64/
           if-no-files-found: error
@@ -128,27 +142,45 @@ jobs:
   transferred:
     needs: native
     strategy:
+      fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        include:
+          - {os: windows-2022, from: Linux-x64, target: Windows-x64}
+          - {os: macos-15, from: Windows-x64, target: macOS-arm64}
+          - {os: macos-15, from: Windows-x64, target: macOS-x64}
+          - {os: ubuntu-24.04, from: Windows-x64, target: Linux-x64}
     runs-on: ${{ matrix.os }}
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: cross-host-samples
+          name: samples-${{ matrix.from }}
           path: samples
-      - name: Run Windows-generated Mac game
-        if: runner.os == 'macOS'
+      - uses: actions/download-artifact@v4
+        with:
+          name: player-${{ matrix.target }}
+          path: packages
+      - name: OS metadata and graphics-independent release startup
+        if: runner.os != 'Linux'
+        shell: bash
+        run: python3 Tests/Editor/NativeRelease.py samples/Bare packages ${{ matrix.target }} --transferred
+      - name: Transferred Starter Adventure startup without graphics
+        if: matrix.target == 'macOS-arm64'
         run: |
           exe="$PWD/samples/Starter/macOS-arm64/Gameharbour.app/Contents/MacOS/Gameharbour"
           chmod +x "$exe"
           cd "$RUNNER_TEMP"
-          "$exe" --no-error-dialog --no-audio --frames 8
-      - name: Run Windows-generated Linux game
+          "$exe" --validate-release
+      - name: OS metadata, startup and graphical execution
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 Tests/Editor/NativeRelease.py samples/Bare packages Linux-x64 --transferred
           exe="$PWD/samples/Demo/Linux-x64/ActorDemo"
           chmod +x "$exe"
           cd "$RUNNER_TEMP"
-          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$exe" --no-error-dialog --no-audio --frames 8
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$exe" --frames 8 --no-audio --no-error-dialog

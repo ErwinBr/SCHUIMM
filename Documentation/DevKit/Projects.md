@@ -46,7 +46,7 @@ Choose **Project → Associate Existing Game**, select the game definition and c
 
 The included `Applications/ActorDemo/ActorDemo.schuimm-project.json` already points to `Assets` and `ActorDemo.game.json`. Open that file directly with **File → Open Project**. For a different arrangement write a descriptor by hand using the relative paths above.
 
-The new project folder must be absent. Creation reserves each directory exclusively and publishes files without replacement. The descriptor is written last. On failure cleanup only attempts the paths this operation created, in reverse order. A crash or failed cleanup can leave a partial directory. Inspect it before retrying. Association refuses an existing descriptor. Later descriptor updates use the engine's atomic replacement API. On POSIX, exclusive publication requires hard-link support on the target filesystem.
+The new project folder must be absent. Creation reserves each directory exclusively and publishes files without replacement. The descriptor is written last. On failure cleanup only attempts the paths this operation created, in reverse order. A crash or failed cleanup can leave a partial directory. Inspect it before retrying. Association refuses an existing descriptor. Later descriptor updates use the engine's atomic replacement API. See [removable media and recovery](Export.md#removable-media) for exclusive copy publication when native exclusive rename is unavailable.
 
 Open Recent removes missing entries on startup and after an unsuccessful open. A failed replacement leaves the current project open.
 

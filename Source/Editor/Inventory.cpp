@@ -60,7 +60,7 @@ std::uint64_t directoryDigest(const Manifest& entries)
 }
 
 Result<std::uint64_t> digest(const std::string& name, std::map<std::string, Manifest>* directories,
-                             const std::string& relative, int depth)
+                             const std::string& relative, int depth, const std::atomic_bool* stop)
 {
     auto info = fs::linkInfo(name);
     if (!info) return std::unexpected(info.error());
@@ -71,7 +71,7 @@ Result<std::uint64_t> digest(const std::string& name, std::map<std::string, Mani
         for (const auto& child : *children) {
             if (excluded(child.name)) return makeError(ErrorCode::InvalidArgument, "Protected entry " + child.name);
             auto value = digest(path::join(name, child.name), directories,
-                                relative.empty() ? child.name : relative + "/" + child.name, depth + 1);
+                                relative.empty() ? child.name : relative + "/" + child.name, depth + 1, stop);
             if (!value) return std::unexpected(value.error());
             entries.emplace_back(child.name, *value);
         }
@@ -82,6 +82,7 @@ Result<std::uint64_t> digest(const std::string& name, std::map<std::string, Mani
     if (info->type != FileType::Regular) return makeError(ErrorCode::InvalidArgument, "Unsafe entry " + name);
     std::uint64_t hash = 14695981039346656037ull;
     for (std::uint64_t offset = 0; offset < info->size;) {
+        if (stop && *stop) return makeError(ErrorCode::InvalidState,"Scan cancelled.");
         const auto bytes = fs::readFileRange(name, offset, 1024 * 1024);
         if (!bytes) return std::unexpected(bytes.error());
         if (bytes->empty()) return makeError(ErrorCode::IoFailure, "Changed while reading " + name);
@@ -118,15 +119,17 @@ Status Session::guard() const
 }
 
 namespace {
-Status collect(const Session& session, Index& next, const std::string& folder, bool verify, int depth)
+Status collect(const Project& project, const Index& cached, Index& next, const std::string& folder,
+               bool verify, int depth, const std::atomic_bool* stop = {}, bool metadataOnly = false)
 {
     if (depth > 128) return makeError(ErrorCode::InvalidData, "Directory nesting exceeds 128 levels.");
-    auto list = fs::listDirectory(folder.empty() ? session.project().assetRoot() : session.absolute(folder));
+    auto list = fs::listDirectory(folder.empty() ? project.assetRoot() : path::join(project.assetRoot(),folder));
     if (!list) return std::unexpected(list.error());
     for (const auto& item : *list) {
+        if (stop && *stop) return makeError(ErrorCode::InvalidState,"Scan cancelled.");
         if (excluded(item.name)) continue;
         const auto name = folder.empty() ? item.name : folder + "/" + item.name;
-        const auto file = session.absolute(name);
+        const auto file = path::join(project.assetRoot(),name);
         auto info = fs::linkInfo(file);
         if (!info || (info->type != FileType::Regular && info->type != FileType::Directory)) continue;
         auto stamp = fs::fileStamp(file);
@@ -136,10 +139,11 @@ Status collect(const Session& session, Index& next, const std::string& folder, b
         e.stamp = *stamp;
         e.size = info->size;
         if (e.kind == Kind::Folder) {
-            if (auto s = collect(session, next, name, verify, depth + 1); !s) return s;
+            if (auto s = collect(project,cached,next,name,verify,depth+1,stop,metadataOnly); !s) return s;
             continue;
         }
-        if (const auto old = session.index().find(name); !verify && old != session.index().end() &&
+        if (metadataOnly) continue;
+        if (const auto old = cached.find(name); !verify && old != cached.end() &&
             old->second.stamp == e.stamp && old->second.size == e.size) {
             e = old->second;
             continue;
@@ -151,7 +155,7 @@ Status collect(const Session& session, Index& next, const std::string& folder, b
             e.fingerprint = fnv1a64(e.disk);
             e.saved = analyse(name, e.disk);
         } else {
-            auto hash = digest(file);
+            auto hash = digest(file,nullptr,{},0,stop);
             if (!hash) { e.issue = hash.error().message; continue; }
             e.fingerprint = *hash;
             if (e.kind == Kind::Image) {
@@ -186,7 +190,7 @@ Status collect(const Session& session, Index& next, const std::string& folder, b
 Status Session::unchangedTree(const std::string& root) const
 {
     Index current;
-    if (auto s = collect(*this, current, {}, true, 0); !s) return s;
+    if (auto s = collect(project_,index_,current,{},true,0); !s) return s;
     if (current.size() != index_.size()) return makeError(ErrorCode::InvalidState, "Project changed. Refresh first.");
     for (const auto& [key, entry] : current) {
         auto old = index_.find(key);
@@ -199,6 +203,7 @@ Status Session::unchangedTree(const std::string& root) const
 
 Status Session::refresh(bool verify, const std::vector<Relocation>& hints)
 {
+    cancelScan();
     if (auto status = guard(); !status) {
         blocked_ = true;
         validate();
@@ -224,7 +229,52 @@ Status Session::refresh(bool verify, const std::vector<Relocation>& hints)
         }
     }
     Index next;
-    if (auto s = collect(*this, next, {}, verify, 0); !s) return s;
+    if (auto s = collect(project_,index_,next,{},verify,0); !s) return s;
+    return applyInventory(std::move(next),verify,hints);
+}
+
+bool Session::startScan(bool verify, const std::vector<std::string>& dirty)
+{
+    if (scanning() || descriptor_.empty() || blocked_) return false;
+    stopScan_ = std::make_shared<std::atomic_bool>(false);
+    scanRevision_ = revision_;
+    auto cache = verify ? Index{} : index_;
+    for (const auto& name : dirty) cache.erase(name);
+    scan_ = std::async(std::launch::async,
+        [project=project_, cache=std::move(cache), verify, stop=stopScan_]() -> Result<Index> {
+            Index next;
+            auto status = collect(project,cache,next,{},verify,0,stop.get());
+            if (!status) return std::unexpected(status.error());
+            return next;
+        });
+    return true;
+}
+
+Status Session::pollScan(const std::vector<Relocation>& hints)
+{
+    if (!scanning() || scan_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
+    auto result = scan_.get();
+    if (*stopScan_ || scanRevision_ != revision_) return {};
+    if (auto s = guard(); !s) {
+        blocked_ = true;
+        validate();
+        return s;
+    }
+    if (!result) return std::unexpected(result.error());
+    // Reconcile only an unchanged snapshot. This pass never reads asset data.
+    Index current;
+    if (auto s = collect(project_,{},current,{},false,0,{},true); !s) return s;
+    if (current.size() != result->size()) return {};
+    for (const auto& [name, entry] : current) {
+        auto it = result->find(name);
+        if (it == result->end() || entry.stamp != it->second.stamp ||
+            entry.size != it->second.size || entry.kind != it->second.kind) return {};
+    }
+    return applyInventory(std::move(*result),false,hints);
+}
+
+Status Session::applyInventory(Index next, bool verify, const std::vector<Relocation>& hints)
+{
     bool changed = next.size() != index_.size();
     std::vector<Relocation> detected;
     for (const auto& [name, old] : index_) {

@@ -5,6 +5,8 @@
 #include "Platform/FileSystem/FileStamp.h"
 
 #include <functional>
+#include <future>
+#include <atomic>
 #include <map>
 #include <optional>
 #include <memory>
@@ -130,6 +132,11 @@ public:
     std::vector<std::string> choices(Kind kind) const;
     std::uint64_t revision() const { return revision_; }
     // Hints only. A complete inventory also covers lost notifications.
+    // A single detached inventory result belongs to this session only.
+    bool scanning() const { return scan_.valid(); }
+    void cancelScan() { if (stopScan_) *stopScan_ = true; }
+    bool startScan(bool verify, const std::vector<std::string>& dirty = {});
+    Status pollScan(const std::vector<Relocation>& hints = {});
     Status refresh(bool verify = true, const std::vector<Relocation>& hints = {});
     void validate();
     void validateScripts();
@@ -177,6 +184,10 @@ private:
     std::string recovery_, descriptor_, store_;
     fs::FileStamp root_;
     Index index_;
+    std::future<Result<Index>> scan_;
+    std::shared_ptr<std::atomic_bool> stopScan_;
+    std::uint64_t scanRevision_ = 0;
+    Status applyInventory(Index next, bool verify, const std::vector<Relocation>& hints);
     Documents docs_;
     std::vector<Problem> problems_;
     std::vector<Relocation> moves_;

@@ -31,7 +31,7 @@ std::string configFile()
     auto base = fs::userDataDirectory();
     if (!base) return {};
     auto dir = path::join(*base, "org.schuimm.devkit");
-    if (!fs::createDirectories(dir)) return {};
+    if (!editor::ensureDataDirectory(dir)) return {};
     return path::join(dir, "Preferences.json");
 }
 
@@ -559,6 +559,13 @@ private:
                     }});
                 page->GetSizer()->Insert(1, secondCanvas_, 1, wxEXPAND);
                 page->Layout();
+#ifdef __WXGTK__
+                // Exercise capture between a GTK size request and its allocation.
+                const auto original = canvas_->GetSize();
+                canvas_->SetSize(1000,680);
+                verifyCanvasFrame(*canvas_);
+                canvas_->SetSize(original);
+#endif
                 break;
             }
             case 2:

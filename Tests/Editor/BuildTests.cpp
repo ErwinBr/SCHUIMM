@@ -77,11 +77,15 @@ SCHUIMM_TEST(Editor_FullGameBuild)
     const auto validGame = game->text + "\n";
     REQUIRE(session.edit(scriptName, good));
     REQUIRE(session.edit(project->game, validGame));
-    Build job(session, {TEST_COMPILER, ""}, root);
+    const auto data = path::join(root,"missing/local/share/org.schuimm.devkit");
+    writeText(path::join(root,"invalid"),"mine");
+    CHECK(!ensureDataDirectory(path::join(root,"invalid/child")));
+    Build job(session, {TEST_COMPILER, ""}, data);
+    REQUIRE(session.startScan(true));
     REQUIRE(job.start(Operation::Build));
     Session concurrent(*project);
     REQUIRE(concurrent.refresh());
-    Build parallel(concurrent, {TEST_COMPILER, ""}, root);
+    Build parallel(concurrent, {TEST_COMPILER, ""}, data);
     CHECK(!parallel.start(Operation::Build) && !parallel.clean());
     CHECK(!job.start(Operation::Run) && !job.clean());
     CHECK(!script->modified() && !game->modified());

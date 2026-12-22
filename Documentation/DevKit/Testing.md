@@ -102,3 +102,32 @@ Check Mac Gatekeeper on a separately signed and notarized copy. Test the
 Linux desktop helper using a temporary XDG_DATA_HOME.
 
 The sample scene is a renderer diagnostic. Artwork and fonts for games remain the designer's choice.
+
+## Distribution verification
+
+The engine workflow owns unit and platform integration testing. The DevKit
+workflow tests Editor Core, workspace and document operations, package
+compatibility and integrity, assembled host tools and generation separately.
+Hosted Windows and Mac tests use the actual release executable with
+`--validate-release`. This opens the adjacent archive, checks the index,
+entry checksums, compiled definition and identity without creating a graphics
+context. A controlled failure is required for a damaged or missing archive.
+
+Tests/Editor/NativeRelease.py reads a minimal export, compares the archive to
+the compiler output digest, checks platform metadata and runs the player.
+Windows uses the OS loader and version and icon APIs and compares application
+manifests. Mac uses lipo, otool, plutil and codesign on a byte-identical
+standalone ARM executable. This does not sign the bundle. Linux checks the
+desktop helper in temporary XDG storage and runs under Mesa and Xvfb.
+Cross-host samples travel in both directions. Restore executable permissions
+after transfer. The X11 preview test also samples between a GTK size request
+and allocation. Capture must use the X drawable dimensions.
+
+On a GPU-equipped Mac and Windows host run the full DevKit test group,
+including preview, build and play-actor. Run the native release script with
+the Bare directory, runtime directory, target and `--graphics`. Launch all
+three exports interactively after relocation. Check actual native Intel
+hardware separately from Rosetta. On a clean Windows VM without developer
+tools or VC redistributables launch DevKit, compile, playtest and run a branded
+release. Test signed distribution copies on the intended operating systems.
+Hosted startup checks cannot establish GPU, signing or clean-machine support.

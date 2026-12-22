@@ -266,7 +266,7 @@ Status Session::checkpointOne(const Document& doc)
         auto info = fs::linkInfo(current->second.file);
         if (info && info->type == fs::FileType::Regular) return {};
     }
-    if (auto s = fs::createDirectories(recovery_); !s) return s;
+    if (auto s = ensureDataDirectory(recovery_); !s) return s;
     // A previous instance's record stays deferred. Never publish over it.
     const auto prefix = path::join(recovery_, std::to_string(fnv1a64(name)));
     auto file = create ? prefix + ".recovery" : current->second.file;

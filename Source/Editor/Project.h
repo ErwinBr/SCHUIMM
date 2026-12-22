@@ -7,6 +7,7 @@
 #include <string_view>
 
 namespace schuimm::editor {
+Status ensureDataDirectory(const std::string& directory);
 
 inline constexpr std::string_view projectSuffix = ".schuimm-project.json";
 

@@ -36,6 +36,7 @@ Status removeOwned(const std::string& file)
 
 Session::~Session()
 {
+    cancelScan();
     history_.clear();
     prune();
     if (!blocked_ && !store_.empty() && guard() && checkChain(project_.assetRoot(), store_)) {
@@ -229,6 +230,11 @@ Status Session::apply(Command& c, bool forward)
         auto status = failStep && failStep(n) ? Status(invalid("Interrupted transaction")) :
                       run(step.from, step.to, step.digest);
         if (status) continue;
+        if (status.error().code != ErrorCode::AlreadyExists && fs::linkInfo(absolute(step.to))) {
+            blocked_ = true;
+            validate();
+            return invalid(status.error().message + ". Inspect interrupted move and backups in " + pending);
+        }
         while (n > 0) {
             const auto& undo = steps[--n];
             if (auto s = run(undo.to, undo.from, undo.digest); !s) {

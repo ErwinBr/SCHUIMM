@@ -48,9 +48,18 @@ public:
     bool setSwapInterval(int) override { return false; }
     Extent2D framebufferSize() const override
     {
+#ifdef __WXGTK__
+        // GTK can report the pending allocation before the X drawable has
+        // resized. Use the actual pixel dimensions for both GL and readback.
+        XWindowAttributes drawable{};
+        auto* display = glXGetCurrentDisplay();
+        if (!display || !XGetWindowAttributes(display,canvas_.GetXWindow(),&drawable)) return {};
+        return {drawable.width,drawable.height};
+#else
         const auto size = canvas_.GetClientSize();
         const auto scale = canvas_.GetContentScaleFactor();
         return {static_cast<int>(std::lround(size.x * scale)), static_cast<int>(std::lround(size.y * scale))};
+#endif
     }
 
     OpenGLProc getProcAddress(const char* name) const override
@@ -170,7 +179,18 @@ public:
             const auto rect = computePresentationRect(settings.virtualResolution, frame->size(), settings.integerScaling);
             if ((rect.x || rect.y) && (std::abs(pixels[0] - backdrop.Red()) > 1 ||
                 std::abs(pixels[1] - backdrop.Green()) > 1 || std::abs(pixels[2] - backdrop.Blue()) > 1))
+            {
+                std::fprintf(stderr,"Preview %p client=%dx%d scale=%.2f buffer=%dx%d rect=%d,%d %dx%d "
+                    "corner=%u,%u,%u expected=%u,%u,%u\n",static_cast<void*>(this),
+                    GetClientSize().x,GetClientSize().y,GetContentScaleFactor(),frame->size().width,frame->size().height,
+                    rect.x,rect.y,rect.width,rect.height,pixels[0],pixels[1],pixels[2],backdrop.Red(),backdrop.Green(),backdrop.Blue());
+#ifdef __WXGTK__
+                XWindowAttributes actual{};
+                XGetWindowAttributes(glXGetCurrentDisplay(),GetXWindow(),&actual);
+                std::fprintf(stderr,"X drawable=%dx%d mapped=%d\n",actual.width,actual.height,actual.map_state);
+#endif
                 return fail("Incorrect preview border colour.");
+            }
             bool sun = false, sky = false;
             for (std::size_t i = 0; i + 3 < pixels.size(); i += 4) {
                 sun |= pixels[i] > 232 && pixels[i+1] > 155 && pixels[i+2] < 170;
