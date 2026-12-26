@@ -83,6 +83,16 @@ The headless `Editor_Script*` cases cover document lifecycle, moves, conflicts, 
 11. Follow [Build and playtest](Playtesting.md) with a bare project and a disposable copy of ActorDemo. Try invalid text, repair it through Problems and build twice to check reuse. Change a script externally during a build. Confirm a stale build cannot launch.
 12. With a build or playtest active, decline closing, then accept it. Open another project and check for late output. Verify the Playtesting directory contains saves and logs after cleaning. Check a released copy of the same game retains its own data.
 
+13. On macOS, launch Starter Adventure with F5. Without switching apps or clicking
+    the title bar, check that the game is active (coloured window buttons in the
+    default appearance). Click the pier and check that the keeper walks. Click the lantern
+    and wait for the keeper to reach it and collect it. Switch away and back with
+    Cmd+Tab, then check walking again. Repeat from a fresh Finder launch of an
+    exported game. The native `CocoaFocusTests` integration test also simulates a
+    stale key-window notification before a click and during an idle event pump.
+    On macOS, `DevKit-play-actor` checks the foreground process ID after launch.
+    Run it on an interactive desktop without switching to another application.
+
 With SCHUIMM_RUNTIMES configured, build ExportTests and run ExportMatrix.
 It uses all four real packages from one installation and exports a configured
 bare game, Starter Adventure and ActorDemo. Tests cover damaged packages,

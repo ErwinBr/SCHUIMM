@@ -6,6 +6,11 @@
 #include <wx/srchctrl.h>
 
 namespace kit {
+#ifdef __APPLE__
+void activatePlaytest(int pid);
+bool playtestIsFrontmost(int pid);
+#endif
+
 class ResourceDesk final : public wxPanel {
 public:
     ResourceDesk(wxWindow* parent, wxNotebook* book, schuimm::editor::Preferences& prefs);
@@ -62,6 +67,9 @@ private:
     std::unique_ptr<Session> session_;
     std::unique_ptr<schuimm::editor::Build> build_;
     wxTextCtrl* output_ = nullptr;
+#ifdef __APPLE__
+    int activationChecks_ = 0;
+#endif
     bool follow_ = true;
     int pulse_ = 0;
     void flushOutput();

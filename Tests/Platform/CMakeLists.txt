@@ -40,3 +40,11 @@ if(SCHUIMM_BUILD_DEMO)
                      -P "${CMAKE_CURRENT_SOURCE_DIR}/exported_game_smoke.cmake")
     set_tests_properties(ExportedGameSmoke PROPERTIES LABELS integration RUN_SERIAL TRUE TIMEOUT 180)
 endif()
+
+if(SCHUIMM_PLATFORM STREQUAL "macOS")
+    schuimm_add_test(CocoaFocusTests
+        SOURCES CocoaFocusTests.mm
+        LIBRARIES Schuimm::Platform
+        LABELS integration)
+    target_compile_options(CocoaFocusTests PRIVATE -fobjc-arc)
+endif()

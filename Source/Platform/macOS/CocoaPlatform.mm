@@ -98,7 +98,6 @@ CocoaPlatform::CocoaPlatform(Logger& logger)
 
         // We drive the event loop ourselves instead of calling [NSApp run].
         [NSApp finishLaunching];
-        [NSApp activateIgnoringOtherApps:YES];
     }
     logger_.info("Platform", "Cocoa platform initialised");
 }

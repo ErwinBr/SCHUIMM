@@ -45,6 +45,9 @@ public:
     bool locked() const;
     bool stale() const { return stale_; }
     State state() const { return state_; }
+#ifdef __APPLE__
+    int playerPid() const { return state_ == State::Playing ? process_.runningPid() : -1; }
+#endif
     std::uint64_t id() const { return id_; }
     const std::string& archive() const { return archive_; }
     const std::string& data() const { return data_; }

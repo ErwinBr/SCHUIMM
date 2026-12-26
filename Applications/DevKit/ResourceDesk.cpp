@@ -504,6 +504,11 @@ void ResourceDesk::timer(wxTimerEvent&)
     build_->tick();
     flushOutput();
     if (build_->state() != state || session_->revision() != revision) update();
+#ifdef __APPLE__
+    // Only hand off once, after the player has created its window and reported ready.
+    // Later ticks must let the designer switch back to the editor.
+    if (state == State::Launching && build_->state() == State::Playing) activatePlaytest(build_->playerPid());
+#endif
     if (++pulse_ % 6) return;
     for (auto* window : wxTopLevelWindows) {
         auto* dialog = dynamic_cast<wxDialog*>(window);

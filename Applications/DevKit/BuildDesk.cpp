@@ -155,6 +155,15 @@ bool kit::ResourceDesk::buildSmoke(int& stage, bool actor, bool compileOnly, boo
     }
     if (stage == 4) {
         if (state != State::Playing || !available(StopGame) || available(Clean) || available(BuildGame)) return false;
+#ifdef __APPLE__
+        // Readiness alone does not mean macOS handed the player the foreground.
+        // Allow asynchronous activation up to twelve 250 ms smoke-test ticks.
+        if (actor && !playtestIsFrontmost(build_->playerPid())) {
+            if (++activationChecks_ < 12) return true;
+            std::fprintf(stderr, "Playtest did not become the foreground application\n");
+            return false;
+        }
+#endif
         if (!actor && !output_->GetValue().Contains("Save ready")) return true;
         if (!actor && (!show(file) || active()->editor()->GetReadOnly() ||
             !session_->edit(file, session_->source(file) + "\n") || !session_->undo())) return false;

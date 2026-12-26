@@ -76,6 +76,8 @@ using schuimm::cocoa::CocoaWindow;
 - (void)pushButton:(NSEvent*)event button:(schuimm::MouseButton)button down:(bool)down
 {
     if (owner_ != nullptr) {
+        // acceptsFirstMouse: lets a deliberate click activate the game and play in one step.
+        if (down && !self.window.keyWindow) [self.window makeKeyWindow];
         owner_->pushEvent(schuimm::MouseButtonEvent{button, down, [self positionOf:event]});
     }
 }
@@ -216,7 +218,7 @@ static schuimm::MouseButton otherButton(NSInteger buttonNumber)
 {
     (void)notification;
     if (owner_ != nullptr) {
-        owner_->pushEvent(schuimm::FocusChangedEvent{true});
+        owner_->handleFocusChange(true);
     }
 }
 
@@ -224,7 +226,7 @@ static schuimm::MouseButton otherButton(NSInteger buttonNumber)
 {
     (void)notification;
     if (owner_ != nullptr) {
-        owner_->pushEvent(schuimm::FocusChangedEvent{false});
+        owner_->handleFocusChange(false);
     }
 }
 
@@ -302,7 +304,11 @@ CocoaWindow::CocoaWindow(CocoaPlatform& platform, Logger& logger, const WindowDe
     window_.delegate = delegate_;
     [window_ makeFirstResponder:view_];
     [window_ center];
+    // Give AppKit a key-window candidate before requesting activation. A player launched
+    // by the DevKit can still be inactive when makeKeyAndOrderFront: returns.
     [window_ makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    handleFocusChange(window_.keyWindow);
 
     platform_.registerWindow(this);
     reportedHidden_ = queryHidden();
@@ -368,7 +374,8 @@ bool CocoaWindow::isFullscreen() const
 
 bool CocoaWindow::isFocused() const
 {
-    return window_.keyWindow == YES;
+    // Use the same snapshot as the event stream, including during game initialization.
+    return reportedFocused_;
 }
 
 bool CocoaWindow::isMinimized() const
@@ -413,8 +420,25 @@ void CocoaWindow::handleVisibilityChange()
     }
 }
 
+void CocoaWindow::handleFocusChange(bool focused)
+{
+    if (focused == reportedFocused_) return;
+    reportedFocused_ = focused;
+    events_.push(FocusChangedEvent{focused});
+}
+
+void CocoaWindow::pushEvent(const WindowEvent& event)
+{
+    // A missed key notification must be repaired BEFORE the first input event. Doing
+    // this only at the end of the pump would still discard that click or keystroke.
+    handleFocusChange(window_.keyWindow);
+    events_.push(event);
+}
+
 void CocoaWindow::drainEvents(std::vector<WindowEvent>& out)
 {
+    // Reconcile even on an idle pump, e.g. to release held keys on deactivation.
+    handleFocusChange(window_.keyWindow);
     events_.drainInto(out);
 }
 

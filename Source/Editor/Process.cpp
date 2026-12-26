@@ -282,6 +282,15 @@ Status Process::start(const std::string& executable, const std::vector<std::stri
 
 void Process::closeInput() { if (child_) child_->input.reset(); }
 
+#ifdef __APPLE__
+int Process::runningPid() const
+{
+    if (!child_) return -1;
+    std::lock_guard lock(child_->mutex);
+    return child_->statusCode ? -1 : child_->pid;
+}
+#endif
+
 bool Process::terminate()
 {
     return !child_ || child_->stop();

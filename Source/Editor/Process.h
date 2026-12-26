@@ -16,6 +16,9 @@ public:
     Status start(const std::string& executable, const std::vector<std::string>& arguments, const std::string& directory,
                  const Lease* lease = nullptr);
     std::optional<int> poll(std::string& output, std::string& errors);
+#ifdef __APPLE__
+    int runningPid() const;
+#endif
     void closeInput();
     bool terminate();
 private:
