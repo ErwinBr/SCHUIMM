@@ -907,7 +907,7 @@ SCHUIMM_TEST(Editor_VisualTransaction)
     REQUIRE(s.save(start));
     auto scene = readRoom(s,start);
     REQUIRE(scene.elements.size() == 2);
-    CHECK(scene.elements[0].placeholder && scene.elements[0].editable);
+    CHECK(scene.elements[0].placeholder && scene.elements[0].capabilities.any());
     Selection selection;
     selection.selected = {"/objects/0","/objects/1"};
     Gesture gesture;
@@ -959,11 +959,11 @@ SCHUIMM_TEST(Editor_VisualTransaction)
     REQUIRE(s.edit(start,source(R"({"position":[1e90,0],"sprite":"a.png"},)" + second)));
     scene = readRoom(s,start);
     REQUIRE(scene.elements.size() == 2);
-    CHECK(!scene.elements[0].editable && scene.elements[1].editable);
+    CHECK(!scene.elements[0].capabilities.any() && scene.elements[1].capabilities.any());
     REQUIRE(s.edit(start,source(R"({"position":[0,0],"sprite":"a.png","default_animation":"walk"},)" + second)));
     scene = readRoom(s,start);
     REQUIRE(scene.elements.size() == 2);
-    CHECK(!scene.elements.front().editable && scene.elements.back().editable);
+    CHECK(!scene.elements.front().capabilities.any() && scene.elements.back().capabilities.any());
     REQUIRE(s.edit(start,"{"));
     CHECK(readRoom(s,start).elements.empty());
     CHECK(!gesture.begin(doc,scene,selection));
@@ -987,7 +987,8 @@ SCHUIMM_TEST(Editor_VisualViewport)
     for (auto key : {"a","b"}) {
         auto& e = scene.elements.emplace_back();
         e.pointer = key;
-        e.editable = true;
+        e.capabilities.move = true;
+        e.placeholder = true;
         e.placement = {{20,30},{2,3},{8,10},90,true,false};
         CHECK(e.contains({20,30}));
         CHECK(!e.contains({1000,1000}));
@@ -1018,7 +1019,7 @@ SCHUIMM_TEST(Editor_VisualPlacement)
     REQUIRE(session.save(start));
     auto scene = readRoom(session,start);
     REQUIRE(scene.elements.size() == 2);
-    CHECK(!scene.elements.back().editable);
+    CHECK(!scene.elements.back().capabilities.any());
     const std::string key = "/layers/0";
     Selection selection;
     selection.selected.insert(key);
@@ -1052,4 +1053,52 @@ SCHUIMM_TEST(Editor_VisualPlacement)
     auto reopened = *session.open(start);
     CHECK(!gesture.commit(session));
     CHECK(reopened->text == source);
+}
+
+SCHUIMM_TEST(Editor_VisualCapabilities)
+{
+    using namespace visual;
+    Example e;
+    auto& session = e.session;
+    auto doc = *session.open(start);
+    const std::string source = R"({"version":1,"id":"start","size":{"width":128,"height":96},
+        "layers":[{"id":"sky","sprite":"sky.png","position":[8,12]}],
+        "actors":[{"id":"guard","actor":"Guard.actor.json","position":[0,0]}]})";
+    REQUIRE(session.edit(start,source));
+    auto scene = readRoom(session,start);
+    REQUIRE(scene.elements.size() == 2);
+    Selection selection;
+    selection.selected = {"/layers/0","/actors/0"};
+    Gesture gesture;
+    CHECK(!gesture.begin(doc,scene,selection));
+    // A test adapter with custom formatting and restricted operations.
+    auto& restricted = scene.elements.back();
+    restricted.capabilities = {.move=true,.scale=true,.rotate=true};
+    restricted.write = [](const Placement&, const Placement&) -> Result<Members> {
+        return Members{{"position","[4,5]"}};
+    };
+    const auto common = selection.common(scene);
+    CHECK(common.move && common.scale && common.rotate && !common.pivot && !common.flip);
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.move({4,5});
+    gesture.preview.at("/actors/0").flipY = true;
+    CHECK(!gesture.commit(session));
+    CHECK(doc->text == source);
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.preview.at("/layers/0").pivot.x = 2;
+    CHECK(!gesture.commit(session));
+    CHECK(doc->text == source);
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.move({4,5});
+    REQUIRE(gesture.commit(session));
+    CHECK(doc->text.contains(R"("position":[4,5])"));
+    REQUIRE(session.undo());
+    CHECK(doc->text == source);
+    restricted.capabilities = {.rotate=true};
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.move({1,1});
+    CHECK(gesture.preview == gesture.initial());
+    gesture.preview.at("/actors/0").scale.y = 2;
+    CHECK(!gesture.commit(session));
+    CHECK(doc->text == source);
 }

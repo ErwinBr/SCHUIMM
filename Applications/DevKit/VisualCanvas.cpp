@@ -77,7 +77,7 @@ struct VisualPanel::Artwork {
     {
         Keys wanted;
         for (const auto& e : scene.elements)
-            if (e.editable && e.visible && !e.placeholder) wanted.insert(e.artwork);
+            if (!e.artwork.empty() && e.visible && !e.placeholder) wanted.insert(e.artwork);
         std::erase_if(assets,[&](const auto& pair) { return !wanted.contains(pair.first); });
         bool changed = false;
         // Bound total decoded RGBA per tab, even for many highly compressed PNGs.
@@ -145,6 +145,12 @@ VisualPanel::VisualPanel(wxWindow* parent, Session& owner, std::shared_ptr<Docum
     controls();
     status_ = new wxStaticText(this,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxST_ELLIPSIZE_END);
     CanvasOptions options;
+    options.mappingChanged = [this](const std::optional<CanvasMapping>& mapping) {
+        if (drag_ != Tool::Idle) cancel();
+        if (!mapping) return;
+        view_.extent = {float(mapping->target.width),float(mapping->target.height)};
+        if (fit_) view_.fit(scene_.size,dip(16));
+    };
     options.releaseArtwork = [art = art_] { art->release(); };
     options.report = [this](bool ok, const std::string& message) {
         if (!ok) {
@@ -223,7 +229,7 @@ void VisualPanel::sync(bool readOnly)
 {
     readOnly_ = readOnly || doc_->missing || doc_->conflict || !doc_->model.supported;
     const bool changed = scene_.revision != sourceRevision(doc_->text);
-    if (readOnly_ || changed || (!gesture_.preview.empty() && gesture_.path != doc_->path)) cancel();
+    if (readOnly_ || changed || (!gesture_.preview.empty() && gesture_.documentPath() != doc_->path)) cancel();
     if (changed || synced_ != owner_.revision()) {
         auto next = read_(owner_,doc_->path);
         selection_.reconcile(scene_,next);
@@ -238,23 +244,10 @@ float VisualPanel::dip(float value) const
     return value * static_cast<float>(canvas_->FromDIP(100)) / 100.f *
            static_cast<float>(canvas_->GetContentScaleFactor());
 }
-Vec2 VisualPanel::client(wxPoint p) const
-{
-    const auto size = canvas_->GetClientSize();
-    const auto scale = canvas_->GetContentScaleFactor();
-    return windowToVirtual({float(p.x),float(p.y)},{size.x,size.y},
-        {int(std::lround(size.x*scale)),int(std::lround(size.y*scale))},
-        {int(view_.extent.x),int(view_.extent.y)},false);
-}
 
 Status VisualPanel::draw(Renderer2D& r)
 {
-    const auto target = r.targetSize();
-    const Vec2 extent{float(target.width),float(target.height)};
-    if (extent != view_.extent) {
-        view_.extent = extent;
-        if (fit_) view_.fit(scene_.size,dip(16));
-    }
+    const auto extent = view_.extent;
     r.clear(ink(Role::Canvas));
     if (!doc_->model.supported || scene_.revision != sourceRevision(doc_->text)) return {};
     if (art_->prepare(r,scene_,owner_)) changed_();
@@ -306,11 +299,11 @@ Status VisualPanel::draw(Renderer2D& r)
         const auto c = ink(selection_.locked.contains(e->pointer) ? Role::Disabled : Role::Selection);
         outline(r,q,dip(3),ink(Role::Canvas));
         outline(r,q,dip(1.5f),c);
-        if (!selection_.movable(*e) || readOnly_) continue;
+        if (selection_.locked.contains(e->pointer) || readOnly_) continue;
         const auto anchor = camera.apply(e->placement.position);
         line(r,anchor-Vec2{dip(7),0},anchor+Vec2{dip(7),0},dip(2),ink(Role::Focus));
         line(r,anchor-Vec2{0,dip(7)},anchor+Vec2{0,dip(7)},dip(2),ink(Role::Focus));
-        if (selection_.selected.size() == 1) for (auto v : q) {
+        if (e->capabilities.scale && selection_.selected.size() == 1) for (auto v : q) {
             const float h = dip(4);
             r.fillRect({v.x-h,v.y-h,2*h,2*h},c);
         }

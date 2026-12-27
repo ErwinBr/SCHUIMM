@@ -42,6 +42,7 @@ private:
     schuimm::editor::visual::Viewport view_;
     schuimm::editor::visual::Gesture gesture_;
     enum class Tool { Move, Marquee, Pan, Scale, Rotate, Pivot, Idle };
+    std::vector<Tool> tools_{Tool::Move, Tool::Marquee, Tool::Pan};
     Tool drag_ = Tool::Idle;
     Vec2 start_{}, pointer_{}, origin_{};
     bool fit_ = true, additive_ = false, readOnly_ = false, failed_ = false, verified_ = false, replaced_ = false;
@@ -55,7 +56,6 @@ private:
     wxButton *hide_ = nullptr, *lock_ = nullptr, *edit_ = nullptr, *flipX_ = nullptr, *flipY_ = nullptr;
     wxTimer poll_{this};
     float dip(float value) const;
-    Vec2 client(wxPoint p) const;
     void onShow(wxShowEvent& event);
     void controls();
     void refresh();

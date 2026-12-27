@@ -53,8 +53,12 @@ public:
         // GTK can report the pending allocation before the X drawable has
         // resized. Use the actual pixel dimensions for both GL and readback.
         XWindowAttributes drawable{};
-        auto* display = glXGetCurrentDisplay();
-        if (!display || !XGetWindowAttributes(display,canvas_.GetXWindow(),&drawable)) return {};
+        // Pointer input can arrive while a different tab owns the GL context.
+        auto* display = gdk_display_get_default();
+        if (!display || !canvas_.GetXWindow()) return {};
+        gdk_x11_display_error_trap_push(display);
+        const auto ok = XGetWindowAttributes(GDK_DISPLAY_XDISPLAY(display),canvas_.GetXWindow(),&drawable);
+        if (gdk_x11_display_error_trap_pop(display) || !ok) return {};
         return {drawable.width,drawable.height};
 #else
         const auto size = canvas_.GetClientSize();
@@ -102,18 +106,45 @@ public:
         });
         Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
             event.Skip();
+            invalidate();
             if (options_.releaseArtwork && device_) resize_.StartOnce(140);
             Refresh(false);
         });
         Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Refresh(false); }, resize_.GetId());
         Bind(wxEVT_SHOW, [this](wxShowEvent& event) { event.Skip(); if (event.IsShown()) Refresh(false); });
-        Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) { event.Skip(); Refresh(false); });
+        Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) { event.Skip(); invalidate(); Refresh(false); });
+    }
+
+    std::optional<Vec2> point(wxPoint position)
+    {
+        if (!mapping_ || !device_ || mapping_->framebuffer.isEmpty() || mapping_->client.isEmpty() ||
+            *mapping_ != currentMapping()) {
+            invalidate();
+            Refresh(false);
+            return {};
+        }
+        return mapping_->project({float(position.x),float(position.y)});
     }
 
     bool ready() const { return ready_; }
-    ~Canvas() override { release(); }
+    ~Canvas() override { mapping_.reset(); release(); }
 
 private:
+    std::optional<CanvasMapping> mapping_;
+    CanvasMapping currentMapping() const
+    {
+        const auto size = GetClientSize();
+        const auto& settings = device_->presentation();
+        return {{size.x,size.y},surface_->framebufferSize(),settings.virtualResolution,
+                GetContentScaleFactor(),settings.integerScaling};
+    }
+    void invalidate()
+    {
+        if (!mapping_) return;
+        mapping_.reset();
+        options_.mappingChanged(mapping_);
+    }
+
     void release()
     {
         if (options_.releaseArtwork) options_.releaseArtwork();
@@ -181,6 +212,7 @@ public:
         if (device_ && options_.releaseArtwork && !resize_.IsRunning()) {
             if (!surface_->makeCurrent()) return fail("Cannot activate Design canvas.");
             if (resolution() != device_->presentation().virtualResolution) {
+                invalidate();
                 options_.releaseArtwork();
                 device_.reset();
             }
@@ -190,6 +222,13 @@ public:
         }
         unavailable_ = reported_ && options_.fault == PreviewFault::Loss;
         if (auto started = device_->beginFrame(); !started) return fail(started.error().message);
+        if (options_.mappingChanged) {
+            const auto next = currentMapping();
+            if (mapping_ != next) {
+                mapping_ = next;
+                options_.mappingChanged(mapping_);
+            }
+        }
         const auto backdrop = colour(Role::Canvas);
         device_->setBorderColor({backdrop.Red()/255.f, backdrop.Green()/255.f, backdrop.Blue()/255.f, 1});
         if (options_.verifyPixels || options_.capture) device_->requestFrameCapture();
@@ -245,6 +284,12 @@ private:
     bool failed_ = false, reported_ = false;
 };
 } // namespace
+
+std::optional<Vec2> canvasPoint(wxWindow& view, wxPoint point)
+{
+    if (auto* canvas = dynamic_cast<Canvas*>(&view)) return canvas->point(point);
+    return {};
+}
 
 void verifyCanvasFrame(wxWindow& view)
 {

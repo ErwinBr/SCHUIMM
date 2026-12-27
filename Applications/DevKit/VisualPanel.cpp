@@ -76,7 +76,7 @@ wxString VisualPanel::properties() const
         if (!e) continue;
         if (!out.empty()) out += "\n\n";
         out += text(e->id + "\n" + doc_->path + "\n" + key);
-        if (e->editable) {
+        if (e->capabilities.any()) {
             const auto& p = e->placement;
             out += text("\nSprite    " + e->artwork);
             out += wxString::Format("\nPosition    %g, %g\nScale    %g, %g\nRotation    %g deg\nPivot    %g, %g",
@@ -105,13 +105,16 @@ void VisualPanel::refresh()
     std::size_t editable = 0;
     for (const auto& item : scene_.elements) {
         if (!keys.contains(item.pointer)) continue;
-        if (item.editable) ++editable;
+        if (item.capabilities.any()) ++editable;
         locked |= selection_.locked.contains(item.pointer);
         hidden |= selection_.hidden.contains(item.pointer);
     }
     const bool supported = editable && editable == keys.size();
     const bool enabled = supported && !locked && !readOnly_ && !failed_;
-    for (auto* b : {edit_,flipX_,flipY_}) b->Enable(enabled);
+    const auto shared = selection_.common(scene_);
+    edit_->Enable(enabled && shared.numeric());
+    flipX_->Enable(enabled && shared.flip);
+    flipY_->Enable(enabled && shared.flip);
     hide_->Enable(supported);
     lock_->Enable(supported);
     auto all = [&](const Keys& flags) {
@@ -119,13 +122,23 @@ void VisualPanel::refresh()
     };
     hide_->SetLabel(all(selection_.hidden) ? "Show here" : "Hide here");
     lock_->SetLabel(all(selection_.locked) ? "Unlock here" : "Lock here");
+    // With no shared movement the default tool still allows picking.
+    const wxString defaultTool = !keys.empty() && (!enabled || !shared.move) ? "Select" : "Move";
     const bool single = enabled && keys.size()==1 && !hidden;
-    if (single && tool_->GetCount()==3) {
-        for (auto label : {"Scale","Rotate","Pivot"}) tool_->Append(label);
-    } else if (!single && tool_->GetCount()>3) {
-        if (tool_->GetSelection() >= 3) tool_->SetSelection(0);
-        while (tool_->GetCount()>3) tool_->Delete(3);
+    std::vector<Tool> available{Tool::Move,Tool::Marquee,Tool::Pan};
+    if (single && shared.scale) available.push_back(Tool::Scale);
+    if (single && shared.rotate) available.push_back(Tool::Rotate);
+    if (single && shared.pivot) available.push_back(Tool::Pivot);
+    if (tools_ != available) {
+        const auto previous = tools_.at(static_cast<std::size_t>(tool_->GetSelection()));
+        tools_ = std::move(available);
+        tool_->Clear();
+        constexpr const char* labels[]{"Move","Marquee","Pan","Scale","Rotate","Pivot"};
+        for (auto tool : tools_) tool_->Append(labels[static_cast<int>(tool)]);
+        const auto it = std::ranges::find(tools_,previous);
+        tool_->SetSelection(it == tools_.end() ? 0 : static_cast<int>(it-tools_.begin()));
     }
+    if (tool_->GetString(0) != defaultTool) tool_->SetString(0,defaultTool);
     canvas_->Refresh(false);
 }
 
@@ -159,7 +172,7 @@ void VisualPanel::finish()
 }
 void VisualPanel::flip(bool horizontal)
 {
-    if (!gesture_.begin(doc_,scene_,selection_)) return;
+    if (!selection_.common(scene_).flip || !gesture_.begin(doc_,scene_,selection_)) return;
     for (auto& [key,p] : gesture_.preview) {
         if (horizontal) p.flipX = !p.flipX;
         else p.flipY = !p.flipY;
@@ -171,7 +184,7 @@ void VisualPanel::edit()
 {
     cancel();
     Gesture edit;
-    if (readOnly_ || failed_ || !edit.begin(doc_,scene_,selection_)) return;
+    if (!canEdit() || readOnly_ || failed_ || !edit.begin(doc_,scene_,selection_)) return;
     wxDialog dialog(this,wxID_ANY,"Transform selection");
     auto* layout = new wxBoxSizer(wxVERTICAL);
     auto* grid = new wxFlexGridSizer(2,FromDIP(gap),FromDIP(margin));
@@ -179,26 +192,26 @@ void VisualPanel::edit()
     struct Input { wxTextCtrl* field; std::function<float&(Placement&)> get; };
     std::vector<Input> inputs;
     auto add = [&](const char* label, std::function<float&(Placement&)> get) {
-        const auto value = get(edit.original.begin()->second);
+        const auto value = get(edit.preview.begin()->second);
         bool same = true;
-        for (auto& [key,p] : edit.original) if (get(p) != value) same = false;
+        for (auto& [key,p] : edit.preview) if (get(p) != value) same = false;
         auto* field = numericField(&dialog,same ? wxString::FromCDouble(double(value)) : wxString{});
         if (!same) field->SetHint("Mixed");
         property(grid,field,label);
         inputs.push_back({field,get});
     };
-    add("Position X",[](Placement& p)->float& {return p.position.x;});
-    add("Position Y",[](Placement& p)->float& {return p.position.y;});
-    add("Scale X",[](Placement& p)->float& {return p.scale.x;});
-    add("Scale Y",[](Placement& p)->float& {return p.scale.y;});
-    add("Rotation (degrees)",[](Placement& p)->float& {return p.rotation;});
-    add("Pivot X",[](Placement& p)->float& {return p.pivot.x;});
-    add("Pivot Y",[](Placement& p)->float& {return p.pivot.y;});
+    if (edit.capabilities().move) add("Position X",[](Placement& p)->float& {return p.position.x;});
+    if (edit.capabilities().move) add("Position Y",[](Placement& p)->float& {return p.position.y;});
+    if (edit.capabilities().scale) add("Scale X",[](Placement& p)->float& {return p.scale.x;});
+    if (edit.capabilities().scale) add("Scale Y",[](Placement& p)->float& {return p.scale.y;});
+    if (edit.capabilities().rotate) add("Rotation (degrees)",[](Placement& p)->float& {return p.rotation;});
+    if (edit.capabilities().pivot) add("Pivot X",[](Placement& p)->float& {return p.pivot.x;});
+    if (edit.capabilities().pivot) add("Pivot Y",[](Placement& p)->float& {return p.pivot.y;});
     layout->Add(grid,0,wxALL | wxEXPAND,FromDIP(margin));
     layout->Add(dialog.CreateSeparatedButtonSizer(wxOK | wxCANCEL),0,wxEXPAND | wxALL,FromDIP(gap));
     dialog.SetSizerAndFit(layout);
     while (dialog.ShowModal()==wxID_OK) {
-        edit.preview = edit.original;
+        edit.preview = edit.initial();
         bool valid = true;
         for (auto& input : inputs) {
             if (input.field->IsEmpty()) continue;
@@ -229,8 +242,10 @@ void VisualPanel::bindInput()
     canvas_->Bind(wxEVT_MOUSE_CAPTURE_LOST,[this](wxMouseCaptureLostEvent&) { drag_ = Tool::Idle; gesture_.cancel(); refresh(); });
     canvas_->Bind(wxEVT_MOUSEWHEEL,[this](wxMouseEvent& e) {
         if (drag_ != Tool::Idle) return;
+        const auto cursor = canvasPoint(*canvas_,e.GetPosition());
+        if (!cursor) return;
         fit_ = false;
-        view_.magnify(e.GetWheelRotation() > 0 ? 1.15f : 1/1.15f,client(e.GetPosition()));
+        view_.magnify(e.GetWheelRotation() > 0 ? 1.15f : 1/1.15f,*cursor);
         refresh();
     });
 }
@@ -240,16 +255,18 @@ void VisualPanel::down(wxMouseEvent& event)
     if (failed_ || drag_ != Tool::Idle || scene_.revision != sourceRevision(doc_->text) ||
         view_.extent == Vec2{}) return;
     canvas_->SetFocus();
-    origin_ = client(event.GetPosition());
+    const auto cursor = canvasPoint(*canvas_,event.GetPosition());
+    if (!cursor) return;
+    origin_ = *cursor;
     pointer_ = start_ = view_.document(origin_);
     additive_ = event.CmdDown();
-    drag_ = event.MiddleDown() ? Tool::Pan : static_cast<Tool>(tool_->GetSelection());
+    drag_ = event.MiddleDown() ? Tool::Pan : tools_.at(static_cast<std::size_t>(tool_->GetSelection()));
     if (drag_ == Tool::Move) {
         bool onSelection = false;
         for (const auto& e : scene_.elements) {
-            if (!selection_.selected.contains(e.pointer) || !e.visible || !selection_.movable(e) ||
+            if (!selection_.selected.contains(e.pointer) || !e.visible || selection_.locked.contains(e.pointer) ||
                 selection_.hidden.contains(e.pointer)) continue;
-            if (selection_.selected.size()==1 && overlays_ && !additive_ && !event.AltDown())
+            if (e.capabilities.scale && selection_.selected.size()==1 && overlays_ && !additive_ && !event.AltDown())
                 for (auto v : e.corners()) if (length(view_.view().apply(v)-origin_) <= double(dip(6)) &&
                     length(v-e.placement.position)*double(view_.zoom)>double(dip(8))) drag_ = Tool::Scale;
             onSelection |= e.contains(start_);
@@ -264,12 +281,20 @@ void VisualPanel::down(wxMouseEvent& event)
     }
     if (drag_ != Tool::Pan && drag_ != Tool::Marquee &&
         (readOnly_ || !gesture_.begin(doc_,scene_,selection_))) { drag_ = Tool::Idle; return; }
+    const auto& allowed = gesture_.capabilities();
+    if ((drag_ == Tool::Move && !allowed.move) || (drag_ == Tool::Scale && !allowed.scale) ||
+        (drag_ == Tool::Rotate && !allowed.rotate) || (drag_ == Tool::Pivot && !allowed.pivot)) {
+        cancel();
+        return;
+    }
     canvas_->CaptureMouse();
 }
 void VisualPanel::motion(wxMouseEvent& event)
 {
     if (drag_ == Tool::Idle) return;
-    const auto screen = client(event.GetPosition());
+    const auto cursor = canvasPoint(*canvas_,event.GetPosition());
+    if (!cursor) { cancel(); return; }
+    const auto screen = *cursor;
     pointer_ = view_.document(screen);
     if (drag_ == Tool::Pan) {
         fit_ = false;
@@ -278,8 +303,8 @@ void VisualPanel::motion(wxMouseEvent& event)
     } else if (drag_ == Tool::Move) {
         const int spacing = settings_.snap != event.ShiftDown() ? settings_.spacing : 0;
         gesture_.move(pointer_-start_,pointer_ == start_ ? 0 : spacing);
-    } else if (drag_ != Tool::Marquee && !gesture_.original.empty()) {
-        const auto& initial = gesture_.original.begin()->second;
+    } else if (drag_ != Tool::Marquee && !gesture_.initial().empty()) {
+        const auto& initial = gesture_.initial().begin()->second;
         auto& p = gesture_.preview.begin()->second;
         const auto a = start_-initial.position, b = pointer_-initial.position;
         const auto inverse = initial.transform().inverse();
@@ -303,6 +328,7 @@ void VisualPanel::up(wxMouseEvent& event)
 {
     if (drag_ == Tool::Idle) return;
     motion(event);
+    if (drag_ == Tool::Idle) return;
     // A selected background may cover every other sprite. A stationary
     // click still picks the frontmost item. A drag moves the prior selection.
     if (drag_ == Tool::Move && pointer_ == start_) {
@@ -334,7 +360,7 @@ void VisualPanel::key(wxKeyEvent& event)
     else if (k == WXK_UP) step.y = -1;
     else if (k == WXK_DOWN) step.y = 1;
     else { event.Skip(); return; }
-    if (readOnly_ || !gesture_.begin(doc_,scene_,selection_)) return;
+    if (readOnly_ || !selection_.common(scene_).move || !gesture_.begin(doc_,scene_,selection_)) return;
     gesture_.move(step * (settings_.snap != event.ShiftDown() ? float(settings_.spacing) : 1.f));
     finish();
 }
@@ -355,6 +381,19 @@ bool kit::VisualPanel::smoke(int& stage)
     if (!verified_) return true;
     if (stage == 1) {
         if (primary() != "/objects/0" || !canEdit()) return failure(__LINE__);
+        // Exercise a non-contiguous set of tools without adding a new room editor.
+        for (auto& item : scene_.elements) if (item.pointer == primary()) {
+            const auto saved = item.capabilities;
+            item.capabilities = {.move=true,.rotate=true};
+            refresh();
+            if (flipX_->IsEnabled() || flipY_->IsEnabled() || tools_.size() != 4 ||
+                tools_.back() != Tool::Rotate) return failure(__LINE__);
+            select("/layers/0",true);
+            if (!canEdit() || flipX_->IsEnabled() || tools_.size() != 3) return failure(__LINE__);
+            item.capabilities = saved;
+            select("/objects/0");
+            break;
+        }
         auto event = [&](wxEventType type, Vec2 p) {
             const auto v = view_.view().apply(p);
             const auto scale = canvas_->GetContentScaleFactor();
@@ -362,6 +401,28 @@ bool kit::VisualPanel::smoke(int& stage)
             e.SetPosition({wxRound(double(v.x)/scale),wxRound(double(v.y)/scale)});
             return e;
         };
+        // The allocating wx window can already be larger than its X drawable.
+        const CanvasMapping split{{400,300},{600,300},{100,100},2,false};
+        if (split.project({100,75}) != Vec2{0,25} || split.project({300,225}) != Vec2{100,75})
+            return failure(__LINE__);
+        auto start = event(wxEVT_LEFT_DOWN,{46,46});
+        auto shift = event(wxEVT_MOTION,{54,54});
+        auto interrupted = [&](wxEvent& change) {
+            down(start);
+            motion(shift);
+            if (gesture_.preview == gesture_.initial()) return false;
+            change.SetEventObject(canvas_);
+            canvas_->GetEventHandler()->ProcessEvent(change);
+            auto stop = event(wxEVT_LEFT_UP,{54,54});
+            up(stop);
+            if (canvas_->HasCapture() || !gesture_.preview.empty() || doc_->modified() ||
+                canvasPoint(*canvas_,start.GetPosition())) return false;
+            verifyCanvasFrame(*canvas_);
+            return true;
+        };
+        wxSizeEvent resize(canvas_->GetClientSize(),canvas_->GetId());
+        wxDPIChangedEvent dpi({96,96},{144,144});
+        if (!interrupted(resize) || !interrupted(dpi)) return failure(__LINE__);
         auto pan = event(wxEVT_MIDDLE_DOWN,{20,20});
         auto end = event(wxEVT_MIDDLE_UP,{30,30});
         const auto center = view_.center;
@@ -379,7 +440,7 @@ bool kit::VisualPanel::smoke(int& stage)
         auto release = event(wxEVT_LEFT_UP,{54,54});
         down(press);
         motion(move);
-        if (gesture_.preview == gesture_.original || doc_->modified()) return failure(__LINE__);
+        if (gesture_.preview == gesture_.initial() || doc_->modified()) return failure(__LINE__);
         wxKeyEvent escape(wxEVT_KEY_DOWN);
         escape.m_keyCode = WXK_ESCAPE;
         key(escape);
@@ -389,7 +450,7 @@ bool kit::VisualPanel::smoke(int& stage)
             down(press);
             auto drag = event(wxEVT_MOTION,{50,42});
             motion(drag);
-            if (gesture_.preview == gesture_.original || doc_->modified()) return failure(__LINE__);
+            if (gesture_.preview == gesture_.initial() || doc_->modified()) return failure(__LINE__);
             cancel();
         }
         tool_->SetSelection(0);

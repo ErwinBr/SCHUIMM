@@ -29,6 +29,18 @@ struct Placement {
     friend bool operator==(const Placement&, const Placement&) = default;
 };
 
+struct Capabilities {
+    bool move = false, scale = false, rotate = false, flip = false, pivot = false;
+    bool numeric() const { return move || scale || rotate || pivot; }
+    bool any() const { return numeric() || flip; }
+    bool permits(const Placement& before, const Placement& after) const;
+};
+
+// Adapters encode only changed members. The shared transaction owns all
+// source offsets, validation of allowed changes and atomic publication.
+using Members = std::map<std::string,std::string>;
+using Writer = Result<Members> (*)(const Placement&, const Placement&);
+
 struct Element {
     std::string pointer, collection, id, artwork, note;
     std::uint64_t signature = 0; // Canonical element without its identifier.
@@ -37,7 +49,9 @@ struct Element {
     std::optional<float> depth;
     float opacity = 1;
     std::uint32_t tint = 0xffffffff;
-    bool visible = true, editable = false, placeholder = false;
+    Capabilities capabilities;
+    Writer write = nullptr;
+    bool visible = true, placeholder = false;
     bool contains(Vec2 point) const;
     std::array<Vec2,4> corners() const;
     bool intersects(Vec2 a, Vec2 b) const;
@@ -60,17 +74,25 @@ Scene readRoom(const Session& session, const std::string& path);
 struct Selection {
     Keys selected, hidden, locked;
     void reconcile(const Scene& before, const Scene& after);
-    bool movable(const Element& element) const;
+    Capabilities common(const Scene& scene) const;
     void pick(const Scene& scene, Vec2 point, bool toggle, bool cycle);
     void marquee(const Scene& scene, Vec2 start, Vec2 end, bool additive);
 };
 
 // An interaction is disposable. Only commit touches the session.
 struct Gesture {
+    std::map<std::string, Placement> preview;
+    const auto& initial() const { return original; }
+    const auto& capabilities() const { return allowed; }
+    const auto& documentPath() const { return path; }
+private:
+    Capabilities allowed;
+    std::map<std::string, Writer> writers;
     std::weak_ptr<Document> owner;
     std::string path;
     std::uint64_t revision = 0;
-    std::map<std::string, Placement> original, preview;
+    std::map<std::string, Placement> original;
+public:
     bool begin(const std::shared_ptr<Document>& document, const Scene& scene, const Selection& selection);
     void move(Vec2 delta, int snapSpacing = 0);
     Status commit(Session& session);

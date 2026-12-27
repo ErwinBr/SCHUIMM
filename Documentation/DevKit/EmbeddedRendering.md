@@ -37,3 +37,7 @@ it. A different current context remains untouched on the abandonment path.
 Each [Design page](VisualAuthoring.md) requests a drawable-sized presentation target. After resize settles the canvas releases its texture cache and replaces the device if the target size changed. The context stays private to the tab. Painting and picking use the same presentation transform during resizing.
 
 A tab schedules one CPU decoder at a time. It checks the asset chain and indexed fingerprint, reads up to 128 MiB per PNG and budgets 256 MiB of decoded RGBA textures per tab. Selection changes reuse textures. Only the UI thread uploads results still referenced with the same fingerprint. Project refresh invalidates replaced images. Closing signals cancellation and joins outstanding work. A decode already inside libpng may finish first. Workers never hold a window, session or GPU handle. The canvas releases cached textures before the device and destroys the context before the drawable.
+
+The canvas samples the rendering surface for both frame setup and pointer checks. On GTK the surface queries the X drawable directly, even when another tab owns the current GL context. Size and DPI notifications invalidate the previous mapping immediately. A changed mapping or device replacement cancels an active drag before fitting the view again.
+
+The texture budget is per tab. Several large open rooms can therefore retain several times that amount, plus device and decoder overhead. Reassess inactive-tab eviction or a shared preview budget when Part II adds more artwork and animations.

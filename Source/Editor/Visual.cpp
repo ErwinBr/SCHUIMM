@@ -86,6 +86,22 @@ std::span<const Collection> roomCollections()
 }
 
 namespace {
+Result<Members> staticSpriteChanges(const Placement& from, const Placement& p)
+{
+    auto point = [](Vec2 v) { return Json::array({v.x,v.y}).dump(); };
+    auto valid = [](Vec2 v) { return std::abs(v.x) <= static_cast<float>(json::maxCoordinate) && std::abs(v.y) <= static_cast<float>(json::maxCoordinate); };
+    if (!valid(p.position) || !valid(p.pivot) || !room::checkScale(p.scale) || !room::normalizeRotation(p.rotation))
+        return makeError(ErrorCode::InvalidArgument,"Transform outside the supported range.");
+    Members fields;
+    if (p.position != from.position) fields["position"] = point(p.position);
+    if (p.scale != from.scale) fields["scale"] = point(p.scale);
+    if (p.pivot != from.pivot) fields["pivot"] = point(p.pivot);
+    if (p.rotation != from.rotation) fields["rotation"] = Json(p.rotation).dump();
+    if (p.flipX != from.flipX) fields["flip_x"] = p.flipX ? "true" : "false";
+    if (p.flipY != from.flipY) fields["flip_y"] = p.flipY ? "true" : "false";
+    return fields;
+}
+
 void readArtwork(Element& e, const Json& value, const Index& index)
 {
     const json::Decoder d(e.pointer);
@@ -112,7 +128,8 @@ void readArtwork(Element& e, const Json& value, const Index& index)
         e.tint = *color;
     }
     if (auto v = field("depth"); v && !d.readCoordinate(*v,"depth",e.depth.emplace())) return fail("depth");
-    e.editable = true;
+    e.capabilities = {.move=true, .scale=true, .rotate=true, .flip=true, .pivot=true};
+    e.write = staticSpriteChanges;
     std::optional<AssetPath> asset;
     if (d.readAssetPath(*field("sprite"),"sprite",asset) && asset) e.artwork = asset->string();
     auto it = index.find(e.artwork);
@@ -172,7 +189,7 @@ const Element* Scene::find(std::string_view key) const
 std::vector<const Element*> Scene::order() const
 {
     std::vector<const Element*> result;
-    for (const auto& e : elements) if (e.editable && e.visible) result.push_back(&e);
+    for (const auto& e : elements) if ((e.placeholder || !e.artwork.empty()) && e.visible) result.push_back(&e);
     std::ranges::sort(result,[this](const Element* a, const Element* b) {
         return room::sceneDepthBefore(a->depth.value_or(a->placement.position.y),
                                       static_cast<std::size_t>(a-elements.data()),
@@ -215,7 +232,29 @@ void Selection::reconcile(const Scene& before, const Scene& after)
     remap(selected); remap(hidden); remap(locked);
 }
 
-bool Selection::movable(const Element& e) const { return e.editable && !locked.contains(e.pointer); }
+bool Capabilities::permits(const Placement& a, const Placement& b) const
+{
+    return (move || a.position == b.position) && (scale || a.scale == b.scale) &&
+           (rotate || a.rotation == b.rotation) && (pivot || a.pivot == b.pivot) &&
+           (flip || (a.flipX == b.flipX && a.flipY == b.flipY));
+}
+
+Capabilities Selection::common(const Scene& scene) const
+{
+    Capabilities result{true,true,true,true,true};
+    std::size_t count = 0;
+    for (const auto& e : scene.elements) if (selected.contains(e.pointer)) {
+        if (!e.write || locked.contains(e.pointer)) return {};
+        result.move &= e.capabilities.move;
+        result.scale &= e.capabilities.scale;
+        result.rotate &= e.capabilities.rotate;
+        result.flip &= e.capabilities.flip;
+        result.pivot &= e.capabilities.pivot;
+        ++count;
+    }
+    return count && count == selected.size() ? result : Capabilities{};
+}
+
 void Selection::pick(const Scene& scene, Vec2 point, bool toggle, bool cycle)
 {
     auto order = scene.order();
@@ -242,8 +281,10 @@ bool Gesture::begin(const std::shared_ptr<Document>& doc, const Scene& scene, co
     cancel();
     if (!doc || doc->conflict || doc->missing || !doc->model.supported || scene.revision != sourceRevision(doc->text))
         return false;
+    allowed = selection.common(scene);
+    if (!allowed.any()) return false;
     for (const auto& e : scene.elements) if (selection.selected.contains(e.pointer)) {
-        if (!selection.movable(e)) { cancel(); return false; }
+        writers.emplace(e.pointer,e.write);
         original.emplace(e.pointer,e.placement);
     }
     if (original.empty() || original.size() != selection.selected.size()) { cancel(); return false; }
@@ -255,7 +296,7 @@ bool Gesture::begin(const std::shared_ptr<Document>& doc, const Scene& scene, co
 }
 void Gesture::move(Vec2 delta, int spacing)
 {
-    if (original.empty()) return;
+    if (!allowed.move || original.empty()) return;
     if (spacing > 0) {
         const auto anchor = original.begin()->second.position;
         delta = Viewport::snap(anchor + delta,spacing) - anchor;
@@ -269,24 +310,19 @@ Status Gesture::commit(Session& session)
     if (!doc || !session.documents().contains(path) || session.documents().at(path) != doc ||
         doc->path != path || doc->conflict || doc->missing || revision != sourceRevision(doc->text))
         return makeError(ErrorCode::InvalidState,"Document changed. Start the edit again.");
-    auto point = [](Vec2 p) { return Json::array({p.x,p.y}).dump(); };
-    auto valid = [](Vec2 p) { return std::abs(p.x) <= static_cast<float>(json::maxCoordinate) && std::abs(p.y) <= static_cast<float>(json::maxCoordinate); };
     // Collect non-overlapping scalar or vector replacements against one source
     // snapshot. Insert omitted properties together, without rewriting the object.
-    std::map<std::string,std::map<std::string,std::string>> changes;
+    if (preview.size() != original.size())
+        return makeError(ErrorCode::InvalidArgument,"Incomplete selection.");
+    std::map<std::string,Members> changes;
     for (const auto& [key,p] : preview) {
-        if (!original.contains(key) || !valid(p.position) || !valid(p.pivot) ||
-            !room::checkScale(p.scale) || !room::normalizeRotation(p.rotation))
-            return makeError(ErrorCode::InvalidArgument,"Transform outside the supported range.");
-        const auto& from = original.at(key);
-        if (from == p) continue;
-        auto& fields = changes[key];
-        if (p.position != from.position) fields["position"] = point(p.position);
-        if (p.scale != from.scale) fields["scale"] = point(p.scale);
-        if (p.pivot != from.pivot) fields["pivot"] = point(p.pivot);
-        if (p.rotation != from.rotation) fields["rotation"] = Json(p.rotation).dump();
-        if (p.flipX != from.flipX) fields["flip_x"] = p.flipX ? "true" : "false";
-        if (p.flipY != from.flipY) fields["flip_y"] = p.flipY ? "true" : "false";
+        const auto start = original.find(key);
+        if (start == original.end() || !allowed.permits(start->second,p))
+            return makeError(ErrorCode::InvalidArgument,"Unsupported transform for this selection.");
+        if (start->second == p) continue;
+        auto members = writers.at(key)(start->second,p);
+        if (!members) return std::unexpected(members.error());
+        if (!members->empty()) changes.emplace(key,std::move(*members));
     }
     if (changes.empty()) { cancel(); return {}; }
     struct Patch { std::size_t end; std::string replacement; };
