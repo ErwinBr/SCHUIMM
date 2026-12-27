@@ -55,8 +55,8 @@ inline constexpr std::uint64_t maxCompiledAnimationBytes = 16u << 20;
 [[nodiscard]] Result<AnimationResource> decodeAnimationRecord(std::span<const std::byte> data,
                                                               std::string_view sourceName);
 
-// "X.sprites.json" -> "X.spritesb" (any other *.json sheet: "X.json" -> "X.spritesb");
-// "X.rig.json" -> "X.rigb"; "X.anim.json" -> "X.animb" (any other *.json: "X.json" -> "X.animb").
+// "X.sprites.json" -> "X.spritesb";
+// "X.rig.json" -> "X.rigb"; "X.anim.json" -> "X.animb".
 // InvalidArgument otherwise.
 [[nodiscard]] Result<AssetPath> compiledSpriteSheetPath(const AssetPath& sheet);
 [[nodiscard]] Result<AssetPath> compiledRigPath(const AssetPath& rig);

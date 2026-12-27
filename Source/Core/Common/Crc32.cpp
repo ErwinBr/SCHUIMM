@@ -20,9 +20,9 @@ constexpr std::array<std::uint32_t, 256> makeTable() noexcept
 constexpr std::array<std::uint32_t, 256> crcTable = makeTable();
 } // namespace
 
-std::uint32_t crc32(std::span<const std::byte> data) noexcept
+std::uint32_t crc32(std::span<const std::byte> data, std::uint32_t previous) noexcept
 {
-    std::uint32_t crc = 0xFFFFFFFFu;
+    std::uint32_t crc = previous ^ 0xFFFFFFFFu;
     for (const std::byte b : data) {
         crc = crcTable[(crc ^ static_cast<std::uint32_t>(b)) & 0xFFu] ^ (crc >> 8);
     }

@@ -1,5 +1,6 @@
 #include "Animation/SpriteReferenceDecoder.h"
 
+#include "Resource/ResourceName.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Image/Image.h"
 
@@ -24,6 +25,8 @@ Status SpriteReferenceDecoder::readSpriteSheets(const Json& value, const std::st
         }
         std::optional<AssetPath> sheetPath;
         SCHUIMM_JSON_TRY(decoder_.readAssetPath(item.value(), aliasPath, sheetPath));
+        if (!hasResourceSuffix(sheetPath->view(), ".sprites.json"))
+            return decoder_.fail(aliasPath, "expected a file ending in .sprites.json");
         auto sheet = spriteSheet_(*sheetPath);
         if (!sheet) {
             return makeError(sheet.error().code, concat(decoder_.source(), ": ", aliasPath, ": ", sheet.error().message));

@@ -28,6 +28,19 @@ SCHUIMM_TEST(Application_RunsFullLifecycle)
     CHECK(!f.window.liveResize); // callback removed on shutdown
 }
 
+SCHUIMM_TEST(Application_FailedActivationStopsBeforeRender)
+{
+    ApplicationFixture f;
+    f.listener.quitAfterUpdates = 2;
+    f.graphics.frameStatus = makeError(ErrorCode::GraphicsFailure, "activation failed");
+    auto app = f.makeApplication();
+    auto result = app->run();
+    REQUIRE(!result);
+    CHECK(result.error().code == ErrorCode::GraphicsFailure);
+    CHECK(f.listener.renders == 0 && f.graphics.endFrames == 0 && f.graphics.presents == 0);
+    CHECK(f.listener.shutdowns == 1);
+}
+
 SCHUIMM_TEST(Application_RunCanOnlyBeCalledOnce)
 {
     ApplicationFixture f;

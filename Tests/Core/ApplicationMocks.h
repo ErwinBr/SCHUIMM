@@ -96,7 +96,9 @@ public:
 
     const GraphicsCapabilities& capabilities() const override { return caps; }
     Renderer2D& renderer() override { return mockRenderer; }
-    void beginFrame() override { ++beginFrames; }
+    Status beginFrame() override { ++beginFrames; return frameStatus; }
+    Status frameStatus;
+    void setBorderColor(Color color) override { settings.borderColor = color; }
     void endFrame() override { ++endFrames; }
     void present() override { ++presents; }
     bool setVSync(bool enabled) override

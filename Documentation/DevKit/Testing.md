@@ -1,0 +1,151 @@
+# Verification and limitations
+
+Run from the [enabled build](Building.md) with tests and tools enabled.
+
+```sh
+cmake --build Build/kit --target EditorTests BarePlayer schuimmc DevKit
+ctest --test-dir Build/kit -R '^EditorTests$' --output-on-failure
+ctest --test-dir Build/kit -R '^(BareGame|DevKit-.*)$' -V
+```
+
+On Debian use the following command for the display-dependent tests.
+
+```sh
+GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" ctest --test-dir Build/kit -R '^(BareGame|DevKit-.*)$' -V
+```
+
+| Check | Evidence |
+| --- | --- |
+| DevKit compilation | Validates the wx and engine link on the selected platform. |
+| EditorTests | Headless project, inventory, reference, editing, validation, recovery and preferences checks. Includes injected transaction and rollback failures, simulated rename hints, combined external moves and edits, deferred recovery in open tabs, blocked checkpoint writes and strict resource suffixes. |
+| DevKit-bundle | Relocates the executable and tools into a Unicode path, starts from another directory, compiles through the GUI and checks player protocol rejection without graphics. |
+| DevKit-build | Cancels a build, navigates real script and JSON failures, saves changes, plays a bare game, stops it, relaunches and restores its development save. |
+| DevKit-play-actor | Builds and launches ActorDemo, captures player startup, requests a stop and checks the isolated log. |
+| BareGame | Generates a fresh project, edits resolution through the property API, saves, runs `schuimmc --compiled-assets … --archive …` and launches the archive with a five-frame limit and audio disabled through the existing game player. No icon or branding step. |
+| DevKit-actor | Opens ActorDemo, checks that categories, folders and images stay selected through idle processing and refresh, exercises font preview, audio, static and animated cursors, category commands, cross-tree drop coordinates, invalid inputs, cancellation and undo and visits each JSON family in source and structured modes and each script in the source editor without publishing changes. |
+| DevKit-scripts | Opens a bare project script via the explorer, follows a resource link, checks outline, completion, history, folding, indentation, appearance, UTF-8 search and synthetic warning navigation, cancels closing and saves. |
+| DevKit-documents | Checks ID and filename labels, independent filters, cross-navigation, folder and registration menus, mismatched and cancelled drops, confirmed room registration, shared tabs and visibility after registration. Edits a temporary project, checks shared undo and exact selection of a nested decoder error, moves a room and tests an external conflict. Simulates picker input and cancellation of a close with unsaved edits. |
+| DevKit-workspace | Starts wx, checks panes, restores saved and corrupt layouts, creates, closes and reopens a temporary project and exits. |
+| DevKit-failure and backend | Inject failure before any GL operations. Verify the message and create, close and reopen a project. |
+| DevKit-format, native, context, activation, device and loss | Simulate successive failure points on a supported display. Loss requires a successful frame first. Each test checks project operations after failure. |
+| DevKit-preview | Read back sky, sun and border pixels. Resize, alternate between two live canvases, hide and show on separate ticks, recreate, replace and close a project with an inactive preview, then quit with a visible preview. |
+| DevKit-appearance and macOS DevKit-dark | Keep a preview and gallery open across appearance notifications. Check existing labels, Problems, selection, focus and Canvas swatches, then notify again after close. macOS starts in both Light and Dark. |
+| LifecycleTests | Use real independent contexts. Inject binding failure during initialisation, frame acquisition, resource creation and teardown. Intercept deletions on one device while another is current. |
+
+The separate DevKit workflow compiles on Windows, macOS and Linux and runs headless tests on each. Hosted Windows and macOS jobs run the workspace, relocation and simulated failure checks. macOS also runs both graphical playtests. Windows runners without suitable OpenGL cover launch protocol rejection. Use Mesa beside both the DevKit and development player for software-rendered Windows checks. Linux runs wx tests under Xvfb with Mesa software rendering. The existing engine jobs retain their coverage and include EditorTests and, on display-enabled builds, BareGame. A display-less SSH session may lack desktop OpenGL even if the same computer supports it locally.
+On Windows, a separate test copy of the executable beside Mesa's x64 opengl32.dll and
+libgallium_wgl.dll can exercise software rendering with GALLIUM_DRIVER=llvmpipe.
+Keep those DLLs out of normal build and release directories. The smoke test can request
+a frame directly on the UI thread when a noninteractive desktop defers paint events.
+For repeated platform creation under Xvfb, add -noreset to the X server arguments if
+the display resets between clients.
+
+## Native Linux display checks
+
+From a logged-in Wayland session with Xwayland available, run
+
+```sh
+GDK_BACKEND=wayland Build/kit/bin/DevKit --test-wayland
+GDK_BACKEND=x11 Build/kit/bin/DevKit --test-preview
+```
+
+The first command requires the real backend rejection and checks project operations.
+The second must report a renderer and pass pixel checks. Record the GPU or software
+renderer separately. Xvfb exercises GLX and cannot verify native Wayland rejection.
+
+The appearance tests check at least 4.5 to 1 contrast for the four diagnostic
+labels against the gallery background. For a live desktop test, launch DevKit with
+`--test-system`, then switch the desktop between light and dark within 25 seconds.
+Use an environment where native controls support both appearances. This test waits
+for a change in the effective Canvas colour and checks the existing controls.
+
+## Manual checks on each desktop
+
+1. Inspect the gallery, native menus, toolbar, focus order and shortcuts. Switch system appearance and the available preferences. Keep the gallery and a populated Problems pane open. Check contrast and label alignment.
+   With System selected, change the desktop appearance and accent colour. Verify the
+   selection and focus samples, diagnostic text and preview borders. On macOS repeat
+   with a fixed override and verify the selected appearance survives a system change.
+   Close the gallery and preview and switch once more.
+2. Create a game with spaces and non-ASCII characters, close it and reopen through Recent. Try an existing folder and a damaged descriptor. Check that the open project survives. Introduce a game JSON error in a scratch copy and verify Problems.
+3. Open the included ActorDemo descriptor. Test association on a game without a descriptor as described in [Projects](Projects.md). Compare the asset tree before and after. Only the adjacent descriptor should be new.
+4. Dock, float, close and reopen each pane, resize splitters, maximise, quit and relaunch. Check normal and maximised bounds and restore the default layout. Repeat after disconnecting an external display.
+5. Open Preview. Check the sun, mountains and water at different sizes, hide the tab, minimise, restore and move between displays with different scaling. Close the project with Preview visible. Repeat and exit. Record the OS, GPU and driver separately from software CI.
+
+6. In a disposable project, edit JSON and switch to structured editing. Try invalid text, repair it and undo across both views. Filter a resource picker, cancel it and confirm the field is unchanged. Check the same controls after switching appearance.
+7. With the document modified, edit its file externally. Check both versions before choosing how to resolve the conflict. Move a referenced file outside the editor and decline repair, then locate it and confirm repair. Verify the affected paths and undo the repair.
+8. With a disposable unsaved edit, wait for a checkpoint and terminate the test instance. Defer recovery on the next launch, reopen the recovery list, restore and save. Verify the original file changed only on explicit save.
+
+9. In a bare project and a disposable copy of ActorDemo, follow a script link with F12. Check the [script commands](Scripts.md), including signature tips, selection indentation, replace and previous match. Repeat under light and dark appearance where available. Check caret and selection contrast after changing font size and tab width.
+10. Add the same Unicode phrase to a script and JSON tab. Find both before Save All. Move the dirty script and verify the referring resource and saved script separately. Undo, then test an external rename combined with an external edit. Resolve before repairing references. Repeat the recovery check with unfinished script text and a deferred copy.
+
+The headless `Editor_Script*` cases cover document lifecycle, moves, conflicts, recovery, tolerant analysis, API metadata, search and diagnostic freshness. Additional tests cover saving or discarding after script moves, folder undo with an externally edited sibling, out-of-order build results, JSON pointer navigation and warning-only or informational saves. The build tests combine synthetic protocol events with real compiler diagnostics. The process probe fills both pipes without GUI polling and checks Unicode, punctuation, nonzero exit and forced termination. A second probe loses its parent by force and keeps the lease until it exits. Real builds reject excluded scripts and images, exercise a linked folder on POSIX and check unknown font navigation twice to cover cache reuse.
+
+11. Follow [Build and playtest](Playtesting.md) with a bare project and a disposable copy of ActorDemo. Try invalid text, repair it through Problems and build twice to check reuse. Change a script externally during a build. Confirm a stale build cannot launch.
+12. With a build or playtest active, decline closing, then accept it. Open another project and check for late output. Verify the Playtesting directory contains saves and logs after cleaning. Check a released copy of the same game retains its own data.
+
+13. On macOS, launch Starter Adventure with F5. Without switching apps or clicking
+    the title bar, check that the game is active (coloured window buttons in the
+    default appearance). Click the pier and check that the keeper walks. Click the lantern
+    and wait for the keeper to reach it and collect it. Switch away and back with
+    Cmd+Tab, then check walking again. Repeat from a fresh Finder launch of an
+    exported game. The native `CocoaFocusTests` integration test also simulates a
+    stale key-window notification before a click and during an idle event pump.
+    On macOS, `DevKit-play-actor` checks the foreground process ID after launch.
+    Run it on an interactive desktop without switching to another application.
+
+With SCHUIMM_RUNTIMES configured, build ExportTests and run ExportMatrix.
+It uses all four real packages from one installation and exports a configured
+bare game, Starter Adventure and ActorDemo. Tests cover damaged packages,
+failed build preservation, replacement confirmation, cancellation, extra
+files, competing exports, interrupted publication, changed destinations,
+platform metadata, permissions and linked destinations on POSIX. The distribution workflow reuses
+the driver against assembled applications and runs transferred samples.
+
+On each desktop, test Export Settings from an empty game. Import an icon,
+choose it, apply, undo, redo, save and reopen the project. Test the target
+list with a damaged runtime. Cancel during preparation, confirm replacement,
+verify a backup and simulate an interrupted publication by moving the
+destination to its previous name. Follow [recovery](Export.md#recovery).
+Run the relocated release without arguments, check its icon, metadata,
+window class and ordinary saves and verify playtesting data is unchanged.
+Check Mac Gatekeeper on a separately signed and notarized copy. Test the
+Linux desktop helper using a temporary XDG_DATA_HOME.
+
+The sample scene is a renderer diagnostic. Artwork and fonts for games remain the designer's choice.
+
+## Distribution verification
+
+The engine workflow owns unit and platform integration testing. The DevKit
+workflow tests Editor Core, workspace and document operations, package
+compatibility and integrity, assembled host tools and generation separately.
+Hosted Windows and Mac tests use the actual release executable with
+`--validate-release`. This opens the adjacent archive, checks the index,
+entry checksums, compiled definition and identity without creating a graphics
+context. A controlled failure is required for a damaged or missing archive.
+
+Tests/Editor/NativeRelease.py reads a minimal export, compares the archive to
+the compiler output digest, checks platform metadata and runs the player.
+Windows uses the OS loader and version and icon APIs and compares application
+manifests. Mac uses lipo, otool, plutil and codesign on a byte-identical
+standalone ARM executable. This does not sign the bundle. Linux checks the
+desktop helper in temporary XDG storage and runs under Mesa and Xvfb.
+Cross-host samples travel in both directions. Restore executable permissions
+after transfer. The X11 preview test also samples between a GTK size request
+and allocation. Capture must use the X drawable dimensions.
+
+On a GPU-equipped Mac and Windows host run the full DevKit test group,
+including preview, build and play-actor. Run the native release script with
+the Bare directory, runtime directory, target and `--graphics`. Launch all
+three exports interactively after relocation. Check actual native Intel
+hardware separately from Rosetta. On a clean Windows VM without developer
+tools or VC redistributables launch DevKit, compile, playtest and run a branded
+release. Test signed distribution copies on the intended operating systems.
+Hosted startup checks cannot establish GPU, signing or clean-machine support.
+
+
+### Explorer drag and declaration checks
+
+1. Open a copy of ActorDemo. Drag a TTF in File Explorer onto **Fonts**. Verify that the category scrolls into view and the font is preselected. Change the preview text and size, check duplicate IDs, then create a unique ID. Undo and redo the change and check Game Settings.
+2. Drag a WAV or OGG onto **Audio** and cancel. Check that the game definition is unchanged. Open **New Audio…** from the category menu and pick a different recording.
+3. In **New Cursor…**, switch between a PNG and an animation. Check the image dimensions, hotspot bounds and available clips. Save, reopen and check both kinds of cursor.
+4. Duplicate a room and drag the copy onto **Rooms**. Decline once and then confirm. Verify that the source file stays put and undo removes the registration. A drop onto **Interfaces** should have no effect. Verify that dropping a file onto a folder in File Explorer still offers a move.

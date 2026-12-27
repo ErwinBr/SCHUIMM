@@ -30,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "../ToolMain.h"
 
 using namespace schuimm;
 using namespace schuimm::script;
@@ -53,6 +54,7 @@ constexpr const char* usage =
     "  --actor FILE   An actor script (repeatable)\n"
     "  --item FILE    An inventory item script (repeatable)\n"
     "  --interface-script FILE  An interface scene script (repeatable)\n"
+    "  --events       First argument for JSON Lines v1 full builds (see Compiler.md)\n"
     "  --game ASSET   Compile a game: the global scripts of the game resource ASSET and\n"
     "                 the scripts of its rooms, actors and items, with the adventure\n"
     "                 interface; ASSET is an asset path below --assets\n"
@@ -164,8 +166,11 @@ void print(const std::string& title, const std::string& text)
 
 } // namespace
 
-int main(int argc, char** argv)
+int gameEvents(int argc, char** argv);
+
+int toolMain(int argc, char** argv)
 {
+    if (argc > 1 && std::string_view(argv[1]) == "--events") return gameEvents(argc, argv);
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view argument = argv[i];

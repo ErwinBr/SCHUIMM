@@ -1,5 +1,6 @@
 #include "Animation/SpriteSheetLoader.h"
 
+#include "Resource/ResourceName.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Image/Image.h"
 #include "Resource/Json/JsonDecoder.h"
@@ -258,6 +259,8 @@ private:
 Result<SpriteSheet> decodeSpriteSheet(std::span<const std::byte> data, std::string_view sourceName,
                                       const ImageSizeFunction& imageSize)
 {
+    if (!hasResourceSuffix(sourceName, ".sprites.json"))
+        return makeError(ErrorCode::InvalidData, std::string(sourceName) + ": expected a .sprites.json filename");
     Decoder decoder(sourceName, imageSize);
     return json::decodeDocument<SpriteSheet>(decoder, data, [&decoder](const Json& root) { return decoder.decodeRoot(root); });
 }

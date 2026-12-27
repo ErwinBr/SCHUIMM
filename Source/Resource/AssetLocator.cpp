@@ -55,6 +55,29 @@ Error AssetLocator::describeFailure(const AssetPath& asset, const Error& error) 
                                     root_, "'): ", error.message)};
 }
 
+Status AssetLocator::checkInput(const AssetPath& asset) const
+{
+    if (!inputs_) return {};
+    auto reject = [&]() -> Status {
+        return std::unexpected(Error{ErrorCode::InvalidData,
+            concat("Missing or excluded project input '", asset.view(),
+                   "'. Use an indexed regular file outside reserved folders and check spelling, case and links."),
+            {asset.string()}});
+    };
+    if (!inputs_->contains(asset.view())) return reject();
+    auto remaining = asset.view();
+    auto current = root_;
+    for (;;) {
+        const auto slash = remaining.find('/');
+        current = path::join(current, remaining.substr(0, slash));
+        auto entry = fs::linkInfo(current);
+        const bool last = slash == remaining.npos;
+        if (!entry || entry->type != (last ? fs::FileType::Regular : fs::FileType::Directory)) return reject();
+        if (last) return {};
+        remaining.remove_prefix(slash + 1);
+    }
+}
+
 Result<fs::FileInfo> AssetLocator::info(const AssetPath& asset) const
 {
     if (archive_) {
@@ -64,6 +87,7 @@ Result<fs::FileInfo> AssetLocator::info(const AssetPath& asset) const
         }
         return fs::FileInfo{fs::FileType::Regular, entry->size};
     }
+    if (auto status = checkInput(asset); !status) return std::unexpected(status.error());
     auto info = fs::fileInfo(resolve(asset));
     if (!info) {
         return std::unexpected(describeFailure(asset, info.error()));
@@ -74,7 +98,7 @@ Result<fs::FileInfo> AssetLocator::info(const AssetPath& asset) const
 bool AssetLocator::exists(const AssetPath& asset) const
 {
     if (archive_) return archive_->find(asset) != nullptr;
-    const auto info = fs::fileInfo(resolve(asset));
+    const auto info = this->info(asset);
     return info.has_value() && info->type == fs::FileType::Regular;
 }
 
@@ -93,10 +117,14 @@ Result<std::vector<std::byte>> AssetLocator::readBytes(const AssetPath& asset, s
         if (!data) return std::unexpected(describeFailure(asset, data.error()));
         return data;
     }
+    if (auto status = checkInput(asset); !status) return std::unexpected(status.error());
     auto data = fs::readFile(resolve(asset), maxBytes);
     if (!data) {
         return std::unexpected(describeFailure(asset, data.error()));
     }
+    if (inputs_ && fnv1a64({reinterpret_cast<const char*>(data->data()), data->size()}) != inputs_->at(asset.string()))
+        return std::unexpected(Error{ErrorCode::InvalidData,
+            concat("Project input changed during compilation: ", asset.view(), ". Refresh and build again."), {asset.string()}});
     return data;
 }
 

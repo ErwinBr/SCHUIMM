@@ -1,5 +1,6 @@
 #include "Room/SceneRecords.h"
 
+#include "Resource/ResourceName.h"
 #include "Core/Common/StringBuilder.h"
 #include "Navigation/NavigationMap.h"
 #include "Navigation/Polygon.h"
@@ -354,6 +355,8 @@ public:
             const ActorPlacement& placement = room.actors[i];
             const std::string field = concat("actors[", i, "]");
             SCHUIMM_RECORD_TRY(unique(actorIds, placement.id, concat(field, ".id")));
+            if (!hasResourceSuffix(placement.actor.view(), ".actor.json"))
+                return fail(concat(field, ".actor"), "expected a file ending in .actor.json");
             if (placement.scale) {
                 if (auto status = checkScale(*placement.scale); !status) return fail(concat(field, ".scale"), status.error().message);
             }
@@ -391,6 +394,10 @@ std::vector<std::byte> encode(const CompiledFormat& format, const T& value, Fiel
 Status checkObjectAnimationRecord(const RecordReader& reader, const ObjectAnimationConfig& config, std::string_view prefix)
 {
     if (config.resources.empty()) return reader.fail(concat(prefix, "animation_resources"), "needs at least one animation resource");
+    for (const auto& [name, asset] : config.resources) {
+        if (!hasResourceSuffix(asset.view(), ".anim.json"))
+            return reader.fail(concat(prefix, "animation_resources.", name), "expected a file ending in .anim.json");
+    }
     if (config.animations.empty()) return reader.fail(concat(prefix, "animations"), "needs at least one animation");
     for (const auto& [name, mapping] : config.animations) {
         if (!config.resources.contains(mapping.resource)) {
@@ -443,8 +450,7 @@ Result<InterfaceResource> decodeInterfaceRecord(std::span<const std::byte> data,
 
 Result<AssetPath> compiledRoomPath(const AssetPath& room)
 {
-    if (room.view().ends_with(".room.json")) return compiledResourcePath(room, ".room.json", ".roomb", "a room resource");
-    return compiledResourcePath(room, ".json", ".roomb", "a room resource");
+    return compiledResourcePath(room, ".room.json", ".roomb", "a room resource");
 }
 
 Result<AssetPath> compiledInterfacePath(const AssetPath& scene)

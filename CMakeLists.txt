@@ -25,6 +25,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Keep all executables next to each other so tests and the demo are easy to find.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+option(SCHUIMM_BUILD_DEVKIT "Build the native SCHUIMM DevKit" OFF)
 option(SCHUIMM_BUILD_TESTS "Build the automated tests" ON)
 option(SCHUIMM_BUILD_DEMO "Build the EngineDemo application" ON)
 option(SCHUIMM_BUILD_TOOLS "Build the script tools (schuimmc compiler, schuimm-run runner)" ON)
@@ -33,6 +34,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
 include(PlatformSelection)
 include(SchuimmExport)
+include(Runtime)
 
 if(SCHUIMM_BUILD_TESTS)
     enable_testing()
@@ -41,7 +43,7 @@ endif()
 add_subdirectory(ThirdParty)
 add_subdirectory(Source)
 
-if(SCHUIMM_BUILD_TOOLS OR SCHUIMM_BUILD_DEMO)
+if(SCHUIMM_BUILD_TOOLS OR SCHUIMM_BUILD_DEMO OR SCHUIMM_BUILD_DEVKIT)
     # The demos compile their scripts with schuimmc at build time; exported games
     # (schuimm_export_game) are launched by the game player.
     add_subdirectory(Applications/ScriptCompiler)
@@ -58,4 +60,8 @@ endif()
 
 if(SCHUIMM_BUILD_TESTS)
     add_subdirectory(Tests)
+endif()
+
+if(SCHUIMM_BUILD_DEVKIT)
+    add_subdirectory(Applications/DevKit)
 endif()

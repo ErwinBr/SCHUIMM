@@ -1,6 +1,9 @@
 #include "GamePlayer.h"
+#include "Core/Common/Crc32.h"
 
 #include "Adventure/AdventureRuntime.h"
+#include "Adventure/GameRecords.h"
+#include "Resource/GameArchive.h"
 #include "Adventure/GameResourceSources.h"
 #include "Adventure/GameSession.h"
 #include "Audio/Miniaudio/MiniaudioAudioDevice.h"
@@ -53,6 +56,7 @@ struct Options {
     bool audio = true;
     std::uint64_t frames = 0;
     bool errorDialog = true;
+    bool validateRelease = false;
     bool showHelp = false;
 };
 
@@ -63,6 +67,9 @@ Result<Options> parseOptions(int argc, char** argv)
         const std::string_view argument = argv[i];
         if (argument == "--help" || argument == "-h") {
             options.showHelp = true;
+        } else if (argument == "--validate-release") {
+            options.validateRelease = true;
+            options.errorDialog = false;
         } else if (argument == "--no-error-dialog") {
             options.errorDialog = false;
         } else if (argument == "--no-audio") {
@@ -103,11 +110,12 @@ Result<std::string> defaultGameFile(std::string_view file)
 class PlayerListener final : public ApplicationListener {
 public:
     PlayerListener(const AssetLocator& game, AssetPath definition, std::optional<std::string> saveDirectory,
-                   std::uint64_t frames)
+                   std::uint64_t frames, bool (*stopRequested)())
         : game_(game)
         , definition_(std::move(definition))
         , saveDirectory_(std::move(saveDirectory))
         , frames_(frames)
+        , stopRequested_(stopRequested)
     {
     }
 
@@ -135,6 +143,7 @@ public:
                                                        }});
         if (!session) return std::unexpected(session.error());
         session_ = std::move(*session);
+        if (stopRequested_) std::puts("SCHUIMM-PLAYER-READY 1");
         if (session_->saves() != nullptr) app.logger().info(category, concat("Saves: ", session_->saves()->directory()));
         return {};
     }
@@ -146,6 +155,7 @@ public:
 
     void onUpdate(Application& app, double deltaSeconds) override
     {
+        if (stopRequested_ && stopRequested_()) app.requestQuit();
         if (session_) {
             session_->update(deltaSeconds);
             if (session_->quitRequested()) app.requestQuit();
@@ -179,6 +189,7 @@ private:
     AssetPath definition_;
     std::optional<std::string> saveDirectory_;
     std::uint64_t frames_ = 0;
+    bool (*stopRequested_)();
     std::unique_ptr<ResourceCache<Image>> images_;
     std::unique_ptr<TextureCache> textures_;
     std::optional<adventure::AdventureNatives> natives_;
@@ -186,9 +197,56 @@ private:
     int exitCode_ = 0;
 };
 
+struct Release {
+    adventure::ExportSettings settings;
+    std::string definition;
+};
+
+Result<Release> identify(const Options& options)
+{
+    auto executable = fs::executablePath();
+    if (!executable) return std::unexpected(executable.error());
+    std::string stem(path::fileName(*executable));
+#ifdef _WIN32
+    if (stem.size() > 4) stem.resize(stem.size() - 4);
+#endif
+    auto archive = defaultGameFile(stem);
+    if (!archive) return std::unexpected(archive.error());
+    if (!options.gameFile.empty()) *archive = options.gameFile;
+    auto index = openGameArchive(*archive);
+    if (!index) return std::unexpected(index.error());
+    const GameArchiveEntry* record = nullptr;
+    for (const auto& entry : (*index)->entries()) {
+        if (!entry.path.view().ends_with(".gameb")) {
+            if (options.validateRelease) {
+                std::uint32_t crc = 0;
+                for (std::uint64_t at=0; at<entry.size;) {
+                    auto data = fs::readFileRange(*archive,entry.offset+at,std::min<std::uint64_t>(1<<20,entry.size-at));
+                    if (!data || data->empty()) return makeError(ErrorCode::InvalidData,"Truncated archive.");
+                    crc = crc32(*data,crc);
+                    at += data->size();
+                }
+                if (crc != entry.crc) return makeError(ErrorCode::InvalidData,"Damaged release asset.");
+            }
+            continue;
+        }
+        if (record) return makeError(ErrorCode::InvalidData, "Ambiguous game definition.");
+        record = &entry;
+    }
+    if (!record || record->size > adventure::maxCompiledGameBytes)
+        return makeError(ErrorCode::InvalidData, "Missing or oversized compiled game definition.");
+    auto bytes = readGameArchiveEntry(**index, *record);
+    if (!bytes) return std::unexpected(bytes.error());
+    auto game = adventure::decodeGameRecord(*bytes, record->path.view());
+    if (!game) return std::unexpected(game.error());
+    if (!game->exportSettings || game->exportSettings->file != stem)
+        return makeError(ErrorCode::InvalidData, "The game does not match this launcher filename.");
+    return Release{*game->exportSettings, std::string(record->path.view().substr(0, record->path.view().size() - 6)) + ".game.json"};
+}
+
 } // namespace
 
-int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
+int runGamePlayer(int argc, char** argv, const PlayerIdentity& supplied)
 {
     auto options = parseOptions(argc, argv);
     const char* program = argc > 0 ? argv[0] : "player";
@@ -202,20 +260,46 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
         return 0;
     }
 
+    if (options->validateRelease && (!supplied.game.empty() || !options->gameFile.empty())) return 2;
+    auto identity = supplied;
+    std::optional<Release> release;
+    std::optional<Error> launchFailure;
+    if (identity.game.empty()) {
+        auto result = identify(*options);
+        if (!result) {
+            launchFailure = result.error();
+            identity = {"SCHUIMM", "org.schuimm.launcher", {}, {}};
+        } else {
+            release = std::move(*result);
+            const auto& settings = release->settings;
+            identity = {settings.name, settings.identifier, settings.file, release->definition};
+        }
+    }
+
     Logger logger(LogLevel::Info);
     logger.addSink(std::make_unique<ConsoleSink>());
     // A release has no console: the log also goes to <user data>/<identifier>/Launcher.log.
-    if (auto base = fs::userDataDirectory()) {
+    if (!identity.developmentLogs.empty()) {
+        auto sink = FileSink::open(path::join(identity.developmentLogs, "Launcher.log"));
+        if (!sink) {
+            logger.error(category, describe(sink.error()));
+            return 1;
+        }
+        logger.addSink(std::move(*sink));
+    } else if (auto base = fs::userDataDirectory()) {
         const std::string directory = path::join(*base, identity.identifier);
         if (fs::createDirectories(directory)) {
             if (auto sink = FileSink::open(path::join(directory, "Launcher.log"))) logger.addSink(std::move(*sink));
         }
     }
 
-    auto platform = createNativePlatform(logger);
-    if (!platform) {
-        logger.error(category, concat("Platform initialisation failed: ", describe(platform.error())));
-        return 1;
+    Result<std::unique_ptr<Platform>> platform{std::unique_ptr<Platform>{}};
+    if (!options->validateRelease) {
+        platform = createNativePlatform(logger);
+        if (!platform) {
+            logger.error(category, concat("Platform initialisation failed: ", describe(platform.error())));
+            return 1;
+        }
     }
     // A launch error: logged, and shown, since a player started from the desktop sees no console.
     const auto launchError = [&](std::string_view what, const Error& error) {
@@ -225,6 +309,7 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
         return 1;
     };
 
+    if (launchFailure) return launchError("Cannot identify the exported game", *launchFailure);
     std::string gameFile = options->gameFile;
     if (gameFile.empty()) {
         auto found = defaultGameFile(identity.file);
@@ -237,8 +322,14 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
     if (!definitionPath) return launchError("The launcher names no valid game", definitionPath.error());
     auto definition = adventure::readGameDefinition(*game, *definitionPath, true);
     if (!definition) return launchError("The game could not be read", definition.error());
+    if (release && definition->exportSettings != release->settings)
+        return launchError("Game changed", Error{ErrorCode::InvalidData, "The release identity changed during startup."});
     logger.info(category, concat("Game file: ", gameFile));
 
+    if (options->validateRelease) {
+        logger.info(category,concat("Validated release without graphics: ",identity.identifier));
+        return 0;
+    }
     WindowDescription windowDescription;
     windowDescription.title = std::string(identity.name);
     windowDescription.applicationId = std::string(identity.identifier);
@@ -268,8 +359,11 @@ int runGamePlayer(int argc, char** argv, const PlayerIdentity& identity)
     {
         std::optional<std::string> saves;
         if (!options->saveDirectory.empty()) saves = options->saveDirectory;
-        PlayerListener listener(*game, *definitionPath, std::move(saves), options->frames);
-        Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener);
+        PlayerListener listener(*game, *definitionPath, std::move(saves), options->frames, identity.stopRequested);
+        ApplicationSettings settings;
+        // A finite smoke run must finish even on an occluded CI desktop.
+        settings.suspendWhenMinimized = options->frames == 0;
+        Application application({logger, **platform, **window, **graphics, audio.get(), &scripts}, listener, settings);
         if (auto status = application.run(); !status) {
             exitCode = launchError("The game stopped", status.error());
         } else {

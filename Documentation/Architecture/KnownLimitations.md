@@ -394,8 +394,8 @@ been run on a real 10.13 machine.
 * Fullscreen is borderless/desktop-resolution; exclusive fullscreen with mode changes is not implemented.
 * When VSync is "on", the actual behaviour depends on drivers and compositors, which may override
   the swap interval. The self-test reports this as a warning.
-* `OpenGLSurface::makeCurrent()` does not report failure; a context that cannot be made current
-  only shows up as GL errors.
+* A failed OpenGL activation ends rendering on that device. Its private context
+  reclaims abandoned objects on destruction. There is no automatic device recovery.
 
 **CI**
 * Hosted Windows and macOS runners have no usable OpenGL driver (Windows: GDI OpenGL 1.1 only;
@@ -431,7 +431,7 @@ been run on a real 10.13 machine.
   against 10.13; the x86_64 build was run under Rosetta on a current macOS. arm64 binaries
   require macOS 11 by definition.
 * A fully occluded window (e.g. a locked screen or a covered window) suspends the application.
-  Integration tests that render frames, such as `EngineDemoSmoke`, therefore time out on a locked Mac.
+  Unattended smoke runs continue while occluded. They still require a usable graphics context.
   During the native fullscreen animation the window is briefly reported as occluded, so the
   application pauses for about half a second while AppKit animates its own snapshot.
 * With `OBJC_DEBUG_MISSING_POOLS=YES`, a fixed number of objects (about 500, independent of run
@@ -447,3 +447,11 @@ been run on a real 10.13 machine.
 * HiDPI on X11 is not scaled: logical size equals pixel size.
 * Key-to-`Key` mapping relies on XKB key names; exotic keyboard geometries fall back to keysyms
   of the first group/level.
+
+## Development Kit
+
+[Playtesting](../DevKit/Playtesting.md) runs one game per DevKit instance. Builds read
+a live asset tree. Stop the player before rebuilding, and avoid concurrent external
+edits during compilation. Cache and inventory checks can take time on large projects.
+[Export](../DevKit/Export.md) produces release directories. Signing, installers and notarization remain manual. See the [DevKit checklist](../DevKit/Testing.md)
+for coverage and the [rendering notes](../DevKit/EmbeddedRendering.md) for X11 and graphics requirements.

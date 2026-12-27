@@ -66,7 +66,7 @@ Status Application::run()
     listener_.onShutdown(*this);
     state_ = LifecycleState::Stopped;
     log.info("Application", concat("Stopped after ", frameIndex_, " frames"));
-    return {};
+    return frameStatus_;
 }
 
 void Application::requestQuit()
@@ -199,7 +199,12 @@ void Application::updateAndRender()
     // A zero-sized framebuffer (e.g. some window managers while minimising) cannot be drawn to.
     if (!services_.window.framebufferSize().isEmpty()) {
         GraphicsDevice& graphics = services_.graphics;
-        graphics.beginFrame();
+        frameStatus_ = graphics.beginFrame();
+        if (!frameStatus_) {
+            services_.logger.error("Application", describe(frameStatus_.error()));
+            requestQuit();
+            return;
+        }
         listener_.onRender(*this, graphics.renderer());
         graphics.endFrame();
         graphics.present();

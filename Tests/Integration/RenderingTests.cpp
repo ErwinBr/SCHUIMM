@@ -87,7 +87,7 @@ struct Context {
         platform->pollEvents();
         window->drainEvents(events);
         device->requestFrameCapture();
-        device->beginFrame();
+        REQUIRE(device->beginFrame());
         draw(device->renderer());
         device->endFrame();
         device->present();

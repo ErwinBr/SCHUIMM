@@ -1,5 +1,6 @@
 #include "Animation/AnimationResourceLoader.h"
 
+#include "Resource/ResourceName.h"
 #include "Animation/ClipEventDecoder.h"
 #include "Animation/SpriteReferenceDecoder.h"
 
@@ -129,6 +130,8 @@ Result<AnimationResource> decodeAnimationResource(std::span<const std::byte> dat
                                                   const ImageSizeFunction& imageSize,
                                                   const SpriteSheetFunction& spriteSheet)
 {
+    if (!hasResourceSuffix(sourceName, ".anim.json"))
+        return makeError(ErrorCode::InvalidData, std::string(sourceName) + ": expected a .anim.json filename");
     Decoder decoder(sourceName, imageSize, spriteSheet);
     return json::decodeDocument<AnimationResource>(decoder, data,
                                                    [&decoder](const Json& root) { return decoder.decodeRoot(root); });

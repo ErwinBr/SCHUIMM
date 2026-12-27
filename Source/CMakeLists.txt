@@ -36,3 +36,7 @@ add_subdirectory(Room)
 add_subdirectory(RoomGraphics)
 add_subdirectory(Adventure)
 add_subdirectory(Core/Application)
+
+if(SCHUIMM_BUILD_TESTS OR SCHUIMM_BUILD_DEVKIT)
+    add_subdirectory(Editor)
+endif()

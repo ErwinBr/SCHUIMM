@@ -4,7 +4,13 @@
 
 A cross-platform 2D adventure game engine, written in C++23 directly on top of the operating
 systems' own APIs: **Win32 + WGL** on Windows, **Cocoa + NSOpenGLContext** on macOS and
-**X11 + GLX (with XKB)** on Linux. No SDL, GLFW, SFML, bgfx or other frameworks are used.
+**X11 + GLX (with XKB)** on Linux. The engine has no GUI framework dependency.
+
+The optional [SCHUIMM DevKit](Documentation/DevKit/Architecture.md) uses wxWidgets for its
+native desktop workspace. [Build it separately](Documentation/DevKit/Building.md) to create a
+bare game or Starter Adventure, associate existing assets, [manage resources and edit JSON or properties](Documentation/DevKit/Resources.md),
+[edit SCHUIMM Script](Documentation/DevKit/Scripts.md), [build and playtest a game](Documentation/DevKit/Playtesting.md), [export for all four release targets](Documentation/DevKit/Export.md) or inspect the embedded renderer. Project files are
+[portable JSON descriptors](Documentation/DevKit/Projects.md).
 
 Milestone 1 delivered the application foundation: windowing, input, timing, logging, an OpenGL
 3.3 core rendering foundation and the main loop. Milestone 1.5 added:

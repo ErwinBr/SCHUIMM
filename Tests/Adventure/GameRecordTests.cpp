@@ -175,11 +175,11 @@ SCHUIMM_TEST(GameRecords_WritingIsDeterministicAndKindsDiffer)
     CHECK(other.error().message.find("not a compiled actor") != std::string::npos);
 
     CHECK(room::compiledActorPath(pathOf("A/b.actor.json"))->view() == "A/b.actorb");
-    CHECK(room::compiledActorPath(pathOf("A/b.json"))->view() == "A/b.actorb");
+    CHECK(!room::compiledActorPath(pathOf("A/b.json")).has_value());
     CHECK(compiledItemPath(pathOf("Items/Key.item.json"))->view() == "Items/Key.itemb");
     CHECK(!compiledItemPath(pathOf("Items/Key.json")).has_value());
     CHECK(compiledGamePath(pathOf("ActorDemo.game.json"))->view() == "ActorDemo.gameb");
-    CHECK(compiledGamePath(pathOf("Game.json"))->view() == "Game.gameb");
+    CHECK(!compiledGamePath(pathOf("Game.json")).has_value());
 }
 
 SCHUIMM_TEST(GameRecords_RejectDamagedAndForeignFiles)
@@ -315,6 +315,7 @@ SCHUIMM_TEST(GameRecords_RejectInvalidItemsAndGames)
     gameRejected([](GameResource& g) { g.program = pathOf("Scripts/Game.sch"); }, "program: must name a compiled program");
     gameRejected([](GameResource& g) { g.rooms.clear(); }, "rooms: a game has at least one room");
     gameRejected([](GameResource& g) { g.rooms.push_back(g.rooms[0]); }, "is listed twice");
+    gameRejected([](GameResource& g) { g.rooms[0] = pathOf("Rooms/Hall.json"); }, "rooms[0]: must name a room resource");
     gameRejected([](GameResource& g) { g.items[0] = pathOf("Items/Key.json"); }, "items[0]: must name an item resource");
     gameRejected([](GameResource& g) { g.interfaces[0] = pathOf("Interface/a.json"); }, "interfaces[0]: must name an interface");
     gameRejected([](GameResource& g) { g.globalScripts[0] = pathOf("Scripts/a.schb"); }, "global_scripts[0]");

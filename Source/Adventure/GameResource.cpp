@@ -1,5 +1,6 @@
 #include "Adventure/GameResource.h"
 
+#include "Resource/ResourceName.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Text/Utf8.h"
 #include "Resource/Font/FontFace.h"
@@ -52,7 +53,7 @@ public:
             SCHUIMM_JSON_TRY(readPaths(*scripts, "global_scripts", ".sch", "a script source", globalScripts));
         }
         SCHUIMM_JSON_TRY(required(root, "", "rooms", value));
-        SCHUIMM_JSON_TRY(readPaths(*value, "rooms", ".json", "a room resource", rooms));
+        SCHUIMM_JSON_TRY(readPaths(*value, "rooms", ".room.json", "a room resource", rooms));
         if (rooms.empty()) return fail("rooms", "a game has at least one room");
         GameResource game{std::move(id), std::move(*program), std::move(globalScripts), std::move(rooms), {}, {}};
         if (const Json* items = optional(root, "items")) {
@@ -278,6 +279,8 @@ private:
                 definition.id = std::move(id);
                 SCHUIMM_JSON_TRY(readAssetPath(*animation, concat(at, ".animation"), definition.animation));
                 if (!definition.animation) return fail(concat(at, ".animation"), "expected an animation asset path");
+                if (!hasResourceSuffix(definition.animation->view(), ".anim.json"))
+                    return fail(concat(at, ".animation"), "expected a file ending in .anim.json");
                 SCHUIMM_JSON_TRY(required(cursor, at, "clip", field));
                 SCHUIMM_JSON_TRY(readIdentifier(*field, concat(at, ".clip"), definition.clip));
                 cursors.push_back(std::move(definition));
@@ -370,6 +373,8 @@ std::optional<std::size_t> GameResource::findCursor(std::string_view cursorId) c
 
 Result<GameResource> decodeGameResource(std::span<const std::byte> data, std::string_view sourceName)
 {
+    if (!hasResourceSuffix(sourceName, ".game.json"))
+        return makeError(ErrorCode::InvalidData, std::string(sourceName) + ": expected a .game.json filename");
     const Decoder decoder(sourceName);
     return json::decodeDocument<GameResource>(decoder, data, [&decoder](const Json& root) { return decoder.decodeRoot(root); });
 }

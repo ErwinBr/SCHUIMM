@@ -1,5 +1,6 @@
 #include "Room/ActorRecords.h"
 
+#include "Resource/ResourceName.h"
 #include "Core/Common/StringBuilder.h"
 #include "Resource/CompiledResource.h"
 #include "Resource/RecordIO.h"
@@ -110,9 +111,13 @@ Status checkActor(const RecordReader& reader, const ActorResource& actor)
         if (!actor.animationResources.empty()) {
             return fail("rig", "an actor has either animation_resources (sprite animations) or a rig, not both");
         }
-        if (!actor.rig->path.view().ends_with(".rig.json")) return fail("rig", "must name a rig (*.rig.json)");
+        if (!hasResourceSuffix(actor.rig->path.view(), ".rig.json")) return fail("rig", "must name a rig (*.rig.json)");
     } else if (actor.animationResources.empty()) {
         return fail("animation_resources", "an actor needs at least one animation resource");
+    }
+    for (const auto& [name, resource] : actor.animationResources) {
+        if (!hasResourceSuffix(resource.path.view(), ".anim.json"))
+            return fail(concat("animation_resources.", name), "expected a file ending in .anim.json");
     }
     if (actor.animations.empty()) return fail("animations", "an actor needs at least one animation");
     for (const auto& [name, animation] : actor.animations) {
@@ -122,7 +127,7 @@ Status checkActor(const RecordReader& reader, const ActorResource& actor)
             if (actor.rig) {
                 if (!m.resource.empty()) return fail(concat(at, ".resource"), "a rigged actor's mapping names no resource");
                 auto clip = AssetPath::parse(m.clipName);
-                if (!clip || !clip->view().ends_with(".clip.json")) {
+                if (!clip || !hasResourceSuffix(clip->view(), ".clip.json")) {
                     return fail(concat(at, ".clip"), "must name a keyframe clip (*.clip.json)");
                 }
             } else if (!actor.animationResources.contains(m.resource)) {
@@ -260,8 +265,7 @@ Result<ActorResource> decodeActorRecord(std::span<const std::byte> data, std::st
 
 Result<AssetPath> compiledActorPath(const AssetPath& actor)
 {
-    if (actor.view().ends_with(".actor.json")) return compiledResourcePath(actor, ".actor.json", ".actorb", "an actor resource");
-    return compiledResourcePath(actor, ".json", ".actorb", "an actor resource");
+    return compiledResourcePath(actor, ".actor.json", ".actorb", "an actor resource");
 }
 
 } // namespace schuimm::room

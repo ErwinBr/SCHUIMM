@@ -819,3 +819,9 @@ sharing one order, overlapping entities keeping their depth order beside a line,
 entities adding no constraints, and a depth line moved past the supplied-depth limit staying
 restorable. `EntityProjection_*`, `RoomHit_RotatedAndFlipped*`, `RoomHit_Parallax*`, `RoomHit_Transparent*`
 and `RoomGraphics_DrawsProjectionRotationTintAndOpacity` cover projection and appearance.
+
+## DevKit
+
+Use the [desktop verification checklist](../DevKit/Testing.md) for the native workspace,
+project lifecycle, build cancellation, diagnostic navigation, isolated save and reload,
+and embedded preview. Record the graphics driver used.

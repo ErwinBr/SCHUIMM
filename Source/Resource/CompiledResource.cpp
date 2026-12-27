@@ -1,5 +1,6 @@
 #include "Resource/CompiledResource.h"
 
+#include "Resource/ResourceName.h"
 #include "Core/Common/Crc32.h"
 #include "Core/Common/StringBuilder.h"
 
@@ -82,7 +83,7 @@ Result<AssetPath> compiledResourcePath(const AssetPath& source, std::string_view
                                        std::string_view compiledSuffix, std::string_view kind)
 {
     const std::string_view text = source.view();
-    if (text.size() <= authoredSuffix.size() || !text.ends_with(authoredSuffix)) {
+    if (!hasResourceSuffix(text, authoredSuffix)) {
         return makeError(ErrorCode::InvalidArgument, concat("'", text, "' is not ", kind, " (*", authoredSuffix, ")"));
     }
     return AssetPath::parse(concat(text.substr(0, text.size() - authoredSuffix.size()), compiledSuffix));

@@ -40,7 +40,8 @@ public:
         const OpenGLSurfaceDescription& description) override;
 
     // Called by the Objective-C delegate and view.
-    void pushEvent(const WindowEvent& event) { events_.push(event); }
+    void pushEvent(const WindowEvent& event);
+    void handleFocusChange(bool focused);
     void handleGeometryChange();
     void handleFullscreenChange(bool fullscreen);
     void handleVisibilityChange();
@@ -62,6 +63,7 @@ private:
     WindowEventQueue events_;
     std::function<void()> liveResizeCallback_;
     bool hasSurface_ = false;
+    bool reportedFocused_ = false;
     bool reportedHidden_ = false;
     bool nativeCursorHidden_ = false;
 };

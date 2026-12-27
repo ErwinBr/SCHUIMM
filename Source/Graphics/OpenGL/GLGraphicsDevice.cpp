@@ -33,8 +33,11 @@ public:
 
     ~GLGraphicsDevice() override
     {
-        // GL objects can only be deleted while their context is current.
-        surface_->makeCurrent();
+        gl_.inFrame = false;
+        if (!gl_.activate())
+            logger_.warning("Graphics", "OpenGL context unavailable, releasing GPU objects with the unshared context");
+        // No context switch during the following synchronous member destruction.
+        gl_.owner = nullptr;
         sceneTarget_.reset();
         renderer_.reset();
         logger_.info("Graphics", "OpenGL device destroyed");
@@ -45,7 +48,9 @@ public:
 
     Status initialise()
     {
-        surface_->makeCurrent();
+        // Initialisation is synchronous. Temporary shader handles already have
+        // their context until we hand this device back to the caller.
+        if (!surface_->makeCurrent()) return makeError(ErrorCode::GraphicsFailure, "Cannot activate OpenGL context");
         if (auto status = gl::loadFunctions(gl_, *surface_); !status) {
             return status;
         }
@@ -76,6 +81,7 @@ public:
         if (const gl::GLenum error = gl_.GetError(); error != gl::NO_ERROR_) {
             return makeError(ErrorCode::GraphicsFailure, concat("OpenGL error 0x", std::hex, error, " after initialisation"));
         }
+        gl_.owner = surface_.get();
         return {};
     }
 
@@ -83,17 +89,21 @@ public:
     Renderer2D& renderer() override { return *renderer_; }
     const PresentationSettings& presentation() const override { return settings_.presentation; }
 
-    void beginFrame() override
+    void setBorderColor(Color color) override { settings_.presentation.borderColor = color; }
+
+    Status beginFrame() override
     {
-        SCHUIMM_ASSERT(!inFrame_, "beginFrame() called twice");
-        inFrame_ = true;
+        SCHUIMM_ASSERT(!gl_.inFrame, "beginFrame() called twice");
+        if (!gl_.activate()) return makeError(ErrorCode::GraphicsFailure, "Cannot activate OpenGL context");
+        gl_.inFrame = true;
         renderer_->beginFrame(*sceneTarget_);
+        return {};
     }
 
     void endFrame() override
     {
-        SCHUIMM_ASSERT(inFrame_, "endFrame() without beginFrame()");
-        inFrame_ = false;
+        SCHUIMM_ASSERT(gl_.inFrame, "endFrame() without beginFrame()");
+        gl_.inFrame = false;
         renderer_->endFrame();
 
         // Composite the virtual-resolution scene into the window, preserving aspect ratio.
@@ -122,6 +132,7 @@ public:
 
     bool setVSync(bool enabled) override
     {
+        if (!gl_.activate()) return false;
         const bool applied = surface_->setSwapInterval(enabled ? 1 : 0);
         if (applied) {
             vsync_ = enabled;
@@ -243,7 +254,6 @@ private:
     std::unique_ptr<gl::GLRenderer2D> renderer_;
     std::unique_ptr<gl::GLRenderTarget> sceneTarget_;
     bool vsync_ = false;
-    bool inFrame_ = false;
     bool captureRequested_ = false;
     std::optional<Image> captured_;
     int reportedErrors_ = 0;

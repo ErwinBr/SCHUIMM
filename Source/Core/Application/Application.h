@@ -116,6 +116,7 @@ private:
     bool focused_ = true;
     bool pumpingEvents_ = false;
     bool inLiveResizeFrame_ = false;
+    Status frameStatus_;
 };
 
 } // namespace schuimm

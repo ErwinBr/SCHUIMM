@@ -17,6 +17,8 @@ struct PlayerIdentity {
     std::string_view identifier; // Reverse DNS: the X11 window class and the log directory.
     std::string_view file;       // The base name of the executable and the game file.
     std::string_view game;       // The game definition's asset path ("ActorDemo.game.json").
+    std::string_view developmentLogs{};
+    bool (*stopRequested)() = nullptr;
 };
 
 // Runs the launcher: parses the command line (--game FILE, --save-dir DIR, --no-audio,

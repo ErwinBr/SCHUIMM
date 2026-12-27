@@ -1,5 +1,7 @@
 # Releasing a game
 
+Designers can use [Build → Export Game](../DevKit/Export.md) in a complete DevKit to create releases for all four targets. The CMake workflow below is for engine developers building a native launcher with a linked identity. Both use the same archive, identity rules, icon generation and GamePlayer. The reusable player reads its identity from the compiled record.
+
 A SCHUIMM game ships as a **launcher** with the game's name and icon, and beside it the **game
 file** (`<Game>.schuimm`, the [game archive](ResourceFormats.md#game-archive)). The launcher is the
 engine's game player (`Applications/GamePlayer`): it runs any compiled game, with the game's

@@ -156,6 +156,19 @@ inline constexpr GLint CONTEXT_CORE_PROFILE_BIT = 0x00000001;
     X(void, Viewport, (GLint x, GLint y, GLsizei width, GLsizei height))
 
 struct GLFunctions {
+    // All handles of a device borrow this table. Once activation fails, no
+    // object name may be passed to another context, even during stack unwind.
+    OpenGLSurface* owner = nullptr;
+    mutable bool abandoned = false;
+    bool inFrame = false;
+
+    [[nodiscard]] bool activate() const
+    {
+        // The frame protocol guarantees exclusive access until presentation.
+        if (!abandoned && !inFrame && owner && !owner->makeCurrent()) abandoned = true;
+        return !abandoned;
+    }
+
 #define SCHUIMM_GL_DECLARE(returnType, name, parameters) returnType(SCHUIMM_GLAPI* name) parameters = nullptr;
     SCHUIMM_GL_FUNCTIONS(SCHUIMM_GL_DECLARE)
 #undef SCHUIMM_GL_DECLARE

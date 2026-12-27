@@ -1,0 +1,137 @@
+# SCHUIMM DevKit
+
+The native DevKit provides project setup, [resource and document management](Resources.md), [script editing](Scripts.md), [build and playtesting](Playtesting.md), a dockable workspace and an embedded rendering example. See [Building](Building.md), [Projects](Projects.md), [Design System](DesignSystem.md), [Controls](UIComponents.md), [Embedded Rendering](EmbeddedRendering.md) and [Testing](Testing.md).
+
+## Ownership
+
+* The wx application owns windows, menus and the event loop. ResourceDesk connects the two explorer views, tabbed editors, Properties and Problems to an Editor Core session. The frame manages project changes and workspace preferences.
+* `Source/Editor` builds `Schuimm::Editor` with the DevKit or the headless tests. It uses SCHUIMM filesystem operations, `AssetPath`, the strict JSON decoder and `decodeGameResource`. No wx types, graphics device, compiler or running game are required. The UI converts strings at its boundary and handles `Result` and `Status`.
+* The frame prepares a candidate session before asking to close open tabs. A failed candidate leaves the current session intact. On close the controller stops monitoring and releases views before disposing of the session.
+* The DevKit links the OpenGL device directly. The separate DevelopmentPlayer and test fixture link the game launcher. The runtime, compiler, standalone player and exported games have no dependency on the DevKit.
+
+## Source documents
+
+`DocumentPage` hosts wxStyledTextCtrl for JSON and script source. `SourceView.cpp`
+maps editor events to Session commands and projects byte ranges onto the control.
+The shared document owns the UTF-8 buffer, baseline and history through the session.
+Script documents bypass the JSON decoder. Only open scripts need cached presentation data.
+
+`Source/Editor/Script.cpp` uses `Schuimm::ScriptLexer` for tokens and indentation.
+A tolerant walk over the tokens derives outline and fold levels. The UI debounces
+updates and the session reuses analysis for unchanged content. Completion and
+signature help read the keyword table and the core and adventure interface
+declarations once. No game session, VM initialisation or compiler invocation is needed.
+
+Problems carry a severity, origin, asset path and message. JSON pointers identify
+resource fields. Source locations use one-based lines and UTF-8 byte columns with
+a byte length for the selection. These can differ from displayed columns after
+tabs or multibyte characters. Search matches and diagnostics carry a content
+fingerprint to reject stale locations. `Session::setCompilerProblems(build, reports)`
+replaces the compiler batch and leaves other origins intact. Use increasing build
+numbers within a session. A late batch from an older build is ignored.
+
+Reports can identify JSON properties, script ranges, media, missing assets or
+the project as a whole (empty path). File navigation requires an exact match
+in the project index or open documents. A compiler location needs the fingerprint
+of the actual input to select text or mark a range. Reports without it remain
+visible as build results. The editor never fills in a revision from a newer buffer.
+The compiler supplies actual input revisions for script ranges and converted
+JSON decoder failures. The project build number identifies a complete batch.
+Editor Core republishes accumulated compiler reports together, preserving
+earlier messages from the same process. Local validation remains independent.
+
+Search walks the inventory on the
+calling thread and checks cancellation between files.
+
+## Build ownership and lifetime
+
+`ResourceDesk` owns one `editor::Build` per attached session. It maps menu,
+toolbar and keyboard actions to the same operations. A private monitor drains
+stdout and stderr and watches for exit independently of the GUI. A 50 ms
+timer transfers buffered output and applies state changes on the GUI thread.
+Modal commands can defer session work without blocking the child. Each
+stream buffers up to 2 MiB between transfers. Overflow preserves the opening
+and recent output with an omission marker that fails compiler framing. The existing watcher and document timer
+continue reconciling the inventory. Build and playtesting operations use no
+callbacks into a closed project.
+
+`Build` holds the resolved host tools, output paths, operation, input identities,
+build number, [event stream](../Scripting/BuildProtocol.md) and process. It
+refreshes the session, checks conflicts and calls the existing Save All before
+starting the compiler. An OS file lease protects the generated directory through
+the end of the player session. Each child inherits a reference to the same
+locked file description (POSIX flock) or exclusive file handle (Windows).
+A parent crash leaves surviving tools protected until their handles close.
+Cleaning targets only the owned cache, input manifest and archive. Links, reparse points, unexpected cache roots and
+multiply linked cache files fail preflight. Use a private, trusted local
+filesystem. The checks cannot exclude a second writer racing a checked path.
+
+The state machine runs from saving and preparation through compilation and
+archive verification. Verification checks the archive header and index, size and
+fingerprint, reading at most 4 MiB of payload per timer turn. Cancellation takes
+precedence until verification accepts the result. It terminates the owned
+compiler process or abandons verification and never launches a game. Atomic
+archive publication and cache recovery belong to the existing game compiler.
+Saving, directory inspection, final inventory refresh and archive index decoding
+are synchronous and can take time on large projects.
+
+The pre-build inventory captures paths, file identities, modification times and
+content fingerprints. The editor publishes Inputs.json with exact relative
+paths and fingerprints of eligible files. The compiler checks membership and
+each path component before reading and checks the actual bytes against that
+fingerprint, including on incremental builds. Script, resource and media
+reads use the same restricted asset locator. Resource revisions for cross-file
+errors come from the decoder input or the source read before cache reuse.
+The final refresh rechecks these before launch. Changes
+to any indexed asset conservatively invalidate the result, including edits to
+other scripts with global declarations. The player runs from the archive and
+continues using it after editor changes. These checks run against a live filesystem. An external edit restored between observations
+or a change after the final check can escape detection. Avoid concurrent writers.
+
+`Process` uses explicit arguments and a working directory with POSIX exec or
+Windows CreateProcessW. Polling both pipes avoids blocking on a full output
+stream. The development launcher accepts `--development-v1 DATA DEFINITION`
+followed by `--game ARCHIVE --save-dir DATA/Saves`. It validates the asset path
+and uses the shared launcher to read the definition from the archive. The
+player reports readiness after game-session initialisation. Until then the UI
+is launching, with a 60-second timeout. Stop closes the parent's input pipe.
+The game requests ordinary shutdown on its next update. After three seconds
+the controller can forcibly terminate that child, including a suspended game.
+On close the workspace waits for exit with an option to stay open. The
+controller owns the process and discards its stream before releasing the session.
+
+## Local state
+
+`fs::userDataDirectory()` supplies the base directory for `org.schuimm.devkit/Preferences.json`. This is Local AppData on Windows, Application Support on macOS and XDG data home (default `$HOME/.local/share`) on Linux. Keep these paths outside project files and save games.
+
+Preference version 1 stores normal window bounds (screen position and DIP dimensions), maximisation, appearance, optional source editor settings, up to ten recent paths and a separate version 1 wxAUI perspective. The latter is local to this application. A length limit, checksum for accidental corruption, pane names and a central notebook check protect restoration. A missing or unreadable file or unknown preference version starts with defaults. A damaged perspective alone need not discard the other settings. Window and floating pane bounds are constrained to available work areas. Clear recent history from Preferences. Use **View → Restore Default Layout** to reset the panes. For a full reset, move the preferences file aside with the app closed.
+
+## Decisions for later parts
+
+Future visual editors should follow the [Editor Core contract](Resources.md#editor-core-contract). The current text, saved baseline, schema references and undo commands belong to the session. Recreate views from that state.
+
+## Cross-platform export
+
+[Export Game](Export.md) adds package preflight, preparation and publication
+to the existing build controller. Editor Core has no wxWidgets dependency.
+The last output directory and target selection are local preference fields.
+The empty and starter project generators are compiled into the application.
+
+## Inventory monitoring
+
+A session owns at most one scan. The worker receives project paths, a
+cancellation flag and a private index cache for lightweight scans. Watcher
+notifications invalidate matching cached entries. Periodic full checks
+fingerprint files off the UI thread, checking for cancellation between
+files and at most one MiB of media hashing at a time. Session closure
+requests cancellation. A replacement session cannot receive the old result.
+
+The GUI checks the initiating revision, project guard and a metadata-only
+snapshot before applying results through the normal conflict and relocation
+logic. Synchronous refresh invalidates outstanding work. The build and export
+pipeline still performs mandatory full input checks. Copying cached models,
+checking directory membership and stamps, and updating validation and views
+remain foreground work. These costs grow with file count and document size.
+Closing may wait for an in-progress read or decoder. Avoid concurrent writers
+on removable media. Application data initialization checks each parent for
+links and non-directory entries independently of preference loading.

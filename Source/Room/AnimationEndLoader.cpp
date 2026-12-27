@@ -1,5 +1,6 @@
 #include "Room/AnimationEndLoader.h"
 
+#include "Resource/ResourceName.h"
 #include "Core/Common/StringBuilder.h"
 
 namespace schuimm::room {
@@ -63,6 +64,8 @@ Status readObjectAnimation(const json::Decoder& decoder, const json::Json& value
         SCHUIMM_JSON_TRY(checkName(decoder, item.key(), itemPath, "animation resource"));
         std::optional<AssetPath> asset;
         SCHUIMM_JSON_TRY(decoder.readAssetPath(item.value(), itemPath, asset));
+        if (!hasResourceSuffix(asset->view(), ".anim.json"))
+            return decoder.fail(itemPath, "expected a file ending in .anim.json");
         out.resources.emplace(item.key(), std::move(*asset));
     }
     const std::string animationsPath = member(path, "animations");

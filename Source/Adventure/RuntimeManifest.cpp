@@ -1,5 +1,6 @@
 #include "Adventure/RuntimeManifest.h"
 
+#include "Resource/ResourceName.h"
 #include "Core/Common/StringBuilder.h"
 #include "Resource/CompiledResource.h"
 #include "Resource/RecordIO.h"
@@ -59,6 +60,22 @@ Status manifestFields(Io& io, M& manifest)
     return io.list("rooms", manifest.rooms, maxManifestRooms, [](auto& io2, auto& room) -> Status { return roomFields(io2, room); });
 }
 
+constexpr std::string_view authoredSuffix(ManifestKind kind)
+{
+    switch (kind) {
+    case ManifestKind::Game: return ".game.json";
+    case ManifestKind::Room: return ".room.json";
+    case ManifestKind::Actor: return ".actor.json";
+    case ManifestKind::Item: return ".item.json";
+    case ManifestKind::Interface: return ".interface.json";
+    case ManifestKind::Animation: return ".anim.json";
+    case ManifestKind::SpriteSheet: return ".sprites.json";
+    case ManifestKind::Rig: return ".rig.json";
+    case ManifestKind::Clip: return ".clip.json";
+    default: return {};
+    }
+}
+
 Status checkManifest(const RecordReader& reader, const GameManifest& manifest)
 {
     std::size_t games = 0;
@@ -77,6 +94,12 @@ Status checkManifest(const RecordReader& reader, const GameManifest& manifest)
     }
     if (games != 1) return reader.fail("entries", concat("has ", games, " game definitions (expected one)"));
     if (programs != 1) return reader.fail("entries", concat("has ", programs, " programs (expected one)"));
+    for (std::size_t i = 0; i < manifest.entries.size(); ++i) {
+        const auto& entry = manifest.entries[i];
+        const auto suffix = authoredSuffix(entry.kind);
+        if (!suffix.empty() && !hasResourceSuffix(entry.path.view(), suffix))
+            return reader.fail(concat("entries[", i, "].path"), concat("expected a file ending in ", suffix));
+    }
     std::set<std::string, std::less<>> ids;
     std::set<AssetPath> paths;
     for (std::size_t i = 0; i < manifest.rooms.size(); ++i) {
@@ -125,8 +148,7 @@ Result<GameManifest> decodeRuntimeManifest(std::span<const std::byte> data, std:
 
 Result<AssetPath> runtimeManifestPath(const AssetPath& game)
 {
-    if (game.view().ends_with(".game.json")) return compiledResourcePath(game, ".game.json", ".manifestb", "a game resource");
-    return compiledResourcePath(game, ".json", ".manifestb", "a game resource");
+    return compiledResourcePath(game, ".game.json", ".manifestb", "a game resource");
 }
 
 Result<GameManifest> readRuntimeManifest(const AssetLocator& compiled, const AssetPath& game)

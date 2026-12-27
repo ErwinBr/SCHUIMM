@@ -52,7 +52,10 @@ public:
     [[nodiscard]] virtual const GraphicsCapabilities& capabilities() const = 0;
     [[nodiscard]] virtual Renderer2D& renderer() = 0;
 
-    virtual void beginFrame() = 0;
+    // Acquires the owning context. On failure release resources and dispose
+    // the device. Never switch devices between beginFrame() and present().
+    [[nodiscard]] virtual Status beginFrame() = 0;
+    virtual void setBorderColor(Color color) = 0;
     virtual void endFrame() = 0;
     virtual void present() = 0;
 

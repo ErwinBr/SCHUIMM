@@ -1,0 +1,891 @@
+#include "TestFramework.h"
+#include "Editor/Resources.h"
+#include "Platform/FileSystem/FileSystem.h"
+#include "Platform/FileSystem/Path.h"
+
+#include <chrono>
+#include <thread>
+#include <algorithm>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
+using namespace schuimm;
+using namespace schuimm::editor;
+
+namespace {
+std::string temporary()
+{
+    auto dir = path::join(EDITOR_TEST_ROOT, "edit-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(fs::createDirectory(dir, true));
+    return dir;
+}
+void put(const std::string& path, std::string_view text)
+{
+    REQUIRE(fs::writeFileAtomically(path, std::as_bytes(std::span(text))));
+}
+std::string get(const std::string& path)
+{
+    auto data = fs::readFile(path);
+    REQUIRE(data);
+    return {reinterpret_cast<const char*>(data->data()), data->size()};
+}
+struct Example {
+    std::string base = temporary();
+    Project project = *createProject({base, "Adventure", "game"});
+    Session session{project, path::join(base, "Recovery")};
+    Example() { REQUIRE(session.refresh()); }
+};
+const std::string start = "Rooms/Start.room.json";
+std::size_t locate(const Analysis& a, const std::string& pointer)
+{
+    for (std::size_t i = 0; i < a.fields.size(); ++i)
+        if (a.fields[i].pointer == pointer) return i;
+    REQUIRE(false);
+    return 0;
+}
+} // namespace
+
+SCHUIMM_TEST(Editor_ActorDemoInventory)
+{
+    auto demo = loadProject(path::join(ACTOR_ROOT, "ActorDemo.schuimm-project.json"));
+    REQUIRE(demo);
+    Session s(*demo);
+    REQUIRE(s.refresh());
+    for (auto k : {Kind::Game, Kind::Actor, Kind::Room, Kind::Interface, Kind::Item, Kind::Sheet,
+                   Kind::Animation, Kind::Clip, Kind::Rig, Kind::Script, Kind::Audio, Kind::Font, Kind::Image})
+        CHECK(!s.choices(k).empty());
+    for (const auto& [key, file] : s.index()) {
+        if (file.kind > Kind::Clip) continue;
+        auto stamp = file.stamp;
+        auto doc = s.open(key);
+        REQUIRE(doc);
+        CHECK((*doc)->model.supported);
+        REQUIRE(s.save(key));
+        CHECK(*fs::fileStamp(s.absolute(key)) == stamp);
+        REQUIRE(s.close(key));
+    }
+    for (const auto& p : s.problems()) std::fprintf(stderr, "%s: %s\n", p.path.c_str(), p.message.c_str());
+    CHECK(s.problems().empty());
+}
+
+SCHUIMM_TEST(Editor_TextAndStructured)
+{
+    Example ex;
+    auto& s = ex.session;
+    auto doc = *s.open(start);
+    CHECK(*s.open("Rooms/./Start.room.json") == doc);
+    const auto original = doc->text;
+    REQUIRE(s.edit(start, "{\n  \"id\": 1, \"id\": 2}"));
+    CHECK(!doc->model.syntax.empty());
+    CHECK(!s.property(start, 0, Change::Set, "{}"));
+    CHECK(!s.close(start));
+    REQUIRE(s.undo());
+    CHECK(!doc->modified());
+    CHECK(doc->text == original);
+    REQUIRE(s.redo());
+    REQUIRE(s.save(start));
+    CHECK(get(s.absolute(start)) == doc->text);
+    REQUIRE(s.undo());
+    CHECK(doc->modified());
+    REQUIRE(s.edit(start, "{\n invalid"));
+    s.validate();
+    CHECK(!s.problems().empty());
+    CHECK(s.problems().front().line == 2);
+    REQUIRE(s.edit(start, R"({"version":2,"future":7})"));
+    CHECK(!doc->model.supported);
+    const std::string source = R"({ "version":1, "future": {"x":1.00}, "values":[1, 2], "id":"a" })";
+    REQUIRE(s.edit(start, source));
+    REQUIRE(s.property(start, locate(doc->model, "/id"), Change::Set, "\"b\""));
+    CHECK(doc->text.find(R"("future": {"x":1.00})") != std::string::npos);
+    REQUIRE(s.property(start, locate(doc->model, "/values/1"), Change::Up));
+    CHECK(doc->text.find("[2, 1]") != std::string::npos);
+    REQUIRE(s.property(start, locate(doc->model, "/values/0"), Change::Remove));
+    REQUIRE(s.property(start, locate(doc->model, "/values"), Change::Append, "3"));
+    CHECK(doc->text.find("[1, 3]") != std::string::npos);
+    CHECK(!s.property(start, 0, Change::Append, "2", "id"));
+    s.validate();
+    CHECK(!s.problems().empty());
+    REQUIRE(s.close(start, true));
+}
+
+SCHUIMM_TEST(Editor_Transactions)
+{
+    Example ex;
+    auto& s = ex.session;
+    auto game = *s.open(ex.project.game);
+    const auto before = game->text;
+    const std::string room = "Rooms/Café.room.json";
+    REQUIRE(s.create(room, initialSource(Kind::Room, "cafe"), true));
+    CHECK(s.index().at(room).registered);
+    REQUIRE(s.undo());
+    CHECK(!s.index().contains(room));
+    CHECK(game->text == before);
+    REQUIRE(s.redo());
+    REQUIRE(s.enrol(room, false));
+    CHECK(!s.index().at(room).reachable);
+    REQUIRE(s.enrol(room, true));
+    CHECK(!s.enrol(room, true));
+    REQUIRE(s.duplicate(room, "Other.room.json", "other"));
+    CHECK(!s.duplicate(room, "Bad.room.json", "cafe"));
+    auto open = *s.open(room);
+    CHECK(!s.erase(room));
+    CHECK(!s.erase(ex.project.game, true));
+    CHECK(!s.move("Rooms", "Rooms/More"));
+    CHECK(!s.move("Rooms", "../Elsewhere"));
+    CHECK(!s.folder("AUX"));
+    REQUIRE(s.folder("Maps"));
+    REQUIRE(s.move("Rooms", "Maps/rooms"));
+    CHECK(open->path == "Maps/rooms/Café.room.json");
+    CHECK(game->text.find("Maps/rooms/Start.room.json") != std::string::npos);
+    REQUIRE(s.undo());
+    CHECK(open->path == room);
+    REQUIRE(s.move("Rooms", "ROOMS"));
+    REQUIRE(s.undo());
+    s.failStep = [](std::size_t n) { return n == 3; };
+    const auto baseline = game->text;
+    CHECK(!s.move("Rooms", "Interior"));
+    CHECK(get(s.absolute(ex.project.game)) == baseline);
+    CHECK(fs::fileInfo(s.absolute(room)));
+    CHECK(!fs::fileInfo(s.absolute("Interior")));
+    s.failStep = {};
+    REQUIRE(s.erase("Rooms", true));
+    CHECK(open->missing);
+    REQUIRE(s.undo());
+    CHECK(!open->missing);
+    REQUIRE(s.redo());
+    REQUIRE(s.undo());
+    REQUIRE(s.move(room, "New.room.json"));
+    put(s.absolute("New.room.json"), "{}");
+    CHECK(!s.undo());
+    CHECK(get(s.absolute("New.room.json")) == "{}");
+    CHECK(!fs::fileInfo(s.absolute(room)));
+}
+
+SCHUIMM_TEST(Editor_ImportAndReferences)
+{
+    Example ex;
+    auto& s = ex.session;
+    auto file = path::join(ex.base, "Image.png");
+    put(file, "broken png");
+    const auto external = temporary();
+    REQUIRE(fs::createDirectory(path::join(external, "Nested")));
+    put(path::join(external, "Nested/Start.sch"), "func ready():");
+    REQUIRE(s.import({{external, "Source"}}));
+    CHECK(s.index().contains("Source/Nested/Start.sch"));
+    REQUIRE(s.undo());
+    CHECK(!s.index().contains("Source"));
+    REQUIRE(s.redo());
+    REQUIRE(s.folder("Images"));
+    REQUIRE(s.import({{file,"Images/Hero.png"}, {file,"Images/Two.png"}}));
+    CHECK(!s.import({{file,"Images/Hero.png"}}));
+    REQUIRE(s.undo());
+    REQUIRE(s.redo());
+    const std::string item = "Hero.item.json";
+    REQUIRE(s.create(item, R"({"id":"hero","version":1,"name":"Images/Hero.png","sprite":"Images/Hero.png"})"));
+    auto doc = *s.open(item);
+    REQUIRE(s.edit(item, "{"));
+    CHECK(!s.move("Images", "Art"));
+    REQUIRE(s.undo());
+    REQUIRE(s.move("Images", "Art"));
+    CHECK(doc->text.find(R"("name":"Images/Hero.png")") != std::string::npos);
+    CHECK(doc->text.find(R"("sprite":"Art/Hero.png")") != std::string::npos);
+    CHECK(!within("Images/ActorBackup/x", "Images/Actor"));
+    CHECK(analyse("a.actor.json", R"({"animations":{"idle":{"any":{"clip":"x.clip.json"}}}})").references.empty());
+    CHECK(analyse("a.clip.json", R"({"tracks":[{"property":"sprite","keyframes":[{"value":{"image":"a.png"}}]}]})").references.size() == 1);
+    REQUIRE(s.edit(item, R"({"sprite":"Art/Two.png"})"));
+    CHECK(!s.move("Art/Two.png", "Other.png"));
+}
+
+SCHUIMM_TEST(Editor_ExternalChangesAndRecovery)
+{
+    Example ex;
+    auto& s = ex.session;
+    auto doc = *s.open(start);
+    auto game = *s.open(ex.project.game);
+    put(s.absolute(start), "{\"version\":1}");
+    REQUIRE(s.refresh());
+    CHECK(doc->text == "{\"version\":1}");
+    REQUIRE(s.edit(start, "{broken"));
+    REQUIRE(s.edit(ex.project.game, game->text + "\n"));
+    REQUIRE(s.checkpoint());
+    put(s.absolute(start), "{\"external\":true}");
+    CHECK(!s.saveAll());
+    CHECK(!game->modified());
+    CHECK(doc->conflict && doc->modified());
+    auto records = s.recoveries();
+    REQUIRE(records && records->size() == 1);
+    Session second(ex.project, path::join(ex.base, "Recovery"));
+    REQUIRE(second.refresh());
+    REQUIRE(second.recover(records->front()));
+    CHECK(second.documents().at(start)->conflict);
+    CHECK(get(s.absolute(start)) == "{\"external\":true}");
+    REQUIRE(s.resolve(start, true));
+    CHECK(get(s.absolute(start)) == "{\"external\":true}");
+    REQUIRE(s.save(start));
+    CHECK(s.recoveries()->empty());
+    REQUIRE(fs::remove(s.absolute(start)));
+    REQUIRE(s.refresh());
+    CHECK(doc->missing);
+    REQUIRE(s.edit(start, "unfinished"));
+    REQUIRE(s.checkpoint());
+    CHECK(!s.save(start));
+    CHECK(!fs::fileInfo(s.absolute(start)));
+    Session third(ex.project, path::join(ex.base, "Recovery"));
+    REQUIRE(third.refresh());
+    REQUIRE(third.recover(s.recoveries()->front()));
+    CHECK(third.documents().at(start)->missing);
+    put(s.recoveries()->front().record, "{");
+    CHECK(s.recoveries()->front().path.empty());
+}
+
+SCHUIMM_TEST(Editor_Reconciliation)
+{
+    Example ex;
+    auto& s = ex.session;
+    const auto disk = get(ex.project.gameFile());
+    REQUIRE(fs::rename(s.absolute("Rooms"), s.absolute("Scenes")));
+    REQUIRE(s.refresh(true, {{"Rooms","Scenes",true}}));
+    CHECK(!s.moves().empty());
+    CHECK(get(ex.project.gameFile()) == disk);
+    REQUIRE(s.move("Rooms","Scenes",true));
+    REQUIRE(s.undo());
+    CHECK(get(ex.project.gameFile()) == disk);
+    CHECK(fs::fileInfo(s.absolute("Scenes/Start.room.json")));
+    REQUIRE(s.redo());
+    REQUIRE(fs::createDirectory(s.absolute("Build")));
+    put(s.absolute("Build/generated.room.json"), "{}");
+    put(s.absolute("Outside.schb"), "ignored");
+    put(s.absolute("Broken.item.json"), R"({"version":1,"sprite":"scenes/Start.room.json"})");
+#ifndef _WIN32
+    REQUIRE(::symlink(ex.project.assetRoot().c_str(), s.absolute("Cycle").c_str()) == 0);
+    CHECK(!s.create("Cycle/Escape.sch", "x"));
+#endif
+    REQUIRE(s.refresh());
+    CHECK(!s.index().contains("Cycle"));
+    CHECK(!s.index().contains("Build/generated.room.json"));
+    CHECK(!s.index().contains("Outside.schb"));
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) { return p.message.starts_with("Incorrect case"); }));
+    put(ex.project.descriptor, "{}");
+    CHECK(!s.refresh());
+    CHECK(!s.folder("Forbidden"));
+}
+
+SCHUIMM_TEST(Editor_RootProjectAndInterruption)
+{
+    const auto base = temporary();
+    const auto game = path::join(base, "Demo.game.json");
+    put(game, R"({"version":1,"id":"game","program":"Scripts/Game.schb","rooms":["Old.room.json"]})");
+    put(path::join(base, "Old.room.json"), R"({"version":1,"id":"room","size":{"width":320,"height":200},"script":"Room.sch"})");
+    put(path::join(base, "Room.sch"), "");
+    auto project = associateGame(path::join(base, "Demo.schuimm-project.json"), ".", "Demo.game.json");
+    REQUIRE(project);
+    Session s(*project);
+    REQUIRE(s.refresh());
+    CHECK(s.index().size() == 3);
+    CHECK(s.index().at("Old.room.json").kind == Kind::Room);
+    REQUIRE(s.move("Room.sch", "Script.sch"));
+    CHECK(s.source("Old.room.json").find("Script.sch") != std::string::npos);
+    CHECK(!s.move("Demo.game.json", "Moved.game.json"));
+    CHECK(!s.erase("Demo.schuimm-project.json", true));
+    auto original = get(game);
+    s.failStep = [&](std::size_t n) {
+        if (n != 3) return false;
+        put(game, "new external file"); // The pending rollback cannot overwrite this.
+        return true;
+    };
+    CHECK(!s.move("Old.room.json", "New.room.json"));
+    CHECK(get(game) == "new external file");
+    Session reopen(*project);
+    CHECK(!reopen.refresh());
+    bool preserved = false;
+    auto stores = fs::listDirectory(path::join(base, ".schuimm"));
+    REQUIRE(stores);
+    for (const auto& entry : *stores) {
+        auto folder = path::join(path::join(base, ".schuimm"), entry.name);
+        auto files = fs::listDirectory(folder);
+        REQUIRE(files);
+        for (const auto& f : *files)
+            if (get(path::join(folder, f.name)) == original) preserved = true;
+    }
+    CHECK(preserved);
+}
+
+SCHUIMM_TEST(Editor_Fingerprint)
+{
+    Example ex;
+    auto& s = ex.session;
+    auto doc = *s.open(start);
+    const auto game = get(ex.project.gameFile());
+    put(s.absolute("Copy.room.json"), doc->text);
+    REQUIRE(fs::remove(s.absolute(start)));
+    REQUIRE(s.refresh());
+    REQUIRE(s.moves().size() == 1);
+    CHECK(!s.moves().front().reliable);
+    CHECK(s.moves().front().to == "Copy.room.json");
+    CHECK(get(ex.project.gameFile()) == game);
+    CHECK(!s.save(start));
+    CHECK(!s.close(start, false));
+    CHECK(doc->missing && !doc->modified());
+    REQUIRE(s.move(start, "Copy.room.json", true));
+    CHECK(!doc->missing);
+    CHECK(get(ex.project.gameFile()) != game);
+}
+
+SCHUIMM_TEST(Editor_AmbiguousMove)
+{
+    Example ex;
+    auto& s = ex.session;
+    const auto original = get(s.absolute(start));
+    auto doc = *s.open(start);
+    REQUIRE(s.edit(start, original + "\n"));
+    put(s.absolute("Copy.room.json"), original);
+    put(s.absolute("Other.room.json"), original);
+    REQUIRE(fs::remove(s.absolute(start)));
+    REQUIRE(s.refresh());
+    REQUIRE(!s.moves().empty());
+    CHECK(s.moves().front().to.empty());
+    CHECK(doc->modified() && doc->missing);
+    REQUIRE(s.checkpoint());
+    REQUIRE(s.move(start, "Other.room.json", true));
+    auto copies = s.recoveries();
+    REQUIRE(copies && copies->size() == 1);
+    CHECK(copies->front().path == doc->path);
+    CHECK(copies->front().text == doc->text);
+    CHECK(doc->path == "Other.room.json");
+    CHECK(doc->modified() && !doc->missing);
+    CHECK(get(s.absolute(doc->path)) == original);
+    REQUIRE(s.undo());
+    CHECK(doc->path == "Other.room.json");
+    CHECK(fs::fileInfo(s.absolute(doc->path)));
+    REQUIRE(s.undo());
+    CHECK(doc->text == original);
+    REQUIRE(s.redo());
+    REQUIRE(s.redo());
+    CHECK(doc->modified() && !doc->missing);
+}
+
+SCHUIMM_TEST(Editor_ProtectedExternalChange)
+{
+    Example ex;
+    auto& s = ex.session;
+    REQUIRE(s.create("Future.actor.json", R"({"version":77})"));
+    CHECK(!s.move(start, "Test.room.json"));
+    REQUIRE(s.erase("Future.actor.json", true));
+    auto d = *s.open(start);
+    REQUIRE(s.edit(start, d->text + "\n"));
+    auto other = loadProject(path::join(ex.base, "Missing.schuimm-project.json"));
+    CHECK(!other);
+    CHECK(d->modified());
+    CHECK(!s.move(start, "Other.room.json"));
+    put(s.absolute("Rooms/External.sch"), "external");
+    CHECK(!s.erase("Rooms", true));
+    CHECK(get(s.absolute("Rooms/External.sch")) == "external");
+    REQUIRE(s.save(start));
+    REQUIRE(s.refresh());
+    REQUIRE(s.erase("Rooms", true));
+    REQUIRE(s.undo());
+    CHECK(get(s.absolute("Rooms/External.sch")) == "external");
+}
+
+SCHUIMM_TEST(Editor_SchemaPositions)
+{
+    using Pair = std::pair<const char*, const char*>;
+    for (const auto& [file, text] : std::initializer_list<Pair>{
+        {"a.game.json", R"({"export":{"icon":"a.png"}})"},
+        {"a.room.json", R"({"objects":[{"animation_resources":{"run":"a.anim.json"}}]})"},
+        {"a.interface.json", R"({"layers":[{"sprite":"a.png"}]})"},
+        {"a.item.json", R"({"script":"Item.sch"})"},
+        {"a.actor.json", R"({"animation_resources":{"idle":"a.anim.json"}})"},
+        {"a.sprites.json", R"({"pages":{"p":"a.png"}})"},
+        {"a.anim.json", R"({"clips":{"idle":{"frames":[{"image":"a.png"}]}}})"},
+        {"a.rig.json", R"({"nodes":[{"sprite":{"image":"a.png"}}]})"},
+        {"a.clip.json", R"({"spritesheets":{"p":"a.sprites.json"}})"}})
+        CHECK(analyse(file, text).references.size() == 1);
+    auto rigged = analyse("a.actor.json", R"({"rig":"a.rig.json","animations":{"idle":{"east":{"clip":"a.clip.json"}}}})");
+    CHECK(rigged.references.size() == 2);
+    CHECK(analyse("a.game.json", R"({"program":"Game.schb","speech":{"font":"file.ttf"}})").references.empty());
+}
+
+
+SCHUIMM_TEST(Editor_IndependentRecovery)
+{
+    Example ex;
+    auto& first = ex.session;
+    const auto game = ex.project.game;
+    REQUIRE(first.open(game));
+    REQUIRE(first.edit(game, "deferred"));
+    REQUIRE(first.checkpoint());
+    Session next(ex.project, path::join(ex.base, "Recovery"));
+    REQUIRE(next.refresh());
+    const auto old = next.recoveries(true)->front();
+    const auto original = get(next.absolute(game));
+    auto active = *next.open(game);
+    REQUIRE(next.edit(game, "current"));
+    put(next.absolute("Z.item.json"), "{}");
+    REQUIRE(next.refresh());
+    for (const auto& file : {start, std::string("Z.item.json")}) {
+        REQUIRE(next.open(file));
+        REQUIRE(next.edit(file, file));
+    }
+    REQUIRE(next.checkpoint());
+    REQUIRE(next.recoveries()->size() == 4);
+    REQUIRE(next.recoveries(true)->size() == 1);
+    CHECK(!next.recover(old));
+    CHECK(active->text == "current");
+    REQUIRE(next.recover(old, true));
+    CHECK(active == next.documents().at(game));
+    CHECK(active->text == "deferred");
+    auto deferred = *next.recoveries(true);
+    REQUIRE(deferred.size() == 1);
+    CHECK(deferred.front().text == "current");
+    CHECK(!next.discardRecovery(old));
+    REQUIRE(next.discardRecovery(deferred.front()));
+    CHECK(next.recoveries(true)->empty());
+    CHECK(get(next.absolute(game)) == original);
+
+    // Block the first checkpoint target with a directory. Later files must
+    // still get their newer buffers, including when a record cannot be read.
+    REQUIRE(game < start);
+    REQUIRE(fs::remove(old.record));
+    REQUIRE(fs::createDirectory(old.record));
+    REQUIRE(next.edit(game, "blocked"));
+    REQUIRE(next.edit(start, "second"));
+    REQUIRE(next.edit("Z.item.json", "third"));
+    CHECK(!next.checkpoint());
+    auto copies = *next.recoveries();
+    CHECK(std::ranges::any_of(copies, [](const auto& r) { return r.path == start && r.text == "second"; }));
+    CHECK(std::ranges::any_of(copies, [](const auto& r) { return r.path == "Z.item.json" && r.text == "third"; }));
+}
+
+SCHUIMM_TEST(Editor_RelocatedConflict)
+{
+    Example ex;
+    auto& s = ex.session;
+    auto doc = *s.open(start);
+    const auto game = get(ex.project.gameFile());
+    const auto original = doc->text;
+    const std::string target = "Moved.room.json";
+    REQUIRE(s.edit(start, original + "\n"));
+    REQUIRE(s.checkpoint());
+    REQUIRE(fs::rename(s.absolute(start), s.absolute(target)));
+    put(s.absolute(target), original + " ");
+    REQUIRE(s.refresh(true, {{start, target, true}}));
+    REQUIRE(s.confirmRelocation(start, target));
+    CHECK(s.documents().at(target) == doc);
+    CHECK(doc->conflict && doc->modified() && !doc->missing);
+    CHECK(doc->text == original + "\n");
+    CHECK(doc->baseline == original);
+    CHECK(!s.save(target));
+    CHECK(!s.move(start, target, true));
+    CHECK(get(ex.project.gameFile()) == game);
+    CHECK(get(s.absolute(target)) == original + " ");
+    auto copies = *s.recoveries();
+    REQUIRE(copies.size() == 1);
+    CHECK(copies.front().path == target && copies.front().text == doc->text);
+    REQUIRE(s.resolve(target, true));
+    REQUIRE(s.save(target));
+    REQUIRE(s.move(start, target, true));
+    CHECK(get(s.absolute(target)) == original + "\n");
+    CHECK(get(ex.project.gameFile()).find(target) != std::string::npos);
+    REQUIRE(s.undo());
+    CHECK(doc->path == target && get(ex.project.gameFile()) == game);
+
+    REQUIRE(fs::rename(s.absolute(target), s.absolute(start)));
+    put(s.absolute(start), original + "  ");
+    REQUIRE(s.refresh());
+    REQUIRE(s.confirmRelocation(target, start));
+    CHECK(doc->text == original + "  " && !doc->conflict && !doc->modified());
+}
+
+SCHUIMM_TEST(Editor_StrictNamesAndDiagnosticPointers)
+{
+    Example ex;
+    auto& s = ex.session;
+    for (int i = 0; i <= static_cast<int>(Kind::Clip); ++i) {
+        const auto kind = static_cast<Kind>(i);
+        CHECK(classify("Assets/Test" + suffix(kind)) == kind);
+        CHECK(classify("Assets/" + suffix(kind)) == Kind::Other);
+    }
+    CHECK(classify("Test.ROOM.json") == Kind::Other);
+    put(s.absolute("Generic.json"), get(s.absolute(start)));
+    put(ex.project.gameFile(), R"({"version":1,"id":"game","program":"Scripts/Game.schb","rooms":["Generic.json"]})");
+    REQUIRE(s.refresh());
+    CHECK(s.index().at("Generic.json").kind == Kind::Other);
+    CHECK(!s.index().at("Generic.json").registered);
+    CHECK(!s.enrol("Generic.json", true));
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) {
+        return p.pointer == "/rooms/0" && p.message.find(".room.json") != std::string::npos;
+    }));
+    REQUIRE(s.open(start));
+    REQUIRE(s.edit(start, R"({"version":1,"id":"start","size":{"width":320,"height":200},
+        "objects":[{"id":"a","position":[0,0]},{"id":"b","position":[0,0]},{"id":"c","position":false}]})"));
+    s.validate();
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) {
+        return p.path == start && p.pointer == "/objects/2/position";
+    }));
+    REQUIRE(s.edit(start, R"({"version":1,"extra.a/b~c":true})"));
+    s.validate();
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) {
+        return p.path == start && p.pointer == "/extra.a~1b~0c";
+    }));
+}
+
+SCHUIMM_TEST(Editor_ScriptDocuments)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string file = "Scripts/Game.sch";
+    auto doc = *s.open(file);
+    CHECK(*s.open(file) == doc);
+    auto room = *s.open(start);
+    const auto unchanged = fs::fileStamp(s.absolute(file));
+    REQUIRE(s.save(file));
+    CHECK(*fs::fileStamp(s.absolute(file)) == *unchanged);
+    const std::string invalid = "func café(:\r\n\tprint(\"半";
+    REQUIRE(s.edit(file, invalid));
+    REQUIRE(s.edit(start, room->text + " "));
+    REQUIRE(s.checkpoint());
+    CHECK(s.recoveries()->size() == 2);
+    Session next(ex.project, path::join(ex.base, "Recovery"));
+    REQUIRE(next.refresh());
+    auto copies = *next.recoveries(true);
+    for (const auto& copy : copies) {
+        if (copy.path == file) REQUIRE(next.recover(copy));
+    }
+    CHECK(next.source(file) == invalid);
+    CHECK(next.documents().at(file)->modified());
+    CHECK(next.recoveries(true)->size() == 1);
+    CHECK(!s.close(file));
+    REQUIRE(s.saveAll());
+    CHECK(!room->modified() && !doc->modified());
+    CHECK(get(s.absolute(file)) == invalid);
+    REQUIRE(s.undo());
+    CHECK(room->modified() && !doc->modified());
+    REQUIRE(s.undo());
+    CHECK(doc->modified());
+    REQUIRE(s.redo());
+    CHECK(!doc->modified() && doc->text == invalid);
+    REQUIRE(s.close(file));
+    CHECK(room->modified());
+}
+
+SCHUIMM_TEST(Editor_ScriptRelocation)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string name = "Scripts/Game.sch", moved = "Scripts/Été game.sch", other = "Other.sch";
+    auto doc = *s.open(name);
+    const auto disk = doc->text;
+    REQUIRE(s.edit(name, disk + "# unsaved"));
+    REQUIRE(s.checkpoint());
+    REQUIRE(s.move(name, moved));
+    CHECK(doc == *s.open(moved));
+    CHECK(doc->modified() && doc->text == disk + "# unsaved");
+    CHECK(get(s.absolute(moved)) == disk);
+    CHECK(get(ex.project.gameFile()).find(moved) != std::string::npos);
+    REQUIRE(s.undo());
+    CHECK(doc->path == name && doc->modified());
+    REQUIRE(s.undo());
+    CHECK(doc->text == disk);
+    REQUIRE(s.redo());
+    REQUIRE(s.redo());
+    REQUIRE(fs::rename(s.absolute(moved), s.absolute(other)));
+    put(s.absolute(other), "# changed");
+    REQUIRE(s.refresh());
+    CHECK(doc->missing && !s.save(moved));
+    REQUIRE(s.confirmRelocation(moved, other));
+    CHECK(doc->path == other && doc->modified() && doc->conflict);
+    CHECK(!s.save(other));
+    CHECK(!s.move(moved, other, true));
+    CHECK(get(s.absolute(other)) == "# changed");
+    REQUIRE(s.resolve(other, false));
+    CHECK(doc->text == "# changed" && !doc->modified());
+    REQUIRE(s.move(moved, other, true));
+    put(s.absolute(other), "func fresh():\n\tpass\n");
+    REQUIRE(s.refresh());
+    CHECK(doc->script.outline.size() == 1 && doc->script.outline.front().name == "fresh");
+    REQUIRE(fs::remove(s.absolute(other)));
+    REQUIRE(s.refresh());
+    CHECK(doc->missing && !s.close(other));
+}
+
+SCHUIMM_TEST(Editor_ScriptAnalysis)
+{
+    const std::string code =
+        "# object fake:\r\nvar x: string = \"# func no():\"\r\n"
+        "enum State:\n\tON\n\tOFF\nfunc begin():\n\tif True:\n\t\tspawn other(2.5)\n"
+        "room:\n\tvar y: int = 0\n\tfunc ready():\n\t\tpass\n"
+        "actor:\n\tfunc enter():\n\t\tpass\nitem:\n\tfunc use():\n\t\tpass\n"
+        "interface:\n\tfunc init():\n\t\tpass\nobject lamp:\n\tfunc click():\n\t\tpass\nfunc partial(";
+    auto info = inspectScript("Test.sch", code);
+    CHECK(nextIndent("\tif True: # comment") == "\t\t");
+    CHECK(nextIndent("\tprint(\"#:\")") == "\t");
+    REQUIRE(info.outline.size() == 17);
+    CHECK(info.outline[0].name == "x" && info.outline[0].line == 2);
+    CHECK(info.outline[2].parent == 1 && info.outline[2].name == "ON");
+    CHECK(info.outline[6].parent == 5 && info.outline[7].kind == "handler");
+    CHECK(info.outline.back().name == "partial");
+    CHECK(info.folds[5].header && info.folds[6].header && info.folds[7].level == 2);
+    for (const auto& symbol : info.outline)
+        CHECK(code.substr(static_cast<std::size_t>(symbol.offset), symbol.name.size()) == symbol.name);
+    for (const auto ink : {Ink::Keyword, Ink::Literal, Ink::Number, Ink::Declaration, Ink::Comment, Ink::String, Ink::Type})
+        CHECK(std::ranges::any_of(info.spans, [ink](const auto& span) { return span.ink == ink; }));
+    const auto options = suggestions(info, "");
+    for (auto item : {"func", "spawn", "vec2", "Direction.NORTH_EAST", "begin", "change_room", "print"})
+        CHECK(std::ranges::find(options, item) != options.end());
+    CHECK(std::ranges::find(options, "def") == options.end());
+    CHECK(signatures("change_room").find('\n') != std::string::npos);
+    CHECK(!inspectScript("A.sch", "var name: string = 'unfinished").issues.empty());
+}
+
+SCHUIMM_TEST(Editor_ScriptReplaceAll)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string name = "Scripts/Game.sch";
+    auto doc = *s.open(name);
+    REQUIRE(s.edit(name, "# 星星\r\n# 星"));
+    REQUIRE(s.replaceAll(name, "星", "é"));
+    CHECK(doc->text == "# éé\r\n# é");
+    REQUIRE(s.undo());
+    CHECK(doc->text == "# 星星\r\n# 星");
+    REQUIRE(s.edit(name, std::string(4096, 'a')));
+    CHECK(!s.replaceAll(name, "a", std::string(4096, 'b')));
+    CHECK(doc->text == std::string(4096, 'a'));
+    REQUIRE(s.undo());
+    CHECK(doc->text == "# 星星\r\n# 星");
+}
+
+SCHUIMM_TEST(Editor_ScriptSearchAndDiagnostics)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string name = "Scripts/Game.sch";
+    const std::string source = "# 🌙\r\n\tprint(\"星 café CAFÉ cafe Cafeteria\")";
+    put(s.absolute("closed.sch"), "# Cafe");
+    REQUIRE(fs::createDirectory(s.absolute("Build")));
+    put(s.absolute("Build/generated.sch"), "cafe");
+    REQUIRE(s.refresh());
+    auto doc = *s.open(name);
+    REQUIRE(s.edit(name, source));
+    auto room = *s.open(start);
+    REQUIRE(s.edit(start, "{\"label\":\"CAFE\"}"));
+    CHECK(s.search("cafe", false, false).size() == 4);
+    CHECK(s.search("cafe", false, true).size() == 3);
+    CHECK(s.search("cafe", true, true).size() == 1);
+    CHECK(s.search("cafe", false, false, [] { return true; }).empty());
+    auto matches = s.search("星", true, false);
+    REQUIRE(matches.size() == 1);
+    auto issue = matches.front();
+    CHECK(issue.line == 2 && issue.length == 3);
+    CHECK(sourceOffset(source, issue) == source.find("星"));
+    ++issue.column;
+    CHECK(!sourceOffset(source, issue));
+    issue.column = 0;
+    CHECK(!sourceOffset(source, issue));
+    issue = matches.front();
+    issue.line = 100;
+    CHECK(!sourceOffset(source, issue));
+    issue = matches.front();
+    issue.severity = Severity::Warning;
+    issue.message = "Synthetic warning";
+    auto unsafe = issue;
+    unsafe.path = "../Outside.sch";
+    s.setCompilerProblems(1, {issue, unsafe});
+    s.validate();
+    const auto compiler = [](const auto& p) { return p.origin == Origin::Compiler; };
+    CHECK(std::ranges::count_if(s.problems(), compiler) == 2);
+    REQUIRE(s.edit(name, "var broken: string = '"));
+    s.validateScripts();
+    CHECK(!sourceOffset(doc->text, issue));
+    REQUIRE(std::ranges::count_if(s.problems(), compiler) == 1);
+    CHECK(std::ranges::find_if(s.problems(), compiler)->path == unsafe.path);
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) { return p.origin == Origin::Lexer; }));
+    CHECK(std::ranges::any_of(s.problems(), [](const auto& p) { return p.origin == Origin::Resource; }));
+    CHECK(room->modified());
+}
+
+SCHUIMM_TEST(Editor_SavedScriptMoveHistory)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string original = "Scripts/Game.sch", moved = "Scripts/Main.sch";
+    auto doc = *s.open(original);
+    const auto initial = doc->text;
+    REQUIRE(s.edit(original, "# mine"));
+    REQUIRE(s.move(original, moved));
+    REQUIRE(s.save(moved));
+    REQUIRE(s.undo());
+    CHECK(doc->path == original && !doc->modified());
+    CHECK(get(s.absolute(original)) == "# mine");
+    CHECK(get(ex.project.gameFile()).contains(original));
+    REQUIRE(s.undo());
+    CHECK(doc->text == initial && doc->modified());
+    REQUIRE(s.save(original));
+    REQUIRE(s.redo());
+    REQUIRE(s.redo());
+    CHECK(doc->path == moved && doc->modified() && get(s.absolute(moved)) == initial);
+    REQUIRE(s.saveAll());
+    put(s.absolute(moved), "# external");
+    CHECK(!s.undo());
+    CHECK(get(s.absolute(moved)) == "# external");
+    CHECK(get(ex.project.gameFile()).contains(moved));
+}
+
+SCHUIMM_TEST(Editor_DiscardMovedScriptHistory)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string original = "Scripts/Game.sch", moved = "Scripts/Main.sch";
+    auto room = *s.open(start);
+    REQUIRE(s.edit(start, room->text + "\n"));
+    auto doc = *s.open(original);
+    REQUIRE(s.edit(original, "# first"));
+    REQUIRE(s.move(original, moved));
+    REQUIRE(s.edit(moved, "# next"));
+    REQUIRE(s.undo());
+    REQUIRE(s.close(moved, true));
+    CHECK(s.historyLabel(true).empty());
+    REQUIRE(s.undo());
+    REQUIRE(s.undo());
+    CHECK(!room->modified() && s.historyLabel(false).empty());
+    REQUIRE(s.redo());
+    REQUIRE(s.redo());
+    CHECK((*s.open(moved))->text == doc->baseline);
+}
+
+SCHUIMM_TEST(Editor_SavedScriptFolderHistory)
+{
+    Example ex;
+    auto& s = ex.session;
+    put(s.absolute("Scripts/Other.sch"), "# other");
+    REQUIRE(s.refresh());
+    REQUIRE(s.open("Scripts/Game.sch"));
+    REQUIRE(s.edit("Scripts/Game.sch", "# saved"));
+    REQUIRE(s.move("Scripts", "Source"));
+    REQUIRE(s.move("Source/Game.sch", "Source/Main.sch"));
+    put(s.absolute("Source/Other.sch"), "# external");
+    REQUIRE(s.save("Source/Main.sch"));
+    REQUIRE(s.undo());
+    CHECK(!s.undo());
+    CHECK(get(s.absolute("Source/Other.sch")) == "# external");
+    put(s.absolute("Source/Other.sch"), "# other");
+    REQUIRE(s.undo());
+    CHECK(get(s.absolute("Scripts/Game.sch")) == "# saved");
+}
+
+SCHUIMM_TEST(Editor_BuildProblems)
+{
+    Example ex;
+    auto& s = ex.session;
+    const std::string name = "Scripts/Game.sch";
+    auto doc = *s.open(name);
+    REQUIRE(s.edit(name, std::string(256 * 1024 + 1, ' ')));
+    s.validateScripts();
+    CHECK(s.severity(name) == Severity::Info && !s.needsSaveConfirmation(*doc));
+    Problem script{name, "Unknown revision", {}, 1, 1};
+    script.severity = Severity::Warning;
+    Problem room{start, "Check width", "/size/width"};
+    room.revision = sourceRevision(s.source(start));
+    put(s.absolute("Image.png"), "data");
+    REQUIRE(s.refresh());
+    s.setCompilerProblems(5, {script, room, {"Image.png", "Invalid media", {}},
+                              {"Missing.actor.json", "File missing", {}}, {{}, "Build failed", {}}});
+    s.setCompilerProblems(4, {});
+    s.validate();
+    const auto compiler = [](const auto& p) { return p.origin == Origin::Compiler; };
+    REQUIRE(std::ranges::count_if(s.problems(), compiler) == 5);
+    for (const auto& p : s.problems()) {
+        if (!compiler(p)) continue;
+        CHECK(p.build == 5);
+        if (p.path == name) CHECK(!p.revision && !sourceOffset(doc->text, p));
+        if (p.path == start) CHECK(p.pointer == room.pointer && p.revision == room.revision);
+    }
+    CHECK(s.severity(name) == Severity::Warning && !s.needsSaveConfirmation(*doc));
+    REQUIRE(s.open(start));
+    REQUIRE(s.edit(start, s.source(start) + "\n"));
+    CHECK(std::ranges::count_if(s.problems(), compiler) == 4);
+    script.severity = Severity::Error;
+    script.revision = sourceRevision(doc->text);
+    s.setCompilerProblems(6, {script});
+    CHECK(s.needsSaveConfirmation(*doc));
+    REQUIRE(s.edit(name, "# changed"));
+    s.setCompilerProblems(7, {script});
+    CHECK(std::ranges::none_of(s.problems(), compiler));
+    CHECK(!s.needsSaveConfirmation(*doc));
+}
+
+SCHUIMM_TEST(Editor_BackgroundInventory)
+{
+    Example example;
+    auto& session = example.session;
+    auto opened = session.open(start);
+    REQUIRE(opened);
+    auto finish = [&] {
+        const auto limit = std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        while (session.scanning() && std::chrono::steady_clock::now()<limit) {
+            REQUIRE(session.pollScan());
+            std::this_thread::yield();
+        }
+        REQUIRE(!session.scanning());
+    };
+    const auto original = (*opened)->text;
+    REQUIRE(session.startScan(true));
+    CHECK(!session.startScan(false));
+    REQUIRE(session.edit(start,original+" "));
+    put(session.absolute(start),original+"\n");
+    finish();
+    CHECK((*opened)->text == original+" " && !(*opened)->conflict);
+    REQUIRE(session.startScan(false,{start}));
+    finish();
+    CHECK((*opened)->conflict && (*opened)->text == original+" ");
+    put(session.absolute(start),original);
+    REQUIRE(session.startScan(true));
+    session.cancelScan();
+    finish();
+    CHECK((*opened)->conflict);
+    REQUIRE(session.startScan(true));
+    finish();
+    CHECK(!(*opened)->conflict && (*opened)->modified());
+    {
+        Example closing;
+        REQUIRE(closing.session.startScan(true));
+    }
+    Example replacement;
+    CHECK(!replacement.session.scanning());
+}
+
+#ifndef _WIN32
+#include "Platform/FileSystem/Transfer.h"
+SCHUIMM_TEST(Editor_ExclusiveCopyFallback)
+{
+    struct Reset { ~Reset() { fs::simulateUnsupportedRename(false); } } reset;
+    fs::simulateUnsupportedRename(true);
+    Example example;
+    auto& session = example.session;
+    const auto source = session.absolute(start);
+    const auto bytes = get(source);
+    fs::AtomicWriteOptions options;
+    options.createOnly = true;
+    auto copied = fs::writeFileAtomically(path::join(example.base,"exclusive"),{},options);
+    REQUIRE(copied && !copied->atomic);
+    CHECK(!fs::writeFileAtomically(source,{},options));
+    CHECK(get(source)==bytes);
+    REQUIRE(session.refresh());
+    auto moved = session.move("Rooms","Scenes");
+    if (!moved) std::fprintf(stderr,"Move: %s\n",moved.error().message.c_str());
+    REQUIRE(moved);
+    REQUIRE(session.undo());
+    CHECK(get(source)==bytes);
+    auto target = session.absolute("occupied");
+    put(target,"keep");
+    CHECK(!fs::rename(source,target));
+    CHECK(get(source)==bytes && get(target)=="keep");
+    REQUIRE(fs::remove(target));
+    REQUIRE(::symlink(source.c_str(),target.c_str())==0);
+    CHECK(!fs::rename(source,target));
+    CHECK(get(source)==bytes);
+    REQUIRE(::unlink(target.c_str())==0);
+}
+#endif

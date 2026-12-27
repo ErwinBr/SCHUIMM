@@ -103,7 +103,7 @@ order and captures button targets when the native transition arrives.
 | `Applications/EngineDemo` | `EngineDemo` | composition root, demo scene and assets, demo scripts, self-test |
 | `Applications/ActorDemo` | `ActorDemo` | script-authored point-and-click controls, persistent interfaces, inventory and item cursors, with actor animation and room lifetime |
 | `Applications/ScriptCompiler` | `schuimmc` | command-line script compiler with debug dumps |
-| `Applications/GamePlayer` | `schuimm_game_player` (library) | the launcher of an exported game: runs one game file, no debugging tools ([Releasing.md](Releasing.md)); `schuimm_export_game` (`cmake/SchuimmExport.cmake`) builds a branded executable from it |
+| `Applications/GamePlayer` | `schuimm_game_player` (library) | the launcher of an exported game: runs one game file, no debugging tools ([Releasing.md](Releasing.md)); `schuimm_export_game` (`cmake/SchuimmExport.cmake`) builds a branded executable from it. [DevKit exports](../DevKit/Export.md) use a precompiled ReleasePlayer linked to the same library |
 | `Applications/ScriptRunner` | `schuimm-run` | headless bytecode runner (runtime only) |
 | `ThirdParty` | `schuimm_zlib`, `schuimm_png`, `schuimm_freetype`, `schuimm_miniaudio`, `schuimm_json` | vendored libraries (the C libraries and the header-only nlohmann/json), each used privately by one engine library ([README](../../ThirdParty/README.md)) |
 
@@ -280,3 +280,11 @@ that could overflow), never through locks (see [Audio.md](Audio.md#threading-mod
   `GetDpiForWindow`, `SetProcessDpiAwareness`) are resolved at run time with fallbacks.
 * **Units:** window sizes and mouse positions are *logical* units (points on macOS, 96-DPI units
   on Windows, pixels on X11); framebuffer sizes are always physical pixels.
+
+## Development Kit
+
+The [DevKit](../DevKit/Architecture.md) is a separate wxWidgets application. Its headless
+Editor Core reuses the resource and filesystem libraries. The [embedded preview](../DevKit/EmbeddedRendering.md)
+hosts the engine renderer inside a wx-owned surface. The [build controller](../DevKit/Playtesting.md)
+launches the bundled host compiler and development player as separate processes.
+Both tools and the game runtime build independently of wxWidgets.

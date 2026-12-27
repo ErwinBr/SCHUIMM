@@ -1,4 +1,5 @@
 #include "Room/ActorResourceLoader.h"
+#include "Resource/ResourceName.h"
 #include "Room/AppearanceLoader.h"
 
 #include "Core/Common/StringBuilder.h"
@@ -179,6 +180,8 @@ private:
             SCHUIMM_JSON_TRY(checkName(item.key(), itemPath, "animation resource"));
             std::optional<AssetPath> asset;
             SCHUIMM_JSON_TRY(readAssetPath(item.value(), itemPath, asset));
+            if (!hasResourceSuffix(asset->view(), ".anim.json"))
+                return fail(itemPath, "expected a file ending in .anim.json");
             auto resource = animations_(*asset);
             if (!resource) {
                 return makeError(resource.error().code, concat(source(), ": ", itemPath, ": ", resource.error().message));
@@ -192,7 +195,7 @@ private:
     {
         std::optional<AssetPath> asset;
         SCHUIMM_JSON_TRY(readAssetPath(value, path, asset));
-        if (!asset->view().ends_with(".rig.json")) {
+        if (!hasResourceSuffix(asset->view(), ".rig.json")) {
             return fail(path, concat("must name a rig (*.rig.json), found '", asset->view(), "'"));
         }
         if (!rigs_.rigs || !rigs_.clips) return fail(path, "rigs cannot be loaded here");
@@ -207,7 +210,7 @@ private:
     {
         std::optional<AssetPath> asset;
         SCHUIMM_JSON_TRY(readAssetPath(value, path, asset));
-        if (!asset->view().ends_with(".clip.json")) {
+        if (!hasResourceSuffix(asset->view(), ".clip.json")) {
             return fail(path, concat("must name a keyframe clip (*.clip.json), found '", asset->view(), "'"));
         }
         out.clipName = std::string(asset->view());
@@ -349,6 +352,8 @@ private:
 Result<ActorResource> decodeActorResource(std::span<const std::byte> data, std::string_view sourceName,
                                           const AnimationResolver& animations, const RigResolvers& rigs)
 {
+    if (!hasResourceSuffix(sourceName, ".actor.json"))
+        return makeError(ErrorCode::InvalidData, std::string(sourceName) + ": expected a .actor.json filename");
     const Decoder decoder(sourceName, animations, rigs);
     return json::decodeDocument<ActorResource>(decoder, data,
                                                [&decoder](const Json& root) { return decoder.decodeRoot(root); });

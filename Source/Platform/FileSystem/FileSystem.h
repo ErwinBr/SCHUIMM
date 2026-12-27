@@ -76,14 +76,21 @@ struct AtomicWriteOptions {
     std::function<Status(std::string_view temporaryPath)> verify;
     // Test seam: called before each step; an error fails the write at that step.
     std::function<Status(AtomicWriteStep)> beforeStep;
+    // Publish only if the destination is still absent at commit time.
+    bool createOnly = false;
 };
 
 struct AtomicWriteOutcome {
     // A failure after the file was put in place (the directory sync): the new file is the file at
     // the path, but the replacement may not survive a power loss.
     std::optional<Error> durabilityWarning;
+    bool atomic = true; // False for exclusive copy publication.
 };
 
+// createOnly on volumes without exclusive rename or hard links uses an
+// exclusive verified copy. Readers can observe partial creation. On failure
+// inspect the incomplete destination before retrying. Ordinary replacement
+// retains the atomic contract below.
 // Replaces the file at `path` with `data` so that the path holds either the old or the complete
 // new contents, never a mixture: a new temporary file in the same directory is written, flushed
 // to the device (F_FULLFSYNC on macOS, fsync elsewhere, FlushFileBuffers on Windows), closed,
@@ -92,9 +99,9 @@ struct AtomicWriteOutcome {
 [[nodiscard]] Result<AtomicWriteOutcome> writeFileAtomically(std::string_view path, std::span<const std::byte> data,
                                                              const AtomicWriteOptions& options = {});
 
-// Creates one directory. Succeeds if it already exists as a directory; AlreadyExists if a
+// Creates one directory. Unless exclusive, accepts an existing directory; AlreadyExists if a
 // non-directory is in the way; NotFound if the parent does not exist.
-[[nodiscard]] Status createDirectory(std::string_view path);
+[[nodiscard]] Status createDirectory(std::string_view path, bool exclusive = false);
 
 // Creates a directory and all missing parents.
 [[nodiscard]] Status createDirectories(std::string_view path);
@@ -103,8 +110,9 @@ struct AtomicWriteOutcome {
 [[nodiscard]] Status remove(std::string_view path);
 
 // Renames (moves) a file or directory within one volume. Nothing may be at `to` yet
-// (AlreadyExists); NotFound if `from` is missing. The rename itself is atomic: the entry is at
-// one of the two paths, never both or neither.
+// (AlreadyExists), NotFound if the source is missing. Native exclusive rename is atomic.
+// Without exclusive rename this can copy, verify and retire the original.
+// An interrupted operation may leave both paths. Inspect before recovery.
 [[nodiscard]] Status rename(std::string_view from, std::string_view to);
 
 // Absolute path of the running executable (on macOS the binary inside the .app bundle).

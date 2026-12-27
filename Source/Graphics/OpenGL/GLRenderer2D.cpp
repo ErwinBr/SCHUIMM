@@ -502,6 +502,7 @@ Result<std::unique_ptr<GLTexture>> GLRenderer2D::makeTexture(const TextureDescri
 
 Result<std::unique_ptr<Texture>> GLRenderer2D::createTexture(const TextureDescription& description)
 {
+    if (!gl_.activate()) return makeError(ErrorCode::GraphicsFailure, "Cannot activate OpenGL context");
     auto texture = makeTexture(description, &liveTextures_);
     if (!texture) {
         return std::unexpected(texture.error());
@@ -512,6 +513,7 @@ Result<std::unique_ptr<Texture>> GLRenderer2D::createTexture(const TextureDescri
 Status GLRenderer2D::updateTexture(Texture& texture, TextureRegion region, std::span<const std::uint8_t> pixels,
                                    std::size_t rowStride, AlphaMode alphaMode)
 {
+    if (!gl_.activate()) return makeError(ErrorCode::GraphicsFailure, "Cannot activate OpenGL context");
     auto& glTexture = static_cast<GLTexture&>(texture);
     if (glTexture.usage() != TextureUsage::Dynamic) {
         return makeError(ErrorCode::InvalidState, "only dynamic textures can be updated");
@@ -542,6 +544,7 @@ Status GLRenderer2D::updateTexture(Texture& texture, TextureRegion region, std::
 
 Result<std::unique_ptr<RenderTarget>> GLRenderer2D::createRenderTarget(const RenderTargetDescription& description)
 {
+    if (!gl_.activate()) return makeError(ErrorCode::GraphicsFailure, "Cannot activate OpenGL context");
     const Extent2D size = description.size;
     if (size.isEmpty() || size.width > limits_.maxTextureSize || size.height > limits_.maxTextureSize) {
         return makeError(ErrorCode::InvalidArgument, concat("invalid render target size ", describeSize(size),

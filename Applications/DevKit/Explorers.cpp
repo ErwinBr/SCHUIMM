@@ -1,0 +1,464 @@
+#include "ResourceDesk.h"
+#include "Platform/FileSystem/Path.h"
+
+#include <wx/artprov.h>
+#include <wx/dnd.h>
+#include <wx/imaglist.h>
+#include <algorithm>
+#include <array>
+#include <utility>
+
+namespace kit {
+using namespace schuimm;
+using namespace schuimm::editor;
+namespace {
+constexpr std::array categories{Kind::Game, Kind::Room, Kind::Actor, Kind::Item, Kind::Interface, Kind::Script,
+    Kind::Sheet, Kind::Animation, Kind::Rig, Kind::Clip, Kind::Font, Kind::Audio, Kind::Image};
+
+std::string heading(Kind kind)
+{
+    return kind == Kind::Image ? "Cursors" : category(kind);
+}
+
+std::string logicalName(const std::string& file, Kind kind, const Analysis& model)
+{
+    if (!model.id.empty()) return model.id;
+    auto leaf = path::fileName(file);
+    if (kind < Kind::Script && leaf.size() > suffix(kind).size()) leaf.resize(leaf.size() - suffix(kind).size());
+    return leaf;
+}
+
+struct Drop final : wxFileDropTarget {
+    std::function<bool(const wxArrayString&)> import;
+    bool OnDropFiles(wxCoord, wxCoord, const wxArrayString& names) override { return import(names); }
+};
+
+// A single-selection wxGenericTreeCtrl selects its root during idle processing
+// whenever it has no selection. An unmatched row in the other explorer must
+// leave this tree empty. Still allow explicit mouse and keyboard root selection.
+class ExplorerTree final : public wxTreeCtrl {
+public:
+    using wxTreeCtrl::wxTreeCtrl;
+
+    void OnInternalIdle() override
+    {
+        idle_ = true;
+        wxTreeCtrl::OnInternalIdle();
+        idle_ = false;
+    }
+
+    void SelectItem(const wxTreeItemId& item, bool select = true) override
+    {
+        if (idle_ && select && item == GetRootItem()) return;
+        wxTreeCtrl::SelectItem(item, select);
+    }
+
+private:
+    bool idle_ = false;
+};
+
+wxImageList* images(wxWindow& owner)
+{
+    const int unit = owner.FromDIP(16);
+    auto* list = new wxImageList(unit, unit, true);
+    for (const auto& art : {wxART_FOLDER, wxART_NORMAL_FILE})
+        list->Add(wxArtProvider::GetBitmap(art, wxART_OTHER, wxSize(unit, unit)));
+    return list;
+}
+
+std::string describeEntry(const Session& session, const std::string& name, const Entry& entry, bool declaration)
+{
+    std::string result = "Game definition";
+    if (declaration) result = "Declared in game";
+    else if (entry.registered) result = "Registered";
+    else if (name != session.project().game) result = entry.reachable ? "Referenced dependency" : "Unused";
+    const auto doc = session.documents().find(name);
+    const auto severity = session.severity(name);
+    if (severity == Severity::Error || (doc != session.documents().end() && (doc->second->missing || doc->second->conflict)))
+        result += " · Error";
+    else if (severity == Severity::Warning) result += " · Warning";
+    if (doc != session.documents().end() && doc->second->modified()) result += " · Unsaved";
+    return result;
+}
+} // namespace
+
+struct ResourceDesk::Row final : wxTreeItemData {
+    Target target;
+    std::string tip;
+    Row(Target key, std::string tooltip) : target(std::move(key)), tip(std::move(tooltip)) {}
+};
+
+void ResourceDesk::applySplit()
+{
+    const int height = split_->GetClientSize().y - split_->GetSashSize();
+    split_->SetSashGravity(prefs_.explorerPercent / 100.0);
+    if (height > 0) split_->SetSashPosition(height * prefs_.explorerPercent / 100);
+}
+
+void ResourceDesk::createExplorers()
+{
+    split_ = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE | wxSP_3DSASH);
+    split_->SetMinimumPaneSize(FromDIP(90));
+    auto* top = createSection(project_);
+    auto* bottom = createSection(files_);
+    split_->SplitHorizontally(top, bottom);
+    split_->Bind(wxEVT_SPLITTER_SASH_POS_CHANGED, [this](wxSplitterEvent& event) {
+        const int height = split_->GetClientSize().y - split_->GetSashSize();
+        if (height > 0) {
+            prefs_.explorerPercent = std::clamp((100 * event.GetSashPosition() + height / 2) / height, 1, 99);
+            split_->SetSashGravity(prefs_.explorerPercent / 100.0);
+        }
+        event.Skip();
+    });
+    split_->Bind(wxEVT_SPLITTER_DOUBLECLICKED, [this](wxSplitterEvent& event) {
+        event.Veto();
+        prefs_.explorerPercent = 50;
+        applySplit();
+    });
+    auto* layout = new wxBoxSizer(wxVERTICAL);
+    layout->Add(split_, 1, wxEXPAND);
+    SetSizer(layout);
+    auto* drop = new Drop;
+    drop->import = [this](const wxArrayString& paths) {
+        if (!session_ || busy_ || build_->locked()) return false;
+        choose(files_, files_.tree->GetSelection());
+        importFiles(paths);
+        return true;
+    };
+    files_.tree->SetDropTarget(drop);
+    auto markCategory = [this](bool show) {
+        if (!session_ || dragged_.empty()) return;
+        const auto group = dropGroup(dragged_);
+        const auto it = project_.rows.find({{}, {}, group});
+        if (group == Kind::Other || it == project_.rows.end()) return;
+        if (show) project_.tree->EnsureVisible(it->second);
+        project_.tree->SetItemDropHighlight(it->second, show);
+    };
+    files_.tree->Bind(wxEVT_MOUSE_CAPTURE_LOST, [markCategory](wxMouseCaptureLostEvent& e) {
+        markCategory(false);
+        e.Skip();
+    });
+    files_.tree->Bind(wxEVT_TREE_BEGIN_DRAG, [this, markCategory](wxTreeEvent& e) {
+        dragged_.clear();
+        if (!session_ || busy_ || build_->locked() || !e.GetItem().IsOk()) return;
+        auto* item = static_cast<Row*>(files_.tree->GetItemData(e.GetItem()));
+        if (item && !within(session_->project().game, item->target.path)) {
+            dragged_ = item->target.path;
+            markCategory(true);
+            e.Allow();
+        }
+    });
+    files_.tree->Bind(wxEVT_TREE_END_DRAG, [this, markCategory](wxTreeEvent& e) {
+        markCategory(false);
+        const auto file = std::exchange(dragged_, {});
+        if (!session_ || busy_ || build_->locked() || !session_->index().contains(file)) return;
+        // The source tree captures the mouse. Outside it GetItem() is invalid,
+        // but the release point is still in the source tree's client coordinates.
+        const auto point = project_.tree->ScreenToClient(files_.tree->ClientToScreen(e.GetPoint()));
+        if (project_.tree->GetClientRect().Contains(point)) {
+            const auto item = project_.tree->HitTest(point);
+            if (!item.IsOk()) return;
+            auto* row = static_cast<Row*>(project_.tree->GetItemData(item));
+            if (row && row->target.group != Kind::Other) dropResource(file, row->target.group);
+            return;
+        }
+        if (!files_.tree->GetClientRect().Contains(e.GetPoint()) || !e.GetItem().IsOk()) return;
+        auto* item = static_cast<Row*>(files_.tree->GetItemData(e.GetItem()));
+        if (item && session_->index().at(item->target.path).kind != Kind::Folder) return;
+        const auto dest = (item ? item->target.path + "/" : "") + path::fileName(file);
+        if (dest != file && !within(dest, file)) moveFile(file, dest);
+    });
+    updateTree();
+}
+
+ResourceDesk::Kind ResourceDesk::dropGroup(const std::string& file) const
+{
+    const auto it = session_->index().find(file);
+    if (it == session_->index().end()) return Kind::Other;
+    const auto kind = it->second.kind;
+    if (kind == Kind::Animation) return Kind::Image; // Cursors
+    if (kind == Kind::Image || kind == Kind::Font || kind == Kind::Audio) return kind;
+    if (!it->second.registered && !registration(kind).empty()) return kind;
+    return Kind::Other;
+}
+
+wxWindow* ResourceDesk::createSection(Explorer& side)
+{
+    const bool physical = &side == &files_;
+    auto* panel = new wxPanel(split_);
+    auto* layout = new wxBoxSizer(wxVERTICAL);
+    const wxString title = physical ? "File Explorer" : "Project Explorer";
+    auto* label = new wxStaticText(panel, wxID_ANY, title);
+    label->SetFont(font(*panel, Style::Heading));
+    layout->Add(label, 0, wxLEFT | wxTOP | wxRIGHT, FromDIP(gap));
+    side.filter = new wxSearchCtrl(panel, wxID_ANY);
+    side.filter->SetName(physical ? "Filter files" : "Filter resources");
+    side.filter->SetDescriptiveText(physical ? "Filter files…" : "Filter resources…");
+    layout->Add(side.filter, 0, wxEXPAND | wxALL, FromDIP(gap));
+    auto* tree = side.tree = new ExplorerTree(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+        wxTR_DEFAULT_STYLE | wxTR_SINGLE | (physical ? 0 : wxTR_HIDE_ROOT));
+    tree->SetName(title);
+    onAppearance(*tree, [tree] { tree->AssignImageList(images(*tree)); });
+    layout->Add(tree, 1, wxEXPAND);
+    panel->SetSizer(layout);
+    side.filter->Bind(wxEVT_TEXT, [this, &side](wxCommandEvent&) {
+        rebuild(side);
+        inspect();
+    });
+    tree->Bind(wxEVT_TREE_SEL_CHANGED, [this, &side](wxTreeEvent& e) {
+        if (!updating_) choose(side, e.GetItem());
+    });
+    tree->Bind(wxEVT_LEFT_DOWN, [this, &side](wxMouseEvent& e) {
+        // Clicking an already synchronised row may not generate a selection event.
+        const auto item = side.tree->HitTest(e.GetPosition());
+        if (item.IsOk() && item == side.tree->GetSelection()) choose(side, item);
+        e.Skip();
+    });
+    tree->Bind(wxEVT_TREE_ITEM_ACTIVATED, [this, &side](wxTreeEvent& e) {
+        if (!session_ || !e.GetItem().IsOk()) return;
+        choose(side, e.GetItem());
+        if (selection().empty() || session_->index().at(selection()).kind == Kind::Folder)
+            side.tree->Toggle(e.GetItem());
+        else openEntry();
+    });
+    tree->Bind(wxEVT_TREE_ITEM_MENU, [this, &side](wxTreeEvent& e) {
+        if (!session_ || busy_ || build_->locked()) return;
+        const auto item = e.GetItem();
+        if (item.IsOk()) side.tree->SelectItem(item);
+        else side.tree->Unselect();
+        choose(side, item);
+        wxMenu menu;
+        contextMenu(menu);
+        PopupMenu(&menu);
+    });
+    tree->Bind(wxEVT_MOTION, [tree](wxMouseEvent& e) {
+        const auto item = tree->HitTest(e.GetPosition());
+        auto* row = item.IsOk() ? static_cast<Row*>(tree->GetItemData(item)) : nullptr;
+        const auto tip = row ? text(row->tip) : wxString{};
+        if (tree->GetToolTipText() != tip) tree->SetToolTip(tip);
+        e.Skip();
+    });
+    auto expansion = [this, &side](wxTreeEvent& e) {
+        if (updating_ || !side.filter->IsEmpty()) return;
+        auto* row = static_cast<Row*>(side.tree->GetItemData(e.GetItem()));
+        if (!row) return;
+        if (e.GetEventType() == wxEVT_TREE_ITEM_EXPANDED) side.expanded.insert(row->target);
+        else side.expanded.erase(row->target);
+    };
+    tree->Bind(wxEVT_TREE_ITEM_EXPANDED, expansion);
+    tree->Bind(wxEVT_TREE_ITEM_COLLAPSED, expansion);
+    return panel;
+}
+
+std::string ResourceDesk::selection() const
+{
+    return source_->rows.contains(selected_) ? selected_.path : std::string{};
+}
+
+ResourceDesk::Target ResourceDesk::counterpart(const Explorer& side) const
+{
+    if (&side == source_) return selected_;
+    if (selected_.path.empty()) return {};
+    if (&side == &files_) {
+        auto it = media_.find(selected_);
+        return {it == media_.end() ? selected_.path : it->second, {}};
+    }
+    const auto it = declarations_.find(selected_.path);
+    return it == declarations_.end() ? selected_ : it->second;
+}
+
+void ResourceDesk::highlight(Explorer& side, bool reveal)
+{
+    const auto it = side.rows.find(counterpart(side));
+    const auto current = side.tree->GetSelection();
+    const bool wasUpdating = updating_;
+    updating_ = true;
+    if (it == side.rows.end()) {
+        if (current.IsOk()) side.tree->Unselect();
+    } else {
+        if (it->second != current) side.tree->SelectItem(it->second);
+        if (reveal) side.tree->EnsureVisible(it->second);
+    }
+    updating_ = wasUpdating;
+}
+
+void ResourceDesk::choose(Explorer& side, wxTreeItemId item)
+{
+    auto* row = item.IsOk() ? static_cast<Row*>(side.tree->GetItemData(item)) : nullptr;
+    source_ = &side;
+    selected_ = row ? row->target : Target{};
+    if (inFiles() && item.IsOk() && item == side.tree->GetRootItem()) selected_.group = Kind::Folder;
+    highlight(inFiles() ? project_ : files_, true);
+    inspect();
+}
+
+void ResourceDesk::revealIn(Explorer& side)
+{
+    auto target = counterpart(side);
+    if (!side.rows.contains(target)) {
+        side.filter->ChangeValue("");
+        rebuild(side);
+    }
+    if (!side.rows.contains(target)) return;
+    source_ = &side;
+    selected_ = target;
+    highlight(side, true);
+    side.tree->SetFocus();
+    inspect();
+}
+
+void ResourceDesk::select(const std::string& name, const std::string& pointer)
+{
+    const auto it = session_->index().find(name);
+    source_ = it != session_->index().end() && it->second.reachable && it->second.kind <= Kind::Script
+        ? &project_ : &files_;
+    selected_ = {name, pointer};
+    updateTree();
+    revealIn(*source_);
+}
+
+void ResourceDesk::updateTree()
+{
+    media_.clear();
+    declarations_.clear();
+    if (session_ && session_->index().contains(session_->project().game)) {
+        const auto& game = session_->project().game;
+        const auto& model = session_->model(game);
+        for (const auto& [pointer, id] : model.declarations) {
+            const auto prefix = pointer.substr(0, pointer.rfind('/') + 1);
+            for (const auto& ref : model.references) {
+                if (!ref.pointer.starts_with(prefix) || !session_->index().contains(ref.target)) continue;
+                Target target{game, pointer};
+                media_.emplace(target, ref.target);
+                // Prefer a resource's own row over a cursor referring to that animation.
+                if (session_->index().at(ref.target).kind > Kind::Script)
+                    declarations_.try_emplace(ref.target, target);
+                break;
+            }
+        }
+    }
+    if (session_ && !inFiles() && selected_.property.empty() && !selected_.path.empty()) {
+        auto it = session_->index().find(selected_.path);
+        if (it != session_->index().end() && !it->second.reachable) source_ = &files_;
+    }
+    rebuild(project_);
+    rebuild(files_);
+    inspect();
+}
+
+void ResourceDesk::rebuild(Explorer& side)
+{
+    const bool physical = &side == &files_;
+    auto* tree = side.tree;
+    const auto filter = side.filter->GetValue().Lower();
+    updating_ = true;
+    tree->Freeze();
+    const auto first = tree->GetRootItem().IsOk() ? tree->GetFirstVisibleItem() : wxTreeItemId{};
+    auto* row = first.IsOk() ? static_cast<Row*>(tree->GetItemData(first)) : nullptr;
+    const auto anchor = row ? row->target : Target{};
+    side.rows.clear();
+    tree->DeleteAllItems();
+    const auto root = tree->AddRoot(session_ ? "Assets" : "No project", 0);
+    auto add = [&](wxTreeItemId parent, const Target& key, const std::string& label, int image, const std::string& tip) {
+        auto item = tree->AppendItem(parent, text(label), image, -1, new Row(key, tip));
+        side.rows.emplace(key, item);
+        return item;
+    };
+    auto group = [&](Kind kind) {
+        const Target key{{}, {}, kind};
+        auto it = side.rows.find(key);
+        if (it != side.rows.end()) return it->second;
+        if (side.initial) side.expanded.insert(key);
+        return add(root, key, heading(kind), 0, heading(kind));
+    };
+    if (session_ && !physical && filter.empty()) for (auto kind : categories) group(kind);
+    // Materialise only the ancestors of matching files during filtering.
+    std::set<std::string> parents;
+    if (session_ && physical && !filter.empty()) {
+        for (const auto& [name, entry] : session_->index()) {
+            if (!text(name).Lower().Contains(filter)) continue;
+            for (auto dir = path::parent(name); !dir.empty() && parents.insert(dir).second; dir = path::parent(dir)) {}
+        }
+    }
+    if (session_) for (const auto& [name, entry] : session_->index()) {
+        const auto& model = session_->model(name);
+        if (!physical && name == session_->project().game) {
+            for (const auto& [pointer, id] : model.declarations) {
+                if (!text(id).Lower().Contains(filter)) continue;
+                const auto kind = pointer.starts_with("/fonts/") ? Kind::Font :
+                                  pointer.starts_with("/audio/") ? Kind::Audio : Kind::Image;
+                const Target key{name, pointer};
+                const auto file = media_.contains(key) ? media_.at(key) : name;
+                add(group(kind), key, id, 1, id + "\n" + file);
+            }
+        }
+        const auto kind = entry.kind;
+        if (!physical && (!entry.reachable || kind > Kind::Script)) continue;
+        const auto label = physical ? path::fileName(name) : logicalName(name, kind, model);
+        if (physical && kind != Kind::Folder && (label == ".DS_Store" || label == "Thumbs.db" || label == "desktop.ini"))
+            continue;
+        if (!filter.empty() && !parents.contains(name) && !text(physical ? name : label + " " + name).Lower().Contains(filter))
+            continue;
+        auto parent = root;
+        if (physical) {
+            auto it = side.rows.find({path::parent(name), {}});
+            if (it != side.rows.end()) parent = it->second;
+        } else parent = group(kind);
+        if (kind == Kind::Folder) {
+            add(parent, {name, {}}, label, 0, name);
+            continue;
+        }
+        add(parent, {name, {}}, label, 1, (model.id.empty() ? "" : model.id + "\n") + name);
+    }
+    if (physical) {
+        side.rows.emplace(Target{{}, {}, Kind::Folder}, root);
+        tree->Expand(root);
+    }
+    for (const auto& [key, item] : side.rows)
+        if (tree->ItemHasChildren(item) && (!filter.empty() || side.expanded.contains(key))) tree->Expand(item);
+    if (session_) side.initial = false;
+    highlight(side, false);
+    if (auto it = side.rows.find(anchor); it != side.rows.end()) tree->ScrollTo(it->second);
+    tree->Thaw();
+    updating_ = false;
+}
+
+void ResourceDesk::inspect()
+{
+    if (!inspector_ || !session_) return;
+    const auto name = selection();
+    if (!session_->index().contains(name)) {
+        inspector_->ChangeValue(selected_.group == Kind::Other ? text(session_->project().assetRoot()) : text(heading(selected_.group)));
+        return;
+    }
+    const auto& entry = session_->index().at(name);
+    if (entry.kind == Kind::Folder) {
+        inspector_->ChangeValue(text("Folder\n" + name));
+        return;
+    }
+    const auto& model = session_->model(name);
+    const bool declaration = !selected_.property.empty();
+    std::string type = category(entry.kind);
+    std::string id = model.id;
+    std::string file = name;
+    if (declaration) {
+        type = selected_.property.starts_with("/fonts/") ? "Font" :
+               selected_.property.starts_with("/audio/") ? "Audio" : "Cursor";
+        for (const auto& [pointer, label] : model.declarations) if (pointer == selected_.property) id = label;
+        if (media_.contains(selected_)) file = media_.at(selected_);
+    }
+    auto value = "Type    " + type + (id.empty() ? "" : "\nID    " + id) + "\nFile    " + file;
+    if (declaration) value += "\nDeclared in    " + name + " " + selected_.property;
+    const auto& asset = session_->index().at(file);
+    value += "\nStatus    " + describeEntry(*session_, name, entry, declaration) +
+             "\nSize    " + std::to_string(asset.size) + " bytes";
+    if (!asset.details.empty()) value += "\n" + asset.details;
+    value += "\n\nUsed by";
+    for (const auto& user : session_->dependents(file)) value += "\n• " + user;
+    value += "\n\nReferences";
+    for (const auto& ref : model.references)
+        if (!declaration || ref.pointer.starts_with(selected_.property.substr(0, selected_.property.rfind('/') + 1)))
+            value += "\n" + ref.pointer + " → " + ref.target;
+    inspector_->ChangeValue(text(value));
+}
+} // namespace kit

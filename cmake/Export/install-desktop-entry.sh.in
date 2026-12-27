@@ -16,7 +16,7 @@ if [ "${1:-}" = "--uninstall" ]; then
 fi
 # Exec quoting (Desktop Entry Specification): the path in double quotes, with ", `, $ and \
 # escaped by a backslash; then every backslash doubled again for the string value.
-quoted=$(printf '%s' "$here/@SCHUIMM_EXPORT_FILE@" | sed -e 's/[\\"`$]/\\&/g' -e 's/\\/\\\\/g')
+quoted=$(printf '%s' "$here/@SCHUIMM_EXPORT_FILE@" | sed -e 's/%/%%/g' -e 's/[\\"`$]/\\&/g' -e 's/\\/\\\\/g')
 mkdir -p "$data/applications"
 for size_dir in "$here/icons/hicolor/"*; do
 	size=$(basename "$size_dir")
@@ -25,7 +25,7 @@ for size_dir in "$here/icons/hicolor/"*; do
 done
 # The path goes into a sed replacement: escape \, | and & there.
 replacement=$(printf '%s' "$quoted" | sed -e 's/[\\|&]/\\&/g')
-sed -e "s|%%EXEC%%|\"$replacement\"|" "$here/$id.desktop.in" > "$entry.tmp"
+sed -e "/^Exec=/s|%%EXEC%%|\"$replacement\"|" "$here/$id.desktop.in" > "$entry.tmp"
 mv "$entry.tmp" "$entry"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$data/applications" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t "$data/icons/hicolor" >/dev/null 2>&1 || true

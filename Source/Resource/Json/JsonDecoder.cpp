@@ -108,8 +108,10 @@ std::string describeValue(const Json& value)
 
 std::unexpected<Error> Decoder::fail(std::string_view path, std::string_view reason) const
 {
-    return makeError(ErrorCode::InvalidData,
-                     path.empty() ? concat(source_, ": ", reason) : concat(source_, ": ", path, ": ", reason));
+    auto error = makeError(ErrorCode::InvalidData,
+                           path.empty() ? concat(source_, ": ", reason) : concat(source_, ": ", path, ": ", reason));
+    error.error().location = {std::string(source_), std::string(path)};
+    return error;
 }
 
 Result<Json> Decoder::parse(std::span<const std::byte> data) const
@@ -135,7 +137,10 @@ Result<Json> Decoder::parse(std::span<const std::byte> data) const
                 ++column;
             }
         }
-        return fail("", concat("invalid JSON at line ", line, ", column ", column, ": ", parseErrorReason(error.what())));
+        auto result = fail("", concat("invalid JSON at line ", line, ", column ", column, ": ", parseErrorReason(error.what())));
+        result.error().location.line = line;
+        result.error().location.column = column;
+        return result;
     } catch (const Json::exception& error) {
         return fail("", concat("invalid JSON: ", error.what()));
     }

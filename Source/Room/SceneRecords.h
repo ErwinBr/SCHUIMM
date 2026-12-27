@@ -48,7 +48,7 @@ inline constexpr std::uint64_t maxCompiledSceneBytes = 16u << 20;
 [[nodiscard]] Result<InterfaceResource> decodeInterfaceRecord(std::span<const std::byte> data,
                                                               std::string_view sourceName);
 
-// "Rooms/Hall.room.json" -> "Rooms/Hall.roomb" (any other *.json room: "X.json" -> "X.roomb");
+// "Rooms/Hall.room.json" -> "Rooms/Hall.roomb";
 // "Interface/Menu.interface.json" -> "Interface/Menu.interfaceb". InvalidArgument otherwise.
 [[nodiscard]] Result<AssetPath> compiledRoomPath(const AssetPath& room);
 [[nodiscard]] Result<AssetPath> compiledInterfacePath(const AssetPath& scene);

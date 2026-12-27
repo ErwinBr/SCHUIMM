@@ -6,9 +6,9 @@ This document describes the room resource file format and how rooms are loaded, 
 and instantiated (`Source/Room`, library `schuimm_room`). Actors and their placements in rooms are
 described in [Actors.md](Actors.md).
 
-Room resources are written by hand for now. A future Development Kit will author rooms visually
-and generate these files. The format belongs to the runtime, not to the editor: the
-Development Kit is one producer of it, and the engine does not depend on it.
+Designers can author rooms using the DevKit's structured property controls and
+integrated JSON editor. A future milestone will introduce visual room authoring.
+The engine defines the resource format and remains independent of the DevKit.
 
 Rooms are drawn (scenery layers, objects and actors in one depth order, see
 [Actors.md](Actors.md#rendering)). Actors walk through the walkable areas

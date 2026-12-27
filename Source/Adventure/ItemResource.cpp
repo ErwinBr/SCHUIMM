@@ -1,5 +1,6 @@
 #include "Adventure/ItemResource.h"
 
+#include "Resource/ResourceName.h"
 #include "Room/ActorLibrary.h"
 #include "Room/AnimationEndLoader.h"
 #include "Room/AppearanceLoader.h"
@@ -78,6 +79,8 @@ public:
 
 Result<ItemDefinition> decodeItemDefinition(std::span<const std::byte> data, std::string_view sourceName)
 {
+    if (!hasResourceSuffix(sourceName, ".item.json"))
+        return makeError(ErrorCode::InvalidData, std::string(sourceName) + ": expected a .item.json filename");
     const Decoder decoder(sourceName);
     return json::decodeDocument<ItemDefinition>(decoder, data, [&decoder](const Json& root) { return decoder.decodeRoot(root); });
 }
