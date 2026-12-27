@@ -29,6 +29,26 @@ An asterisk means the buffer differs from the saved text. An exclamation mark in
 
 Close Document uses the platform's usual close shortcut. Close Other Documents and Close All Documents apply to resource tabs. Close Project is separate. When closing, choose Save, Discard or Cancel. A replacement project is loaded and indexed before the existing documents are asked to close.
 
+## Create a font, audio entry or cursor
+
+Import the asset into **File Explorer** first. Then right-click **Fonts**, **Audio** or **Cursors** in **Project Explorer** and choose the matching command. Alternatively, drag the file from File Explorer onto that category to preselect it.
+
+| Command | What to choose |
+| --- | --- |
+| **New Font…** | Choose a TTF, OTF or TTC file and a size from 1 to 256 pixels. Type sample text to preview the selected font. The sample text stays in the dialog. |
+| **New Audio…** | Choose a WAV or Ogg Vorbis recording. Use the resulting ID in scripts. |
+| **New Cursor…** | For a PNG, enter the hotspot in pixels from the top left. The hotspot must fall inside the image. For a sprite animation, choose a clip. Each frame uses its own pivot as the hotspot. |
+
+Give the entry an ID unique within its category. Start with an ASCII letter or underscore and use letters, digits and underscores. You can reuse the same asset with different IDs, for example to create two sizes of one font.
+
+**Create** selects the new entry and makes one undoable edit in **Game Settings**. Save the game definition to keep it. Cancel leaves it untouched. Creating a cursor does not set the game's default cursor. To choose a specific font for dialogue, set the game's `speech.font` to the new ID. See [game settings](../Architecture/ResourceFormats.md) for the available options.
+
+## Register by dragging
+
+Drag an unregistered room, inventory item, interface or script from **File Explorer** onto its highlighted category in **Project Explorer**. Confirm registration to update the game definition on disk. A script registered this way becomes a global script. If the category is hidden by a filter, clear the project filter first. Dropping on an unrelated category or an individual entry has no effect.
+
+Crossing between the explorers leaves the original file in place. Dragging within File Explorer still moves files and folders.
+
 ## Organise assets
 
 Right-click an entry for actions that apply to it. The **Resources** menu keeps unavailable commands greyed out. Right-click a category such as **Rooms** for **New Room** or **Register Existing Room** when an unregistered room is available. Named entries offer **Open Declaration** to edit the corresponding property in the game document.

@@ -95,6 +95,10 @@ private:
     void revealIn(Explorer& side);
     bool inFiles() const { return source_ == &files_; }
     void openEntry();
+    void newDeclaration(Kind group, const std::string& file = {});
+    Kind dropGroup(const std::string& file) const;
+    void dropResource(const std::string& file, Kind group);
+    bool declarationSmoke();
     wxTimer timer_;
     std::unique_ptr<Session> session_;
     std::unique_ptr<schuimm::editor::Build> build_;

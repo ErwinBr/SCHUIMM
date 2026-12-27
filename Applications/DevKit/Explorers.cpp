@@ -6,6 +6,7 @@
 #include <wx/imaglist.h>
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace kit {
 using namespace schuimm;
@@ -125,23 +126,60 @@ void ResourceDesk::createExplorers()
         return true;
     };
     files_.tree->SetDropTarget(drop);
-    files_.tree->Bind(wxEVT_TREE_BEGIN_DRAG, [this](wxTreeEvent& e) {
+    auto markCategory = [this](bool show) {
+        if (!session_ || dragged_.empty()) return;
+        const auto group = dropGroup(dragged_);
+        const auto it = project_.rows.find({{}, {}, group});
+        if (group == Kind::Other || it == project_.rows.end()) return;
+        if (show) project_.tree->EnsureVisible(it->second);
+        project_.tree->SetItemDropHighlight(it->second, show);
+    };
+    files_.tree->Bind(wxEVT_MOUSE_CAPTURE_LOST, [markCategory](wxMouseCaptureLostEvent& e) {
+        markCategory(false);
+        e.Skip();
+    });
+    files_.tree->Bind(wxEVT_TREE_BEGIN_DRAG, [this, markCategory](wxTreeEvent& e) {
         dragged_.clear();
-        if (!session_ || busy_ || build_->locked()) return;
+        if (!session_ || busy_ || build_->locked() || !e.GetItem().IsOk()) return;
         auto* item = static_cast<Row*>(files_.tree->GetItemData(e.GetItem()));
         if (item && !within(session_->project().game, item->target.path)) {
             dragged_ = item->target.path;
+            markCategory(true);
             e.Allow();
         }
     });
-    files_.tree->Bind(wxEVT_TREE_END_DRAG, [this](wxTreeEvent& e) {
-        if (!session_ || !e.GetItem().IsOk() || dragged_.empty()) return;
+    files_.tree->Bind(wxEVT_TREE_END_DRAG, [this, markCategory](wxTreeEvent& e) {
+        markCategory(false);
+        const auto file = std::exchange(dragged_, {});
+        if (!session_ || busy_ || build_->locked() || !session_->index().contains(file)) return;
+        // The source tree captures the mouse. Outside it GetItem() is invalid,
+        // but the release point is still in the source tree's client coordinates.
+        const auto point = project_.tree->ScreenToClient(files_.tree->ClientToScreen(e.GetPoint()));
+        if (project_.tree->GetClientRect().Contains(point)) {
+            const auto item = project_.tree->HitTest(point);
+            if (!item.IsOk()) return;
+            auto* row = static_cast<Row*>(project_.tree->GetItemData(item));
+            if (row && row->target.group != Kind::Other) dropResource(file, row->target.group);
+            return;
+        }
+        if (!files_.tree->GetClientRect().Contains(e.GetPoint()) || !e.GetItem().IsOk()) return;
         auto* item = static_cast<Row*>(files_.tree->GetItemData(e.GetItem()));
         if (item && session_->index().at(item->target.path).kind != Kind::Folder) return;
-        const auto dest = (item ? item->target.path + "/" : "") + path::fileName(dragged_);
-        if (dest != dragged_ && !within(dest, dragged_)) moveFile(dragged_, dest);
+        const auto dest = (item ? item->target.path + "/" : "") + path::fileName(file);
+        if (dest != file && !within(dest, file)) moveFile(file, dest);
     });
     updateTree();
+}
+
+ResourceDesk::Kind ResourceDesk::dropGroup(const std::string& file) const
+{
+    const auto it = session_->index().find(file);
+    if (it == session_->index().end()) return Kind::Other;
+    const auto kind = it->second.kind;
+    if (kind == Kind::Animation) return Kind::Image; // Cursors
+    if (kind == Kind::Image || kind == Kind::Font || kind == Kind::Audio) return kind;
+    if (!it->second.registered && !registration(kind).empty()) return kind;
+    return Kind::Other;
 }
 
 wxWindow* ResourceDesk::createSection(Explorer& side)

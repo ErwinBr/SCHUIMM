@@ -22,9 +22,9 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1024x24 -
 | DevKit-build | Cancels a build, navigates real script and JSON failures, saves changes, plays a bare game, stops it, relaunches and restores its development save. |
 | DevKit-play-actor | Builds and launches ActorDemo, captures player startup, requests a stop and checks the isolated log. |
 | BareGame | Generates a fresh project, edits resolution through the property API, saves, runs `schuimmc --compiled-assets … --archive …` and launches the archive with a five-frame limit and audio disabled through the existing game player. No icon or branding step. |
-| DevKit-actor | Opens ActorDemo, checks that categories, folders and images stay selected through idle processing and refresh, checks the declaration menu and visits each JSON family in source and structured modes and each script in the source editor without publishing changes. |
+| DevKit-actor | Opens ActorDemo, checks that categories, folders and images stay selected through idle processing and refresh, exercises font preview, audio, static and animated cursors, category commands, cross-tree drop coordinates, invalid inputs, cancellation and undo and visits each JSON family in source and structured modes and each script in the source editor without publishing changes. |
 | DevKit-scripts | Opens a bare project script via the explorer, follows a resource link, checks outline, completion, history, folding, indentation, appearance, UTF-8 search and synthetic warning navigation, cancels closing and saves. |
-| DevKit-documents | Checks ID and filename labels, independent filters, cross-navigation, folder and registration menus, shared tabs and visibility after registration. Edits a temporary project, checks shared undo and exact selection of a nested decoder error, moves a room and tests an external conflict. Simulates picker input and cancellation of a close with unsaved edits. |
+| DevKit-documents | Checks ID and filename labels, independent filters, cross-navigation, folder and registration menus, mismatched and cancelled drops, confirmed room registration, shared tabs and visibility after registration. Edits a temporary project, checks shared undo and exact selection of a nested decoder error, moves a room and tests an external conflict. Simulates picker input and cancellation of a close with unsaved edits. |
 | DevKit-workspace | Starts wx, checks panes, restores saved and corrupt layouts, creates, closes and reopens a temporary project and exits. |
 | DevKit-failure and backend | Inject failure before any GL operations. Verify the message and create, close and reopen a project. |
 | DevKit-format, native, context, activation, device and loss | Simulate successive failure points on a supported display. Loss requires a successful frame first. Each test checks project operations after failure. |
@@ -141,3 +141,11 @@ hardware separately from Rosetta. On a clean Windows VM without developer
 tools or VC redistributables launch DevKit, compile, playtest and run a branded
 release. Test signed distribution copies on the intended operating systems.
 Hosted startup checks cannot establish GPU, signing or clean-machine support.
+
+
+### Explorer drag and declaration checks
+
+1. Open a copy of ActorDemo. Drag a TTF in File Explorer onto **Fonts**. Verify that the category scrolls into view and the font is preselected. Change the preview text and size, check duplicate IDs, then create a unique ID. Undo and redo the change and check Game Settings.
+2. Drag a WAV or OGG onto **Audio** and cancel. Check that the game definition is unchanged. Open **New Audio…** from the category menu and pick a different recording.
+3. In **New Cursor…**, switch between a PNG and an animation. Check the image dimensions, hotspot bounds and available clips. Save, reopen and check both kinds of cursor.
+4. Duplicate a room and drag the copy onto **Rooms**. Decline once and then confirm. Verify that the source file stays put and undo removes the registration. A drop onto **Interfaces** should have no effect. Verify that dropping a file onto a folder in File Explorer still offers a move.

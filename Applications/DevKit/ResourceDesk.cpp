@@ -7,6 +7,7 @@
 #include <wx/dnd.h>
 #include <wx/imaglist.h>
 #include <wx/listctrl.h>
+#include <wx/modalhook.h>
 #include <wx/progdlg.h>
 #include <wx/tokenzr.h>
 #include <algorithm>
@@ -369,7 +370,7 @@ void ResourceDesk::timer(wxTimerEvent&)
 {
     // Native pipe draining and exit monitoring continue independently. Defer
     // session changes, diagnostic navigation and launches during modal commands.
-    if (!session_ || busy_) return;
+    if (!session_ || busy_ || files_.tree->HasCapture()) return;
     const auto state = build_->state();
     const auto revision = session_->revision();
     build_->tick();
@@ -566,7 +567,7 @@ bool ResourceDesk::resourceAvailable(int id) const
     if (!session_ || busy_ || build_->locked()) return false;
     switch (id) {
         case NewFolder: case ImportFolder: case Import: return inFiles();
-        case NewTyped: return selected_.group > Kind::Game && selected_.group <= Kind::Script &&
+        case NewTyped: return selected_.group > Kind::Game && selected_.group <= Kind::Font &&
                               source_->rows.contains(selected_);
         case RegisterExisting:
             if (registration(selected_.group).empty() || !source_->rows.contains(selected_)) return false;
@@ -608,10 +609,10 @@ void ResourceDesk::contextMenu(wxMenu& menu) const
 {
     if (resourceAvailable(NewTyped)) {
         const char* names[] = {"Game", "Room", "Actor", "Inventory Item", "Interface", "Spritesheet",
-                               "Sprite Animation", "Rig", "Animation Clip", "Script"};
+                               "Sprite Animation", "Rig", "Animation Clip", "Script", "Cursor", "Audio", "Font"};
         const auto name = wxString(names[static_cast<int>(selected_.group)]);
-        menu.Append(NewTyped, "New " + name + "…");
-        if (resourceAvailable(RegisterExisting)) menu.Append(RegisterExisting, "Register Existing " + name + "…");
+        menu.Append(NewTyped, "New " + name + text("…"));
+        if (resourceAvailable(RegisterExisting)) menu.Append(RegisterExisting, "Register Existing " + name + text("…"));
         menu.AppendSeparator();
     }
     if (resourceAvailable(OpenResource)) {
@@ -631,6 +632,21 @@ void ResourceDesk::openEntry()
     if (!editable(name)) { operation(External); return; }
     const auto pointer = selected_.property;
     if (auto* page = show(name); page && !pointer.empty()) page->navigate({name, {}, pointer});
+}
+
+void ResourceDesk::dropResource(const std::string& file, Kind group)
+{
+    if (!session_ || busy_ || build_->locked() || group == Kind::Other || dropGroup(file) != group) return;
+    if (group > Kind::Script) {
+        busy_ = true;
+        newDeclaration(group, file);
+        busy_ = false;
+    } else {
+        const auto it = files_.rows.find({file, {}});
+        if (it == files_.rows.end()) return;
+        choose(files_, it->second);
+        command(Register);
+    }
 }
 
 void ResourceDesk::operation(int id)
@@ -677,6 +693,10 @@ void ResourceDesk::operation(int id)
         auto pathName = utf8(wxGetTextFromUser("New folder path relative to Assets", "New Folder",
                                                text(join(destination(), "Folder")), this));
         if (!pathName.empty() && report(session_->folder(pathName))) select(pathName);
+        return;
+    }
+    if (id == NewTyped && selected_.group > Kind::Script) {
+        newDeclaration(selected_.group);
         return;
     }
     if (id == NewResource || id == NewTyped) {
@@ -818,6 +838,7 @@ bool ResourceDesk::inspectDemo()
 {
     if (!session_ || !session_->problems().empty()) return false;
     const auto& game = session_->project().game;
+    if (!declarationSmoke()) return false;
     const auto& declarations = session_->model(game).declarations;
     if (declarations.empty()) return false;
     // Exercise both trees through idle processing, when wx can select an empty tree's root.
@@ -921,13 +942,31 @@ bool ResourceDesk::smoke()
     if (!resourceAvailable(Register) || resourceAvailable(Unregister) || resourceAvailable(ProjectView) ||
         project_.tree->GetSelection().IsOk()) return false;
     const Target extra{"Rooms/Extra.room.json", {}};
-    if (project_.rows.contains(extra) || !files_.rows.contains(extra)) return false;
+    if (project_.rows.contains(extra) || !files_.rows.contains(extra) ||
+        dropGroup(extra.path) != Kind::Room || dropGroup(rooms.front()) != Kind::Other) return false;
+    dropResource(extra.path, Kind::Item);
+    if (session_->index().at(extra.path).registered) return false;
     choose(project_, project_.rows.at({{}, {}, Kind::Room}));
     wxMenu categoryMenu;
     contextMenu(categoryMenu);
     if (!categoryMenu.FindItem(NewTyped) || !categoryMenu.FindItem(RegisterExisting)) return false;
-    if (!session_->enrol(extra.path, true)) return false;
-    updateTree();
+    {
+        struct RegistrationPrompt final : wxModalDialogHook {
+            int answer = wxID_NO;
+            int Enter(wxDialog* dialog) override
+            {
+                auto* prompt = dynamic_cast<wxMessageDialog*>(dialog);
+                if (!prompt || !prompt->GetMessage().StartsWith("Register Rooms/Extra.room.json")) return wxID_CANCEL;
+                return answer;
+            }
+        } prompt;
+        prompt.Register();
+        dropResource(extra.path, Kind::Room);
+        if (project_.rows.contains(extra)) return false;
+        prompt.answer = wxID_YES;
+        dropResource(extra.path, Kind::Room);
+        if (dropGroup(extra.path) != Kind::Other || selection() != extra.path || inFiles()) return false;
+    }
     if (!project_.rows.contains(extra) || !session_->undo() || !session_->undo()) return false;
     updateTree();
     files_.tree->SelectItem(files_.tree->GetRootItem());
