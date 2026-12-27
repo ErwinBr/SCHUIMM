@@ -1,3 +1,4 @@
+#include "Resource/Image/ImageEncoder.h"
 #include "ResourceDesk.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
@@ -19,7 +20,7 @@ using namespace schuimm;
 using namespace schuimm::editor;
 namespace {
 enum Action {
-    SaveAll = wxID_HIGHEST + 100, CloseOthers, CloseAll, Jump, OpenResource, NewTyped, RegisterExisting, RefreshIndex, NewFolder, NewResource, Import, ImportFolder,
+    SaveAll = wxID_HIGHEST + 100, CloseOthers, CloseAll, Jump, OpenResource, ElementProperties, TransformSelection, NewTyped, RegisterExisting, RefreshIndex, NewFolder, NewResource, Import, ImportFolder,
     Rename, MoveResource, Duplicate, Delete, Register, Unregister, External, PhysicalView, ProjectView, Reveal, Resolve, Repair, Recover,
     FindNext, FindPrevious, ReplaceEvery, FindFiles, IndentBlock, UnindentBlock, Complete, Signature, Related
 };
@@ -142,6 +143,18 @@ void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCt
     output_ = output;
     output_->SetFont(font(*output, Style::Code));
     inspector_ = inspector;
+    inspector_->Bind(wxEVT_LEFT_DCLICK,[this](wxMouseEvent& e) {
+        auto* page = active();
+        if (session_ && page && page->designing() && roomChild() && visualOwner_.lock() == page->doc &&
+            !build_->locked()) page->visual->edit();
+        else e.Skip();
+    });
+    book_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,[this](wxBookCtrlEvent& e) {
+        if (session_ && !busy_ && !updating_) {
+            if (auto* page = active(); page && page->designing()) visualSelection();
+        }
+        e.Skip();
+    });
     problems_ = problems;
     problems_->Bind(wxEVT_LEFT_DCLICK, [this](wxMouseEvent&) { showProblem(); });
 }
@@ -203,15 +216,19 @@ DocumentPage* ResourceDesk::show(const std::string& name)
         auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
         if (page && page->doc == *doc) { book_->SetSelection(i); return page; }
     }
-    auto* page = new DocumentPage(book_, *session_, *doc, prefs_.source, [this] {
+    auto* page = new DocumentPage(book_, *session_, *doc, prefs_, [this] {
         idle_ = 2;
         if (auto* current = active()) {
             resourcePending_ |= !current->script();
             label(current);
         }
-    });
+    }, [this] { visualSelection(); });
     book_->AddPage(page, text(path::fileName(name)), true);
     page->editor()->SetReadOnly(build_->locked());
+    if (page->visual) {
+        page->visual->sync(build_->locked());
+        idle_ = 1; // Publish initial Design diagnostics outside the explorer event.
+    }
     label(page);
     if (page->script()) update();
     return page;
@@ -223,6 +240,13 @@ void ResourceDesk::update()
     build_->observeInputs();
     wxString errors;
     displayed_ = session_->problems();
+    for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
+        auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
+        if (!page || !page->visual) continue;
+        page->editor()->SetReadOnly(build_->locked());
+        page->sync();
+        for (auto& issue : page->visual->diagnostics()) displayed_.push_back(std::move(issue));
+    }
     for (const auto& problem : displayed_) {
         auto line = text(problem.message);
         line.Replace("\n", " ");
@@ -242,7 +266,7 @@ void ResourceDesk::update()
     problems_->ChangeValue(errors);
     for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
         if (auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i))) {
-            page->sync();
+            if (!page->visual) page->sync();
             page->editor()->SetReadOnly(build_->locked());
             label(page);
         }
@@ -314,6 +338,7 @@ bool ResourceDesk::release()
     hints_.clear();
     watched_.clear();
     selected_ = {};
+    visualOwner_.reset();
     displayed_.clear();
     idle_ = 0;
     resourcePending_ = false;
@@ -584,6 +609,10 @@ bool ResourceDesk::resourceAvailable(int id) const
     const auto it = session_->index().find(name);
     if (it == session_->index().end()) return false;
     const auto& file = it->second;
+    if (id == ElementProperties) return roomChild();
+    if (id == TransformSelection)
+        return roomChild() && active() && active()->designing() && visualOwner_.lock() == active()->doc &&
+               active()->visual->canEdit();
     if (id == OpenResource) return file.kind != Kind::Folder && editable(name);
     if (id == PhysicalView) return !inFiles();
     if (id == ProjectView) return inFiles() && ((file.reachable && file.kind <= Kind::Script) || declarations_.contains(name));
@@ -607,6 +636,13 @@ void ResourceDesk::updateResourceMenu(wxUpdateUIEvent& event)
 
 void ResourceDesk::contextMenu(wxMenu& menu) const
 {
+    if (roomChild()) {
+        menu.Append(OpenResource,"Open Design");
+        menu.Append(ElementProperties,"Show in Properties");
+        if (resourceAvailable(TransformSelection)) menu.Append(TransformSelection,"Transform...");
+        menu.Append(PhysicalView,"Show Owning File");
+        return;
+    }
     if (resourceAvailable(NewTyped)) {
         const char* names[] = {"Game", "Room", "Actor", "Inventory Item", "Interface", "Spritesheet",
                                "Sprite Animation", "Rig", "Animation Clip", "Script", "Cursor", "Audio", "Font"};
@@ -630,6 +666,10 @@ void ResourceDesk::openEntry()
     const auto name = selection();
     if (name.empty()) return;
     if (!editable(name)) { operation(External); return; }
+    if (roomChild()) {
+        if (auto* page = show(name)) page->design();
+        return;
+    }
     const auto pointer = selected_.property;
     if (auto* page = show(name); page && !pointer.empty()) page->navigate({name, {}, pointer});
 }
@@ -658,6 +698,12 @@ void ResourceDesk::operation(int id)
         return;
     }
     if (id == OpenResource) { openEntry(); return; }
+    if (id == ElementProperties) {
+        const auto pointer = selected_.property;
+        if (auto* page = show(name)) page->focusProperty(pointer);
+        return;
+    }
+    if (id == TransformSelection) { active()->visual->edit(); return; }
     if (id == RegisterExisting) {
         auto choices = session_->choices(selected_.group);
         std::erase_if(choices, [&](const auto& path) { return session_->index().at(path).registered; });
@@ -777,6 +823,9 @@ void ResourceDesk::operation(int id)
 
 bool ResourceDesk::command(int id)
 {
+    if (session_ && active() && active()->visual && (id == wxID_SAVE || id == SaveAll ||
+        id == wxID_UNDO || id == wxID_REDO || (id >= BuildGame && id <= ClearOutput)))
+        active()->visual->cancel();
     if (id >= OpenResource && id <= Recover && !resourceAvailable(id)) return true;
     if (!session_ || busy_) return false;
     if (id >= BuildGame && id <= ClearOutput) {
@@ -1178,3 +1227,68 @@ void ResourceDesk::findFiles()
     }
 }
 } // namespace kit
+
+bool kit::ResourceDesk::designSmoke(int& stage, bool failure, bool& done)
+{
+    const std::string room = "Rooms/Start.room.json", other = "Rooms/Other.room.json";
+    const auto image = session_->absolute("Design.png");
+    auto write = [&](bool replace) {
+        auto sprite = Image::create({16,16});
+        if (!sprite) return false;
+        auto data = sprite->pixels();
+        for (std::size_t i = 0; i < data.size(); i+=4) {
+            data[i] = replace ? 221 : 17;
+            data[i+1] = replace ? 23 : 185;
+            data[i+2] = replace ? 85 : 71;
+            data[i+3] = 255;
+        }
+        auto png = encodePng(*sprite);
+        return png && fs::writeFileAtomically(image,*png) && session_->refresh();
+    };
+    if (!stage) {
+        if (!write(false) || !session_->open(room) || !session_->edit(room,R"({
+            "version":1,"id":"start","size":{"width":128,"height":96},
+            "layers":[{"id":"back","sprite":"Design.png","position":[8,8]}],
+            "objects":[{"id":"box","sprite":"Design.png","position":[38,38]}]})") ||
+            !session_->save(room)) return false;
+        update();
+        const Target box{room,"/objects/0"};
+        if (!project_.rows.contains(box)) return false;
+        project_.tree->SelectItem(project_.rows.at(box));
+        auto* page = active();
+        if (!page || !page->designing() || !roomChild() || !inspector_->GetValue().Contains("box")) return false;
+        page->showSource(false);
+        if (page->designing()) return false;
+        page->showSource(true);
+        if (!page->editor()->GetText().Contains("Design.png")) return false;
+        page->design();
+        if (failure) {
+            done = true;
+            return page->visual->unavailable() && !page->visual->diagnostics().empty() && fs::remove(image);
+        }
+        ++stage;
+        return true;
+    }
+    auto* page = active();
+    const auto before = stage;
+    if (!page || !page->designing() || !page->visual->smoke(stage)) return false;
+    if (before == stage) return true;
+    if (stage == 2) {
+        const auto edited = page->doc->text;
+        if (!session_->undo() || page->doc->modified() || !session_->redo() || edited != page->doc->text ||
+            !session_->save(room) || !session_->duplicate(room,other,"other")) return false;
+        update();
+        return show(other) != nullptr;
+    }
+    if (stage == 3) {
+        if (!write(true)) return false;
+        update();
+        return true;
+    }
+    const auto saved = session_->source(room);
+    if (!closePages(true)) return false;
+    auto* reopened = show(room);
+    done = true;
+    return reopened && reopened->designing() && reopened->doc->text == saved && closePages(true) &&
+           fs::remove(session_->absolute(other)) && fs::remove(image);
+}

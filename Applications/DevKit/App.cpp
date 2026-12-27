@@ -467,6 +467,19 @@ private:
             if (done) finish(closeProject());
             return;
         }
+        if (mode_ == "--test-design" || mode_ == "--test-design-failure") {
+            if (++ticks_ == 1 && !createTestProject()) return finish(false);
+            bool done = false;
+            if (ticks_ > 100 || !desk_->designSmoke(stage_, mode_ == "--test-design-failure", done)) {
+                std::fprintf(stderr, "Design workflow failed at stage %d\n", stage_);
+                exitCode_ = 1;
+                timer_.Stop();
+                Destroy();
+                return;
+            }
+            if (done) finish(closeProject());
+            return;
+        }
         if (++ticks_ > 100) {
             std::fprintf(stderr, "No preview paint at step %d (shown=%d, size=%dx%d)\n", stage_,
                          canvas_ && canvas_->IsShownOnScreen(), canvas_ ? canvas_->GetSize().x : 0,

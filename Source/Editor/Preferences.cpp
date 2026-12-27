@@ -66,6 +66,12 @@ Preferences loadPreferences(const std::string& file)
         flag("wrap", p.wrap);
         flag("folding", p.folding);
     }
+    auto& visual = (*doc)["visual"];
+    if (visual.is_object()) {
+        if (visual["grid"].is_boolean()) result.visual.grid = visual["grid"].get<bool>();
+        if (visual["snap"].is_boolean()) result.visual.snap = visual["snap"].get<bool>();
+        if (integer(visual["spacing"],1,4096)) result.visual.spacing = visual["spacing"].get<int>();
+    }
     const auto& appearance = (*doc)["appearance"];
     if (appearance == "dark" || appearance == "light") result.appearance = appearance.get<std::string>();
     const auto& recent = (*doc)["recent"];
@@ -89,6 +95,7 @@ Status savePreferences(const std::string& file, const Preferences& prefs)
     Json data{{"version", 1}, {"layoutVersion", 1}, {"layout", prefs.layout},
               {"checksum", std::to_string(fnv1a64(prefs.layout))},
               {"recent", prefs.recent}, {"appearance", prefs.appearance}};
+    data["visual"] = {{"grid",prefs.visual.grid},{"snap",prefs.visual.snap},{"spacing",prefs.visual.spacing}};
     data["explorerPercent"] = prefs.explorerPercent;
     data["exportFolder"] = prefs.exportFolder;
     data["exportTargets"] = prefs.exportTargets;

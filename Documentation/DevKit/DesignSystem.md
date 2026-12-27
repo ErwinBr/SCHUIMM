@@ -66,3 +66,7 @@ Export Settings uses the shared property grid, native controls, image picker
 and dialog buttons. Export Game labels each target with the proposed launcher
 path and disables unavailable packages. Progress uses Output and failures
 use Problems. No additional colour palette or workspace panel is introduced.
+
+## Design controls
+
+Use wrapping contextual toolbars with native compact buttons, named tool choices, checkboxes and shared DIP spacing. Keep numeric transforms in the standard property grid with native OK and Cancel. The Component Gallery includes the Fit button beside numeric and toggle examples. Canvas, Grid, Selection, Focus, Disabled and Error roles colour the surroundings, grid, outlines, anchor, locks and missing-art markers. Pair markers with text in Properties or Problems. Preserve the authored artwork colours across appearance changes.

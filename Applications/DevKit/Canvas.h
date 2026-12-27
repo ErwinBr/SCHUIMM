@@ -12,6 +12,10 @@ struct CanvasOptions {
     bool verifyPixels = false;
     PreviewFault fault = PreviewFault::Off;
     std::function<void(bool, std::string)> report;
+    // Design surfaces follow the drawable. Release cached textures before
+    // replacing a device, while its private context is still alive.
+    std::function<void()> releaseArtwork{};
+    std::function<void(const schuimm::Image&)> capture{};
 };
 wxWindow* createCanvas(wxWindow* parent, Draw draw, CanvasOptions options);
 // Smoke tests only. Call on the UI thread after showing the canvas.

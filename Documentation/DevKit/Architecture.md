@@ -1,6 +1,6 @@
 # SCHUIMM DevKit
 
-The native DevKit provides project setup, [resource and document management](Resources.md), [script editing](Scripts.md), [build and playtesting](Playtesting.md), a dockable workspace and an embedded rendering example. See [Building](Building.md), [Projects](Projects.md), [Design System](DesignSystem.md), [Controls](UIComponents.md), [Embedded Rendering](EmbeddedRendering.md) and [Testing](Testing.md).
+The native DevKit provides project setup, [resource and document management](Resources.md), [script editing](Scripts.md), [build and playtesting](Playtesting.md), [visual room editing](VisualAuthoring.md), a dockable workspace and an embedded rendering example. See [Building](Building.md), [Projects](Projects.md), [Design System](DesignSystem.md), [Controls](UIComponents.md), [Embedded Rendering](EmbeddedRendering.md) and [Testing](Testing.md).
 
 ## Ownership
 
@@ -108,7 +108,7 @@ Preference version 1 stores normal window bounds (screen position and DIP dimens
 
 ## Decisions for later parts
 
-Future visual editors should follow the [Editor Core contract](Resources.md#editor-core-contract). The current text, saved baseline, schema references and undo commands belong to the session. Recreate views from that state.
+The [visual editor](VisualAuthoring.md#implementation-boundaries) follows the [Editor Core contract](Resources.md#editor-core-contract). The current text, saved baseline, schema references and undo commands belong to the session. Recreate views from that state.
 
 ## Cross-platform export
 

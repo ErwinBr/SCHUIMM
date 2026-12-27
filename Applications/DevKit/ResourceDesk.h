@@ -16,11 +16,13 @@ bool playtestIsFrontmost(int pid);
 class ResourceDesk final : public wxPanel {
 public:
     ResourceDesk(wxWindow* parent, wxNotebook* book, schuimm::editor::Preferences& prefs);
+    ~ResourceDesk() override;
     static void menus(wxMenuBar* bar, wxMenu* file);
     enum BuildCommand { BuildGame = wxID_HIGHEST + 200, Rebuild, CancelBuild, RunGame, StopGame,
                         ReleaseSettings, ExportGame, OpenExport, Clean, OpenData, FollowOutput, ClearOutput };
     void connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCtrl* output);
     bool available(int id) const;
+    bool designSmoke(int& stage, bool failure, bool& done);
     bool buildSmoke(int& stage, bool actor, bool compileOnly, bool& done);
     bool command(int id);
     bool release();
@@ -37,6 +39,11 @@ private:
     void update();
     void updateTree();
     void inspect();
+    bool roomChild() const;
+    void visualSelection();
+    void markSelection();
+    std::weak_ptr<schuimm::editor::Document> visualOwner_;
+    std::map<std::string,std::uint64_t> roomRevisions_;
     void select(const std::string& path, const std::string& pointer = {});
     std::string selection() const;
     std::string destination() const;
@@ -73,6 +80,7 @@ private:
         auto operator<=>(const Target&) const = default;
     };
     struct Row;
+    std::set<Target> marked_;
     struct Explorer {
         wxSearchCtrl* filter = nullptr;
         wxTreeCtrl* tree = nullptr;
@@ -87,6 +95,7 @@ private:
     std::map<Target, std::string> media_;
     std::map<std::string, Target> declarations_;
     void createExplorers();
+    void treeSelection(wxTreeEvent& event);
     wxWindow* createSection(Explorer& side);
     void rebuild(Explorer& side);
     void choose(Explorer& side, wxTreeItemId item);

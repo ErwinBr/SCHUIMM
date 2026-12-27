@@ -63,6 +63,14 @@ wxStaticText* diagnostic(wxWindow* parent, Role role, const wxString& message)
     return label;
 }
 
+wxButton* compactButton(wxWindow* parent, const wxString& title, const wxString& help)
+{
+    auto* button = new wxButton(parent,wxID_ANY,title,wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);
+    button->SetToolTip(help);
+    button->SetName(help);
+    return button;
+}
+
 wxTextCtrl* numericField(wxWindow* parent, const wxString& value)
 {
     auto* number = new wxTextCtrl(parent, wxID_ANY, value, wxDefaultPosition, wxDefaultSize, wxTE_RIGHT);
@@ -93,6 +101,7 @@ void populateGallery(wxDialog& dialog)
     disabled->Disable();
     property(grid, disabled, "Disabled");
     property(grid, numericField(&dialog, "320"), "Position X");
+    property(grid,compactButton(&dialog,"Fit","Fit document bounds"),"Viewport");
     auto* toggle = new wxCheckBox(&dialog, wxID_ANY, "Visible");
     toggle->SetValue(true);
     property(grid, toggle, "Layer");

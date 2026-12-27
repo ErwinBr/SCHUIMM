@@ -1,3 +1,4 @@
+#include "Editor/Visual.h"
 #include "TestFramework.h"
 #include "Editor/Resources.h"
 #include "Platform/FileSystem/FileSystem.h"
@@ -889,3 +890,166 @@ SCHUIMM_TEST(Editor_ExclusiveCopyFallback)
     REQUIRE(::unlink(target.c_str())==0);
 }
 #endif
+
+SCHUIMM_TEST(Editor_VisualTransaction)
+{
+    using namespace visual;
+    Example e;
+    auto& s = e.session;
+    auto doc = *s.open(start);
+    const std::string first = R"({"id":"one","sprite":"missing.png","position":[2,3]})";
+    const std::string second = R"({"id":"two","sprite":"lost.png","position":[6,7]})";
+    const auto source = [](std::string items) {
+        return "{ \"version\":1, \"size\":{\"width\":320,\"height\":180}, \"unknown\" : [ 9 ], \"objects\":[" + items + "] }\n";
+    };
+    const auto original = source(first + "," + second);
+    REQUIRE(s.edit(start,original));
+    REQUIRE(s.save(start));
+    auto scene = readRoom(s,start);
+    REQUIRE(scene.elements.size() == 2);
+    CHECK(scene.elements[0].placeholder && scene.elements[0].editable);
+    Selection selection;
+    selection.selected = {"/objects/0","/objects/1"};
+    Gesture gesture;
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.move({10,11});
+    gesture.cancel();
+    CHECK(!doc->modified() && doc->text == original);
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.move({20,20});
+    gesture.move({5,5},8);
+    gesture.preview.at("/objects/0").flipX = true;
+    REQUIRE(gesture.commit(s));
+    const auto changed = doc->text;
+    CHECK(changed.contains("\"unknown\" : [ 9 ]") && changed.ends_with("] }\n"));
+    auto moved = readRoom(s,start);
+    CHECK((moved.elements[0].placement.position == Vec2{8,8}));
+    CHECK((moved.elements[1].placement.position == Vec2{12,12}));
+    CHECK(moved.elements[0].placement.flipX);
+    REQUIRE(s.checkpoint());
+    REQUIRE(s.undo());
+    CHECK(doc->text == original && !doc->modified());
+    REQUIRE(s.redo());
+    CHECK(doc->text == changed);
+    REQUIRE(s.undo());
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.move({1,1});
+    REQUIRE(s.edit(start,source(second + "," + first)));
+    CHECK(!gesture.commit(s));
+    CHECK(doc->text == source(second + "," + first));
+    selection.selected = selection.locked = {"/objects/0"};
+    auto next = readRoom(s,start);
+    selection.reconcile(scene,next);
+    CHECK(selection.selected.contains("/objects/1"));
+    CHECK(!gesture.begin(doc,next,selection));
+    selection.locked.clear();
+    auto rename = first;
+    rename.replace(rename.find("one"),3,"other");
+    REQUIRE(s.edit(start,source(second + "," + rename)));
+    scene = readRoom(s,start);
+    selection.reconcile(next,scene);
+    CHECK(selection.selected.contains("/objects/1"));
+    REQUIRE(s.edit(start,source(first + "," + second + "," + rename)));
+    next = readRoom(s,start);
+    selection.reconcile(scene,next);
+    CHECK(selection.selected.contains("/objects/2"));
+    REQUIRE(s.edit(start,source(second)));
+    selection.reconcile(next,readRoom(s,start));
+    CHECK(selection.selected.empty());
+    REQUIRE(s.edit(start,source(R"({"position":[1e90,0],"sprite":"a.png"},)" + second)));
+    scene = readRoom(s,start);
+    REQUIRE(scene.elements.size() == 2);
+    CHECK(!scene.elements[0].editable && scene.elements[1].editable);
+    REQUIRE(s.edit(start,source(R"({"position":[0,0],"sprite":"a.png","default_animation":"walk"},)" + second)));
+    scene = readRoom(s,start);
+    REQUIRE(scene.elements.size() == 2);
+    CHECK(!scene.elements.front().editable && scene.elements.back().editable);
+    REQUIRE(s.edit(start,"{"));
+    CHECK(readRoom(s,start).elements.empty());
+    CHECK(!gesture.begin(doc,scene,selection));
+}
+
+SCHUIMM_TEST(Editor_VisualViewport)
+{
+    using namespace visual;
+    Viewport view;
+    view.extent = {640,360};
+    view.fit({320,180},0);
+    CHECK(view.zoom == 2);
+    Vec2 p{30,40};
+    const auto anchor = view.document(p);
+    view.magnify(3,p);
+    CHECK(length(view.document(p) - anchor) < 0.001);
+    view.pan({12,18});
+    CHECK(length(view.view().apply(anchor) - Vec2{42,58}) < 0.001);
+    CHECK((Viewport::snap({-9,15},8) == Vec2{-8,16}));
+    Scene scene;
+    for (auto key : {"a","b"}) {
+        auto& e = scene.elements.emplace_back();
+        e.pointer = key;
+        e.editable = true;
+        e.placement = {{20,30},{2,3},{8,10},90,true,false};
+        CHECK(e.contains({20,30}));
+        CHECK(!e.contains({1000,1000}));
+    }
+    Selection state;
+    state.pick(scene,{20,30},false,false);
+    CHECK(state.selected.contains("b"));
+    state.pick(scene,{20,30},false,true);
+    CHECK(state.selected.contains("a"));
+    state.marquee(scene,{22,32},{18,28},false);
+    CHECK(state.selected.size() == 2);
+    state.locked.insert("b");
+    state.hidden.insert("a");
+    state.pick(scene,{20,30},false,false);
+    CHECK(state.selected.empty());
+}
+
+SCHUIMM_TEST(Editor_VisualPlacement)
+{
+    using namespace visual;
+    Example e;
+    auto& session = e.session;
+    auto doc = *session.open(start);
+    const std::string source = R"({"version":1,"id":"start","size":{"width":128,"height":96},
+        "layers":[{"id":"sky","sprite":"sky.png","position":[8, 12], "scale":2}],
+        "objects":[{"id":"rock","sprite":"rock.png","position":[31,4],"scale":[0,1]}]})";
+    REQUIRE(session.edit(start,source));
+    REQUIRE(session.save(start));
+    auto scene = readRoom(session,start);
+    REQUIRE(scene.elements.size() == 2);
+    CHECK(!scene.elements.back().editable);
+    const std::string key = "/layers/0";
+    Selection selection;
+    selection.selected.insert(key);
+    Gesture gesture;
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.preview.at(key).scale = {1,-1};
+    CHECK(!gesture.commit(session));
+    CHECK(doc->text == source && !doc->modified());
+    REQUIRE(gesture.begin(doc,scene,selection));
+    auto& p = gesture.preview.at(key);
+    p.scale = {1.5f,3};
+    p.rotation = -45;
+    p.pivot = {0.25f,7.5f};
+    p.flipY = true;
+    const auto expected = p;
+    REQUIRE(gesture.commit(session));
+    CHECK(doc->text.contains(R"("position":[8, 12])"));
+    CHECK(doc->text.contains(R"("scale":[0,1])"));
+    CHECK(readRoom(session,start).elements.front().placement == expected);
+    REQUIRE(session.undo());
+    CHECK(doc->text == source && !doc->modified());
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.move({2.25f,3.75f});
+    REQUIRE(session.move(start,"Rooms/Moved.room.json"));
+    CHECK(!gesture.commit(session));
+    REQUIRE(session.undo());
+    CHECK(doc->path == start && doc->text == source);
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.move({.25f,.5f});
+    REQUIRE(session.close(start));
+    auto reopened = *session.open(start);
+    CHECK(!gesture.commit(session));
+    CHECK(reopened->text == source);
+}

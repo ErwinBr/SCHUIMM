@@ -31,3 +31,9 @@ can bind a realised drawable directly. If binding fails, the device abandons GL
 names and still destroys the C++ owners as described in [Graphics](../Architecture/Graphics.md).
 Cocoa explicitly clears the preview's current context and drawable before wx releases
 it. A different current context remains untouched on the abandonment path.
+
+## Design canvases
+
+Each [Design page](VisualAuthoring.md) requests a drawable-sized presentation target. After resize settles the canvas releases its texture cache and replaces the device if the target size changed. The context stays private to the tab. Painting and picking use the same presentation transform during resizing.
+
+A tab schedules one CPU decoder at a time. It checks the asset chain and indexed fingerprint, reads up to 128 MiB per PNG and budgets 256 MiB of decoded RGBA textures per tab. Selection changes reuse textures. Only the UI thread uploads results still referenced with the same fingerprint. Project refresh invalidates replaced images. Closing signals cancellation and joins outstanding work. A decode already inside libpng may finish first. Workers never hold a window, session or GPU handle. The canvas releases cached textures before the device and destroys the context before the drawable.

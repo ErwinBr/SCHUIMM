@@ -15,8 +15,8 @@ struct Row final : wxTreeItemData {
 }
 
 DocumentPage::DocumentPage(wxWindow* parent, Session& owner, std::shared_ptr<Document> document,
-                           const SourcePreferences& prefs, std::function<void()> changed)
-    : wxPanel(parent), doc(std::move(document)), session_(owner), changed_(std::move(changed)), prefs_(prefs),
+                           Preferences& prefs, std::function<void()> changed, std::function<void()> picked)
+    : wxPanel(parent), doc(std::move(document)), session_(owner), changed_(std::move(changed)), prefs_(prefs.source),
       script_(classify(doc->path) == Kind::Script)
 {
     auto* layout = new wxBoxSizer(wxVERTICAL);
@@ -69,22 +69,57 @@ DocumentPage::DocumentPage(wxWindow* parent, Session& owner, std::shared_ptr<Doc
         properties->SetSizer(column);
         tree_->Bind(wxEVT_TREE_ITEM_ACTIVATED, [this](wxTreeEvent&) { modify(Change::Set); });
         source_ = new wxStyledTextCtrl(pages_, wxID_ANY);
+        if (classify(doc->path) == Kind::Room) {
+            visual = new VisualPanel(pages_,owner,doc,prefs.visual,visual::readRoom,[this] {
+                sync();
+                changed_();
+            },std::move(picked));
+            pages_->AddPage(visual,"Design");
+            mode_->Insert("Design",0);
+        }
         pages_->AddPage(properties, "Properties");
         pages_->AddPage(source_, "JSON");
-        mode_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { showSource(mode_->GetSelection() == 1); });
+        mode_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&) {
+            if (visual && mode_->GetSelection() == 0) design();
+            else showSource(mode_->GetSelection() == (visual ? 2 : 1));
+        });
     }
     setupSource();
     layout->Add(pages_, 1, wxEXPAND);
     SetSizer(layout);
-    showSource(!doc->model.supported);
+    if (visual && doc->model.supported) design();
+    else showSource(!doc->model.supported);
+}
+
+void DocumentPage::design()
+{
+    if (!visual || !doc->model.supported) { showSource(!doc->model.supported); return; }
+    position_->Hide();
+    mode_->SetSelection(0);
+    pages_->SetSelection(0);
+    sync();
+}
+
+void DocumentPage::focusProperty(const std::string& pointer)
+{
+    pendingProperty_ = pointer;
+    rendered_.clear();
+    showSource(false);
 }
 
 void DocumentPage::showSource(bool visible)
 {
     if (script_) { sync(); source_->SetFocus(); return; }
     if (!doc->model.supported) visible = true;
-    mode_->SetSelection(visible ? 1 : 0);
-    pages_->SetSelection(visible ? 1 : 0);
+    if (visual) visual->cancel();
+    if (!visible && visual && pendingProperty_.empty() && !visual->primary().empty()) {
+        pendingProperty_ = visual->primary();
+        rendered_.clear();
+    }
+    position_->Show(visible);
+    const int index = (visual ? 1 : 0) + (visible ? 1 : 0);
+    mode_->SetSelection(index);
+    pages_->SetSelection(index);
     sync();
     if (visible) source_->SetFocus();
 }
@@ -120,15 +155,17 @@ void DocumentPage::sync()
         syncing_ = false;
     }
     if (script_) { renderScript(); return; }
+    if (visual) visual->sync(source_->GetReadOnly());
     if (!a.supported) {
-        mode_->SetSelection(1);
-        pages_->SetSelection(1);
+        mode_->SetSelection(visual ? 2 : 1);
+        pages_->SetSelection(visual ? 2 : 1);
         return;
     }
-    if (mode_->GetSelection() == 1 || rendered_ == doc->text) return;
+    if (mode_->GetSelection() != (visual ? 1 : 0) || rendered_ == doc->text) return;
     rendered_ = doc->text;
     std::string selected;
     if (tree_->GetSelection().IsOk()) selected = static_cast<Row*>(tree_->GetItemData(tree_->GetSelection()))->pointer;
+    if (!pendingProperty_.empty()) selected = std::exchange(pendingProperty_,{});
     tree_->Freeze();
     tree_->DeleteAllItems();
     std::vector<wxTreeItemId> rows;
@@ -155,6 +192,7 @@ void DocumentPage::modify(Change action, bool setNull)
     auto item = tree_->GetSelection();
     if (!item.IsOk() || !doc->model.supported) return;
     const auto index = static_cast<Row*>(tree_->GetItemData(item))->index;
+    if (rendered_ != doc->text || index >= doc->model.fields.size()) return;
     const auto& f = doc->model.fields.at(index);
     std::string value, key;
     if (setNull) value = "null";

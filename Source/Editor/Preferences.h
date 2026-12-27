@@ -10,7 +10,13 @@ struct SourcePreferences {
     bool numbers = true, whitespace = false, current = true, wrap = false, folding = true;
 };
 
+struct VisualPreferences {
+    bool grid = false, snap = false;
+    int spacing = 16;
+};
+
 struct Preferences {
+    VisualPreferences visual;
     SourcePreferences source;
     int x = 0, y = 0, width = 1180, height = 780;
     bool placed = false, maximised = false;

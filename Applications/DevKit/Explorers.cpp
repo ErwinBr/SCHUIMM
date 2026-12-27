@@ -182,6 +182,19 @@ ResourceDesk::Kind ResourceDesk::dropGroup(const std::string& file) const
     return Kind::Other;
 }
 
+ResourceDesk::~ResourceDesk()
+{
+    // Removing all native tree items during MSW teardown can notify a
+    // selection change after the sibling document notebook is gone.
+    for (auto* side : {&project_, &files_})
+        side->tree->Unbind(wxEVT_TREE_SEL_CHANGED,&ResourceDesk::treeSelection,this);
+}
+
+void ResourceDesk::treeSelection(wxTreeEvent& event)
+{
+    if (!updating_) choose(event.GetEventObject() == project_.tree ? project_ : files_, event.GetItem());
+}
+
 wxWindow* ResourceDesk::createSection(Explorer& side)
 {
     const bool physical = &side == &files_;
@@ -205,12 +218,19 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
         rebuild(side);
         inspect();
     });
-    tree->Bind(wxEVT_TREE_SEL_CHANGED, [this, &side](wxTreeEvent& e) {
-        if (!updating_) choose(side, e.GetItem());
-    });
+    tree->Bind(wxEVT_TREE_SEL_CHANGED,&ResourceDesk::treeSelection,this);
     tree->Bind(wxEVT_LEFT_DOWN, [this, &side](wxMouseEvent& e) {
         // Clicking an already synchronised row may not generate a selection event.
         const auto item = side.tree->HitTest(e.GetPosition());
+        auto* row = item.IsOk() ? static_cast<Row*>(side.tree->GetItemData(item)) : nullptr;
+        auto* current = active();
+        if (row && &side == &project_ && e.CmdDown() && current && current->designing() &&
+            current->doc->path == row->target.path && !row->target.property.empty() &&
+            roomRevisions_[row->target.path] == sourceRevision(current->doc->text)) {
+            current->visual->select(row->target.property,true);
+            visualSelection();
+            return;
+        }
         if (item.IsOk() && item == side.tree->GetSelection()) choose(side, item);
         e.Skip();
     });
@@ -282,11 +302,64 @@ void ResourceDesk::highlight(Explorer& side, bool reveal)
     updating_ = wasUpdating;
 }
 
+bool ResourceDesk::roomChild() const
+{
+    return !selected_.property.empty() && classify(selected_.path) == Kind::Room;
+}
+
+void ResourceDesk::markSelection()
+{
+    for (const auto& key : marked_)
+        if (auto i = project_.rows.find(key); i != project_.rows.end()) project_.tree->SetItemBold(i->second,false);
+    marked_.clear();
+    auto* page = active();
+    if (!page || !page->visual || visualOwner_.lock() != page->doc) return;
+    for (const auto& pointer : page->visual->selected()) {
+        const Target key{page->doc->path,pointer};
+        if (auto i = project_.rows.find(key); i != project_.rows.end()) {
+            project_.tree->SetItemBold(i->second);
+            marked_.insert(key);
+        }
+    }
+}
+
+void ResourceDesk::visualSelection()
+{
+    auto* page = active();
+    if (!session_ || !page || !page->visual) return;
+    visualOwner_ = page->doc;
+    source_ = &project_;
+    selected_ = {page->doc->path,page->visual->primary()};
+    highlight(project_,true);
+    highlight(files_,true);
+    markSelection();
+    inspect();
+}
+
 void ResourceDesk::choose(Explorer& side, wxTreeItemId item)
 {
     auto* row = item.IsOk() ? static_cast<Row*>(side.tree->GetItemData(item)) : nullptr;
     source_ = &side;
     selected_ = row ? row->target : Target{};
+    visualOwner_.reset();
+    if (auto* page = active(); page && page->designing() && page->doc->path == selected_.path &&
+        selected_.property.empty()) page->visual->select({});
+    if (roomChild() && session_ && !busy_ && !updating_) {
+        const auto key = selected_;
+        if (roomRevisions_[key.path] != sourceRevision(session_->source(key.path))) {
+            selected_.property.clear();
+            return;
+        }
+        updating_ = true;
+        auto* page = show(key.path);
+        updating_ = false;
+        if (page && page->visual && roomRevisions_[key.path] == sourceRevision(page->doc->text)) {
+            page->design();
+            visualOwner_ = page->doc;
+            page->visual->select(key.property);
+        } else selected_.property.clear();
+    }
+    markSelection();
     if (inFiles() && item.IsOk() && item == side.tree->GetRootItem()) selected_.group = Kind::Folder;
     highlight(inFiles() ? project_ : files_, true);
     inspect();
@@ -300,6 +373,7 @@ void ResourceDesk::revealIn(Explorer& side)
         rebuild(side);
     }
     if (!side.rows.contains(target)) return;
+    visualOwner_.reset();
     source_ = &side;
     selected_ = target;
     highlight(side, true);
@@ -312,6 +386,7 @@ void ResourceDesk::select(const std::string& name, const std::string& pointer)
     const auto it = session_->index().find(name);
     source_ = it != session_->index().end() && it->second.reachable && it->second.kind <= Kind::Script
         ? &project_ : &files_;
+    visualOwner_.reset();
     selected_ = {name, pointer};
     updateTree();
     revealIn(*source_);
@@ -319,6 +394,22 @@ void ResourceDesk::select(const std::string& name, const std::string& pointer)
 
 void ResourceDesk::updateTree()
 {
+    if (auto doc = visualOwner_.lock(); session_ && doc && active() && active()->doc == doc && active()->visual) {
+        const auto old = selected_.path;
+        selected_.path = doc->path;
+        if (old != doc->path) {
+            std::vector<Target> renamed;
+            for (const auto& key : project_.expanded) if (key.path == old) renamed.push_back(key);
+            for (auto key : renamed) {
+                project_.expanded.erase(key);
+                key.path = doc->path;
+                project_.expanded.insert(key);
+            }
+        }
+        if (selected_.property.empty() || !std::ranges::any_of(visual::roomCollections(),
+            [&](const auto& group) { return group.pointer == selected_.property; }))
+            selected_.property = active()->visual->primary();
+    } else if (roomChild()) selected_.property.clear();
     media_.clear();
     declarations_.clear();
     if (session_ && session_->index().contains(session_->project().game)) {
@@ -356,6 +447,10 @@ void ResourceDesk::rebuild(Explorer& side)
     const auto first = tree->GetRootItem().IsOk() ? tree->GetFirstVisibleItem() : wxTreeItemId{};
     auto* row = first.IsOk() ? static_cast<Row*>(tree->GetItemData(first)) : nullptr;
     const auto anchor = row ? row->target : Target{};
+    if (!physical) {
+        marked_.clear();
+        roomRevisions_.clear();
+    }
     side.rows.clear();
     tree->DeleteAllItems();
     const auto root = tree->AddRoot(session_ ? "Assets" : "No project", 0);
@@ -397,6 +492,47 @@ void ResourceDesk::rebuild(Explorer& side)
         const auto label = physical ? path::fileName(name) : logicalName(name, kind, model);
         if (physical && kind != Kind::Folder && (label == ".DS_Store" || label == "Thumbs.db" || label == "desktop.ini"))
             continue;
+        if (!physical && kind == Kind::Room) {
+            roomRevisions_[name] = sourceRevision(session_->source(name));
+            const bool match = filter.empty() || text(label + " " + name).Lower().Contains(filter);
+            wxTreeItemId resource;
+            auto ensureRoom = [&] {
+                if (!resource.IsOk()) resource = add(group(kind),{name,{}},label,1,name);
+            };
+            if (match) ensureRoom();
+            if (!model.supported) {
+                if (match) tree->SetItemText(resource,text(label + " (repair in JSON)"));
+                continue;
+            }
+            const auto& fields = model.fields;
+            for (const auto& section : visual::roomCollections()) {
+                const bool all = match || text(section.title).Lower().Contains(filter);
+                wxTreeItemId folder;
+                auto ensureFolder = [&] {
+                    ensureRoom();
+                    if (!folder.IsOk()) folder = add(resource,{name,section.pointer},section.title,0,section.pointer);
+                };
+                if (all) ensureFolder();
+                auto it = std::ranges::find(fields,section.pointer,&Field::pointer);
+                if (it == fields.end() || it->type != Value::Array) continue;
+                const auto parentIndex = static_cast<std::size_t>(it - fields.begin());
+                std::size_t count = 0;
+                for (auto child = it+1; child != fields.end() && child->begin < it->end; ++child) {
+                    if (child->parent != parentIndex) continue;
+                    if (++count > section.limit) break;
+                    std::string id;
+                    for (auto member = child+1; member != fields.end() && member->begin < child->end; ++member)
+                        if (member->parent == static_cast<std::size_t>(child-fields.begin()) &&
+                            member->name == "id" && member->type == Value::String)
+                            id = fieldValue(*member,session_->source(name));
+                    if (id.empty()) id = "(unnamed " + std::to_string(count) + ")";
+                    if (!all && !text(id).Lower().Contains(filter)) continue;
+                    ensureFolder();
+                    add(folder,{name,child->pointer},id,1,name + " " + child->pointer);
+                }
+            }
+            continue;
+        }
         if (!filter.empty() && !parents.contains(name) && !text(physical ? name : label + " " + name).Lower().Contains(filter))
             continue;
         auto parent = root;
@@ -418,6 +554,7 @@ void ResourceDesk::rebuild(Explorer& side)
         if (tree->ItemHasChildren(item) && (!filter.empty() || side.expanded.contains(key))) tree->Expand(item);
     if (session_) side.initial = false;
     highlight(side, false);
+    if (!physical) markSelection();
     if (auto it = side.rows.find(anchor); it != side.rows.end()) tree->ScrollTo(it->second);
     tree->Thaw();
     updating_ = false;
@@ -427,6 +564,13 @@ void ResourceDesk::inspect()
 {
     if (!inspector_ || !session_) return;
     const auto name = selection();
+    if (roomChild()) {
+        auto* page = active();
+        auto info = page && page->doc->path == selected_.path && page->visual ? page->visual->properties() : wxString{};
+        if (info.empty()) info = text(selected_.path + "\n" + selected_.property);
+        inspector_->ChangeValue(info);
+        return;
+    }
     if (!session_->index().contains(name)) {
         inspector_->ChangeValue(selected_.group == Kind::Other ? text(session_->project().assetRoot()) : text(heading(selected_.group)));
         return;

@@ -1,0 +1,79 @@
+#pragma once
+
+#include "Editor/Resources.h"
+#include "Core/Common/Transform2D.h"
+#include <array>
+#include <set>
+#include <span>
+
+namespace schuimm::editor::visual {
+// View coordinates are render-target pixels. The host maps logical client
+// positions through framebuffer size and the presentation rectangle first.
+struct Viewport {
+    Vec2 center{}, extent{};
+    float zoom = 1, minimum = 0.001f, maximum = 64;
+    Transform2D view() const;
+    Vec2 document(Vec2 client) const;
+    void magnify(float factor, Vec2 client);
+    void fit(Vec2 size, float margin);
+    void pan(Vec2 delta);
+    static Vec2 snap(Vec2 point, int spacing);
+    float gridStep(int spacing, float minimumPixels) const;
+};
+
+struct Placement {
+    Vec2 position{}, scale{1,1}, pivot{};
+    float rotation = 0;
+    bool flipX = false, flipY = false;
+    Transform2D transform() const;
+    friend bool operator==(const Placement&, const Placement&) = default;
+};
+
+struct Element {
+    std::string pointer, collection, id, artwork, note;
+    std::uint64_t signature = 0; // Canonical element without its identifier.
+    Placement placement;
+    Vec2 size{32,32};
+    std::optional<float> depth;
+    float opacity = 1;
+    std::uint32_t tint = 0xffffffff;
+    bool visible = true, editable = false, placeholder = false;
+    bool contains(Vec2 point) const;
+    std::array<Vec2,4> corners() const;
+    bool intersects(Vec2 a, Vec2 b) const;
+};
+
+struct Collection { const char* pointer; const char* title; std::size_t limit; };
+std::span<const Collection> roomCollections();
+using Keys = std::set<std::string>;
+struct Scene {
+    Vec2 size{};
+    std::uint64_t revision = 0;
+    std::vector<Element> elements;
+    const Element* find(std::string_view pointer) const;
+    std::vector<const Element*> order() const;
+};
+Scene readRoom(const Session& session, const std::string& path);
+
+// Keys are only valid within one snapshot. Reconcile before using them in
+// another revision, including after reload, undo and structural JSON edits.
+struct Selection {
+    Keys selected, hidden, locked;
+    void reconcile(const Scene& before, const Scene& after);
+    bool movable(const Element& element) const;
+    void pick(const Scene& scene, Vec2 point, bool toggle, bool cycle);
+    void marquee(const Scene& scene, Vec2 start, Vec2 end, bool additive);
+};
+
+// An interaction is disposable. Only commit touches the session.
+struct Gesture {
+    std::weak_ptr<Document> owner;
+    std::string path;
+    std::uint64_t revision = 0;
+    std::map<std::string, Placement> original, preview;
+    bool begin(const std::shared_ptr<Document>& document, const Scene& scene, const Selection& selection);
+    void move(Vec2 delta, int snapSpacing = 0);
+    Status commit(Session& session);
+    void cancel() { *this = {}; }
+};
+} // namespace schuimm::editor::visual

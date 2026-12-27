@@ -32,7 +32,7 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1024x24 -
 | DevKit-appearance and macOS DevKit-dark | Keep a preview and gallery open across appearance notifications. Check existing labels, Problems, selection, focus and Canvas swatches, then notify again after close. macOS starts in both Light and Dark. |
 | LifecycleTests | Use real independent contexts. Inject binding failure during initialisation, frame acquisition, resource creation and teardown. Intercept deletions on one device while another is current. |
 
-The separate DevKit workflow compiles on Windows, macOS and Linux and runs headless tests on each. Hosted Windows and macOS jobs run the workspace, relocation and simulated failure checks. macOS also runs both graphical playtests. Windows runners without suitable OpenGL cover launch protocol rejection. Use Mesa beside both the DevKit and development player for software-rendered Windows checks. Linux runs wx tests under Xvfb with Mesa software rendering. The existing engine jobs retain their coverage and include EditorTests and, on display-enabled builds, BareGame. A display-less SSH session may lack desktop OpenGL even if the same computer supports it locally.
+The separate DevKit workflow compiles on Windows, macOS and Linux and runs headless tests on each. Hosted Windows and macOS jobs run the workspace, relocation and simulated failure checks. Hosted macOS and Windows jobs do not require graphical playtests or Design pixel readback. Run those on a suitable desktop. Windows runners without suitable OpenGL cover launch protocol rejection. Use Mesa beside both the DevKit and development player for software-rendered Windows checks. Linux runs wx tests under Xvfb with Mesa software rendering. The existing engine jobs retain their coverage and include EditorTests and, on display-enabled builds, BareGame. A display-less SSH session may lack desktop OpenGL even if the same computer supports it locally.
 On Windows, a separate test copy of the executable beside Mesa's x64 opengl32.dll and
 libgallium_wgl.dll can exercise software rendering with GALLIUM_DRIVER=llvmpipe.
 Keep those DLLs out of normal build and release directories. The smoke test can request
@@ -149,3 +149,18 @@ Hosted startup checks cannot establish GPU, signing or clean-machine support.
 2. Drag a WAV or OGG onto **Audio** and cancel. Check that the game definition is unchanged. Open **New Audio…** from the category menu and pick a different recording.
 3. In **New Cursor…**, switch between a PNG and an animation. Check the image dimensions, hotspot bounds and available clips. Save, reopen and check both kinds of cursor.
 4. Duplicate a room and drag the copy onto **Rooms**. Decline once and then confirm. Verify that the source file stays put and undo removes the registration. A drop onto **Interfaces** should have no effect. Verify that dropping a file onto a folder in File Explorer still offers a move.
+
+## Visual authoring checks
+
+Run EditorTests and the two Design checks with the enabled build. On Linux use the Xvfb command above for the GUI suite. The hosted desktop subset includes DevKit-design-failure. The full Linux devkit group also runs DevKit-design with Mesa.
+
+    ctest --test-dir Build/kit -R '^(EditorTests|DevKit-design|DevKit-design-failure)$' --output-on-failure
+
+EditorTests covers coordinate conversion, snapping, transformed picking, locks, partial documents, grouped source edits, cancellation, history, checkpoints, path and document replacement and identity across structural edits. DevKit-design creates temporary PNG artwork and reads pixels from two room contexts. It tests explorer selection, mode changes, pan, wheel zoom, transient transforms, Escape, grouped snap, undo, redo, replacement artwork, save and reopen. DevKit-design-failure injects unavailable graphics and checks access to the other modes. Existing preview and gallery tests cover resizing, project replacement, failure stages and appearance.
+
+On each interactive desktop, use a disposable Starter Adventure and the [control guide](VisualAuthoring.md).
+
+1. Expand a room and filter by child ID. Select overlapping layers from the tree and canvas, cycle and toggle them, then hide and lock one. Check Properties and verify that File Explorer points at the room.
+2. Drag several sprites with Shift, cancel, then commit. Undo and redo once each. Edit pivot, scale, rotation and flips. Inspect the JSON diff and reopen after saving. Check that temporary flags never appear.
+3. Edit an ID, reorder an array, introduce a missing PNG and break JSON. Repair each in turn. Replace a PNG externally. Check that the selected row cannot move a different element and that valid siblings stay usable.
+4. Switch tabs during a drag. Resize panes, move between displays of different density and change appearance. Check pointer alignment, handles, Fit and the colour of the artwork. Close and replace the project with artwork loading. Repeat with build, playtest and export.
