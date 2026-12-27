@@ -17,6 +17,7 @@ struct Preferences {
     std::string appearance = "system";
     std::vector<std::string> recent;
     std::string layout;
+    int explorerPercent = 50;
     std::string exportFolder;
     std::vector<std::string> exportTargets;
 

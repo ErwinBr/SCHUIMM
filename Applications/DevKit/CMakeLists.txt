@@ -28,7 +28,7 @@ add_library(devkit_controls STATIC Design.cpp)
 target_link_libraries(devkit_controls PUBLIC wx::core wx::base)
 schuimm_configure_target(devkit_controls)
 
-add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp SourceView.cpp ResourceDesk.cpp BuildDesk.cpp ExportDialog.cpp)
+add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp SourceView.cpp Explorers.cpp ResourceDesk.cpp BuildDesk.cpp ExportDialog.cpp)
 target_link_libraries(DevKit PRIVATE devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL wx::aui wx::stc wx::gl wx::core wx::base)
 if(APPLE)
     target_sources(DevKit PRIVATE Mac.mm)

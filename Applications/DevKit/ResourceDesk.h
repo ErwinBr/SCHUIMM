@@ -4,6 +4,8 @@
 #include <wx/fswatcher.h>
 #include <wx/notebook.h>
 #include <wx/srchctrl.h>
+#include <wx/splitter.h>
+#include <set>
 
 namespace kit {
 #ifdef __APPLE__
@@ -24,6 +26,7 @@ public:
     bool release();
     void attach(std::unique_ptr<schuimm::editor::Session> session);
     void activated();
+    void applySplit();
     bool smoke();
     bool scriptSmoke();
     bool inspectDemo();
@@ -48,6 +51,9 @@ private:
     void relocate(std::string from = {});
     void watch();
     void timer(wxTimerEvent&);
+    bool resourceAvailable(int id) const;
+    void updateResourceMenu(wxUpdateUIEvent& event);
+    void contextMenu(wxMenu& menu) const;
     void operation(int id);
     void importFiles(const wxArrayString& files);
     void moveFile(const std::string& from, const std::string& to);
@@ -60,9 +66,35 @@ private:
     void findFiles();
     void related();
     wxTextCtrl *inspector_ = nullptr, *problems_ = nullptr;
-    wxChoice* view_;
-    wxSearchCtrl* search_;
-    wxTreeCtrl* tree_;
+    using Kind = schuimm::editor::Kind;
+    struct Target {
+        std::string path, property;
+        Kind group = Kind::Other;
+        auto operator<=>(const Target&) const = default;
+    };
+    struct Row;
+    struct Explorer {
+        wxSearchCtrl* filter = nullptr;
+        wxTreeCtrl* tree = nullptr;
+        std::map<Target, wxTreeItemId> rows;
+        std::set<Target> expanded;
+        bool initial = true;
+    };
+    wxSplitterWindow* split_ = nullptr;
+    Explorer project_, files_;
+    Explorer* source_ = &project_;
+    Target selected_;
+    std::map<Target, std::string> media_;
+    std::map<std::string, Target> declarations_;
+    void createExplorers();
+    wxWindow* createSection(Explorer& side);
+    void rebuild(Explorer& side);
+    void choose(Explorer& side, wxTreeItemId item);
+    void highlight(Explorer& side, bool reveal);
+    Target counterpart(const Explorer& side) const;
+    void revealIn(Explorer& side);
+    bool inFiles() const { return source_ == &files_; }
+    void openEntry();
     wxTimer timer_;
     std::unique_ptr<Session> session_;
     std::unique_ptr<schuimm::editor::Build> build_;
@@ -79,7 +111,7 @@ private:
     std::unique_ptr<wxFileSystemWatcher> watcher_;
     std::vector<schuimm::editor::Relocation> hints_;
     std::vector<std::string> watched_;
-    std::string dragged_, selected_;
+    std::string dragged_;
     std::vector<std::string> dirty_;
     bool verifyPending_ = false;
     int idle_ = 0, pending_ = 0, ticks_ = 0;

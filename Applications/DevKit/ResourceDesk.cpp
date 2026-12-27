@@ -18,39 +18,39 @@ using namespace schuimm;
 using namespace schuimm::editor;
 namespace {
 enum Action {
-    SaveAll = wxID_HIGHEST + 100, CloseOthers, CloseAll, Jump, RefreshIndex, NewFolder, NewResource, Import, ImportFolder,
-    Rename, MoveResource, Duplicate, Delete, Register, Unregister, External, Reveal, Resolve, Repair, Recover,
+    SaveAll = wxID_HIGHEST + 100, CloseOthers, CloseAll, Jump, OpenResource, NewTyped, RegisterExisting, RefreshIndex, NewFolder, NewResource, Import, ImportFolder,
+    Rename, MoveResource, Duplicate, Delete, Register, Unregister, External, PhysicalView, ProjectView, Reveal, Resolve, Repair, Recover,
     FindNext, FindPrevious, ReplaceEvery, FindFiles, IndentBlock, UnindentBlock, Complete, Signature, Related
 };
-void resources(wxMenu& menu)
+// Keep the menu bar stable. A context menu lists only actions for its target.
+void resources(wxMenu& menu, const std::function<bool(int)>& include = {})
 {
-    menu.Append(NewResource, "New Resource…\tCtrl+Shift+N");
-    menu.Append(NewFolder, "New Folder…");
-    menu.Append(Import, "Import Files…\tCtrl+I");
-    menu.Append(ImportFolder, "Import Folder…");
-    menu.AppendSeparator();
-    menu.Append(Register, "Register in Game…");
-    menu.Append(Unregister, "Unregister from Game…");
-    menu.AppendSeparator();
-    menu.Append(Rename, "Rename…");
-    menu.Append(MoveResource, "Move…");
-    menu.Append(Duplicate, "Duplicate…");
-    menu.Append(Delete, "Delete…");
-    menu.AppendSeparator();
-    menu.Append(External, "Open Externally");
-    menu.Append(Reveal, "Show Containing Folder");
-    menu.Append(RefreshIndex, "Refresh and Validate\tCtrl+Shift+V");
+    bool separator = false;
+    auto add = [&](int id, const wxString& label) {
+        if (include && !include(id)) return;
+        if (separator && menu.GetMenuItemCount()) menu.AppendSeparator();
+        separator = false;
+        menu.Append(id, label);
+    };
+    add(NewResource, "New Resource…\tCtrl+Shift+N");
+    add(NewFolder, "New Folder…");
+    add(Import, "Import Files…\tCtrl+I");
+    add(ImportFolder, "Import Folder…");
+    separator = true;
+    add(Register, "Register in Game…");
+    add(Unregister, "Unregister from Game…");
+    separator = true;
+    add(Rename, "Rename…");
+    add(MoveResource, "Move…");
+    add(Duplicate, "Duplicate…");
+    add(Delete, "Delete…");
+    separator = true;
+    add(External, "Open Externally");
+    add(PhysicalView, "Show in File Explorer");
+    add(ProjectView, "Show in Project Explorer");
+    add(Reveal, "Show Containing Folder");
+    add(RefreshIndex, "Refresh and Validate\tCtrl+Shift+V");
 }
-
-struct Node final : wxTreeItemData {
-    std::string path, property;
-    Node(std::string name, std::string at = {}) : path(std::move(name)), property(std::move(at)) {}
-};
-
-struct Drop final : wxFileDropTarget {
-    std::function<void(const wxArrayString&)> import;
-    bool OnDropFiles(wxCoord, wxCoord, const wxArrayString& names) override { import(names); return true; }
-};
 
 std::string join(const std::string& folder, const std::string& file)
 {
@@ -118,57 +118,8 @@ void ResourceDesk::menus(wxMenuBar* bar, wxMenu* file)
 ResourceDesk::ResourceDesk(wxWindow* parent, wxNotebook* book, Preferences& prefs)
     : wxPanel(parent), prefs_(prefs), book_(book), timer_(this)
 {
-    auto* layout = new wxBoxSizer(wxVERTICAL);
-    view_ = new wxChoice(this, wxID_ANY);
-    view_->Append("Logical");
-    view_->Append("Physical");
-    view_->SetSelection(0);
-    search_ = new wxSearchCtrl(this, wxID_ANY);
-    search_->SetDescriptiveText("Filter resources");
-    tree_ = new wxTreeCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTR_DEFAULT_STYLE | wxTR_SINGLE);
-    auto* icons = new wxImageList(FromDIP(icon), FromDIP(icon), true);
-    for (const auto& art : {wxART_FOLDER, wxART_NORMAL_FILE, wxART_LIST_VIEW, wxART_EXECUTABLE_FILE, wxART_REPORT_VIEW})
-        icons->Add(wxArtProvider::GetBitmap(art, wxART_OTHER, FromDIP(wxSize(icon, icon))));
-    tree_->AssignImageList(icons);
-    layout->Add(view_, 0, wxEXPAND | wxALL, FromDIP(gap));
-    layout->Add(search_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(gap));
-    layout->Add(tree_, 1, wxEXPAND);
-    SetSizer(layout);
-    view_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { updateTree(); });
-    search_->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { updateTree(); });
-    tree_->Bind(wxEVT_TREE_SEL_CHANGED, [this](wxTreeEvent&) {
-        if (!updating_) { selected_ = selection(); inspect(); }
-    });
-    tree_->Bind(wxEVT_TREE_ITEM_ACTIVATED, [this](wxTreeEvent& e) {
-        auto* item = static_cast<Node*>(tree_->GetItemData(e.GetItem()));
-        if (!item || !session_) return;
-        const auto name = item->path;
-        const auto pointer = item->property;
-        if (editable(name)) {
-            if (auto* page = show(name); page && !pointer.empty()) page->navigate({name, {}, pointer});
-        } else if (session_->index().at(name).kind == Kind::Folder) tree_->Toggle(e.GetItem());
-        else operation(External);
-    });
-    tree_->Bind(wxEVT_TREE_ITEM_MENU, [this](wxTreeEvent& e) {
-        if (e.GetItem().IsOk()) tree_->SelectItem(e.GetItem());
-        wxMenu menu;
-        resources(menu);
-        PopupMenu(&menu);
-    });
-    tree_->Bind(wxEVT_TREE_BEGIN_DRAG, [this](wxTreeEvent& e) {
-        if (view_->GetSelection() != 1) return;
-        auto* item = static_cast<Node*>(tree_->GetItemData(e.GetItem()));
-        if (item) { dragged_ = item->path; e.Allow(); }
-    });
-    tree_->Bind(wxEVT_TREE_END_DRAG, [this](wxTreeEvent& e) {
-        if (!session_ || !e.GetItem().IsOk() || dragged_.empty()) return;
-        auto* item = static_cast<Node*>(tree_->GetItemData(e.GetItem()));
-        if (item && session_->index().at(item->path).kind != Kind::Folder) return;
-        moveFile(dragged_, join(item ? item->path : "", path::fileName(dragged_)));
-    });
-    auto* drop = new Drop;
-    drop->import = [this](const wxArrayString& paths) { if (session_) importFiles(paths); };
-    tree_->SetDropTarget(drop);
+    createExplorers();
+    wxGetTopLevelParent(this)->Bind(wxEVT_UPDATE_UI, &ResourceDesk::updateResourceMenu, this, OpenResource, Recover);
     Bind(wxEVT_TIMER, &ResourceDesk::timer, this);
     Bind(wxEVT_FSWATCHER, [this](wxFileSystemWatcherEvent& event) {
         if (!session_) return;
@@ -218,92 +169,6 @@ bool ResourceDesk::jumpTo(const Problem& target)
     }
     page->navigate(target);
     return true;
-}
-
-std::string ResourceDesk::selection() const
-{
-    auto item = tree_->GetSelection();
-    auto* node = item.IsOk() ? static_cast<Node*>(tree_->GetItemData(item)) : nullptr;
-    return node ? node->path : std::string{};
-}
-
-void ResourceDesk::select(const std::string& path, const std::string&)
-{
-    selected_ = path;
-    updateTree();
-}
-
-void ResourceDesk::updateTree()
-{
-    updating_ = true;
-    std::set<std::string> expanded;
-    for (auto item = tree_->GetRootItem(); item.IsOk(); item = tree_->GetNextVisible(item)) {
-        if (tree_->IsExpanded(item)) {
-            auto* data = static_cast<Node*>(tree_->GetItemData(item));
-            expanded.insert(data ? data->path : utf8(tree_->GetItemText(item)));
-        }
-    }
-    tree_->Freeze();
-    tree_->DeleteAllItems();
-    const auto root = tree_->AddRoot(session_ ? "Assets" : "No project", 0);
-    wxTreeItemId highlight;
-    std::map<std::string, wxTreeItemId> groups;
-    const bool physical = view_->GetSelection() == 1;
-    const auto filter = search_->GetValue().Lower();
-    auto group = [&](const std::string& key) {
-        if (!groups.contains(key)) groups[key] = tree_->AppendItem(root, text(key), 0);
-        return groups.at(key);
-    };
-    if (session_) for (const auto& [key, file] : session_->index()) {
-        const auto& model = session_->model(key);
-        if (!physical) {
-            for (const auto& [pointer, id] : model.declarations) {
-                if (!text(id).Lower().Contains(filter)) continue;
-                auto label = pointer.starts_with("/audio/") ? "Named Audio" :
-                             pointer.starts_with("/fonts/") ? "Named Fonts" : "Cursors";
-                tree_->AppendItem(group(label), text(id + "  ·  " + key), 2, -1, new Node(key, pointer));
-            }
-        }
-        const bool folder = file.kind == Kind::Folder;
-        if (!physical && folder) continue;
-        if (!folder && !text(key + " " + model.id).Lower().Contains(filter)) continue;
-        auto parent = root;
-        if (physical) {
-            const auto directory = path::parent(key);
-            if (groups.contains(directory)) parent = groups.at(directory);
-        } else parent = group(category(file.kind));
-        auto label = text(physical ? path::fileName(key) : key);
-        if (!model.id.empty()) label += "  ·  " + text(model.id);
-        if (!folder && key != session_->project().game) {
-            if (file.registered) label += "  [registered]";
-            else if (!file.reachable) label += "  [unused]";
-        }
-        if (session_->documents().contains(key) && session_->documents().at(key)->modified()) label += " *";
-        const int image = folder ? 0 : file.kind <= Kind::Clip ? 4 : file.kind == Kind::Script ? 3 : 1;
-        auto row = tree_->AppendItem(parent, label, image, -1, new Node(key));
-        if (folder) groups[key] = row;
-        if (key == selected_) highlight = row;
-    }
-    tree_->Expand(root);
-    for (const auto& [key, item] : groups)
-        if (!filter.empty() || expanded.contains(key) || (!physical && expanded.empty())) tree_->Expand(item);
-    if (highlight.IsOk()) { tree_->SelectItem(highlight); tree_->EnsureVisible(highlight); }
-    tree_->Thaw();
-    updating_ = false;
-    inspect();
-}
-
-void ResourceDesk::inspect()
-{
-    if (!inspector_ || !session_) return;
-    const auto name = selection();
-    if (!session_->index().contains(name)) { inspector_->ChangeValue(text(session_->project().assetRoot())); return; }
-    const auto& e = session_->index().at(name);
-    auto value = text(name + "\n" + category(e.kind) + "\n" + std::to_string(e.size) + " bytes\n" + e.details);
-    value += "\n\nReferences";
-    for (const auto& ref : session_->model(name).references) value += "\n" + text(ref.pointer + " → " + ref.target);
-    value += "\n\nUsed by" + users(*session_, name);
-    inspector_->ChangeValue(value);
 }
 
 bool ResourceDesk::report(Status status)
@@ -447,7 +312,7 @@ bool ResourceDesk::release()
     verifyPending_ = false;
     hints_.clear();
     watched_.clear();
-    selected_.clear();
+    selected_ = {};
     displayed_.clear();
     idle_ = 0;
     resourcePending_ = false;
@@ -466,11 +331,17 @@ void ResourceDesk::attach(std::unique_ptr<Session> session)
     if (wxTheApp->argc > 1 && wxString(wxTheApp->argv[1]).StartsWith("--test-")) tools.smokeFrames = 100000;
     build_ = std::make_unique<Build>(*session_, std::move(tools),
                                      base ? path::join(*base, "org.schuimm.devkit") : std::string{});
-    search_->ChangeValue("");
-    selected_ = session_->project().game;
+    for (auto* side : {&project_, &files_}) {
+        side->filter->ChangeValue("");
+        side->initial = true;
+        side->expanded.clear();
+    }
+    source_ = &project_;
+    selected_ = {session_->project().game, {}};
     idle_ = pending_ = ticks_ = 0;
     recover();
     update();
+    highlight(project_, true);
     timer_.Start(50);
 }
 
@@ -655,7 +526,7 @@ void ResourceDesk::moveFile(const std::string& from, const std::string& to)
     if (build_->locked()) return;
     if (!confirm(this, "Move " + text(from) + " to " + text(to) + "?\nUpdate these references on disk" +
                  users(*session_, from) + "\nScript strings require manual review.")) return;
-    if (saveAffected(from, true) && report(session_->move(from, to))) selected_ = to;
+    if (saveAffected(from, true) && report(session_->move(from, to))) select(to);
     update();
 }
 
@@ -683,15 +554,102 @@ void ResourceDesk::importFiles(const wxArrayString& files)
         }
         if (!target.empty()) { taken.insert(fold(target)); plan.emplace_back(external, target); }
     }
-    if (!plan.empty() && report(session_->import(plan))) selected_ = plan.front().second;
+    if (!plan.empty() && report(session_->import(plan))) {
+        select(plan.front().second);
+    }
     update();
 }
 
 
+bool ResourceDesk::resourceAvailable(int id) const
+{
+    if (!session_ || busy_ || build_->locked()) return false;
+    switch (id) {
+        case NewFolder: case ImportFolder: case Import: return inFiles();
+        case NewTyped: return selected_.group > Kind::Game && selected_.group <= Kind::Script &&
+                              source_->rows.contains(selected_);
+        case RegisterExisting:
+            if (registration(selected_.group).empty() || !source_->rows.contains(selected_)) return false;
+            for (const auto& [key, file] : session_->index())
+                if (file.kind == selected_.group && !file.registered) return true;
+            return false;
+        case NewResource: case RefreshIndex: case Repair: case Recover: return true;
+        case Resolve: {
+            auto* page = active();
+            return page && (page->doc->conflict || page->doc->missing);
+        }
+    }
+    const auto name = selection();
+    const auto it = session_->index().find(name);
+    if (it == session_->index().end()) return false;
+    const auto& file = it->second;
+    if (id == OpenResource) return file.kind != Kind::Folder && editable(name);
+    if (id == PhysicalView) return !inFiles();
+    if (id == ProjectView) return inFiles() && ((file.reachable && file.kind <= Kind::Script) || declarations_.contains(name));
+    // A named declaration is a property of a game, never a file operation on that game.
+    if (!selected_.property.empty()) return false;
+    switch (id) {
+        case Register: case Unregister:
+            return !registration(file.kind).empty() && file.registered == (id == Unregister);
+        case Rename: case MoveResource: case Delete: return inFiles() && !within(session_->project().game, name);
+        case Duplicate: return file.kind != Kind::Folder;
+        case External: return inFiles() && file.kind != Kind::Folder;
+        case Reveal: return true;
+        default: return false;
+    }
+}
+
+void ResourceDesk::updateResourceMenu(wxUpdateUIEvent& event)
+{
+    event.Enable(resourceAvailable(event.GetId()));
+}
+
+void ResourceDesk::contextMenu(wxMenu& menu) const
+{
+    if (resourceAvailable(NewTyped)) {
+        const char* names[] = {"Game", "Room", "Actor", "Inventory Item", "Interface", "Spritesheet",
+                               "Sprite Animation", "Rig", "Animation Clip", "Script"};
+        const auto name = wxString(names[static_cast<int>(selected_.group)]);
+        menu.Append(NewTyped, "New " + name + "…");
+        if (resourceAvailable(RegisterExisting)) menu.Append(RegisterExisting, "Register Existing " + name + "…");
+        menu.AppendSeparator();
+    }
+    if (resourceAvailable(OpenResource)) {
+        menu.Append(OpenResource, selected_.property.empty() ? "Open" : "Open Declaration");
+        menu.AppendSeparator();
+    }
+    resources(menu, [this](int id) {
+        if (id == NewResource && !inFiles() && (selected_.group != Kind::Other || !selected_.property.empty())) return false;
+        return resourceAvailable(id);
+    });
+}
+
+void ResourceDesk::openEntry()
+{
+    const auto name = selection();
+    if (name.empty()) return;
+    if (!editable(name)) { operation(External); return; }
+    const auto pointer = selected_.property;
+    if (auto* page = show(name); page && !pointer.empty()) page->navigate({name, {}, pointer});
+}
+
 void ResourceDesk::operation(int id)
 {
     if (build_->locked()) return;
-    const auto name = selection();
+    auto name = selection();
+    if (id == ProjectView || id == PhysicalView) {
+        revealIn(id == PhysicalView ? files_ : project_);
+        return;
+    }
+    if (id == OpenResource) { openEntry(); return; }
+    if (id == RegisterExisting) {
+        auto choices = session_->choices(selected_.group);
+        std::erase_if(choices, [&](const auto& path) { return session_->index().at(path).registered; });
+        auto chosen = pickResource(this, choices, "Register Existing Resource");
+        if (!chosen) return;
+        name = *chosen;
+        id = Register;
+    }
     if (id == RefreshIndex) { report(session_->refresh()); return; }
     if (id == Resolve) { resolve(); return; }
     if (id == Repair) { relocate(); return; }
@@ -718,15 +676,18 @@ void ResourceDesk::operation(int id)
     if (id == NewFolder) {
         auto pathName = utf8(wxGetTextFromUser("New folder path relative to Assets", "New Folder",
                                                text(join(destination(), "Folder")), this));
-        if (!pathName.empty() && report(session_->folder(pathName))) selected_ = pathName;
+        if (!pathName.empty() && report(session_->folder(pathName))) select(pathName);
         return;
     }
-    if (id == NewResource) {
-        wxArrayString choices;
-        for (int i = 0; i <= static_cast<int>(Kind::Script); ++i) choices.Add(text(category(static_cast<Kind>(i))));
-        const int chosen = wxGetSingleChoiceIndex("Resource type", "New Resource", choices, this);
-        if (chosen < 0) return;
-        const auto kind = static_cast<Kind>(chosen);
+    if (id == NewResource || id == NewTyped) {
+        auto kind = selected_.group;
+        if (id == NewResource) {
+            wxArrayString choices;
+            for (int i = 0; i <= static_cast<int>(Kind::Script); ++i) choices.Add(text(category(static_cast<Kind>(i))));
+            const int chosen = wxGetSingleChoiceIndex("Resource type", "New Resource", choices, this);
+            if (chosen < 0) return;
+            kind = static_cast<Kind>(chosen);
+        }
         const auto file = utf8(wxGetTextFromUser("New path relative to Assets", "New Resource",
                                text(join(destination(), "New" + suffix(kind))), this));
         if (file.empty()) return;
@@ -759,7 +720,7 @@ void ResourceDesk::operation(int id)
                          text(session_->project().game) + " on disk?");
         if (add && !saveAffected(session_->project().game, false)) return;
         if (report(session_->create(file, contents, add))) {
-            selected_ = file;
+            select(file);
             show(file);
         }
         return;
@@ -768,12 +729,12 @@ void ResourceDesk::operation(int id)
     const auto& file = session_->index().at(name);
     if (id == External || id == Reveal) {
         auto target = session_->absolute(name);
-        if (id == Reveal && file.kind != Kind::Folder) target = path::parent(target);
+        if (id == Reveal) target = path::parent(target);
         if (!wxLaunchDefaultApplication(text(target))) wxMessageBox("No application available for " + text(target));
     } else if (id == Register || id == Unregister) {
         if (confirm(this, (id == Register ? "Register " : "Unregister ") + text(name) + " in " +
                     text(session_->project().game) + " on disk?") && saveAffected(session_->project().game, false))
-            report(session_->enrol(name, id == Register));
+            if (report(session_->enrol(name, id == Register))) select(name);
     } else if (id == Delete) {
         if (confirm(this, "Delete " + text(name) + " and its contents?\nKnown references will break" +
                     users(*session_, name) + "\nInvalid files and script strings may contain other references."))
@@ -786,7 +747,7 @@ void ResourceDesk::operation(int id)
             identifier = utf8(wxGetTextFromUser("New identifier", "Duplicate", "", this));
             if (identifier.empty()) return;
         }
-        if (saveAffected(name, false) && report(session_->duplicate(name, dest, identifier))) selected_ = dest;
+        if (saveAffected(name, false) && report(session_->duplicate(name, dest, identifier))) select(dest);
     } else if (id == Rename || id == MoveResource) {
         auto dest = utf8(wxGetTextFromUser(id == Rename ? "New filename" : "New asset path", "Move Resource",
                                            text(id == Rename ? path::fileName(name) : name), this));
@@ -796,12 +757,13 @@ void ResourceDesk::operation(int id)
 
 bool ResourceDesk::command(int id)
 {
+    if (id >= OpenResource && id <= Recover && !resourceAvailable(id)) return true;
     if (!session_ || busy_) return false;
     if (id >= BuildGame && id <= ClearOutput) {
         if (available(id)) buildCommand(id);
         return true;
     }
-    if (build_->locked() && ((id >= SaveAll && id <= Recover && id != RefreshIndex) ||
+    if (build_->locked() && ((id >= SaveAll && id <= Jump) ||
         id == wxID_SAVE || id == wxID_UNDO || id == wxID_REDO || id == wxID_PASTE || id == wxID_CUT ||
         id == wxID_REPLACE || id == ReplaceEvery || id == IndentBlock || id == UnindentBlock || id == Complete ||
         id == wxID_CLOSE)) return true;
@@ -819,9 +781,8 @@ bool ResourceDesk::command(int id)
     }
     busy_ = true;
     bool handled = true;
-    if (id >= NewFolder && id <= Recover) operation(id);
+    if (id >= OpenResource && id <= Recover) operation(id);
     else switch (id) {
-        case RefreshIndex: operation(id); break;
         case wxID_CLOSE: closePages(false); break;
         case CloseAll: closePages(true); break;
         case CloseOthers:
@@ -856,11 +817,38 @@ bool ResourceDesk::command(int id)
 bool ResourceDesk::inspectDemo()
 {
     if (!session_ || !session_->problems().empty()) return false;
-    for (int view : {0, 1}) {
-        view_->SetSelection(view);
+    const auto& game = session_->project().game;
+    const auto& declarations = session_->model(game).declarations;
+    if (declarations.empty()) return false;
+    // Exercise both trees through idle processing, when wx can select an empty tree's root.
+    auto sticks = [&](Explorer& side, const Target& key, Explorer& other) {
+        side.tree->SelectItem(side.rows.at(key));
+        other.tree->OnInternalIdle();
+        side.tree->OnInternalIdle();
+        if (source_ != &side || selected_ != key || side.tree->GetSelection() != side.rows.at(key) ||
+            other.tree->GetSelection().IsOk()) return false;
         updateTree();
-        if (tree_->GetCount() < session_->choices(Kind::Room).size()) return false;
+        other.tree->OnInternalIdle();
+        return source_ == &side && selected_ == key && side.tree->GetSelection() == side.rows.at(key) &&
+               !other.tree->GetSelection().IsOk();
+    };
+    if (!sticks(project_, {{}, {}, Kind::Room}, files_)) return false;
+    for (auto kind : {Kind::Folder, Kind::Image}) {
+        const auto it = std::ranges::find_if(session_->index(), [&](const auto& pair) {
+            return pair.second.kind == kind && !declarations_.contains(pair.first);
+        });
+        if (it == session_->index().end() || !sticks(files_, {it->first, {}}, project_)) return false;
+        select(game);
     }
+    select(game, declarations.front().first);
+    updateTree();
+    wxMenu declaration;
+    contextMenu(declaration);
+    if (selection() != game || !declaration.FindItem(OpenResource) || declaration.FindItem(Duplicate) ||
+        declaration.FindItem(External) || declaration.FindItem(Delete)) return false;
+    select(game);
+    if (project_.tree->GetCount() < session_->choices(Kind::Room).size() ||
+        files_.tree->GetSelection() != files_.rows.at({game, {}})) return false;
     for (int i = 0; i <= static_cast<int>(Kind::Clip); ++i) {
         const auto files = session_->choices(static_cast<Kind>(i));
         if (files.empty()) return false;
@@ -887,16 +875,64 @@ bool ResourceDesk::inspectDemo()
 bool ResourceDesk::smoke()
 {
     if (!session_) return false;
-    view_->SetSelection(1);
-    updateTree();
+    revealIn(files_);
     const auto game = session_->project().game;
-    if (selection() != game) return false;
+    if (selection() != game || resourceAvailable(Rename) || resourceAvailable(MoveResource) ||
+        resourceAvailable(Delete) || !resourceAvailable(NewFolder) || !resourceAvailable(ImportFolder)) return false;
+    const std::string folder = "Rooms/Artwork";
+    if (!session_->folder(folder)) return false;
+    select(folder);
+    wxMenu physical;
+    contextMenu(physical);
+    wxUpdateUIEvent registerFolder(Register);
+    if (!wxGetTopLevelParent(this)->GetEventHandler()->ProcessEvent(registerFolder) ||
+        !registerFolder.GetSetEnabled() || registerFolder.GetEnabled()) return false;
+    if (selection() != folder || !physical.FindItem(NewFolder) || !physical.FindItem(Rename) ||
+        physical.FindItem(Register) || physical.FindItem(Unregister) || physical.FindItem(Duplicate) ||
+        physical.FindItem(PhysicalView)) return false;
+    if (!session_->undo()) return false;
+    select(game);
     auto* first = show(game);
-    if (!first || show(game) != first) return false;
-    view_->SetSelection(0);
+    revealIn(files_);
+    if (!first || !inFiles() || show(selection()) != first) return false;
     updateTree();
     const auto rooms = session_->choices(Kind::Room);
     if (rooms.empty() || !pickerSmoke(this)) return false;
+    select(rooms.front());
+    wxMenu logical;
+    contextMenu(logical);
+    wxUpdateUIEvent unregisterRoom(Unregister);
+    if (!wxGetTopLevelParent(this)->GetEventHandler()->ProcessEvent(unregisterRoom) ||
+        !unregisterRoom.GetSetEnabled() || !unregisterRoom.GetEnabled()) return false;
+    if (logical.FindItem(NewFolder) || logical.FindItem(ImportFolder) || logical.FindItem(Register) ||
+        !logical.FindItem(Unregister) || !logical.FindItem(PhysicalView)) return false;
+    const Target roomKey{rooms.front(), {}};
+    if (project_.tree->GetItemText(project_.rows.at(roomKey)) != "start" ||
+        files_.tree->GetItemText(files_.rows.at(roomKey)) != "Start.room.json") return false;
+    files_.filter->SetValue("notpresent");
+    if (files_.rows.contains(roomKey) || !project_.rows.contains(roomKey)) return false;
+    project_.filter->SetValue("start");
+    if (!command(PhysicalView) || !inFiles() || selection() != rooms.front() ||
+        !files_.filter->IsEmpty() || project_.filter->GetValue() != "start") return false;
+    if (!command(ProjectView) || inFiles() || selection() != rooms.front()) return false;
+    project_.filter->SetValue("");
+    if (!session_->duplicate(rooms.front(), "Rooms/Extra.room.json", "extra")) return false;
+    select("Rooms/Extra.room.json");
+    if (!resourceAvailable(Register) || resourceAvailable(Unregister) || resourceAvailable(ProjectView) ||
+        project_.tree->GetSelection().IsOk()) return false;
+    const Target extra{"Rooms/Extra.room.json", {}};
+    if (project_.rows.contains(extra) || !files_.rows.contains(extra)) return false;
+    choose(project_, project_.rows.at({{}, {}, Kind::Room}));
+    wxMenu categoryMenu;
+    contextMenu(categoryMenu);
+    if (!categoryMenu.FindItem(NewTyped) || !categoryMenu.FindItem(RegisterExisting)) return false;
+    if (!session_->enrol(extra.path, true)) return false;
+    updateTree();
+    if (!project_.rows.contains(extra) || !session_->undo() || !session_->undo()) return false;
+    updateTree();
+    files_.tree->SelectItem(files_.tree->GetRootItem());
+    if (resourceAvailable(Delete) || resourceAvailable(Register) || resourceAvailable(Rename)) return false;
+    select(rooms.front());
     auto* page = show(rooms.front());
     if (!page || first == page) return false;
     page->showSource(true);
@@ -944,8 +980,8 @@ bool ResourceDesk::scriptSmoke()
     };
     const std::string file = "Scripts/Game.sch";
     select(file);
-    wxTreeEvent activate(wxEVT_TREE_ITEM_ACTIVATED, tree_, tree_->GetSelection());
-    tree_->GetEventHandler()->ProcessEvent(activate);
+    wxTreeEvent activate(wxEVT_TREE_ITEM_ACTIVATED, project_.tree, project_.tree->GetSelection());
+    project_.tree->GetEventHandler()->ProcessEvent(activate);
     auto* page = active();
     if (!check(page && page->script() && page == show(file), "explorer")) return false;
     auto* view = page->editor();

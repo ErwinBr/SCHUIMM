@@ -141,18 +141,21 @@ SCHUIMM_TEST(Editor_Preferences)
     prefs.source.numbers = false;
     prefs.source.wrap = true;
     prefs.x = -20;
+    prefs.explorerPercent = 37;
     prefs.layout = "layout2|name=Output;|";
     REQUIRE(savePreferences(file, prefs));
     auto restored = loadPreferences(file);
     CHECK(restored.source.points == 16 && restored.source.tabs == 6 && !restored.source.numbers && restored.source.wrap);
+    CHECK(restored.explorerPercent == 37);
     CHECK(restored.x == -20 && restored.appearance == "dark" && restored.layout == prefs.layout);
     REQUIRE(restored.recent.size() == 1);
     CHECK(restored.recent.front() == p->descriptor);
     prefs.layout = "bad";
     REQUIRE(savePreferences(file, prefs));
     CHECK(loadPreferences(file).layout.empty());
-    put(file, R"({"version":1,"layoutVersion":2,"layout":"layout2|","appearance":"light","window":[1,2,900,700,true]})");
+    put(file, R"({"version":1,"layoutVersion":2,"explorerPercent":101,"layout":"layout2|","appearance":"light","window":[1,2,900,700,true]})");
     const auto recovered = loadPreferences(file);
+    CHECK(recovered.explorerPercent == 50);
     CHECK(recovered.layout.empty() && recovered.maximised && recovered.appearance == "light");
     for (const auto* text : {"[", R"({"version":2,"appearance":"dark"})", R"({"version":1,"recent":[null],"window":false})"}) {
         put(file, text);

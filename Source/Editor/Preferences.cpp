@@ -74,6 +74,7 @@ Preferences loadPreferences(const std::string& file)
             if (it->is_string()) result.remember(it->get<std::string>());
     }
     result.pruneMissing();
+    if (integer((*doc)["explorerPercent"], 1, 99)) result.explorerPercent = (*doc)["explorerPercent"].get<int>();
     const auto& layout = (*doc)["layout"];
     if (integer((*doc)["layoutVersion"], 1, 1) && layout.is_string()) {
         const auto& value = layout.get_ref<const std::string&>();
@@ -88,6 +89,7 @@ Status savePreferences(const std::string& file, const Preferences& prefs)
     Json data{{"version", 1}, {"layoutVersion", 1}, {"layout", prefs.layout},
               {"checksum", std::to_string(fnv1a64(prefs.layout))},
               {"recent", prefs.recent}, {"appearance", prefs.appearance}};
+    data["explorerPercent"] = prefs.explorerPercent;
     data["exportFolder"] = prefs.exportFolder;
     data["exportTargets"] = prefs.exportTargets;
     const auto& p = prefs.source;

@@ -84,7 +84,8 @@ public:
             else panel = panels_[i] = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
                                                      wxTE_READONLY | wxTE_MULTILINE | wxBORDER_NONE | (i == 3 ? wxTE_DONTWRAP : 0));
             auto info = wxAuiPaneInfo().Name(names[i]).Caption(names[i]).CloseButton().MinSize(FromDIP(wxSize(110, 75)));
-            if (i < 2) info.Direction(i ? wxAUI_DOCK_RIGHT : wxAUI_DOCK_LEFT).BestSize(FromDIP(wxSize(220, 360)));
+            if (i == 0) info.Left().Caption("Explorers").MinSize(FromDIP(wxSize(175, 215))).BestSize(FromDIP(wxSize(258, 480)));
+            else if (i == 1) info.Right().BestSize(FromDIP(wxSize(220, 360)));
             else info.Bottom().Position(i-2).BestSize(FromDIP(wxSize(380, 150)));
             manager_.AddPane(panel, info);
         }
@@ -135,7 +136,7 @@ private:
         file->Append(wxID_EXIT);
         auto* view = new wxMenu;
         for (int i = 0; i < 4; ++i) {
-            view->AppendCheckItem(Panel+i, names[i]);
+            view->AppendCheckItem(Panel+i, i ? names[i] : "Explorers");
             Bind(wxEVT_UPDATE_UI, [this, i](wxUpdateUIEvent& e) {
                 if (panes_[i]) e.Check(manager_.GetPane(panes_[i]).IsShown());
             }, Panel+i);
@@ -216,7 +217,9 @@ private:
         if (!complete || !saved.Contains("name=Documents;") || !manager_.LoadPerspective(saved, false) ||
             !manager_.GetPane(book_).IsShown() || manager_.GetPane(book_).IsFloating())
             manager_.LoadPerspective(defaults_, false);
+        manager_.GetPane(desk_).Caption("Explorers").MinSize(FromDIP(wxSize(175, 215)));
         recoverPanes();
+        desk_->applySplit();
     }
 
     void updateProject()
@@ -371,7 +374,7 @@ private:
             case CloseProject: closeProject(); break;
             case wxID_CLOSE: if (book_->GetCurrentPage() == preview_) closePreview(); break;
             case wxID_EXIT: Close(); break;
-            case ResetLayout: prefs_.layout.clear(); restore(); break;
+            case ResetLayout: prefs_.layout.clear(); prefs_.explorerPercent = 50; restore(); break;
             case wxID_PREFERENCES:
                 if (preferences(this, prefs_)) {
                     prefs_.recent.clear();
