@@ -28,8 +28,8 @@ add_library(devkit_controls STATIC Design.cpp)
 target_link_libraries(devkit_controls PUBLIC wx::core wx::base)
 schuimm_configure_target(devkit_controls)
 
-add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp VisualCanvas.cpp VisualPanel.cpp SourceView.cpp Explorers.cpp Declarations.cpp ResourceDesk.cpp BuildDesk.cpp ExportDialog.cpp)
-target_link_libraries(DevKit PRIVATE devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL wx::aui wx::stc wx::gl wx::core wx::base)
+add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp Composition.cpp VisualCanvas.cpp VisualPanel.cpp SourceView.cpp Explorers.cpp Declarations.cpp ResourceDesk.cpp BuildDesk.cpp ExportDialog.cpp)
+target_link_libraries(DevKit PRIVATE devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL Schuimm::RoomGraphics Schuimm::ResourceJson wx::aui wx::stc wx::gl wx::core wx::base)
 if(APPLE)
     target_sources(DevKit PRIVATE Mac.mm)
     set_target_properties(DevKit PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER org.schuimm.devkit
@@ -59,7 +59,9 @@ add_dependencies(DevKit DevKitTools)
 if(SCHUIMM_BUILD_TESTS)
     add_test(NAME DevKit-actor COMMAND DevKit --test-actor
         "${PROJECT_SOURCE_DIR}/Applications/ActorDemo/ActorDemo.schuimm-project.json")
-    set_tests_properties(DevKit-actor PROPERTIES LABELS "integration;devkit" RUN_SERIAL TRUE TIMEOUT 60)
+    add_test(NAME DevKit-composition COMMAND DevKit --test-composition
+        "${PROJECT_SOURCE_DIR}/Applications/ActorDemo/ActorDemo.schuimm-project.json")
+    set_tests_properties(DevKit-actor DevKit-composition PROPERTIES LABELS "integration;devkit" RUN_SERIAL TRUE TIMEOUT 60)
     add_test(NAME DevKit-bundle COMMAND "${CMAKE_COMMAND}"
         "-DAPP=$<TARGET_FILE:DevKit>" "-DROOT=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${PROJECT_SOURCE_DIR}/Tests/Editor/Bundle.cmake")

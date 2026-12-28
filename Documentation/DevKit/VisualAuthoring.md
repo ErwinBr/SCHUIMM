@@ -1,6 +1,36 @@
 # Visual authoring in the DevKit
 
-Milestone 7 Part I lets you arrange existing static PNG layers and sprite objects in a room. To try it, make a Starter Adventure and open a room under **Rooms**. A bare project starts with an empty room. Use **Properties** or **JSON** to add content in this release.
+Milestone 7 Part II adds room composition. Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
+
+## Compose a room
+
+1. Import artwork with **Import Files** in File Explorer. Keep animation, sheet, rig and actor dependencies at the paths used by their definitions. To use text, declare a font under **Fonts** in Project Explorer.
+2. Right-click a room and choose **Add Room Element**, right-click **Layers**, **Objects** or **Actors**, or open **Elements** in Design. Choose a type and the corresponding asset. A background is an ordinary layer. For an animation choose a clip. The editor creates a logical animation called `idle` and uses it as the initial animation.
+3. Enter a unique identifier and an anchor position. Layers and objects share IDs. Actors use a separate namespace and can share an actor resource. Position, facing and initial animation belong to the placement. Editing them leaves the actor resource unchanged.
+4. Use **Transform** for coordinates, manual scale, rotation and static pivot. Use **Appearance** for other supported properties. Set **Depth** or remove the override to return to automatic ordering. **Block picking** on a layer affects gameplay. Layers have no interaction handlers.
+5. Save, reopen and playtest to check the composed room in the game camera.
+
+### Drop onto Design
+
+Drag an existing asset from File Explorer or a compatible resource row from Project Explorer. A PNG or sprite animation prompts for scenery layer or room object. A spritesheet first prompts for an animation that references it. A sheet alone has no placement in the room format. An actor creates a placement. Add other dependencies, such as rig clips, through their owning resources.
+
+The position is the drop point in room coordinates. Snap uses the current grid spacing. Hold Shift to invert it. A new static PNG starts at its top left, an animation uses each frame's pivot, and an actor uses its ground point. Cancel before confirming to leave the room unchanged. Dragging existing canvas artwork moves the selection.
+
+### Edit room entries
+
+The canvas context menu, **Elements** and the child row menu share the same room commands. Rename with F2, duplicate with Cmd/Ctrl+D, copy or paste with Cmd/Ctrl+C or V, and delete with Delete or Backspace on the canvas. Check scripts when renaming or deleting. The editor cannot safely infer dynamic references and leaves script text alone.
+
+The room clipboard stays in the current project. Paste and duplicate generate unique IDs and offset positions by 16 pixels on each axis. A group counts as one undo step. Appearance exposes common fields for a group. Leave mixed fields untouched to preserve differences. To clear mixed depth values choose **Remove for all**. Use **Properties** for detailed animation mappings, channel configuration and other existing fields.
+
+| Appearance | Transform controls | Anchor |
+| --- | --- | --- |
+| Static layer or object | Move, scale, rotate, flip X/Y, pivot | Authored pivot |
+| Animated layer or object | Move, scale, rotate, flip X/Y | Current frame pivot |
+| Actor, including rigs | Move, scale, rotate | Ground point, independent of facing |
+| Text object | Move, scale, rotate | Horizontal and vertical alignment |
+| Object without artwork | Move | Editor marker at position |
+
+For text, choose the game font by declaration and pixel size. Change the size in the game's font declaration or create another declaration for a different size. **Appearance** edits the text, colour, outline, wrapping, spacing and alignment. Objects have no authored visibility switch in the room schema. Hide them temporarily with **Hide here**.
 
 ## Work with a room
 
@@ -8,7 +38,7 @@ Open a supported room to start in **Design**. The frame marks the authored room 
 
 Expand the room in **Project Explorer** to see Layers, Objects, Actors, Walkable Areas and Regions. The lists follow the authored arrays. The canvas draws supported artwork in ascending scalar depth, falling back to position Y, with stable order for ties. Hierarchy position does not change depth. Filter by element name or room. File Explorer continues to show files, including the owning room and the actual image assets.
 
-Select an element to activate its room tab and inspect it in the workspace Properties pane. Use the context menu to visit the structured property or locate the owning file. A missing ID gets a temporary label. Selecting a child never creates a file or a separate document. File operations apply to files. Resource-specific clipboard, duplication and removal commands for children remain deferred.
+Select an element to activate its room tab and inspect it in the workspace Properties pane. Use the context menu to visit the structured property or locate the owning file. A missing ID gets a temporary label. Selecting a child never creates a file or a separate document. File operations apply to files. Use the element commands for room contents and File Explorer for the file itself.
 
 | Task | Control |
 | --- | --- |
@@ -26,7 +56,11 @@ The viewport is independent of the game camera. Grid, snap and spacing live in l
 
 ## What the preview shows
 
-Design uses the engine renderer with full-image sprites, manual X/Y scale, pivot, rotation, flipping, opacity and tint. Preview does not evaluate depth lines, parallax, camera zoom factors, lighting or perspective. It never writes effective scale into manual scale. Animated, text, artwork-free and actor elements remain available through the hierarchy and source views. Use playtesting for the final presentation. No gameplay, script, animation event or lifecycle callback runs in Design.
+Design uses the engine renderer for PNGs, animation frames, single-sprite and rigged actors, and text. It shows manual scale, rotation, supported flips, opacity and tint. The engine lays out text using the declared face and size. An outlined square with a centre dot marks objects without artwork and empty text. The marker stays usable as you zoom and appears only in Design. A rig has a single selection rectangle around its evaluated nodes. Frame changes can change bounds while the anchor stays fixed.
+
+**Play** starts elapsed-time playback and changes to **Pause**. **Preview** temporarily selects an animation or actor facing for one element. **Restart** restores authored playback from the beginning. Pausing lets you inspect a pose. Inactive tabs stop advancing. Room or dependency edits may restart playback. Preview controls create no history and dispatch no scripts, lifecycle callbacks or animation events.
+
+The preview shows scalar depth, manual scale and unlit artwork. It preserves depth lines, parallax, zoom factors and environment flags. Use playtesting for camera motion, position-dependent ordering, lighting, perspective and gameplay picking. Geometry and environment tools belong to Part III.
 
 A crossed rectangle marks pending or unavailable artwork. Check **Problems** and the selected element's properties. Missing images have a provisional 32 × 32 footprint. Other valid artwork stays editable. Invalid transform fields disable that element until repaired. Invalid room size is flagged. Syntactically invalid or unsupported source opens in JSON and blocks visual writes. Resolve missing documents and external conflicts before transforming. If graphics fail, switch to Properties or JSON, correct the graphics issue and reopen the tab.
 
@@ -35,14 +69,14 @@ A crossed rectangle marks pending or unavailable artwork. Check **Problems** and
 * [Editor Core](../../Source/Editor/Visual.h) provides viewport math, transformed selection geometry, overlap and marquee picking, selection reconciliation and a transient gesture. The room reader projects the current text and inventory into a disposable scene. The collection descriptors also drive the explorer. No runtime session or additional authored format is involved.
 * A pointer belongs to one source revision and one document. Reconciliation matches unique IDs within each collection and unique unchanged element bodies for renames. Ambiguous matches can lose selection. After an invalid intermediate edit, reselect if needed. The explorer checks its snapshot before applying a row selection. Open tabs follow the document object across path changes.
 * Gestures retain the original placements, document identity, path and source fingerprint. Mouse motion updates a preview. On completion the core verifies the open document, validates all changes, replaces only changed value spans and inserts absent changed fields. A single session edit records the result. Unrelated text and unknown fields survive. Capture loss, focus changes, mode switches and build entry discard pending drags. Existing recovery, validation and external reconciliation operate on committed text.
-* [VisualPanel](../../Applications/DevKit/VisualPanel.h) owns wx input, controls, presentation and overlays. The room adapter supplies bounds, elements, geometry and editable placements. Each element declares move, scale, rotation, flip and pivot capabilities and supplies a writer for its changed properties. Editor Core captures the intersection at gesture start and checks the final values before any patch reaches the document. The current room adapter opts in only for static artwork. Future adapters can supply different permissions and property encodings. The [canvas](EmbeddedRendering.md) owns the private device and handles resize, display scale and context teardown.
+* [VisualPanel](../../Applications/DevKit/VisualPanel.h) owns wx input, controls, presentation and overlays. The room adapter supplies bounds, elements, geometry and editable placements. Each element declares move, scale, rotation, flip and pivot capabilities and supplies a writer for its changed properties. Editor Core captures the intersection at gesture start and checks the final values before any patch reaches the document. [Preview evaluation](../../Source/Editor/Preview.cpp) resolves current editor inputs with engine resource decoders and animation players. [Collection edits](../../Source/Editor/Composition.cpp) validate additions and changes before publishing a single session edit. The [canvas](EmbeddedRendering.md) owns the private device and handles resize, display scale and context teardown.
 * The editor camera maps document units to render-target pixels. Pointer conversion uses the logical client size, actual framebuffer dimensions, target resolution and scaling policy for the rendered frame. If those no longer match, the canvas waits for a fresh frame before accepting input. Zoom limits belong to the viewport. The render target follows the drawable up to 4096 pixels on its longest side. Above this, presentation scales the target to fit.
 
 See [verification](Testing.md#visual-authoring-checks) for the automated and manual checks.
 
 ## Complete Milestone 7 roadmap
 
-Part I is the current implementation. Parts II–V are planned.
+Parts I and II are implemented. Parts III–V remain planned.
 
 ### Part I — Visual Editing Foundations
 - Shared visual editing canvas.

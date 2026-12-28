@@ -467,6 +467,16 @@ private:
             if (done) finish(closeProject());
             return;
         }
+        if (mode_ == "--test-composition") {
+            if (++ticks_ == 1 && (wxTheApp->argc < 3 || !open(editor::loadProject(utf8(wxTheApp->argv[2])))))
+                return finish(false);
+            if (ticks_ > 110 || !desk_->compositionSmoke(stage_)) {
+                std::fprintf(stderr,"Room preview failed at stage %d\\n",stage_);
+                return finish(false);
+            }
+            if (stage_ == 4) finish(closeProject());
+            return;
+        }
         if (mode_ == "--test-design" || mode_ == "--test-design-failure") {
             if (++ticks_ == 1 && !createTestProject()) return finish(false);
             bool done = false;

@@ -1,4 +1,8 @@
+// Read the room APIs before Windows headers define the interface macro.
+#include "Editor/Preview.h"
+#include "RoomGraphics/RoomRenderer.h"
 #include "VisualPanel.h"
+#include "GraphicsResources/GlyphMetricsCache.h"
 #include "Editor/Inventory.h"
 #include "Resource/Image/ImageDecoder.h"
 #include "Graphics/Interface/Presentation.h"
@@ -32,7 +36,7 @@ void outline(Renderer2D& r, const std::array<Vec2,4>& points, float width, Color
 {
     for (std::size_t i = 0; i < 4; ++i) line(r,points[i],points[(i+1)%4],width,c);
 }
-Result<Image> decode(const Project& project, const std::string& file, std::uint64_t fingerprint,
+Result<std::vector<std::byte>> readAsset(const Project& project, const std::string& file, std::uint64_t fingerprint,
                      const std::shared_ptr<std::atomic_bool>& stop)
 {
     if (project.assets != ".") {
@@ -44,6 +48,13 @@ Result<Image> decode(const Project& project, const std::string& file, std::uint6
     if (!bytes) return std::unexpected(bytes.error());
     if (*stop || sourceRevision({reinterpret_cast<const char*>(bytes->data()),bytes->size()}) != fingerprint)
         return makeError(ErrorCode::InvalidState,"Artwork changed. Refresh the project.");
+    return bytes;
+}
+Result<Image> decode(const Project& project, const std::string& file, std::uint64_t fingerprint,
+                     const std::shared_ptr<std::atomic_bool>& stop)
+{
+    auto bytes = readAsset(project,file,fingerprint,stop);
+    if (!bytes) return std::unexpected(bytes.error());
     auto header = readImageInfo(*bytes,file);
     if (!header) return std::unexpected(header.error());
     if (std::uint64_t(header->size.width)*std::uint64_t(header->size.height) > 64ull*1024*1024)
@@ -65,9 +76,89 @@ struct VisualPanel::Artwork {
     std::string pending;
     std::uint64_t fingerprint = 0;
     std::shared_ptr<std::atomic_bool> stop = std::make_shared<std::atomic_bool>(false);
+    struct Typeface {
+        std::uint64_t fingerprint = 0;
+        std::shared_ptr<FontFace> face;
+        std::unique_ptr<GlyphMetricsCache> metrics;
+        std::unique_ptr<Font> font;
+        std::string error;
+    };
+    using FontKey = std::pair<std::string,int>;
+    std::map<FontKey,Typeface> fonts;
+    std::future<Result<FontFace>> loading;
+    FontKey requested;
+    std::uint64_t requestedRevision = 0;
+    bool fontReady() const
+    {
+        return loading.valid() && loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    }
+    bool typeset(Renderer2D& r, Scene& scene, const Session& owner)
+    {
+        bool changed = false;
+        if (fontReady()) {
+            auto result = loading.get();
+            auto it = fonts.find(requested);
+            if (it != fonts.end() && it->second.fingerprint == requestedRevision) {
+                if (result) it->second.face = std::make_shared<FontFace>(std::move(*result));
+                else { it->second.error = result.error().message; changed = true; }
+            }
+        }
+        std::set<FontKey> used;
+        for (auto& e : scene.elements) if (e.appearance && e.appearance->text && e.visible) {
+            auto& a = *e.appearance;
+            FontKey key{a.font,a.pixels};
+            used.insert(key);
+            auto it = owner.index().find(a.font);
+            if (it == owner.index().end()) continue;
+            auto& f = fonts[key];
+            if (f.fingerprint != it->second.fingerprint) {
+                f = {};
+                f.fingerprint = it->second.fingerprint;
+                a.block.reset();
+            }
+            if (!f.error.empty()) continue;
+            if (used.size() > 16) { f.error = "Preview limited to 16 font sizes per room."; changed = true; continue; }
+            if (!f.face && !loading.valid()) {
+                requested = key;
+                requestedRevision = f.fingerprint;
+                try {
+                    loading = std::async(std::launch::async,[project=owner.project(),name=a.font,hash=f.fingerprint,
+                                         cancelled=stop]() -> Result<FontFace> {
+                        try {
+                            auto bytes = readAsset(project,name,hash,cancelled);
+                            if (!bytes) return std::unexpected(bytes.error());
+                            return FontFace::load(std::move(*bytes),name);
+                        } catch (const std::bad_alloc&) {
+                            return makeError(ErrorCode::InvalidState,"Insufficient memory for preview font.");
+                        }
+                    });
+                } catch (const std::system_error&) { f.error = "Could not start font decoder."; changed = true; }
+            }
+            if (!f.face) continue;
+            if (!f.font) {
+                auto metrics = GlyphMetricsCache::create(f.face,a.pixels);
+                if (!metrics) { f.error = metrics.error().message; changed = true; continue; }
+                Font::Settings settings;
+                settings.pixelSize = a.pixels;
+                settings.preloadLatin1 = false;
+                auto font = Font::create(r,f.face,settings);
+                if (!font) { f.error = font.error().message; changed = true; continue; }
+                f.font = std::move(*font);
+                f.metrics = std::move(*metrics);
+            }
+            if (!a.block) a.block = layoutTextBlock(*f.metrics,a.text->value,room::layoutSettings(*a.text));
+            if (a.block->size.x > 0) {
+                e.size = a.block->size;
+                e.offset = alignBlock({},e.size,a.text->horizontal,a.text->vertical);
+            }
+        }
+        std::erase_if(fonts,[&](const auto& pair) { return !used.contains(pair.first); });
+        return changed;
+    }
     void release()
     {
-        for (auto& [file,asset] : assets) asset.texture.reset();
+        assets.clear();
+        fonts.clear();
     }
     bool ready() const
     {
@@ -76,25 +167,36 @@ struct VisualPanel::Artwork {
     bool prepare(Renderer2D& renderer, const Scene& scene, const Session& owner)
     {
         Keys wanted;
-        for (const auto& e : scene.elements)
-            if (!e.artwork.empty() && e.visible && !e.placeholder) wanted.insert(e.artwork);
+        for (const auto& e : scene.elements) if (e.visible && !e.placeholder) {
+            if (!e.artwork.empty()) wanted.insert(e.artwork);
+            if (e.appearance) for (const auto& part : e.appearance->parts)
+                if (part.image) wanted.insert(part.image->string());
+        }
+        // Keep recently used animation pages within the same hard budget.
+        auto current = wanted;
+        for (const auto& [name,a] : assets)
+            if (a.texture || name == pending || !a.error.empty()) wanted.insert(name);
         std::erase_if(assets,[&](const auto& pair) { return !wanted.contains(pair.first); });
         bool changed = false;
         // Bound total decoded RGBA per tab, even for many highly compressed PNGs.
         std::uint64_t remaining = 256ull*1024*1024;
-        for (const auto& name : wanted) {
+        for (bool active : {true,false}) for (const auto& name : wanted) {
+            if (current.contains(name) != active) continue;
+            if (!active && !assets.at(name).error.empty()) continue;
             auto it = owner.index().find(name);
             if (it == owner.index().end()) { assets.erase(name); continue; }
             auto& a = assets[name];
             const auto size = it->second.dimensions;
             const auto bytes = std::uint64_t(size.width)*std::uint64_t(size.height)*4;
             if (bytes > remaining) {
+                if (!active) { assets.erase(name); continue; }
                 if (a.error.empty()) changed = true;
                 a = {0,nullptr,"Preview texture limit reached (256 MiB). Use smaller images."};
                 continue;
             }
             remaining -= bytes;
             if (a.fingerprint != it->second.fingerprint) {
+                if (!active) { assets.erase(name); continue; }
                 a = {};
                 a.fingerprint = it->second.fingerprint;
             }
@@ -179,16 +281,32 @@ VisualPanel::VisualPanel(wxWindow* parent, Session& owner, std::shared_ptr<Docum
     layout->Add(status_,0,wxALL | wxEXPAND,FromDIP(gap));
     bindInput();
     Bind(wxEVT_TIMER,[this](wxTimerEvent&) {
-        if (art_->ready() && canvas_->IsShownOnScreen()) canvas_->Refresh(false);
+        const auto now = std::chrono::steady_clock::now();
+        if (!canvas_->IsShownOnScreen()) { suspend(); return; }
+        if (art_->ready() || art_->fontReady() || playing_) {
+            if (playing_ && drag_ == Tool::Idle) {
+                const double elapsed = std::chrono::duration<double>(now-lastFrame_).count();
+                for (auto& item : scene_.elements) advance(item,elapsed);
+            }
+            canvas_->Refresh(false);
+        }
+        lastFrame_ = now;
     },poll_.GetId());
     Bind(wxEVT_SHOW,&VisualPanel::onShow,this);
     sync(false);
 }
 void VisualPanel::onShow(wxShowEvent& event)
 {
-    if (event.IsShown()) refresh();
-    else cancel();
+    if (event.IsShown()) { lastFrame_ = std::chrono::steady_clock::now(); refresh(); }
+    else suspend();
     event.Skip();
+}
+
+void VisualPanel::suspend()
+{
+    cancel();
+    poll_.Stop();
+    suspendCanvas(*canvas_);
 }
 
 VisualPanel::~VisualPanel()
@@ -215,9 +333,17 @@ std::vector<Problem> VisualPanel::diagnostics() const
     if (failed_) add(failure_,{},Severity::Warning);
     for (const auto& e : scene_.elements) {
         if (e.note.starts_with("Repair ") || e.note.starts_with("Expected ")) add(e.note,e.pointer,Severity::Error);
-        else if (e.placeholder) add(e.note,e.pointer + "/sprite",Severity::Warning);
+        else if (e.placeholder) add(e.note,e.pointer + (e.form == Form::Sprite ? "/sprite" : ""),Severity::Warning);
+        else if (e.appearance && e.appearance->text) {
+            auto f = art_->fonts.find({e.appearance->font,e.appearance->pixels});
+            if (f != art_->fonts.end() && !f->second.error.empty()) add(f->second.error,e.pointer+"/text/font",Severity::Warning);
+        }
         else if (!e.note.empty() && (e.collection == "/objects" || e.collection == "/layers"))
             add(e.note,e.pointer,Severity::Info);
+        if (e.appearance) for (const auto& part : e.appearance->parts) if (part.image) {
+            auto page = art_->assets.find(part.image->string());
+            if (page != art_->assets.end() && !page->second.error.empty()) { add(page->second.error,e.pointer,Severity::Warning); break; }
+        }
         auto it = art_->assets.find(e.artwork);
         if (it != art_->assets.end() && !it->second.error.empty())
             add(it->second.error,e.pointer+"/sprite",Severity::Warning);
@@ -231,11 +357,19 @@ void VisualPanel::sync(bool readOnly)
     const bool changed = scene_.revision != sourceRevision(doc_->text);
     if (readOnly_ || changed || (!gesture_.preview.empty() && gesture_.documentPath() != doc_->path)) cancel();
     if (changed || synced_ != owner_.revision()) {
+        auto inputs = previewInputs(owner_,doc_->path);
+        synced_ = owner_.revision();
+        if (!changed && inputs == inputs_) { refresh(); return; }
+        if (!gesture_.preview.empty()) cancel();
+        inputs_ = std::move(inputs);
         auto next = read_(owner_,doc_->path);
         selection_.reconcile(scene_,next);
         if (next.size != scene_.size) { fit_ = true; view_.fit(next.size,dip(16)); }
         scene_ = std::move(next);
-        synced_ = owner_.revision();
+        if (!std::ranges::any_of(scene_.elements,[](const auto& e) { return e.appearance && e.appearance->player; })) {
+            playing_ = false;
+            play_->SetLabel("Play");
+        }
     }
     refresh();
 }
@@ -251,7 +385,14 @@ Status VisualPanel::draw(Renderer2D& r)
     r.clear(ink(Role::Canvas));
     if (!doc_->model.supported || scene_.revision != sourceRevision(doc_->text)) return {};
     if (art_->prepare(r,scene_,owner_)) changed_();
-    if (art_->job.valid()) { if (!poll_.IsRunning()) poll_.Start(30); }
+    if (art_->typeset(r,scene_,owner_)) changed_();
+    for (auto& e : scene_.elements) if (e.form == Form::Marker ||
+        (e.form == Form::Text && e.appearance && e.appearance->block && e.appearance->block->size.x == 0)) {
+        const float side = dip(16)/view_.zoom;
+        e.size = {side/e.placement.scale.x,side/e.placement.scale.y};
+        e.offset = e.size * -.5f;
+    }
+    if (art_->job.valid() || art_->loading.valid() || playing_) { if (!poll_.IsRunning()) poll_.Start(30); }
     else poll_.Stop();
     const auto camera = view_.view();
     const auto a = camera.apply({});
@@ -270,6 +411,43 @@ Status VisualPanel::draw(Renderer2D& r)
         Sprite s;
         s.destination = {0,0,e->size.x,e->size.y};
         s.transform = camera * e->placement.transform();
+        if (e->form == Form::Marker || (e->appearance && e->appearance->block && e->appearance->block->size.x == 0)) {
+            auto q = e->corners();
+            for (auto& v : q) v = camera.apply(v);
+            outline(r,q,dip(3),ink(Role::Canvas));
+            outline(r,q,dip(1.5f),ink(Role::Focus));
+            auto c = camera.apply(e->placement.position);
+            r.fillRect({c.x-dip(2),c.y-dip(2),dip(4),dip(4)},ink(Role::Focus));
+            continue;
+        }
+        if (e->appearance && e->appearance->text && e->appearance->block) {
+            const auto& appearance = *e->appearance;
+            auto f = art_->fonts.find({appearance.font,appearance.pixels});
+            if (f != art_->fonts.end() && f->second.font) {
+                r.setView(*s.transform);
+                drawTextBlock(r,*f->second.font,*appearance.block,e->offset,room::textPaint(*appearance.text,0,e->tint,e->opacity));
+                r.resetView();
+                continue;
+            }
+        }
+        if (e->appearance && !e->appearance->parts.empty()) {
+            bool complete = true;
+            for (const auto& part : e->appearance->parts) {
+                auto page = part.image ? art_->assets.find(part.image->string()) : art_->assets.end();
+                if (page == art_->assets.end() || !page->second.texture) { complete = false; continue; }
+                Sprite node;
+                node.texture = page->second.texture.get();
+                node.destination = part.destination;
+                const auto& src = part.source;
+                node.source = RectF{float(src.x),float(src.y),float(src.width),float(src.height)};
+                node.flipX = part.flipX;
+                node.flipY = part.flipY;
+                node.transform = part.transform ? *s.transform * *part.transform : *s.transform;
+                node.tint = room::tintColor(e->tint,e->opacity*part.opacity,part.tint);
+                r.drawSprite(node);
+            }
+            if (complete) continue;
+        }
         const auto it = art_->assets.find(e->artwork);
         if (it != art_->assets.end()) s.texture = it->second.texture.get();
         if (s.texture) {
@@ -315,8 +493,29 @@ Status VisualPanel::draw(Renderer2D& r)
     const auto label = wxString::Format("%d x %d px    %.1f%%    %zu selected",int(scene_.size.x),int(scene_.size.y),
                                         static_cast<double>(view_.zoom)*100,selection_.selected.size());
     const auto message = label + (art_->job.valid() ? "    Loading artwork..." :
-        scene_.size == Vec2{} ? "    Repair room size in JSON" : "    Static artwork only");
+        scene_.size == Vec2{} ? "    Repair room size in JSON" : playing_ ? "    Playing preview" : "    Manual scale / unlit");
     if (status_->GetLabel() != message) status_->SetLabelText(message);
     return {};
+}
+bool VisualPanel::appearanceReady(bool rig)
+{
+    verifyCanvasFrame(*canvas_);
+    if (failed_ || art_->job.valid() || art_->loading.valid() || art_->assets.empty()) return false;
+    bool found = false;
+    for (auto& e : scene_.elements) {
+        if (e.placeholder) return false;
+        if (!e.appearance) continue;
+        const auto& a = *e.appearance;
+        if (!rig && a.text && a.block && !a.block->glyphs.empty() && e.offset.x < 0) found = true;
+        if (rig && e.id == "puppet" && a.parts.size() > 1) found = true;
+        for (const auto& part : a.parts) if (part.image) {
+            auto page = art_->assets.find(part.image->string());
+            if (page == art_->assets.end() || !page->second.texture) return false;
+        }
+    }
+    if (!found || doc_->modified()) return false;
+    wxCommandEvent toggle(wxEVT_BUTTON,play_->GetId());
+    play_->GetEventHandler()->ProcessEvent(toggle);
+    return playing_ && !doc_->modified();
 }
 } // namespace kit

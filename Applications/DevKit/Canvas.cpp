@@ -127,6 +127,12 @@ public:
     }
 
     bool ready() const { return ready_; }
+    void suspend()
+    {
+        if (!device_ || !options_.releaseArtwork || !surface_->makeCurrent()) return;
+        invalidate();
+        release();
+    }
     ~Canvas() override { mapping_.reset(); release(); }
 
 private:
@@ -284,6 +290,11 @@ private:
     bool failed_ = false, reported_ = false;
 };
 } // namespace
+
+void suspendCanvas(wxWindow& view)
+{
+    if (auto* canvas = dynamic_cast<Canvas*>(&view)) canvas->suspend();
+}
 
 std::optional<Vec2> canvasPoint(wxWindow& view, wxPoint point)
 {

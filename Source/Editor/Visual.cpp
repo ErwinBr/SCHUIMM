@@ -1,4 +1,4 @@
-#include "Editor/Visual.h"
+#include "Editor/Preview.h"
 #include "Editor/Inventory.h"
 #include "Core/Text/ColorCode.h"
 #include "Room/AppearanceLoader.h"
@@ -55,12 +55,12 @@ bool Element::contains(Vec2 point) const
     const auto inv = placement.transform().inverse();
     if (!inv) return false;
     const auto p = inv->applyChecked(point);
-    return p && p->x >= 0 && p->y >= 0 && p->x <= size.x && p->y <= size.y;
+    return p && p->x >= offset.x && p->y >= offset.y && p->x <= offset.x+size.x && p->y <= offset.y+size.y;
 }
 std::array<Vec2,4> Element::corners() const
 {
     const auto t = placement.transform();
-    return {t.apply({}), t.apply({size.x,0}), t.apply(size), t.apply({0,size.y})};
+    return {t.apply(offset), t.apply(offset+Vec2{size.x,0}), t.apply(offset+size), t.apply(offset+Vec2{0,size.y})};
 }
 bool Element::intersects(Vec2 a, Vec2 b) const
 {
@@ -86,7 +86,7 @@ std::span<const Collection> roomCollections()
 }
 
 namespace {
-Result<Members> staticSpriteChanges(const Placement& from, const Placement& p)
+Result<Members> placementChanges(const Placement& from, const Placement& p)
 {
     auto point = [](Vec2 v) { return Json::array({v.x,v.y}).dump(); };
     auto valid = [](Vec2 v) { return std::abs(v.x) <= static_cast<float>(json::maxCoordinate) && std::abs(v.y) <= static_cast<float>(json::maxCoordinate); };
@@ -106,9 +106,16 @@ void readArtwork(Element& e, const Json& value, const Index& index)
 {
     const json::Decoder d(e.pointer);
     const auto field = [&](const char* key) { return d.optional(value,key); };
-    if (!field("sprite") || field("animation_resources") || field("animations") ||
-        field("default_animation") || field("channels") || field("text")) {
-        e.note = "Only static sprite artwork is shown in Design.";
+    const bool animated = field("animation_resources") || field("animations") || field("default_animation");
+    if (e.collection == "/actors") e.form = Form::Actor;
+    else if (animated) e.form = Form::Animated;
+    else if (field("sprite")) e.form = Form::Sprite;
+    else if (field("text")) e.form = Form::Text;
+    else if (e.collection == "/objects") e.form = Form::Marker;
+    if (e.form == Form::None || (animated && field("sprite")) || (!animated && field("channels")) ||
+        (field("text") && (animated || field("sprite") || e.collection != "/objects")) ||
+        ((animated || e.form == Form::Text || e.form == Form::Actor) && field("pivot"))) {
+        e.note = "Repair conflicting or missing artwork in Properties or JSON.";
         return;
     }
     auto& p = e.placement;
@@ -128,8 +135,11 @@ void readArtwork(Element& e, const Json& value, const Index& index)
         e.tint = *color;
     }
     if (auto v = field("depth"); v && !d.readCoordinate(*v,"depth",e.depth.emplace())) return fail("depth");
-    e.capabilities = {.move=true, .scale=true, .rotate=true, .flip=true, .pivot=true};
-    e.write = staticSpriteChanges;
+    const bool sprite = e.form == Form::Sprite;
+    const bool visual = e.form != Form::Marker;
+    e.capabilities = {.move=true, .scale=visual, .rotate=visual, .flip=sprite || e.form == Form::Animated, .pivot=sprite};
+    e.write = placementChanges;
+    if (!sprite) return;
     std::optional<AssetPath> asset;
     if (d.readAssetPath(*field("sprite"),"sprite",asset) && asset) e.artwork = asset->string();
     auto it = index.find(e.artwork);
@@ -161,6 +171,7 @@ Scene readRoom(const Session& session, const std::string& path)
             decoder.readInteger(size->at("height"),"height",1,room::maxRoomSize,h))
             result.size = {static_cast<float>(w),static_cast<float>(h)};
     }
+    PreviewResources resources(session);
     for (const auto& group : roomCollections()) {
         const Json::json_pointer key(group.pointer);
         if (!root->contains(key)) continue;
@@ -175,7 +186,15 @@ Scene readRoom(const Session& session, const std::string& path)
             if (value.contains("id") && value.at("id").is_string()) e.id = value.at("id").get<std::string>();
             value.erase("id");
             e.signature = sourceRevision(value.dump());
-            if (e.collection == "/layers" || e.collection == "/objects") readArtwork(e,value,session.index());
+            if (e.collection == "/layers" || e.collection == "/objects" || e.collection == "/actors") {
+                readArtwork(e,value,session.index());
+                if (e.write && e.form != Form::Sprite && e.form != Form::Marker) {
+                    if (auto status = resources.resolve(e,list[i]); !status) {
+                        e.placeholder = true;
+                        e.note = status.error().message;
+                    }
+                }
+            }
             else e.note = "Use Properties or JSON for this element.";
         }
     }
@@ -189,7 +208,7 @@ const Element* Scene::find(std::string_view key) const
 std::vector<const Element*> Scene::order() const
 {
     std::vector<const Element*> result;
-    for (const auto& e : elements) if ((e.placeholder || !e.artwork.empty()) && e.visible) result.push_back(&e);
+    for (const auto& e : elements) if ((e.write || e.placeholder || !e.artwork.empty()) && e.visible) result.push_back(&e);
     std::ranges::sort(result,[this](const Element* a, const Element* b) {
         return room::sceneDepthBefore(a->depth.value_or(a->placement.position.y),
                                       static_cast<std::size_t>(a-elements.data()),
@@ -325,6 +344,33 @@ Status Gesture::commit(Session& session)
         if (!members->empty()) changes.emplace(key,std::move(*members));
     }
     if (changes.empty()) { cancel(); return {}; }
+    // A caller can supply a custom adapter. For rooms, check both its
+    // requested placement and encoded members against the actual source.
+    if (classify(path) == Kind::Room) {
+        const auto room = readRoom(session,path);
+        std::size_t verified = 0;
+        for (const auto& e : room.elements) {
+            auto change = changes.find(e.pointer);
+            if (change == changes.end()) continue;
+            const auto& next = preview.at(e.pointer);
+            if (!e.write || e.placement != original.at(e.pointer) || !e.capabilities.permits(e.placement,next))
+                return makeError(ErrorCode::InvalidState,"Placement changed or unsupported. Retry the edit.");
+            auto expected = e.write(e.placement,next);
+            if (!expected || expected->size() != change->second.size())
+                return makeError(ErrorCode::InvalidArgument,"Unsupported room placement edit.");
+            const json::Decoder decoder(e.pointer);
+            for (const auto& [key,value] : change->second) {
+                if (!expected->contains(key)) return makeError(ErrorCode::InvalidArgument,"Unsupported placement property.");
+                if (expected->at(key) == value) continue;
+                auto supplied = decoder.parse(std::as_bytes(std::span(value)));
+                auto standard = decoder.parse(std::as_bytes(std::span(expected->at(key))));
+                if (!supplied || !standard || *supplied != *standard)
+                    return makeError(ErrorCode::InvalidArgument,"Invalid placement encoding.");
+            }
+            ++verified;
+        }
+        if (verified != changes.size()) return makeError(ErrorCode::InvalidState,"Invalid placement selection.");
+    }
     struct Patch { std::size_t end; std::string replacement; };
     std::map<std::size_t,Patch> edits;
     std::map<std::string,std::size_t> ends;

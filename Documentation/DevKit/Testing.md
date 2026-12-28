@@ -164,3 +164,13 @@ On each interactive desktop, use a disposable Starter Adventure and the [control
 2. Drag several sprites with Shift, cancel, then commit. Undo and redo once each. Edit pivot, scale, rotation and flips. Inspect the JSON diff and reopen after saving. Check that temporary flags never appear.
 3. Edit an ID, reorder an array, introduce a missing PNG and break JSON. Repair each in turn. Replace a PNG externally. Check that the selected row cannot move a different element and that valid siblings stay usable.
 4. Switch tabs during a drag. Resize panes, move between displays of different density and change appearance. Check pointer alignment, handles, Fit and the colour of the artwork. Close and replace the project with artwork loading. Repeat with build, playtest and export.
+
+### Room composition checks
+
+Run `ctest --test-dir Build/kit -R '^(EditorTests|BareGame|DevKit-composition|DevKit-design|DevKit-design-failure)$' --output-on-failure` on a graphical desktop or under Xvfb on Linux.
+
+- EditorTests exercises absent collections, shared identifiers, limits, atomic grouped commands, overrides, unrelated source spans, conflicts and stale commands. It checks actor, rig, text and marker capabilities, changing sprite pages and pivots, equal depth, elapsed time and unsaved dependency changes.
+- DevKit-design checks cancelled and successful image drops with a panned viewport at two zooms, project clipboard and undo. DevKit-composition opens ActorDemo's Kitchen and Hall, checking text layout, texture availability and the puppet's multiple draw parts on a real canvas.
+- BareGame runs the original empty game and a second composed adventure. The second pass adds a layer, an animated object, a marker and an actor, saves and reopens the room, checks its placements, compiles it with schuimmc and launches the archive in the player.
+
+For a manual pass, open a Starter Adventure. Drag Keeper.png from File Explorer as a layer, then Keeper.anim.json as an object. Place the actor again and compare the two placements. Add a font declaration, a centred multiline label and an artwork-free object. Change the font size in the game declaration. Play, pause, preview another direction, then restart. Verify the preview alone leaves saved text and undo history intact. Change scalar depth and return it to automatic. Check a mixed selection, duplicate it, rename one element, delete the group and undo. Reopen, compile and playtest. On a high-DPI display repeat a drop with Shift held. Confirm missing assets, broken sheets and invalid fonts leave other artwork usable.

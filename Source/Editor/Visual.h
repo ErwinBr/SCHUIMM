@@ -41,7 +41,12 @@ struct Capabilities {
 using Members = std::map<std::string,std::string>;
 using Writer = Result<Members> (*)(const Placement&, const Placement&);
 
+struct Appearance;
+enum class Form { None, Sprite, Animated, Actor, Text, Marker };
 struct Element {
+    Form form = Form::None;
+    std::shared_ptr<Appearance> appearance;
+    Vec2 offset{};
     std::string pointer, collection, id, artwork, note;
     std::uint64_t signature = 0; // Canonical element without its identifier.
     Placement placement;

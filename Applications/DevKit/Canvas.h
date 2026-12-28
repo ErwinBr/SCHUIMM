@@ -21,6 +21,7 @@ struct CanvasMapping {
     }
 };
 // Reject input until the current drawable matches a rendered frame.
+void suspendCanvas(wxWindow& view);
 std::optional<schuimm::Vec2> canvasPoint(wxWindow& view, wxPoint point);
 
 struct CanvasOptions {

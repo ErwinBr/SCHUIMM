@@ -108,7 +108,7 @@ Preference version 1 stores normal window bounds (screen position and DIP dimens
 
 ## Decisions for later parts
 
-The [visual editor](VisualAuthoring.md#implementation-boundaries) follows the [Editor Core contract](Resources.md#editor-core-contract). The current text, saved baseline, schema references and undo commands belong to the session. Recreate views from that state.
+The [visual editor](VisualAuthoring.md#implementation-boundaries) follows the [Editor Core contract](Resources.md#editor-core-contract). The current text, saved baseline, schema references and undo commands belong to the session. Recreate views from that state. Room composition validates individual entries with the room decoder so unrelated unfinished entries can remain in the document. Selection, preview players, artwork caches and the project-local room clipboard belong to the editing workspace. Animation evaluation uses the engine actor library with editor sources. It requires no game or script session.
 
 ## Cross-platform export
 

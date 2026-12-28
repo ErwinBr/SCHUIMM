@@ -22,6 +22,7 @@ public:
                         ReleaseSettings, ExportGame, OpenExport, Clean, OpenData, FollowOutput, ClearOutput };
     void connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCtrl* output);
     bool available(int id) const;
+    bool compositionSmoke(int& stage);
     bool designSmoke(int& stage, bool failure, bool& done);
     bool buildSmoke(int& stage, bool actor, bool compileOnly, bool& done);
     bool command(int id);
@@ -125,6 +126,8 @@ private:
     std::vector<schuimm::editor::Relocation> hints_;
     std::vector<std::string> watched_;
     std::string dragged_;
+    std::uint64_t dragRevision_ = 0;
+    std::shared_ptr<RoomClipboard> roomClipboard_;
     std::vector<std::string> dirty_;
     bool verifyPending_ = false;
     int idle_ = 0, pending_ = 0, ticks_ = 0;

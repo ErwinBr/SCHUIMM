@@ -150,8 +150,15 @@ void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCt
         else e.Skip();
     });
     book_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,[this](wxBookCtrlEvent& e) {
-        if (session_ && !busy_ && !updating_) {
-            if (auto* page = active(); page && page->designing()) visualSelection();
+        if (session_ && !busy_) {
+            for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
+                auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
+                if (page && page->visual && page != active()) page->visual->suspend();
+            }
+            if (auto* page = active(); page && page->designing()) {
+                page->visual->sync(build_->locked());
+                if (!updating_) visualSelection();
+            }
         }
         e.Skip();
     });
@@ -226,6 +233,7 @@ DocumentPage* ResourceDesk::show(const std::string& name)
     book_->AddPage(page, text(path::fileName(name)), true);
     page->editor()->SetReadOnly(build_->locked());
     if (page->visual) {
+        page->visual->clipboard = roomClipboard_;
         page->visual->sync(build_->locked());
         idle_ = 1; // Publish initial Design diagnostics outside the explorer event.
     }
@@ -245,7 +253,13 @@ void ResourceDesk::update()
         if (!page || !page->visual) continue;
         page->editor()->SetReadOnly(build_->locked());
         page->sync();
-        for (auto& issue : page->visual->diagnostics()) displayed_.push_back(std::move(issue));
+        for (auto& issue : page->visual->diagnostics()) {
+            const bool reported = !issue.pointer.empty() && std::ranges::any_of(session_->problems(),[&](const auto& prior) {
+                return prior.path == issue.path && prior.origin == Origin::Resource &&
+                       (prior.pointer == issue.pointer || prior.pointer.starts_with(issue.pointer + "/"));
+            });
+            if (!reported) displayed_.push_back(std::move(issue));
+        }
     }
     for (const auto& problem : displayed_) {
         auto line = text(problem.message);
@@ -351,6 +365,7 @@ bool ResourceDesk::release()
 void ResourceDesk::attach(std::unique_ptr<Session> session)
 {
     session_ = std::move(session);
+    roomClipboard_ = makeRoomClipboard();
     auto bin = fs::executableDirectory();
     auto base = fs::userDataDirectory();
     auto tools = bin ? HostTools::beside(*bin) : HostTools{};
@@ -839,6 +854,12 @@ bool ResourceDesk::command(int id)
     auto* page = active();
     if (id == wxID_CLOSE && !page) return false;
     if (id == wxID_COPY || id == wxID_CUT || id == wxID_PASTE || id == wxID_SELECTALL) {
+        if (page && page->designing() && (page->visual->ownsFocus() ||
+            (wxWindow::FindFocus() == project_.tree && roomChild() && visualOwner_.lock() == page->doc)) &&
+            (id == wxID_COPY || id == wxID_PASTE)) {
+            page->visual->transfer(id == wxID_PASTE);
+            return true;
+        }
         if (!page || wxWindow::FindFocus() != page->editor()) return false;
         session_->endTyping();
         if (id == wxID_COPY) page->editor()->Copy();
@@ -1291,4 +1312,17 @@ bool kit::ResourceDesk::designSmoke(int& stage, bool failure, bool& done)
     done = true;
     return reopened && reopened->designing() && reopened->doc->text == saved && closePages(true) &&
            fs::remove(session_->absolute(other)) && fs::remove(image);
+}
+
+bool kit::ResourceDesk::compositionSmoke(int& stage)
+{
+    if (stage == 0 || stage == 2) {
+        auto* page = show(stage == 0 ? "Rooms/Kitchen.room.json" : "Rooms/Hall.room.json");
+        if (!page || !page->visual) return false;
+        page->design();
+        ++stage;
+    } else if (active() && active()->visual && active()->visual->appearanceReady(stage == 3)) {
+        ++stage;
+    }
+    return true;
 }

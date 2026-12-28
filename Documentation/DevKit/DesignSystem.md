@@ -70,3 +70,5 @@ use Problems. No additional colour palette or workspace panel is introduced.
 ## Design controls
 
 Use wrapping contextual toolbars with native compact buttons, named tool choices, checkboxes and shared DIP spacing. Keep numeric transforms in the standard property grid with native OK and Cancel. The Component Gallery includes the Fit button beside numeric and toggle examples. Canvas, Grid, Selection, Focus, Disabled and Error roles colour the surroundings, grid, outlines, anchor, locks and missing-art markers. Pair markers with text in Properties or Problems. Preserve the authored artwork colours across appearance changes.
+
+Use the same compact buttons for Elements, Appearance and preview playback. Place long property forms in a scrolling native dialog with its confirmation controls outside the scrolling area. Show mixed values without applying them until edited. Use the existing resource picker for file selection. The Focus and Canvas roles distinguish the small centre-dot marker for an object without artwork from a crossed placeholder for unavailable artwork.

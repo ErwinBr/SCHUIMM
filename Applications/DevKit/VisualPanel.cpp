@@ -1,5 +1,8 @@
+// Read the room APIs before Windows headers define the interface macro.
+#include "Editor/Preview.h"
 #include "VisualPanel.h"
 #include <wx/numdlg.h>
+#include <wx/modalhook.h>
 #include <wx/wrapsizer.h>
 #include <algorithm>
 #include <numbers>
@@ -46,6 +49,12 @@ void VisualPanel::controls()
     button("Overlays","Toggle selection outlines and handles",[this] { overlays_ = !overlays_; });
     GetSizer()->Add(bar,0,wxEXPAND);
     bar = new wxWrapSizer(wxHORIZONTAL);
+    button("Elements...","Create or manage room elements",[this] {
+        wxMenu popup;
+        menu(popup);
+        PopupMenu(&popup);
+    });
+    properties_ = button("Appearance...","Edit placement and appearance properties",[this] { perform(Action::Properties); });
     edit_ = button("Transform...","Edit shared transform properties",[this] { edit(); });
     flipX_ = button("Flip X","Mirror horizontally about the pivot",[this] { flip(true); });
     flipY_ = button("Flip Y","Mirror vertically about the pivot",[this] { flip(false); });
@@ -60,6 +69,16 @@ void VisualPanel::controls()
     };
     hide_ = button("Hide here","Toggle editor visibility only",[this,toggle] { toggle(selection_.hidden); });
     lock_ = button("Lock here","Prevent edits in Design only",[this,toggle] { toggle(selection_.locked); });
+    play_ = button("Play","Play or pause appearance previews",[this] {
+        playing_ = !playing_;
+        lastFrame_ = std::chrono::steady_clock::now();
+        play_->SetLabel(playing_ ? "Pause" : "Play");
+    });
+    button("Restart","Return to authored animations and facings",[this] {
+        for (auto& e : scene_.elements) (void)restart(e);
+        lastFrame_ = std::chrono::steady_clock::now();
+    });
+    button("Preview...","Choose a temporary animation or facing",[this] { previewOptions(); });
     GetSizer()->Add(bar,0,wxEXPAND);
 }
 
@@ -78,10 +97,16 @@ wxString VisualPanel::properties() const
         out += text(e->id + "\n" + doc_->path + "\n" + key);
         if (e->capabilities.any()) {
             const auto& p = e->placement;
-            out += text("\nSprite    " + e->artwork);
-            out += wxString::Format("\nPosition    %g, %g\nScale    %g, %g\nRotation    %g deg\nPivot    %g, %g",
-                double(p.position.x),double(p.position.y),double(p.scale.x),double(p.scale.y),double(p.rotation),
-                double(p.pivot.x),double(p.pivot.y));
+            if (!e->artwork.empty()) out += text("\nSprite    " + e->artwork);
+            if (e->form == Form::Marker) out += "\nNo artwork";
+            if (e->form == Form::Animated) out += "\nAnimated artwork";
+            if (e->form == Form::Actor) out += "\nActor placement";
+            if (e->form == Form::Text) out += "\nText";
+            out += wxString::Format("\nPosition    %g, %g",double(p.position.x),double(p.position.y));
+            if (e->capabilities.scale) out += wxString::Format("\nManual scale    %g, %g\nRotation    %g deg",
+                double(p.scale.x),double(p.scale.y),double(p.rotation));
+            if (e->capabilities.pivot) out += wxString::Format("\nPivot    %g, %g",double(p.pivot.x),double(p.pivot.y));
+            out += e->depth ? wxString::Format("\nDepth    %g",double(*e->depth)) : wxString("\nDepth    Automatic");
             if (p.flipX) out += "\nFlipped horizontally";
             if (p.flipY) out += "\nFlipped vertically";
             if (!e->visible) out += "\nHidden in game";
@@ -112,6 +137,8 @@ void VisualPanel::refresh()
     const bool supported = editable && editable == keys.size();
     const bool enabled = supported && !locked && !readOnly_ && !failed_;
     const auto shared = selection_.common(scene_);
+    properties_->Enable(enabled);
+    play_->Enable(std::ranges::any_of(scene_.elements,[](const auto& e) { return e.appearance && e.appearance->player; }));
     edit_->Enable(enabled && shared.numeric());
     flipX_->Enable(enabled && shared.flip);
     flipY_->Enable(enabled && shared.flip);
@@ -232,6 +259,23 @@ void VisualPanel::edit()
 void VisualPanel::bindInput()
 {
     if (failed_) return;
+    canvas_->Bind(wxEVT_CONTEXT_MENU,[this](wxContextMenuEvent& event) {
+        cancel();
+        if (event.GetPosition() != wxDefaultPosition) {
+            if (auto p = canvasPoint(*canvas_,canvas_->ScreenToClient(event.GetPosition()))) {
+                auto state = selection_;
+                state.pick(scene_,view_.document(*p),false,false);
+                if (state.selected.empty() || !selection_.selected.contains(*state.selected.begin())) {
+                    selection_.selected = state.selected;
+                    refresh();
+                    picked_();
+                }
+            }
+        }
+        wxMenu popup;
+        menu(popup);
+        PopupMenu(&popup);
+    });
     canvas_->Bind(wxEVT_LEFT_DOWN,&VisualPanel::down,this);
     canvas_->Bind(wxEVT_MIDDLE_DOWN,&VisualPanel::down,this);
     canvas_->Bind(wxEVT_MOTION,&VisualPanel::motion,this);
@@ -352,6 +396,13 @@ void VisualPanel::key(wxKeyEvent& event)
         else cancel();
         return;
     }
+    if (drag_ == Tool::Idle) {
+        if (k == WXK_DELETE || k == WXK_BACK) { perform(Action::Delete); return; }
+        if (k == WXK_F2) { perform(Action::Rename); return; }
+        if (event.CmdDown() && k == 'D') { perform(Action::Duplicate); return; }
+        if (event.CmdDown() && k == 'C') { perform(Action::Copy); return; }
+        if (event.CmdDown() && k == 'V') { perform(Action::Paste); return; }
+    }
     if (event.CmdDown() || event.AltDown() || drag_ != Tool::Idle) { event.Skip(); return; }
     if (k == WXK_RETURN) { edit(); return; }
     Vec2 step{};
@@ -405,6 +456,43 @@ bool kit::VisualPanel::smoke(int& stage)
         const CanvasMapping split{{400,300},{600,300},{100,100},2,false};
         if (split.project({100,75}) != Vec2{0,25} || split.project({300,225}) != Vec2{100,75})
             return failure(__LINE__);
+        // Exercise the real drop mapping and transaction with modal answers.
+        struct DropAnswers final : wxModalDialogHook {
+            int answer = wxID_CANCEL;
+            int Enter(wxDialog* dialog) override
+            {
+                if (dialog->GetTitle() == "Room composition" || dialog->GetTitle() == "New scenery layer") return answer;
+                return wxID_CANCEL;
+            }
+        };
+        {
+            DropAnswers answers;
+            answers.Register();
+            auto initialView = view_;
+            bool snapping = settings_.snap;
+            settings_.snap = false;
+            for (float factor : {1.f,1.5f}) {
+                view_ = initialView;
+                view_.magnify(factor,view_.extent*.5f);
+                view_.pan({8,12});
+                const auto point = canvas_->ClientToScreen(event(wxEVT_LEFT_DOWN,{60,40}).GetPosition());
+                answers.answer = wxID_CANCEL;
+                if (!drop("Design.png",point,owner_.revision()) || doc_->modified()) return failure(__LINE__);
+                answers.answer = wxID_OK;
+                if (!drop("Design.png",point,owner_.revision()) || !doc_->modified()) return failure(__LINE__);
+                const auto* layer = scene_.find("/layers/1");
+                if (!layer || layer->pointer != primary() || length(layer->placement.position-Vec2{60,40}) > 2)
+                    return failure(__LINE__);
+                perform(Action::Copy);
+                perform(Action::Paste);
+                if (primary() != "/layers/2" || !owner_.undo() || !owner_.undo() || doc_->modified()) return failure(__LINE__);
+                sync(false);
+            }
+            settings_.snap = snapping;
+            view_ = initialView;
+            select("/objects/0");
+            picked_();
+        }
         auto start = event(wxEVT_LEFT_DOWN,{46,46});
         auto shift = event(wxEVT_MOTION,{54,54});
         auto interrupted = [&](wxEvent& change) {

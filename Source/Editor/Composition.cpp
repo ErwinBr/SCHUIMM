@@ -1,0 +1,229 @@
+#include "Editor/Composition.h"
+#include "Editor/Inventory.h"
+#include <algorithm>
+
+namespace schuimm::editor::visual {
+namespace {
+using json::Json;
+constexpr const char* groups[] = {"/layers","/objects","/actors"};
+bool supported(const std::string& group) { return std::ranges::contains(groups,group); }
+
+Keys identifiers(const Json& root, const std::string& collection)
+{
+    Keys used;
+    for (std::string group : groups) {
+        if ((group == "/actors") != (collection == "/actors")) continue;
+        auto list = root.find(group.substr(1));
+        if (list == root.end() || !list->is_array()) continue;
+        for (const auto& e : *list)
+            if (e.contains("id") && e.at("id").is_string()) used.insert(e.at("id").get<std::string>());
+    }
+    return used;
+}
+std::string unused(const Keys& used, const std::string& base)
+{
+    if (!used.contains(base)) return base;
+    for (unsigned i = 2;; ++i) {
+        auto id = base + "_" + std::to_string(i);
+        if (!used.contains(id)) return id;
+    }
+}
+
+// Work in original source spans. Preserve untouched members (including
+// nested geometry and speech definitions) byte for byte.
+std::string editMembers(const Document& doc, std::size_t parent, const Json& before, const Json& after)
+{
+    const auto& fields = doc.model.fields;
+    const auto& object = fields.at(parent);
+    std::string output;
+    bool any = false;
+    auto cursor = object.begin;
+    for (auto i = parent+1; i < fields.size() && fields[i].begin < object.end; ++i) {
+        const auto& f = fields[i];
+        if (f.parent != parent) continue;
+        if (after.contains(f.name)) {
+            output.append(doc.text,cursor,f.begin-cursor);
+            if (before.at(f.name) == after.at(f.name)) output.append(doc.text,f.begin,f.end-f.begin);
+            else output += after.at(f.name).dump();
+            cursor = f.end;
+            any = true;
+        } else {
+            // Skip this member and its preceding separator (or preserve
+            // the opening brace if removing the first member).
+            if (!any) output = "{";
+            cursor = f.end;
+            if (!any) {
+                auto next = doc.text.find_first_not_of(" \n\r\t",cursor);
+                if (next != std::string::npos && doc.text[next] == ',') cursor = next+1;
+            }
+        }
+    }
+    if (cursor == object.begin) { output = "{"; ++cursor; }
+    for (const auto& [key,value] : after.items()) if (!before.contains(key)) {
+        if (any) output += ", ";
+        output += quote(key) + ": " + value.dump();
+        any = true;
+    }
+    output.append(doc.text,cursor,object.end-cursor);
+    return output;
+}
+
+Status check(PreviewResources& resources, const Session& owner, const std::string& group, const Json& value)
+{
+    Element e;
+    e.collection = group;
+    e.id = value.at("id").get<std::string>();
+    if (group == "/actors") e.form = Form::Actor;
+    else if (value.contains("text")) e.form = Form::Text;
+    else if (value.contains("animation_resources")) e.form = Form::Animated;
+    else {
+        auto data = resources.decode(group,value);
+        if (!data) return std::unexpected(data.error());
+        if (value.contains("sprite")) {
+            auto i = owner.index().find(value.at("sprite").get<std::string>());
+            if (i == owner.index().end() || i->second.kind != Kind::Image || !i->second.issue.empty() || i->second.dimensions.isEmpty())
+                return makeError(ErrorCode::InvalidData,"Select an existing, readable image.");
+        }
+        return {};
+    }
+    return resources.resolve(e,value);
+}
+} // namespace
+
+Composition::Composition(const Session& owner, const std::shared_ptr<Document>& doc, const Selection& state)
+    : document(doc), path(doc->path), inputs(previewInputs(owner,path)), selection(state)
+{
+    if (!doc->model.supported || classify(path) != Kind::Room) return;
+    auto parsed = json::Decoder(path).parse(std::as_bytes(std::span(doc->text)));
+    if (!parsed || !parsed->is_object()) return;
+    root = std::move(*parsed);
+    for (const auto& field : doc->model.fields) {
+        if (!selection.selected.contains(field.pointer)) continue;
+        auto group = field.pointer.substr(0,field.pointer.rfind('/'));
+        if (supported(group) && root.at(group.substr(1)).is_array())
+            entries.push_back({group,root.at(Json::json_pointer(field.pointer))});
+    }
+}
+std::string Composition::unique(const std::string& collection, std::string base) const
+{
+    return unused(identifiers(root,collection),base);
+}
+
+Result<Keys> Composition::apply(Session& owner, Operation op, Clipboard additions, const Json& changes) const
+{
+    auto doc = document.lock();
+    if (!doc || !root.is_object() || doc->conflict || doc->missing || doc->path != path ||
+        !owner.documents().contains(path) || owner.documents().at(path) != doc || previewInputs(owner,path) != inputs)
+        return makeError(ErrorCode::InvalidState,"Room or project changed. Refresh and retry.");
+    const bool modifying = op == Operation::Update || op == Operation::Erase;
+    if (modifying) {
+        if (entries.empty() || entries.size() != selection.selected.size())
+            return makeError(ErrorCode::InvalidArgument,"Select room elements first.");
+        for (const auto& key : selection.selected) if (selection.locked.contains(key))
+            return makeError(ErrorCode::InvalidState,"Unlock selected elements first.");
+    } else if (additions.empty()) return makeError(ErrorCode::InvalidArgument,"Nothing to insert.");
+    if (op == Operation::Update && (!changes.is_object() || (changes.contains("id") && entries.size() != 1)))
+        return makeError(ErrorCode::InvalidArgument,"Invalid property selection.");
+    for (const auto& entry : additions) if (!supported(entry.collection))
+        return makeError(ErrorCode::InvalidArgument,"Unsupported room collection.");
+
+    PreviewResources resources(owner);
+    Keys result;
+    std::map<std::size_t,std::pair<std::size_t,std::string>> patches;
+    std::string missing;
+    auto sceneIds = identifiers(root,"/objects");
+    auto actorIds = identifiers(root,"/actors");
+    for (const auto& group : roomCollections().first(3)) {
+        const std::string key = group.pointer, name = key.substr(1);
+        auto& used = key == "/actors" ? actorIds : sceneIds;
+        auto list = root.find(name);
+        const auto& fields = doc->model.fields;
+        auto array = std::ranges::find(fields,key,&Field::pointer);
+        const auto parent = static_cast<std::size_t>(array-fields.begin());
+        const auto added = static_cast<std::size_t>(std::ranges::count(additions,key,&EntryData::collection));
+        if (!modifying && added && added + (list == root.end() ? 0 : list->size()) > group.limit)
+            return makeError(ErrorCode::InvalidArgument,"Collection limit reached: " + name);
+        if (!modifying && !added) continue;
+        std::string body;
+        std::size_t count = 0;
+        bool changed = false;
+        auto append = [&](std::string_view item) {
+            if (count++) body += ",\n    ";
+            body += item;
+        };
+        auto store = [&](Json value, bool paste, const Json* original, std::size_t index) -> Status {
+            if (!value.contains("id") || !value.at("id").is_string())
+                return makeError(ErrorCode::InvalidArgument,"Enter a room element identifier.");
+            auto id = value.at("id").get<std::string>();
+            if (paste) {
+                value["id"] = id = unused(used,id + "_copy");
+                if (value.contains("position") && value.at("position").is_array())
+                    for (auto& axis : value["position"]) if (axis.is_number()) axis = axis.get<double>() + 16;
+            }
+            if (!original || !original->contains("id") || original->at("id") != id)
+                if (!used.insert(id).second) return makeError(ErrorCode::InvalidArgument,"Identifier already used: " + id);
+            if (auto status = check(resources,owner,key,value); !status) return status;
+            result.insert(key + "/" + std::to_string(count));
+            if (original) {
+                const auto& f = fields[index];
+                patches.emplace(f.begin,std::pair{f.end,editMembers(*doc,index,*original,value)});
+                ++count;
+            } else append(value.dump());
+            changed = true;
+            return {};
+        };
+        if (list != root.end() && list->is_array() && !modifying) count = list->size();
+        if (modifying && list != root.end() && list->is_array() && array != fields.end()) {
+            for (std::size_t i = parent+1; i < fields.size() && fields[i].begin < array->end; ++i) {
+                const auto& f = fields[i];
+                if (f.parent != parent) continue;
+                if (!selection.selected.contains(f.pointer)) {
+                    if (op == Operation::Update) { ++count; continue; }
+                    append(std::string_view(doc->text).substr(f.begin,f.end-f.begin));
+                    continue;
+                }
+                changed = true;
+                if (op == Operation::Erase) continue;
+                const auto& before = root.at(Json::json_pointer(f.pointer));
+                if (!before.is_object()) return makeError(ErrorCode::InvalidArgument,"Repair malformed entry first.");
+                auto value = before;
+                for (const auto& [field,data] : changes.items()) {
+                    static const Keys allowed{"id","name","sprite","actor","animation","facing","visible","interactive",
+                        "depth","opacity","tint","blocks_picking","pauseable","light_map_enabled","perspective_scale",
+                        "parallax","zoom_factor","walk_speed","text","default_animation","animation_resources","animations"};
+                    if ((data.is_null() && (field == "sprite" || field == "text" || field == "actor")) ||
+                        !allowed.contains(field) || (field == "text" && !before.contains("text")) ||
+                        (field == "sprite" && !before.contains("sprite")) ||
+                        ((field == "animation_resources" || field == "animations") && !before.contains(field)))
+                        return makeError(ErrorCode::InvalidArgument,"Unsupported property: " + field);
+                    if (data.is_null()) value.erase(field);
+                    else value[field] = data;
+                }
+                if (auto status = store(std::move(value),false,&before,i); !status) return std::unexpected(status.error());
+            }
+        }
+        if (!modifying) for (const auto& entry : additions) if (entry.collection == key) {
+            if (list != root.end() && !list->is_array()) return makeError(ErrorCode::InvalidData,"Repair " + name + " first.");
+            if (auto status = store(entry.value,op == Operation::Paste,nullptr,0); !status) return std::unexpected(status.error());
+        }
+        if (!changed) continue;
+        if (count > group.limit) return makeError(ErrorCode::InvalidArgument,"Collection limit reached: " + name);
+        if (op == Operation::Update) continue;
+        if (array == fields.end()) {
+            if (!root.empty() || !missing.empty()) missing += ",";
+            missing += "\n  " + quote(name) + ": [" + body + "]";
+        } else {
+            const auto begin = op == Operation::Erase ? array->begin+1 : array->end-1;
+            patches.emplace(begin,std::pair{array->end-1,std::move(body)});
+        }
+    }
+    auto output = doc->text;
+    if (!missing.empty()) output.insert(doc->model.fields.front().end-1,missing);
+    for (auto it = patches.rbegin(); it != patches.rend(); ++it)
+        output.replace(it->first,it->second.first-it->first,it->second.second);
+    if (output.size() > textLimit || !analyse(path,output).supported)
+        return makeError(ErrorCode::InvalidArgument,"Edit exceeds document limits.");
+    if (auto status = owner.edit(path,std::move(output)); !status) return std::unexpected(status.error());
+    return result;
+}
+} // namespace schuimm::editor::visual

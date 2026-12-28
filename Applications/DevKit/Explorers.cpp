@@ -138,12 +138,28 @@ void ResourceDesk::createExplorers()
         markCategory(false);
         e.Skip();
     });
+    project_.tree->Bind(wxEVT_TREE_BEGIN_DRAG,[this](wxTreeEvent& e) {
+        dragged_.clear();
+        if (!session_ || busy_ || build_->locked() || !e.GetItem().IsOk()) return;
+        auto* row = static_cast<Row*>(project_.tree->GetItemData(e.GetItem()));
+        if (!row || !row->target.property.empty() || row->target.path.empty()) return;
+        dragged_ = row->target.path;
+        dragRevision_ = session_->revision();
+        e.Allow();
+    });
+    project_.tree->Bind(wxEVT_TREE_END_DRAG,[this](wxTreeEvent& e) {
+        auto file = std::exchange(dragged_,{});
+        auto* page = active();
+        if (session_ && !busy_ && !build_->locked() && !file.empty() && page && page->designing())
+            page->visual->drop(file,project_.tree->ClientToScreen(e.GetPoint()),dragRevision_);
+    });
     files_.tree->Bind(wxEVT_TREE_BEGIN_DRAG, [this, markCategory](wxTreeEvent& e) {
         dragged_.clear();
         if (!session_ || busy_ || build_->locked() || !e.GetItem().IsOk()) return;
         auto* item = static_cast<Row*>(files_.tree->GetItemData(e.GetItem()));
         if (item && !within(session_->project().game, item->target.path)) {
             dragged_ = item->target.path;
+            dragRevision_ = session_->revision();
             markCategory(true);
             e.Allow();
         }
@@ -152,6 +168,8 @@ void ResourceDesk::createExplorers()
         markCategory(false);
         const auto file = std::exchange(dragged_, {});
         if (!session_ || busy_ || build_->locked() || !session_->index().contains(file)) return;
+        if (auto* page = active(); page && page->designing() &&
+            page->visual->drop(file,files_.tree->ClientToScreen(e.GetPoint()),dragRevision_)) return;
         // The source tree captures the mouse. Outside it GetItem() is invalid,
         // but the release point is still in the source tree's client coordinates.
         const auto point = project_.tree->ScreenToClient(files_.tree->ClientToScreen(e.GetPoint()));
@@ -244,11 +262,33 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
     tree->Bind(wxEVT_TREE_ITEM_MENU, [this, &side](wxTreeEvent& e) {
         if (!session_ || busy_ || build_->locked()) return;
         const auto item = e.GetItem();
-        if (item.IsOk()) side.tree->SelectItem(item);
-        else side.tree->Unselect();
-        choose(side, item);
+        auto* row = item.IsOk() ? static_cast<Row*>(side.tree->GetItemData(item)) : nullptr;
+        auto* page = active();
+        if (!row || !page || !page->designing() || page->doc->path != row->target.path ||
+            !page->visual->selected().contains(row->target.property)) {
+            if (item.IsOk()) side.tree->SelectItem(item);
+            else side.tree->Unselect();
+            choose(side, item);
+        }
         wxMenu menu;
         contextMenu(menu);
+        if (&side == &project_ && classify(selected_.path) == Kind::Room &&
+            (selected_.property.empty() || selected_.property.starts_with("/actors") ||
+             selected_.property.starts_with("/layers") || selected_.property.starts_with("/objects"))) {
+            menu.AppendSeparator();
+            if (selected_.property.empty()) {
+                auto* command = menu.Append(wxID_ANY,"Add Room Element...");
+                menu.Bind(wxEVT_MENU,[this,name=selected_.path](wxCommandEvent&) {
+                    if (auto* current = show(name); current && current->visual) {
+                        current->design();
+                        wxMenu actions;
+                        current->visual->menu(actions);
+                        PopupMenu(&actions);
+                    }
+                },command->GetId());
+            } else if (active() && active()->designing() && visualOwner_.lock() == active()->doc)
+                active()->visual->menu(menu,selected_.property);
+        }
         PopupMenu(&menu);
     });
     tree->Bind(wxEVT_MOTION, [tree](wxMouseEvent& e) {
@@ -330,6 +370,7 @@ void ResourceDesk::visualSelection()
     visualOwner_ = page->doc;
     source_ = &project_;
     selected_ = {page->doc->path,page->visual->primary()};
+    if (roomRevisions_[selected_.path] != sourceRevision(page->doc->text)) updateTree();
     highlight(project_,true);
     highlight(files_,true);
     markSelection();

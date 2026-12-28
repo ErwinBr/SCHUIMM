@@ -1,3 +1,4 @@
+#include "Editor/Composition.h"
 #include "Editor/Visual.h"
 #include "TestFramework.h"
 #include "Editor/Resources.h"
@@ -1070,7 +1071,13 @@ SCHUIMM_TEST(Editor_VisualCapabilities)
     Selection selection;
     selection.selected = {"/layers/0","/actors/0"};
     Gesture gesture;
-    CHECK(!gesture.begin(doc,scene,selection));
+    REQUIRE(gesture.begin(doc,scene,selection));
+    CHECK(!gesture.capabilities().flip && !gesture.capabilities().pivot);
+    auto forged = scene;
+    forged.elements.back().capabilities.flip = true;
+    REQUIRE(gesture.begin(doc,forged,selection));
+    gesture.preview.at("/actors/0").flipX = true;
+    CHECK(!gesture.commit(session) && doc->text == source);
     // A test adapter with custom formatting and restricted operations.
     auto& restricted = scene.elements.back();
     restricted.capabilities = {.move=true,.scale=true,.rotate=true};
@@ -1101,4 +1108,196 @@ SCHUIMM_TEST(Editor_VisualCapabilities)
     gesture.preview.at("/actors/0").scale.y = 2;
     CHECK(!gesture.commit(session));
     CHECK(doc->text == source);
+}
+
+SCHUIMM_TEST(Editor_RoomComposition)
+{
+    using namespace visual;
+    using json::Json;
+    Example example;
+    auto& s = example.session;
+    auto doc = *s.open(start);
+    const std::string blank = R"({"version":1,"id":"start","size":{"width":128,"height":96},"future": {"foo": 2}})";
+    REQUIRE(s.edit(start,blank));
+    Selection state;
+    Composition empty(s,doc,state);
+    EntryData marker{"/objects",{{"id","switch_a"},{"position",{10,30}}}};
+    EntryData other{"/objects",{{"id","switch_b"},{"position",{20,30}},{"interactive",false}}};
+    CHECK(!empty.apply(s,Operation::Create,{marker,marker}));
+    CHECK(doc->text == blank);
+    auto created = empty.apply(s,Operation::Create,{marker,other});
+    if (!created) std::fprintf(stderr,"%s\n",created.error().message.c_str());
+    REQUIRE(created && created->size() == 2);
+    CHECK(!empty.apply(s,Operation::Create,{marker}));
+    state.selected = *created;
+    auto original = doc->text;
+    REQUIRE(s.undo());
+    CHECK(doc->text == blank);
+    REQUIRE(s.redo());
+    CHECK(doc->text == original);
+    auto scene = readRoom(s,start);
+    CHECK(state.common(scene).move && !state.common(scene).scale);
+    Gesture invalid;
+    REQUIRE(invalid.begin(doc,scene,state));
+    invalid.preview.begin()->second.rotation = 12;
+    CHECK(!invalid.commit(s));
+    Composition pair(s,doc,state);
+    CHECK(!pair.apply(s,Operation::Update,{},{{"opacity",3}}));
+    CHECK(!pair.apply(s,Operation::Update,{},{{"pivot",{1,2}}}));
+    CHECK(doc->text == original);
+    REQUIRE(pair.apply(s,Operation::Update,{},{{"depth",-40},{"opacity",0.5}}));
+    CHECK(doc->text.contains("\"interactive\":false"));
+    REQUIRE(Composition(s,doc,state).apply(s,Operation::Update,{},{{"depth",nullptr}}));
+    CHECK(!doc->text.contains("\"depth\""));
+    EntryData incompatible{"/layers",{{"id","bad"},{"sprite","Missing.png"},{"position",{0,0}}}};
+    auto baseline = doc->text;
+    CHECK(!Composition(s,doc,state).apply(s,Operation::Paste,{marker,incompatible}));
+    CHECK(doc->text == baseline);
+    auto pasted = Composition(s,doc,state).apply(s,Operation::Paste,pair.copy());
+    REQUIRE(pasted && pasted->size() == 2);
+    auto after = readRoom(s,start);
+    REQUIRE(after.elements.size() == 4);
+    CHECK(after.elements[2].id == "switch_a_copy");
+    CHECK(after.elements[3].placement.position == Vec2(36,46));
+    state.locked = *pasted;
+    REQUIRE(Composition(s,doc,state).apply(s,Operation::Erase));
+    state.reconcile(after,readRoom(s,start));
+    CHECK(state.selected.empty() && state.locked == *created);
+    state.selected = {"/objects/0"};
+    CHECK(!Composition(s,doc,state).apply(s,Operation::Erase));
+    state.locked.clear();
+    REQUIRE(Composition(s,doc,state).apply(s,Operation::Update,{},{{"id","renamed"}}));
+    CHECK(doc->text.contains("\"future\": {\"foo\": 2}"));
+    REQUIRE(s.save(start));
+    REQUIRE(s.close(start));
+    auto reopened = *s.open(start);
+    CHECK(!Composition(s,doc,state).apply(s,Operation::Erase));
+    CHECK(reopened->text.contains("renamed"));
+    reopened->conflict = true;
+    CHECK(!Composition(s,reopened,state).apply(s,Operation::Erase));
+}
+
+SCHUIMM_TEST(Editor_RoomFrames)
+{
+    using namespace visual;
+    auto project = createProject({temporary(),"Preview","test",640,360,true,true});
+    REQUIRE(project);
+    Session s(*project);
+    REQUIRE(s.refresh());
+    auto doc = *s.open(start);
+    auto sheet = *s.open("Keeper.sprites.json");
+    REQUIRE(s.edit(sheet->path,R"({"version":1,"pages":{"a":"Keeper.png","b":"Lantern.png"},
+        "sprites":{"step":{"page":"a","source":[44,0,44,68],"pivot":[22,68]},
+                   "still":{"page":"b","source":[2,1,16,24],"pivot":[7,18]}}})"));
+    REQUIRE(s.edit(start,R"({"version":1,"id":"start","size":{"width":640,"height":360}})"));
+    EntryData layer{"/layers",{{"id","scene"},{"position",{0,0}},{"sprite","Harbour.png"}}};
+    EntryData animated{"/objects",{{"id","fan"},{"position",{10,30}},{"scale",{2,3}},{"rotation",90},
+        {"flip_y",true},{"opacity",0.5},{"tint","#ABCDEF"},{"animation_resources",{{"main","Keeper.anim.json"}}},
+        {"animations",{{"spin",{{"resource","main"},{"clip","steps"}}}}},{"default_animation","spin"}}};
+    EntryData actor{"/actors",{{"id","fan"},{"actor","Keeper.actor.json"},{"position",{10,30}}}};
+    auto keys = Composition(s,doc,{}).apply(s,Operation::Create,{layer,animated,actor});
+    if (!keys) std::fprintf(stderr,"%s\n",keys.error().message.c_str());
+    REQUIRE(keys);
+    auto scene = readRoom(s,start);
+    REQUIRE(scene.elements.size() == 3);
+    auto& fan = scene.elements[1];
+    REQUIRE(fan.appearance && fan.appearance->parts.size() == 1);
+    CHECK(fan.appearance->parts.front().source.x == 44);
+    CHECK(fan.placement.scale == Vec2(2,3) && fan.placement.flipY && fan.placement.rotation == 90);
+    CHECK(fan.tint == 0xabcdefff && fan.opacity == .5f);
+    CHECK(fan.capabilities.flip && !fan.capabilities.pivot);
+    REQUIRE(scene.elements[2].appearance && scene.elements[2].appearance->parts.size() == 1);
+    const auto revision = s.revision();
+    advance(fan,.2);
+    CHECK(fan.size == Vec2(16,24) && fan.offset == Vec2(-7,-18));
+    CHECK(fan.appearance->parts.front().image->string() == "Lantern.png");
+    REQUIRE(restart(fan));
+    CHECK(fan.size == Vec2(44,68));
+    for (int i = 0; i < 10; ++i) advance(fan,.02);
+    CHECK(fan.size == Vec2(16,24) && s.revision() == revision);
+    auto order = scene.order();
+    REQUIRE(order.size() == 3);
+    CHECK(order[1] == &fan && order[2]->form == Form::Actor);
+    Selection selection;
+    selection.selected = *keys;
+    Gesture gesture;
+    REQUIRE(gesture.begin(doc,scene,selection));
+    gesture.preview.at(fan.pointer).pivot.x = 2;
+    CHECK(!gesture.commit(s));
+    selection.selected = {"/layers/0"};
+    REQUIRE(Composition(s,doc,selection).apply(s,Operation::Update,{},{{"sprite","Lantern.png"}}));
+    CHECK(!Composition(s,doc,selection).apply(s,Operation::Update,{},{{"sprite","missing.png"}}));
+    auto animatedLayer = animated;
+    animatedLayer.collection = "/layers";
+    animatedLayer.value["id"] = "wind";
+    REQUIRE(Composition(s,doc,{}).apply(s,Operation::Create,{animatedLayer}));
+    CHECK(readRoom(s,start).elements.at(1).form == Form::Animated);
+    REQUIRE(s.undo());
+    REQUIRE(s.edit(sheet->path,"{}"));
+    scene = readRoom(s,start);
+    CHECK(!scene.elements.front().placeholder && scene.elements[1].placeholder && scene.elements[2].placeholder);
+}
+
+SCHUIMM_TEST(Editor_RoomRigAndText)
+{
+    using namespace visual;
+    auto demo = loadProject(path::join(ACTOR_ROOT,"ActorDemo.schuimm-project.json"));
+    REQUIRE(demo);
+    Session s(*demo);
+    REQUIRE(s.refresh());
+    auto scene = readRoom(s,"Rooms/Hall.room.json");
+    auto puppet = std::ranges::find(scene.elements,"puppet",&Element::id);
+    REQUIRE(puppet != scene.elements.end() && puppet->appearance);
+    CHECK(puppet->appearance->parts.size() > 1);
+    REQUIRE(restart(*puppet,"walk","west"));
+    advance(*puppet,.2);
+    CHECK(puppet->appearance->parts.front().transform.has_value());
+    CHECK(puppet->size.x > 0 && puppet->size.y > 0);
+    const std::string kitchen = "Rooms/Kitchen.room.json";
+    auto doc = *s.open(kitchen);
+    scene = readRoom(s,kitchen);
+    auto label = std::ranges::find(scene.elements,Form::Text,&Element::form);
+    REQUIRE(label != scene.elements.end() && label->appearance && label->appearance->text);
+    CHECK(label->appearance->pixels > 0 && !label->appearance->font.empty());
+    Selection state;
+    state.selected = {label->pointer};
+    Gesture edit;
+    REQUIRE(edit.begin(doc,scene,state));
+    edit.preview.at(label->pointer).flipX = true;
+    CHECK(!edit.commit(s) && !doc->modified());
+    EntryData caption{"/objects",{{"id","caption"},{"text",{{"font","ui"},{"value","Hello"}}},{"position",{5,8}}}};
+    REQUIRE(Composition(s,doc,{}).apply(s,Operation::Create,{caption}));
+    REQUIRE(s.undo());
+    Composition copy(s,doc,state);
+    REQUIRE(copy.apply(s,Operation::Paste,copy.copy()));
+    REQUIRE(s.undo());
+    CHECK(!doc->modified());
+}
+
+SCHUIMM_TEST(Editor_RoomLimitsAndIsolation)
+{
+    using namespace visual;
+    Example example;
+    auto& s = example.session;
+    auto doc = *s.open(start);
+    std::string original = R"({"version":1,"id":"start","size":{"width":128,"height":96},
+        "objects":[{"depth":1, "id": "tree", "position": [ 5, 6 ], "opacity":0.4,
+                    "depth_line": [ [0, 3], [4, 9] ]}]})";
+    REQUIRE(s.edit(start,original));
+    Selection one;
+    one.selected = {"/objects/0"};
+    Composition command(s,doc,one);
+    s.validate();
+    REQUIRE(command.apply(s,Operation::Update,{},{{"depth",nullptr},{"opacity",nullptr},{"name","Tree"}}));
+    CHECK(doc->text.contains(R"("position": [ 5, 6 ])"));
+    CHECK(doc->text.contains(R"("depth_line": [ [0, 3], [4, 9] ])"));
+    CHECK(!doc->text.contains("\"depth\"") && !doc->text.contains("\"opacity\""));
+    REQUIRE(s.undo());
+    CHECK(doc->text == original);
+    Clipboard tooMany(room::maxSceneryLayers+1,{"/layers",{{"id","sky"}}});
+    auto failure = Composition(s,doc,{}).apply(s,Operation::Create,std::move(tooMany));
+    CHECK(!failure && failure.error().message.contains("limit"));
+    CHECK(doc->text == original);
+    REQUIRE(Composition(s,doc,one).apply(s,Operation::Erase));
+    CHECK(readRoom(s,start).elements.empty());
 }
