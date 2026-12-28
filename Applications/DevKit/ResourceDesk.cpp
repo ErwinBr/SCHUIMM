@@ -167,14 +167,16 @@ void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCt
         CallAfter([this] { if (session_) inspect(); });
     });
     book_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,[this](wxBookCtrlEvent& e) {
-        if (session_ && !busy_) {
+        // Closing a tab can activate another preview during a command.
+        if (session_) {
             for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
                 auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
                 if (page && page->visual && page != active()) page->visual->suspend();
             }
             if (auto* page = active(); page && page->designing()) {
-                page->visual->sync(build_->locked());
-                if (!updating_) visualSelection();
+                if (!busy_) page->visual->sync(build_->locked());
+                page->visual->resume();
+                if (!busy_ && !updating_) visualSelection();
             }
         }
         e.Skip();
@@ -188,7 +190,7 @@ void ResourceDesk::showFields(VisualPanel* visual)
     if (!fields_ || changingField_) return;
     const bool same = visual && inspected_.lock() == active()->doc && inspectedKeys_ == visual->selected() &&
                       fields_->IsShown();
-    if (same && commitField_ && inspectedRevision_ == visual->revision() && writable_ == visual->canEdit()) return;
+    if (same && commitField_ && inspectedRevision_ == visual->revision() && writable_ == visual->canModifyEntries()) return;
     if (!visual && !fields_->IsShown()) return;
     // Keep collapsed sections and keyboard navigation when one value changes.
     const auto state = same ? fields_->SaveEditableState() : wxString{};
@@ -200,7 +202,7 @@ void ResourceDesk::showFields(VisualPanel* visual)
         inspected_ = active()->doc;
         inspectedKeys_ = visual->selected();
         inspectedRevision_ = visual->revision();
-        writable_ = visual->canEdit();
+        writable_ = visual->canModifyEntries();
         commitField_ = visual->inspect(*fields_);
         fields_->Enable(writable_);
     }
@@ -1400,6 +1402,17 @@ bool kit::ResourceDesk::compositionSmoke(int& stage)
         if (!page || !page->visual) return false;
         page->design();
         ++stage;
+    } else if (stage == 4) {
+        // Kitchen has been inactive for at least one test timer interval.
+        for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
+            auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
+            if (!page || page->doc->path != "Rooms/Kitchen.room.json") continue;
+            if (!page->visual || page == active() ||
+                !page->visual->resumeSmoke([this,i] { book_->SetSelection(i); })) return false;
+            ++stage;
+            return true;
+        }
+        return false;
     } else if (active() && active()->visual && active()->visual->appearanceReady(stage == 3)) {
         ++stage;
     }

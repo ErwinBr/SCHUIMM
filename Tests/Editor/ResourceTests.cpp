@@ -1177,6 +1177,61 @@ SCHUIMM_TEST(Editor_RoomComposition)
     CHECK(!Composition(s,reopened,state).apply(s,Operation::Erase));
 }
 
+SCHUIMM_TEST(Editor_IncompleteRoomEdits)
+{
+    using namespace visual;
+    auto project = createProject({temporary(),"Repair","test",640,360,true,true});
+    REQUIRE(project);
+    Session s(*project);
+    REQUIRE(s.refresh());
+    auto doc = *s.open(start);
+    REQUIRE(s.edit(start,R"({"version":1,"id":"start","size":{"width":128,"height":96},
+        "objects":[{"id":"box","position":[2,3],"sprite":"Gone.png"},
+                   {"id":"fan","position":[2,3],"animation_resources":{"a":"A.anim.json","b":"B.anim.json"},
+                    "animations":{"spin":{"resource":"a","clip":"steps"},"rest":{"resource":"b","clip":"steps"}},
+                    "default_animation":"spin"},
+                   {"id":"bad","position":"invalid","opacity":2},null]})"));
+    Selection state;
+    auto update = [&](const json::Json& changes) {
+        return Composition(s,doc,state).apply(s,Operation::Update,{},changes);
+    };
+    state.selected = {"/objects/0"};
+    auto missing = Composition(s,doc,state).copy();
+    CHECK(!Composition(s,doc,{}).apply(s,Operation::Paste,missing));
+    REQUIRE(update({{"id","crate"},{"opacity",0.5},{"depth",17}}));
+    CHECK(doc->text.contains("Gone.png"));
+    auto baseline = doc->text;
+    CHECK(!update({{"id","fan"}}));
+    CHECK(!update({{"id","bad name"}}));
+    CHECK(!update({{"opacity",2}}));
+    CHECK(!update({{"depth","bad"}}));
+    CHECK(!update({{"tint","#no"}}));
+    CHECK(!update({{"sprite","GoneToo.png"}}));
+    CHECK(!update({{"visible",false}}));
+    CHECK(doc->text == baseline);
+    REQUIRE(update({{"sprite","Lantern.png"}}));
+    state.selected = {"/objects/1"};
+    REQUIRE(update({{"animation_resources",{{"a","Keeper.anim.json"},{"b","B.anim.json"}}}}));
+    CHECK(doc->text.contains("B.anim.json"));
+    CHECK(!update({{"animation_resources",{{"a","Keeper.anim.json"},{"b","Bad.anim.json"}}}}));
+    CHECK(!update({{"default_animation","rest"}}));
+    CHECK(!update({{"animations",{{"spin",{{"resource","a"},{"clip","missing"}}},
+                                  {"rest",{{"resource","b"},{"clip","steps"}}}}}}));
+    REQUIRE(update({{"animation_resources",{{"a","Keeper.anim.json"},{"b","Keeper.anim.json"}}}}));
+    state.selected = {"/objects/2"};
+    REQUIRE(update({{"opacity",0.4}}));
+    CHECK(doc->text.contains(R"("position":"invalid")"));
+    state.selected.insert("/objects/3");
+    state.locked = {"/objects/3"};
+    CHECK(!Composition(s,doc,state).apply(s,Operation::Erase));
+    state.locked.clear();
+    baseline = doc->text;
+    REQUIRE(Composition(s,doc,state).apply(s,Operation::Erase));
+    CHECK(!doc->text.contains("invalid"));
+    REQUIRE(s.undo());
+    CHECK(doc->text == baseline);
+}
+
 SCHUIMM_TEST(Editor_RoomFrames)
 {
     using namespace visual;

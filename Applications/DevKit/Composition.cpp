@@ -392,6 +392,16 @@ void VisualPanel::previewOptions()
     }
 }
 
+bool VisualPanel::canModifyEntries() const
+{
+    if (failed_ || readOnly_ || selected().empty()) return false;
+    return std::ranges::all_of(selected(),[this](const auto& pointer) {
+        const auto* entry = scene_.find(pointer);
+        return entry && !selection_.locked.contains(pointer) &&
+            (entry->collection == "/objects" || entry->collection == "/layers" || entry->collection == "/actors");
+    });
+}
+
 void VisualPanel::perform(Action action)
 {
     cancel();
@@ -407,7 +417,7 @@ void VisualPanel::perform(Action action)
         if (clipboard) clipboard->entries = entries;
         return;
     }
-    if (!canEdit()) return;
+    if (!canModifyEntries()) return;
     if (action == Action::Duplicate) { publish(transaction.apply(owner_,Operation::Paste,entries)); return; }
     if (action == Action::Delete) {
         if (wxMessageBox("Delete the selected room elements? Check scripts for references. Scripts will stay unchanged.",
@@ -432,10 +442,10 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
     const auto& entries = transaction.copy();
     if (entries.empty() || entries.size() != selected().size()) return {};
     const auto& first = entries.front().value;
+    if (std::ranges::any_of(entries,[](const auto& entry) { return !entry.value.is_object(); })) return {};
     Inspector dialog{grid,{},{}};
     dialog.heading(entries.size() == 1 ? wxString("Element") : wxString::Format("%zu elements",entries.size()));
     if (entries.size() == 1) dialog.input("id","Identifier",valueOf(field(first,"id")));
-    dialog.heading("Transform");
     using Access = std::function<float&(Placement&)>;
     std::map<std::string,Access> axes;
     auto axis = [&](const char* key,const char* label,Access get) {
@@ -452,6 +462,7 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
     auto unlocked = selection_;
     unlocked.locked.clear();
     auto caps = unlocked.common(scene_);
+    if (caps.numeric()) dialog.heading("Transform");
     if (caps.move) {
         axis("x","Position X",[](Placement& p)->float& {return p.position.x;});
         axis("y","Position Y",[](Placement& p)->float& {return p.position.y;});
@@ -563,7 +574,7 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
     }
     return [this,axes=std::move(axes),readers=std::move(dialog.readers),transaction=std::move(transaction)]
            (const std::string& key, const wxVariant& raw) {
-        if (!canEdit() || !readers.contains(key) || scene_.revision != sourceRevision(doc_->text)) return;
+        if (!canModifyEntries() || !readers.contains(key) || scene_.revision != sourceRevision(doc_->text)) return;
         auto value = readers.at(key)(raw);
         if (value.is_discarded()) {
             if (raw.GetType() == "string") warn(this,"Enter a finite number.");
@@ -648,7 +659,7 @@ void VisualPanel::menu(wxMenu& target, std::string group)
     if (group.empty() || group == "/actors")
         item("Place Actor...",writable,[this] { addElement("/actors",Form::Actor); });
     if (!selected().empty() && (group.empty() || group.find('/',1) != std::string::npos)) {
-        const bool enabled = canEdit();
+        const bool enabled = canModifyEntries();
         item("Rename Element...",enabled && selected().size() == 1,[this] { perform(Action::Rename); });
         item("Duplicate Elements",enabled,[this] { perform(Action::Duplicate); });
         item("Copy Elements",writable,[this] { perform(Action::Copy); });

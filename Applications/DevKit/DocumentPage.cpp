@@ -99,6 +99,7 @@ void DocumentPage::design()
     mode_->SetSelection(0);
     pages_->SetSelection(0);
     sync();
+    visual->resume();
 }
 
 void DocumentPage::focusProperty(const std::string& pointer)
@@ -112,7 +113,7 @@ void DocumentPage::showSource(bool visible)
 {
     if (script_) { sync(); source_->SetFocus(); return; }
     if (!doc->model.supported) visible = true;
-    if (visual) visual->cancel();
+    if (visual) visual->suspend();
     if (!visible && visual && pendingProperty_.empty() && !visual->primary().empty()) {
         pendingProperty_ = visual->primary();
         rendered_.clear();

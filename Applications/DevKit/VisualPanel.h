@@ -26,10 +26,13 @@ public:
     void sync(bool readOnly);
     void cancel();
     void suspend();
+    void resume();
+    bool resumeSmoke(const std::function<void()>& activate);
     void select(const std::string& key, bool toggle = false);
     std::string primary() const;
     const auto& selected() const { return selection_.selected; }
     wxString properties() const;
+    bool canModifyEntries() const;
     bool canEdit() const { return !readOnly_ && !failed_ && selection_.common(scene_).numeric(); }
     int flag(const std::string& key, bool lock) const;
     void toggleFlag(const std::string& key, bool lock);
@@ -85,7 +88,7 @@ private:
     void publish(schuimm::Result<schuimm::editor::visual::Keys> result, bool focus = true);
     void previewOptions();
     wxButton *play_ = nullptr;
-    bool playing_ = false;
+    bool playing_ = false, suspended_ = false;
     std::chrono::steady_clock::time_point lastFrame_;
     wxTimer poll_{this};
     float dip(float value) const;

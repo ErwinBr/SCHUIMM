@@ -559,6 +559,12 @@ bool kit::VisualPanel::smoke(int& stage)
             if (flipX_->IsEnabled() || flipY_->IsEnabled() || buttons_[3]->IsEnabled() || !buttons_[4]->IsEnabled()) return failure(__LINE__);
             select("/layers/0",true);
             if (!canEdit() || flipX_->IsEnabled() || buttons_[4]->IsEnabled()) return failure(__LINE__);
+            item.capabilities = {};
+            select("/objects/0");
+            if (canEdit() || !canModifyEntries()) return failure(__LINE__);
+            toggleFlag(primary(),true);
+            if (canModifyEntries()) return failure(__LINE__);
+            toggleFlag(primary(),true);
             item.capabilities = saved;
             select("/objects/0");
             break;

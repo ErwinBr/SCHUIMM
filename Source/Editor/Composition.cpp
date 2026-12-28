@@ -1,5 +1,6 @@
 #include "Editor/Composition.h"
 #include "Editor/Inventory.h"
+#include "Room/ObjectAnimation.h"
 #include <algorithm>
 
 namespace schuimm::editor::visual {
@@ -88,6 +89,73 @@ Status check(PreviewResources& resources, const Session& owner, const std::strin
     }
     return resources.resolve(e,value);
 }
+
+// Reuse the room decoder for the fields being written. The other fields in
+// this probe are valid stand-ins only and never enter the document.
+Status checkUpdate(PreviewResources& resources, const Session& owner, const std::string& group,
+                   const Json& before, const Json& after, const Json& changes)
+{
+    Json probe = {{"id","preview"},{"position",{0,0}}};
+    const bool editsAnimation = changes.contains("animation_resources") || changes.contains("animations") ||
+                           changes.contains("default_animation");
+    if (group == "/layers" && !editsAnimation) probe["sprite"] = "Preview.png";
+    if (group == "/actors") probe["actor"] = "Preview.actor.json";
+    for (const auto& [key,value] : changes.items())
+        if (!value.is_null()) probe[key] = value;
+
+    if (editsAnimation) {
+        if (!before.contains("animation_resources") || after.contains("sprite") || after.contains("text"))
+            return makeError(ErrorCode::InvalidArgument,"Select an animated object or layer.");
+        for (auto key : {"animation_resources","animations","default_animation"})
+            if (after.contains(key)) probe[key] = after.at(key);
+        auto decoded = resources.decode(group,probe);
+        if (!decoded) return std::unexpected(decoded.error());
+        if (!resources.library) return std::unexpected(resources.locator.error());
+        const auto& config = group == "/layers" ? decoded->layers.front().animation : decoded->objects.front().animation;
+        if (!config) return makeError(ErrorCode::InvalidArgument,"Missing animation configuration.");
+        // All mappings using a replaced resource need valid clips. Other
+        // missing files can be repaired in subsequent transactions.
+        auto changed = [&](const char* field, const std::string& name) {
+            return !before.contains(field) || !before.at(field).contains(name) ||
+                   before.at(field).at(name) != after.at(field).at(name);
+        };
+        for (const auto& [name,path] : config->resources) {
+            if (!changed("animation_resources",name)) continue;
+            auto loaded = resources.library->loadAnimation(path);
+            if (!loaded) return std::unexpected(loaded.error());
+        }
+        for (const auto& [name,mapping] : config->animations) {
+            if (!changed("animation_resources",mapping.resource) && !changed("animations",name) &&
+                !(changes.contains("default_animation") && name == config->defaultAnimation)) continue;
+            auto loaded = resources.library->loadAnimation(config->resources.at(mapping.resource));
+            if (!loaded) return std::unexpected(loaded.error());
+            if (!animation::AnimationClipRef::find(*loaded,mapping.clip))
+                return makeError(ErrorCode::InvalidData,"Invalid clip for animation " + name);
+        }
+        return {};
+    }
+    if (group == "/actors" && (changes.contains("actor") || changes.contains("animation") || changes.contains("facing"))) {
+        for (auto key : {"actor","animation","facing"})
+            if (after.contains(key)) probe[key] = after.at(key);
+        return check(resources,owner,group,probe);
+    }
+    if (changes.contains("sprite")) return check(resources,owner,group,probe);
+    if (changes.contains("text")) {
+        const auto& old = before.at("text");
+        const auto& next = after.at("text");
+        if (!next.is_object() || !next.contains("font"))
+            return makeError(ErrorCode::InvalidArgument,"Text needs a font.");
+        const bool newFont = !old.contains("font") || old.at("font") != next.at("font");
+        Json text = {{"font","preview"}};
+        for (const auto& [key,value] : next.items())
+            if (!old.contains(key) || old.at(key) != value) text[key] = value;
+        probe["text"] = std::move(text);
+        if (newFont) return check(resources,owner,group,probe);
+    }
+    auto decoded = resources.decode(group,probe);
+    if (!decoded) return std::unexpected(decoded.error());
+    return {};
+}
 } // namespace
 
 Composition::Composition(const Session& owner, const std::shared_ptr<Document>& doc, const Selection& state)
@@ -152,17 +220,20 @@ Result<Keys> Composition::apply(Session& owner, Operation op, Clipboard addition
             body += item;
         };
         auto store = [&](Json value, bool paste, const Json* original, std::size_t index) -> Status {
-            if (!value.contains("id") || !value.at("id").is_string())
+            const bool checkId = !original || changes.contains("id");
+            if (checkId && (!value.contains("id") || !value.at("id").is_string()))
                 return makeError(ErrorCode::InvalidArgument,"Enter a room element identifier.");
-            auto id = value.at("id").get<std::string>();
+            auto id = checkId ? value.at("id").get<std::string>() : std::string{};
             if (paste) {
                 value["id"] = id = unused(used,id + "_copy");
                 if (value.contains("position") && value.at("position").is_array())
                     for (auto& axis : value["position"]) if (axis.is_number()) axis = axis.get<double>() + 16;
             }
-            if (!original || !original->contains("id") || original->at("id") != id)
+            if (checkId && (!original || !original->contains("id") || original->at("id") != id))
                 if (!used.insert(id).second) return makeError(ErrorCode::InvalidArgument,"Identifier already used: " + id);
-            if (auto status = check(resources,owner,key,value); !status) return status;
+            auto status = original ? checkUpdate(resources,owner,key,*original,value,changes)
+                                   : check(resources,owner,key,value);
+            if (!status) return status;
             result.insert(key + "/" + std::to_string(count));
             if (original) {
                 const auto& f = fields[index];

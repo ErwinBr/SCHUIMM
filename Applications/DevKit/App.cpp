@@ -480,7 +480,7 @@ private:
                 std::fprintf(stderr,"Room preview failed at stage %d\\n",stage_);
                 return finish(false);
             }
-            if (stage_ == 4) finish(closeProject());
+            if (stage_ == 5) finish(closeProject());
             return;
         }
         if (mode_ == "--test-design" || mode_ == "--test-design-failure") {

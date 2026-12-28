@@ -92,7 +92,97 @@ struct VisualPanel::Artwork {
     {
         return loading.valid() && loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     }
-    bool typeset(Renderer2D& r, Scene& scene, const Session& owner)
+    Keys currentImages, blockedImages;
+    std::set<FontKey> blockedFonts;
+
+    // Reserve capacity for the current frame before retaining cached pages.
+    // Budget exclusions are transient, independent of file and decoder errors.
+    bool reserve(const Scene& scene, const Keys& hidden, const Index& index)
+    {
+        Keys images, deniedImages;
+        std::set<FontKey> sizes, deniedFonts;
+        for (const auto& e : scene.elements) {
+            if (!e.visible || hidden.contains(e.pointer) || e.placeholder) continue;
+            if (!e.artwork.empty()) images.insert(e.artwork);
+            if (!e.appearance) continue;
+            for (const auto& part : e.appearance->parts)
+                if (part.image) images.insert(part.image->string());
+            if (e.appearance->text) sizes.emplace(e.appearance->font,e.appearance->pixels);
+        }
+        auto allocate = [&](auto& cache, const auto& active, auto& denied, std::uint64_t remaining,
+                            auto file, auto cost) {
+            auto admit = [&](const auto& key) {
+                auto it = index.find(file(key));
+                if (it == index.end()) return false;
+                const auto amount = cost(it->second);
+                if (amount > remaining) return false;
+                remaining -= amount;
+                return true;
+            };
+            for (const auto& key : active) {
+                if (admit(key)) cache.try_emplace(key);
+                else if (index.contains(file(key))) denied.insert(key);
+            }
+            std::erase_if(cache,[&](const auto& pair) {
+                const auto& key = pair.first;
+                if (active.contains(key)) return denied.contains(key) || !index.contains(file(key));
+                const auto it = index.find(file(key));
+                return it == index.end() || it->second.fingerprint != pair.second.fingerprint || !admit(key);
+            });
+        };
+        allocate(assets,images,deniedImages,256ull*1024*1024,
+            [](const std::string& name) -> const auto& { return name; },
+            [](const Entry& entry) {
+                const auto size = entry.dimensions;
+                return std::uint64_t(size.width)*std::uint64_t(size.height)*4;
+            });
+        allocate(fonts,sizes,deniedFonts,16,
+            [](const FontKey& key) -> const auto& { return key.first; },
+            [](const Entry&) { return 1ull; });
+        const bool changed = deniedImages != blockedImages || deniedFonts != blockedFonts;
+        blockedImages = std::move(deniedImages);
+        blockedFonts = std::move(deniedFonts);
+        currentImages = std::move(images);
+        return changed;
+    }
+
+    static bool budgetSmoke()
+    {
+        // Use the real reservation pass with synthetic dimensions, no GPU allocations.
+        Scene scene;
+        Index index;
+        Artwork cache;
+        for (int i = 0; i < 5; ++i) {
+            auto& e = scene.elements.emplace_back();
+            e.pointer = e.artwork = std::to_string(i);
+            index[e.artwork].dimensions = {4096,4096};
+        }
+        index["font"] = {};
+        for (int i = 1; i <= 17; ++i) {
+            auto& e = scene.elements.emplace_back();
+            e.pointer = "label"+std::to_string(i);
+            e.appearance = std::make_shared<Appearance>();
+            e.appearance->text.emplace();
+            e.appearance->font = "font";
+            e.appearance->pixels = i;
+        }
+        if (!cache.reserve(scene,{},index) || !cache.blockedImages.contains("4") ||
+            !cache.blockedFonts.contains({"font",17})) return false;
+        if (cache.reserve(scene,{},index)) return false;
+        scene.elements[2].visible = false;
+        if (!cache.reserve(scene,{"1","label1"},index) || !cache.blockedImages.empty() ||
+            !cache.blockedFonts.empty() || !cache.assets.contains("4") || !cache.fonts.contains({"font",17}) ||
+            cache.assets.size() != 4 || cache.fonts.size() != 16 || cache.fonts.contains({"font",1})) return false;
+        // A spare page is retained until all four slots are needed again.
+        if (cache.currentImages.size() != 3 || cache.currentImages.contains("1") ||
+            cache.currentImages.contains("2")) return false;
+        scene.elements[2].visible = true;
+        cache.reserve(scene,{"0","label17"},index);
+        return !cache.assets.contains("0") && cache.assets.size() == 4 &&
+               cache.fonts.contains({"font",1}) && !cache.fonts.contains({"font",17});
+    }
+
+    bool typeset(Renderer2D& r, Scene& scene, const Session& owner, const Keys& hidden)
     {
         bool changed = false;
         if (fontReady()) {
@@ -103,21 +193,20 @@ struct VisualPanel::Artwork {
                 else { it->second.error = result.error().message; changed = true; }
             }
         }
-        std::set<FontKey> used;
-        for (auto& e : scene.elements) if (e.appearance && e.appearance->text && e.visible) {
+        for (auto& e : scene.elements) {
+            if (!e.appearance || !e.appearance->text || !e.visible || hidden.contains(e.pointer)) continue;
             auto& a = *e.appearance;
             FontKey key{a.font,a.pixels};
-            used.insert(key);
+            if (!fonts.contains(key)) continue;
             auto it = owner.index().find(a.font);
             if (it == owner.index().end()) continue;
-            auto& f = fonts[key];
+            auto& f = fonts.at(key);
             if (f.fingerprint != it->second.fingerprint) {
                 f = {};
                 f.fingerprint = it->second.fingerprint;
                 a.block.reset();
             }
             if (!f.error.empty()) continue;
-            if (used.size() > 16) { f.error = "Preview limited to 16 font sizes per room."; changed = true; continue; }
             if (!f.face && !loading.valid()) {
                 requested = key;
                 requestedRevision = f.fingerprint;
@@ -152,7 +241,6 @@ struct VisualPanel::Artwork {
                 e.offset = alignBlock({},e.size,a.text->horizontal,a.text->vertical);
             }
         }
-        std::erase_if(fonts,[&](const auto& pair) { return !used.contains(pair.first); });
         return changed;
     }
     void release()
@@ -164,41 +252,14 @@ struct VisualPanel::Artwork {
     {
         return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     }
-    bool prepare(Renderer2D& renderer, const Scene& scene, const Session& owner)
+    bool prepare(Renderer2D& renderer, const Session& owner)
     {
-        Keys wanted;
-        for (const auto& e : scene.elements) if (e.visible && !e.placeholder) {
-            if (!e.artwork.empty()) wanted.insert(e.artwork);
-            if (e.appearance) for (const auto& part : e.appearance->parts)
-                if (part.image) wanted.insert(part.image->string());
-        }
-        // Keep recently used animation pages within the same hard budget.
-        auto current = wanted;
-        for (const auto& [name,a] : assets)
-            if (a.texture || name == pending || !a.error.empty()) wanted.insert(name);
-        std::erase_if(assets,[&](const auto& pair) { return !wanted.contains(pair.first); });
         bool changed = false;
-        // Bound total decoded RGBA per tab, even for many highly compressed PNGs.
-        std::uint64_t remaining = 256ull*1024*1024;
-        for (bool active : {true,false}) for (const auto& name : wanted) {
-            if (current.contains(name) != active) continue;
-            if (!active && !assets.at(name).error.empty()) continue;
-            auto it = owner.index().find(name);
-            if (it == owner.index().end()) { assets.erase(name); continue; }
-            auto& a = assets[name];
-            const auto size = it->second.dimensions;
-            const auto bytes = std::uint64_t(size.width)*std::uint64_t(size.height)*4;
-            if (bytes > remaining) {
-                if (!active) { assets.erase(name); continue; }
-                if (a.error.empty()) changed = true;
-                a = {0,nullptr,"Preview texture limit reached (256 MiB). Use smaller images."};
-                continue;
-            }
-            remaining -= bytes;
-            if (a.fingerprint != it->second.fingerprint) {
-                if (!active) { assets.erase(name); continue; }
+        for (auto& [name,a] : assets) {
+            const auto revision = owner.index().at(name).fingerprint;
+            if (a.fingerprint != revision) {
                 a = {};
-                a.fingerprint = it->second.fingerprint;
+                a.fingerprint = revision;
             }
         }
         if (ready()) {
@@ -213,7 +274,7 @@ struct VisualPanel::Artwork {
                 changed = !a.error.empty();
             }
         }
-        if (!job.valid()) for (auto& [name,a] : assets) if (!a.texture && a.error.empty()) {
+        if (!job.valid()) for (auto& [name,a] : assets) if (currentImages.contains(name) && !a.texture && a.error.empty()) {
             pending = name;
             fingerprint = a.fingerprint;
             try {
@@ -282,6 +343,7 @@ VisualPanel::VisualPanel(wxWindow* parent, Session& owner, std::shared_ptr<Docum
     bindInput();
     Bind(wxEVT_TIMER,[this](wxTimerEvent&) {
         const auto now = std::chrono::steady_clock::now();
+        if (suspended_) return;
         if (!canvas_->IsShownOnScreen()) { suspend(); return; }
         if (art_->ready() || art_->fontReady() || playing_) {
             if (playing_ && drag_ == Tool::Idle) {
@@ -297,13 +359,23 @@ VisualPanel::VisualPanel(wxWindow* parent, Session& owner, std::shared_ptr<Docum
 }
 void VisualPanel::onShow(wxShowEvent& event)
 {
-    if (event.IsShown()) { lastFrame_ = std::chrono::steady_clock::now(); refresh(); }
+    if (event.IsShown()) resume();
     else suspend();
     event.Skip();
 }
 
+void VisualPanel::resume()
+{
+    if (suspended_) {
+        lastFrame_ = std::chrono::steady_clock::now();
+        suspended_ = false;
+    }
+    refresh();
+}
+
 void VisualPanel::suspend()
 {
+    suspended_ = true;
     cancel();
     poll_.Stop();
     suspendCanvas(*canvas_);
@@ -340,6 +412,14 @@ std::vector<Problem> VisualPanel::diagnostics() const
         }
         else if (!e.note.empty() && (e.collection == "/objects" || e.collection == "/layers"))
             add(e.note,e.pointer,Severity::Info);
+        if (e.visible && !selection_.hidden.contains(e.pointer)) {
+            const auto& a = e.appearance;
+            if (a && a->text && art_->blockedFonts.contains({a->font,a->pixels}))
+                add("Preview limited to 16 font sizes per room.",e.pointer+"/text/font",Severity::Warning);
+            if (art_->blockedImages.contains(e.artwork) || (a && std::ranges::any_of(a->parts,[&](const auto& part) {
+                return part.image && art_->blockedImages.contains(part.image->string());
+            }))) add("Preview texture limit reached (256 MiB). Hide artwork or use smaller images.",e.pointer,Severity::Warning);
+        }
         if (e.appearance) for (const auto& part : e.appearance->parts) if (part.image) {
             auto page = art_->assets.find(part.image->string());
             if (page != art_->assets.end() && !page->second.error.empty()) { add(page->second.error,e.pointer,Severity::Warning); break; }
@@ -384,9 +464,11 @@ Status VisualPanel::draw(Renderer2D& r)
 {
     const auto extent = view_.extent;
     r.clear(ink(Role::Canvas));
-    if (!doc_->model.supported || scene_.revision != sourceRevision(doc_->text)) return {};
-    if (art_->prepare(r,scene_,owner_)) changed_();
-    if (art_->typeset(r,scene_,owner_)) changed_();
+    if (suspended_ || !doc_->model.supported || scene_.revision != sourceRevision(doc_->text)) return {};
+    bool changed = art_->reserve(scene_,selection_.hidden,owner_.index());
+    changed |= art_->prepare(r,owner_);
+    changed |= art_->typeset(r,scene_,owner_,selection_.hidden);
+    if (changed) changed_();
     for (auto& e : scene_.elements) if (e.form == Form::Marker ||
         (e.form == Form::Text && e.appearance && e.appearance->block && e.appearance->block->size.x == 0)) {
         const float side = dip(16)/view_.zoom;
@@ -505,6 +587,24 @@ Status VisualPanel::draw(Renderer2D& r)
     if (status_->GetLabel() != message) status_->SetLabelText(message);
     return {};
 }
+bool VisualPanel::resumeSmoke(const std::function<void()>& activate)
+{
+    const auto now = std::chrono::steady_clock::now();
+    if (!suspended_ || !playing_ || poll_.IsRunning() || now-lastFrame_ < std::chrono::milliseconds(100)) return false;
+    for (const auto& e : scene_.elements) if (e.appearance && e.appearance->player) {
+        auto player = e.appearance->player;
+        const auto key = e.pointer;
+        // Emulate a port that only reports the notebook selection event.
+        Unbind(wxEVT_SHOW,&VisualPanel::onShow,this);
+        activate();
+        Bind(wxEVT_SHOW,&VisualPanel::onShow,this);
+        const auto* current = scene_.find(key);
+        return !suspended_ && playing_ && lastFrame_ >= now && current && current->appearance &&
+               current->appearance->player == player;
+    }
+    return false;
+}
+
 bool VisualPanel::appearanceReady(bool rig)
 {
     verifyCanvasFrame(*canvas_);
@@ -521,7 +621,7 @@ bool VisualPanel::appearanceReady(bool rig)
             if (page == art_->assets.end() || !page->second.texture) return false;
         }
     }
-    if (!found || doc_->modified()) return false;
+    if (!found || doc_->modified() || !Artwork::budgetSmoke()) return false;
     wxCommandEvent toggle(wxEVT_BUTTON,play_->GetId());
     play_->GetEventHandler()->ProcessEvent(toggle);
     return playing_ && !doc_->modified();
