@@ -73,15 +73,16 @@ DocumentPage::DocumentPage(wxWindow* parent, Session& owner, std::shared_ptr<Doc
             visual = new VisualPanel(pages_,owner,doc,prefs.visual,visual::readRoom,[this] {
                 sync();
                 changed_();
-            },std::move(picked));
+            },picked);
             pages_->AddPage(visual,"Design");
             mode_->Insert("Design",0);
         }
         pages_->AddPage(properties, "Properties");
         pages_->AddPage(source_, "JSON");
-        mode_->Bind(wxEVT_CHOICE,[this](wxCommandEvent&) {
+        mode_->Bind(wxEVT_CHOICE,[this,picked=std::move(picked)](wxCommandEvent&) {
             if (visual && mode_->GetSelection() == 0) design();
             else showSource(mode_->GetSelection() == (visual ? 2 : 1));
+            if (visual) picked();
         });
     }
     setupSource();

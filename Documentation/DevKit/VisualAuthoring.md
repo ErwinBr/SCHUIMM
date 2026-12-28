@@ -7,7 +7,7 @@ Milestone 7 Part II adds room composition. Open a room under **Rooms** in Projec
 1. Import artwork with **Import Files** in File Explorer. Keep animation, sheet, rig and actor dependencies at the paths used by their definitions. To use text, declare a font under **Fonts** in Project Explorer.
 2. Right-click a room and choose **Add Room Element**, right-click **Layers**, **Objects** or **Actors**, or open **Elements** in Design. Choose a type and the corresponding asset. A background is an ordinary layer. For an animation choose a clip. The editor creates a logical animation called `idle` and uses it as the initial animation.
 3. Enter a unique identifier and an anchor position. Layers and objects share IDs. Actors use a separate namespace and can share an actor resource. Position, facing and initial animation belong to the placement. Editing them leaves the actor resource unchanged.
-4. Use **Transform** for coordinates, manual scale, rotation and static pivot. Use **Appearance** for other supported properties. Set **Depth** or remove the override to return to automatic ordering. **Block picking** on a layer affects gameplay. Layers have no interaction handlers.
+4. In the workspace **Properties** pane, expand **Transform** for position, scale, rotation and static pivot. Edit tint and opacity under **Appearance**. Set **Depth** or remove the override to return to automatic ordering. **Block picking** on a layer affects gameplay. Layers have no interaction handlers.
 5. Save, reopen and playtest to check the composed room in the game camera.
 
 ### Drop onto Design
@@ -18,9 +18,9 @@ The position is the drop point in room coordinates. Snap uses the current grid s
 
 ### Edit room entries
 
-The canvas context menu, **Elements** and the child row menu share the same room commands. Rename with F2, duplicate with Cmd/Ctrl+D, copy or paste with Cmd/Ctrl+C or V, and delete with Delete or Backspace on the canvas. Check scripts when renaming or deleting. The editor cannot safely infer dynamic references and leaves script text alone.
+Right-click an element to act on the selection. Right-click a collection to add elements of its type or paste compatible entries. Use **Elements** or right-click empty canvas space for room-wide creation commands. Rename with F2, duplicate with Cmd/Ctrl+D, copy or paste with Cmd/Ctrl+C or V, and delete with Delete or Backspace on the canvas. Check scripts when renaming or deleting. The editor cannot safely infer dynamic references and leaves script text alone.
 
-The room clipboard stays in the current project. Paste and duplicate generate unique IDs and offset positions by 16 pixels on each axis. A group counts as one undo step. Appearance exposes common fields for a group. Leave mixed fields untouched to preserve differences. To clear mixed depth values choose **Remove for all**. Use **Properties** for detailed animation mappings, channel configuration and other existing fields.
+The room clipboard stays in the current project. Paste and duplicate generate unique IDs and offset positions by 16 pixels on each axis. A group counts as one undo step. The **Properties** pane shows the fields shared by a selection. Leave mixed fields untouched to preserve differences. To clear mixed depth values choose **Remove for all**. Use the **Properties** view inside the document tab for detailed animation mappings, channel configuration and other existing fields.
 
 | Appearance | Transform controls | Anchor |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ The room clipboard stays in the current project. Paste and duplicate generate un
 | Text object | Move, scale, rotate | Horizontal and vertical alignment |
 | Object without artwork | Move | Editor marker at position |
 
-For text, choose the game font by declaration and pixel size. Change the size in the game's font declaration or create another declaration for a different size. **Appearance** edits the text, colour, outline, wrapping, spacing and alignment. Objects have no authored visibility switch in the room schema. Hide them temporarily with **Hide here**.
+For text, choose the game font by declaration and pixel size. Change the size in the game's font declaration or create another declaration for a different size. The **Text** section edits the text, colour, outline, wrapping, spacing and alignment. Objects have no authored visibility switch in the room schema. Hide them temporarily with the eye in Project Explorer.
 
 ## Work with a room
 
@@ -47,9 +47,12 @@ Select an element to activate its room tab and inspect it in the workspace Prope
 | Navigate | Middle-drag or choose Pan. Wheel zooms around the pointer. − and + zoom around the centre. Fit follows the room bounds. 100% sets one document pixel per rendering pixel. The status line reports size, zoom and selection count. |
 | Align | Grid and Snap are independent. Spacing accepts 1–4096 document pixels. At low zoom the display skips grid lines. Shift inverts snapping for a move or arrow nudge. |
 | Move | Drag in Move or nudge with arrows by one pixel or a grid step. A snapped drag aligns the first selected JSON pointer in lexical order. The same delta applies to every selected position. Free drags retain fractional positions. |
-| Transform one sprite | Select it and drag a corner away from its pivot, or choose Scale, Rotate or Pivot and drag. Scale changes each axis independently. Rotation is clockwise in degrees. Pivot changes the local anchor while leaving the entity position fixed. Flip X and Flip Y mirror around that anchor. |
-| Enter values | Use Transform, Return on the canvas or double-click the contextual properties. Mixed fields are blank. Leave them blank to keep their individual values. Only operations supported by every selected element are available. Shared values apply to each element separately. There is no common group pivot. |
-| Protect a selection | Hide here and Lock here affect only Design. Select the row in the tree to show or unlock it. The authored visible flag remains separate. Overlays toggles selection markers. |
+| Choose a tool | The five icons are Move, Marquee, Pan, Scale and Rotate. The selected tool stays pressed. **Overlays** controls the visibility and hit testing of selection handles. |
+| Resize | In Move or Scale, drag a corner to keep the aspect ratio. Side handles resize along the local X or Y axis. Hold Shift to keep proportions while dragging a side or using Scale. The opposite handle stays fixed. The cursor indicates the resize direction. |
+| Set a pivot | With one static sprite selected in Move or Scale, drag the red cross. It turns white under the pointer. The editor updates both position and pivot so the artwork stays in place. If a handle coincides with the pivot it appears slightly farther out. Editing Pivot X or Y numerically keeps position fixed instead. |
+| Rotate or mirror | Drag in Rotate to turn around the anchor. Positive angles are clockwise. Flip X and Flip Y mirror around the anchor. |
+| Enter values | Edit a field in the **Properties** pane and press Return. Each change is undoable. Choices show inherited values such as **Default (True)**. The button in a tint or text colour field opens the system colour picker. You can also type a hex code. The picker preserves an existing text alpha byte. |
+| Protect a selection | In Project Explorer, click the eye to hide or show artwork, or the padlock to prevent editing. The same icons on Layers, Objects and Actors affect all current children, including filtered rows. A dash means some children are hidden or locked. Click once to apply to all and again to clear. These controls affect only Design. |
 | Cancel or undo | Escape during a drag discards its preview. A resize, DPI change or replacement of the presentation target also cancels the drag. Release commits one edit. Use normal Undo and Redo, Save and Save All. |
 
 The viewport is independent of the game camera. Grid, snap and spacing live in local DevKit preferences. Each tab owns its viewport, overlays, selection, hidden and locked sets. Closing the tab forgets these temporary values. None are compiled, exported or included in gameplay saves.

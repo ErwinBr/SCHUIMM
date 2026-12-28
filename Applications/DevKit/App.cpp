@@ -81,11 +81,17 @@ public:
         for (int i = 0; i < 4; ++i) {
             auto& panel = panes_[i];
             if (i == 0) panel = desk_ = new ResourceDesk(this, book_, prefs_);
-            else panel = panels_[i] = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+            else if (i == 1) {
+                panel = new wxPanel(this);
+                panel->SetSizer(new wxBoxSizer(wxVERTICAL));
+                panels_[i] = new wxTextCtrl(panel,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,
+                                            wxTE_READONLY | wxTE_MULTILINE | wxBORDER_NONE);
+                panel->GetSizer()->Add(panels_[i],1,wxEXPAND);
+            } else panel = panels_[i] = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
                                                      wxTE_READONLY | wxTE_MULTILINE | wxBORDER_NONE | (i == 3 ? wxTE_DONTWRAP : 0));
             auto info = wxAuiPaneInfo().Name(names[i]).Caption(names[i]).CloseButton().MinSize(FromDIP(wxSize(110, 75)));
             if (i == 0) info.Left().Caption("Explorers").MinSize(FromDIP(wxSize(175, 215))).BestSize(FromDIP(wxSize(258, 480)));
-            else if (i == 1) info.Right().BestSize(FromDIP(wxSize(220, 360)));
+            else if (i == 1) info.Right().BestSize(FromDIP(wxSize(300, 360)));
             else info.Bottom().Position(i-2).BestSize(FromDIP(wxSize(380, 150)));
             manager_.AddPane(panel, info);
         }

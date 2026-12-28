@@ -18,6 +18,9 @@ void notifyAppearance();
 wxFont font(wxWindow& parent, Style style);
 wxStaticText* diagnostic(wxWindow* parent, Role role, const wxString& message);
 wxButton* compactButton(wxWindow* parent, const wxString& title, const wxString& help);
+#ifdef __APPLE__
+void matchButtonBezel(wxWindow& toggle, wxButton& reference);
+#endif
 wxTextCtrl* numericField(wxWindow* parent, const wxString& value);
 void property(wxFlexGridSizer* grid, wxWindow* control, const wxString& name);
 void populateGallery(wxDialog& dialog);

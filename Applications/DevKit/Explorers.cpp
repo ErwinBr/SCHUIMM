@@ -3,7 +3,11 @@
 
 #include <wx/artprov.h>
 #include <wx/dnd.h>
+#include <wx/dcbuffer.h>
 #include <wx/imaglist.h>
+#ifdef __WXGTK3__
+#include <glib-object.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <utility>
@@ -33,12 +37,43 @@ struct Drop final : wxFileDropTarget {
     bool OnDropFiles(wxCoord, wxCoord, const wxArrayString& names) override { return import(names); }
 };
 
+constexpr int flagsWidth = 46;
+
 // A single-selection wxGenericTreeCtrl selects its root during idle processing
 // whenever it has no selection. An unmatched row in the other explorer must
 // leave this tree empty. Still allow explicit mouse and keyboard root selection.
 class ExplorerTree final : public wxTreeCtrl {
 public:
     using wxTreeCtrl::wxTreeCtrl;
+
+    // Leave room to scroll the end of long names clear of the fixed columns.
+#ifdef __WXMSW__
+    // The native tree sizes its horizontal range from the item labels.
+    wxString displayLabel(const wxString& label) const
+    {
+        if (!HasFlag(wxTR_HIDE_ROOT)) return label;
+        const int space = std::max(1,GetTextExtent(" ").x);
+        return label + wxString(' ',static_cast<std::size_t>((FromDIP(flagsWidth)+space-1)/space));
+    }
+
+    wxString GetItemText(const wxTreeItemId& item) const override
+    {
+        auto label = wxTreeCtrl::GetItemText(item);
+        if (HasFlag(wxTR_HIDE_ROOT)) label.Trim();
+        return label;
+    }
+
+    void SetItemText(const wxTreeItemId& item, const wxString& label) override
+    {
+        wxTreeCtrl::SetItemText(item,displayLabel(label));
+    }
+#else
+    void SetScrollbars(int dx, int dy, int nx, int ny, int x = 0, int y = 0, bool quiet = false) override
+    {
+        if (dx > 0 && HasFlag(wxTR_HIDE_ROOT)) nx += (FromDIP(flagsWidth)+dx-1)/dx;
+        wxTreeCtrl::SetScrollbars(dx,dy,nx,ny,x,y,quiet);
+    }
+#endif
 
     void OnInternalIdle() override
     {
@@ -213,6 +248,81 @@ void ResourceDesk::treeSelection(wxTreeEvent& event)
     if (!updating_) choose(event.GetEventObject() == project_.tree ? project_ : files_, event.GetItem());
 }
 
+void ResourceDesk::flagRows(wxDC* dc, wxPoint point, bool click)
+{
+    auto* tree = project_.tree;
+    if (updating_ || !session_ || !tree->GetRootItem().IsOk()) return;
+    const auto size = flags_->GetClientSize();
+    const int column = size.x / 2;
+    const int r = FromDIP(6);
+    const auto ink = flags_->GetForegroundColour();
+    const auto origin = flags_->ScreenToClient(tree->ClientToScreen(wxPoint(0,0)));
+    for (auto item = tree->GetFirstVisibleItem(); item.IsOk(); item = tree->GetNextVisible(item)) {
+        wxRect rect;
+        if (!tree->GetBoundingRect(item,rect,true)) continue;
+        rect.Offset(origin);
+        if (rect.y >= size.y) break;
+        if (!dc && (point.y < rect.y || point.y >= rect.y+rect.height)) continue;
+        auto* row = static_cast<Row*>(tree->GetItemData(item));
+        if (!row) continue;
+        const auto& key = row->target.property;
+        const auto group = key.substr(0,key.find('/',1));
+        if (group != "/layers" && group != "/actors" && group != "/objects") continue;
+        if (key == group && !tree->ItemHasChildren(item)) continue;
+        VisualPanel* visual = nullptr;
+        for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
+            auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
+            if (page && page->doc->path == row->target.path) { visual = page->visual; break; }
+        }
+        const int y = rect.y+rect.height/2;
+        for (bool lock : {false,true}) {
+            const int state = visual ? visual->flag(key,lock) : 0;
+            if (state < 0) continue;
+            if (!dc) {
+                if ((point.x >= column) != lock) continue;
+                if (click) {
+                    const auto target = row->target;
+                    if (busy_ || build_->locked()) return;
+                    auto* page = show(target.path);
+                    if (!page || !page->visual || roomRevisions_[target.path] != sourceRevision(page->doc->text)) return;
+                    page->design();
+                    page->visual->toggleFlag(target.property,lock);
+                    flags_->Refresh(false);
+                    inspect();
+                } else {
+                    flags_->SetCursor(wxCURSOR_HAND);
+                    const wxString hint = lock ? (state == 1 ? "Unlock in editor" : "Lock in editor")
+                                               : (state == 1 ? "Show in editor" : "Hide in editor");
+                    if (flags_->GetToolTipText() != hint) flags_->SetToolTip(hint);
+                }
+                return;
+            }
+            const int x = column/2 + (lock ? column : 0);
+            dc->SetPen(wxPen(ink,FromDIP(1)));
+            dc->SetBrush(*wxTRANSPARENT_BRUSH);
+            if (lock) {
+                const int shackle = state == 0 ? x+r : x;
+                dc->DrawRoundedRectangle(shackle-r/2,y-r,r,r+2,r/3);
+                dc->SetBrush(wxBrush(state == 1 ? ink : flags_->GetBackgroundColour()));
+                dc->DrawRectangle(x-r+1,y-1,2*r-1,r+2);
+                if (state == 1) {
+                    dc->SetPen(wxPen(flags_->GetBackgroundColour(),FromDIP(2)));
+                    dc->DrawLine(x,y+1,x,y+r-1);
+                }
+            } else {
+                dc->DrawEllipse(x-r-1,y-r*2/3,2*r+2,4*r/3);
+                if (state == 1) dc->DrawLine(x-r,y+r,x+r,y-r);
+                if (state == 0) {
+                    dc->SetBrush(wxBrush(ink));
+                    dc->DrawCircle(x,y,r/3);
+                }
+            }
+            if (state == 2) dc->DrawLine(x-r/2,y+2,x+r/2+1,y+2);
+        }
+    }
+    if (!dc) { flags_->SetCursor(wxCURSOR_ARROW); flags_->UnsetToolTip(); }
+}
+
 wxWindow* ResourceDesk::createSection(Explorer& side)
 {
     const bool physical = &side == &files_;
@@ -226,11 +336,54 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
     side.filter->SetName(physical ? "Filter files" : "Filter resources");
     side.filter->SetDescriptiveText(physical ? "Filter files…" : "Filter resources…");
     layout->Add(side.filter, 0, wxEXPAND | wxALL, FromDIP(gap));
-    auto* tree = side.tree = new ExplorerTree(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-        wxTR_DEFAULT_STYLE | wxTR_SINGLE | (physical ? 0 : wxTR_HIDE_ROOT));
+    auto* tree = new ExplorerTree(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+        wxTR_DEFAULT_STYLE | wxTR_SINGLE | (physical ? 0 : wxTR_HIDE_ROOT | wxCLIP_SIBLINGS));
+    side.tree = tree;
     tree->SetName(title);
     onAppearance(*tree, [tree] { tree->AssignImageList(images(*tree)); });
-    layout->Add(tree, 1, wxEXPAND);
+    layout->Add(tree,1,wxEXPAND);
+    if (!physical) {
+#ifdef __WXGTK3__
+        // Keep the native scrollbar in its own space beside the lock column.
+        g_object_set(tree->GetHandle(),"overlay-scrolling",FALSE,nullptr);
+#endif
+        flags_ = new wxPanel(panel,wxID_ANY,wxDefaultPosition,wxSize(0,0),wxBORDER_NONE);
+        flags_->SetBackgroundStyle(wxBG_STYLE_PAINT);
+        flags_->SetName("Room visibility and locking");
+        flags_->Raise();
+        // Pin the icons to the client edge, leaving both native scrollbars exposed.
+        // Scrollbars can appear or disappear on expansion without a panel resize.
+        auto align = [tree,rail=flags_,panel] {
+            auto size = tree->GetClientSize();
+            const int width = std::min(tree->FromDIP(flagsWidth),size.x);
+            auto origin = panel->ScreenToClient(tree->ClientToScreen(wxPoint(size.x-width,0)));
+            wxRect bounds(origin,wxSize(width,size.y));
+            if (rail->GetRect() != bounds) rail->SetSize(bounds);
+        };
+        tree->Bind(wxEVT_SIZE,[align](wxSizeEvent& e) { e.Skip(); align(); });
+        tree->Bind(wxEVT_PAINT,[this,align](wxPaintEvent& e) {
+            align();
+            flags_->Refresh(false);
+            e.Skip();
+        });
+        onAppearance(*flags_,[tree,rail=flags_] {
+            rail->SetBackgroundColour(tree->GetBackgroundColour());
+            rail->SetForegroundColour(tree->GetForegroundColour());
+        });
+        flags_->Bind(wxEVT_MOUSEWHEEL,[tree](wxMouseEvent& e) {
+            wxMouseEvent wheel(e);
+            wheel.SetEventObject(tree);
+            tree->GetEventHandler()->ProcessEvent(wheel);
+        });
+        flags_->Bind(wxEVT_PAINT,[this](wxPaintEvent&) {
+            wxAutoBufferedPaintDC dc(flags_);
+            dc.SetBackground(wxBrush(flags_->GetBackgroundColour()));
+            dc.Clear();
+            flagRows(&dc);
+        });
+        flags_->Bind(wxEVT_MOTION,[this](wxMouseEvent& e) { flagRows(nullptr,e.GetPosition()); });
+        flags_->Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& e) { flagRows(nullptr,e.GetPosition(),true); });
+    }
     panel->SetSizer(layout);
     side.filter->Bind(wxEVT_TEXT, [this, &side](wxCommandEvent&) {
         rebuild(side);
@@ -496,7 +649,11 @@ void ResourceDesk::rebuild(Explorer& side)
     tree->DeleteAllItems();
     const auto root = tree->AddRoot(session_ ? "Assets" : "No project", 0);
     auto add = [&](wxTreeItemId parent, const Target& key, const std::string& label, int image, const std::string& tip) {
-        auto item = tree->AppendItem(parent, text(label), image, -1, new Row(key, tip));
+        auto caption = text(label);
+#ifdef __WXMSW__
+        caption = static_cast<ExplorerTree*>(tree)->displayLabel(caption);
+#endif
+        auto item = tree->AppendItem(parent, caption, image, -1, new Row(key, tip));
         side.rows.emplace(key, item);
         return item;
     };
@@ -604,6 +761,9 @@ void ResourceDesk::rebuild(Explorer& side)
 void ResourceDesk::inspect()
 {
     if (!inspector_ || !session_) return;
+    auto* current = active();
+    showFields(roomChild() && current && current->designing() && visualOwner_.lock() == current->doc &&
+               current->doc->path == selected_.path ? current->visual : nullptr);
     const auto name = selection();
     if (roomChild()) {
         auto* page = active();

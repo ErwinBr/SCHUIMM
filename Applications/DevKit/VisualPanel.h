@@ -5,6 +5,8 @@
 #include "Editor/Visual.h"
 #include "Editor/Preferences.h"
 
+#include <wx/tglbtn.h>
+class wxPropertyGrid;
 namespace kit {
 struct RoomClipboard;
 std::shared_ptr<RoomClipboard> makeRoomClipboard();
@@ -28,7 +30,12 @@ public:
     std::string primary() const;
     const auto& selected() const { return selection_.selected; }
     wxString properties() const;
-    bool canEdit() const { return edit_->IsEnabled(); }
+    bool canEdit() const { return !readOnly_ && !failed_ && selection_.common(scene_).numeric(); }
+    int flag(const std::string& key, bool lock) const;
+    void toggleFlag(const std::string& key, bool lock);
+    using ChangeField = std::function<void(const std::string&,const wxVariant&)>;
+    ChangeField inspect(wxPropertyGrid& grid);
+    auto revision() const { return generation_; }
     void edit();
     bool ownsFocus() const { return wxWindow::FindFocus() == canvas_; }
     void transfer(bool paste) { perform(paste ? Action::Paste : Action::Copy); }
@@ -54,7 +61,13 @@ private:
     schuimm::editor::visual::Viewport view_;
     schuimm::editor::visual::Gesture gesture_;
     enum class Tool { Move, Marquee, Pan, Scale, Rotate, Pivot, Idle };
-    std::vector<Tool> tools_{Tool::Move, Tool::Marquee, Tool::Pan};
+    Tool activeTool_ = Tool::Move;
+    std::array<wxBitmapToggleButton*,5> buttons_{};
+    struct Handle { Vec2 point, fixed; bool x, y; };
+    std::vector<Handle> handles(const schuimm::editor::visual::Element& e) const;
+    std::optional<Handle> resizing_;
+    bool pivotHot_ = false;
+    void hover(wxPoint point);
     Tool drag_ = Tool::Idle;
     Vec2 start_{}, pointer_{}, origin_{};
     bool fit_ = true, additive_ = false, readOnly_ = false, failed_ = false, verified_ = false, replaced_ = false;
@@ -63,15 +76,15 @@ private:
     std::map<std::string,std::uint64_t> inputs_;
     std::uint64_t synced_ = 0;
     wxWindow* canvas_ = nullptr;
-    wxChoice* tool_ = nullptr;
-    wxCheckBox *grid_ = nullptr, *snap_ = nullptr;
+    wxToggleButton *grid_ = nullptr, *snap_ = nullptr, *overlayButton_ = nullptr;
     wxStaticText* status_ = nullptr;
-    wxButton *hide_ = nullptr, *lock_ = nullptr, *edit_ = nullptr, *flipX_ = nullptr, *flipY_ = nullptr;
-    enum class Action { Properties, Rename, Duplicate, Delete, Copy, Paste };
+    wxButton *flipX_ = nullptr, *flipY_ = nullptr;
+    enum class Action { Rename, Duplicate, Delete, Copy, Paste };
     void perform(Action action);
-    void publish(schuimm::Result<schuimm::editor::visual::Keys> result);
+    std::uint64_t generation_ = 0;
+    void publish(schuimm::Result<schuimm::editor::visual::Keys> result, bool focus = true);
     void previewOptions();
-    wxButton *properties_ = nullptr, *play_ = nullptr;
+    wxButton *play_ = nullptr;
     bool playing_ = false;
     std::chrono::steady_clock::time_point lastFrame_;
     wxTimer poll_{this};

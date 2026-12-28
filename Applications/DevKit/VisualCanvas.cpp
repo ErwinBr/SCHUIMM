@@ -366,6 +366,7 @@ void VisualPanel::sync(bool readOnly)
         selection_.reconcile(scene_,next);
         if (next.size != scene_.size) { fit_ = true; view_.fit(next.size,dip(16)); }
         scene_ = std::move(next);
+        ++generation_;
         if (!std::ranges::any_of(scene_.elements,[](const auto& e) { return e.appearance && e.appearance->player; })) {
             playing_ = false;
             play_->SetLabel("Play");
@@ -479,11 +480,18 @@ Status VisualPanel::draw(Renderer2D& r)
         outline(r,q,dip(1.5f),c);
         if (selection_.locked.contains(e->pointer) || readOnly_) continue;
         const auto anchor = camera.apply(e->placement.position);
-        line(r,anchor-Vec2{dip(7),0},anchor+Vec2{dip(7),0},dip(2),ink(Role::Focus));
-        line(r,anchor-Vec2{0,dip(7)},anchor+Vec2{0,dip(7)},dip(2),ink(Role::Focus));
-        if (e->capabilities.scale && selection_.selected.size() == 1) for (auto v : q) {
+        for (auto handle : handles(*e)) {
+            const auto v = camera.apply(handle.point);
             const float h = dip(4);
+            r.fillRect({v.x-h-1,v.y-h-1,2*h+2,2*h+2},ink(Role::Canvas));
             r.fillRect({v.x-h,v.y-h,2*h,2*h},c);
+        }
+        const bool pivot = e->capabilities.pivot && selected().size() == 1;
+        const Color center = !pivot ? ink(Role::Focus) : pivotHot_ || drag_ == Tool::Pivot ?
+            Color{1,1,1,1} : Color{1,.08f,.08f,1};
+        for (Vec2 axis : {Vec2{dip(7),0},Vec2{0,dip(7)}}) {
+            line(r,anchor-axis,anchor+axis,dip(4),Color{0,0,0,.8f});
+            line(r,anchor-axis,anchor+axis,dip(2),center);
         }
     }
     if (drag_ == Tool::Marquee) {

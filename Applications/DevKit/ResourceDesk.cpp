@@ -5,6 +5,7 @@
 #include "Core/Common/Identifier.h"
 
 #include <wx/artprov.h>
+#include <wx/propgrid/propgrid.h>
 #include <wx/dnd.h>
 #include <wx/imaglist.h>
 #include <wx/listctrl.h>
@@ -143,11 +144,27 @@ void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCt
     output_ = output;
     output_->SetFont(font(*output, Style::Code));
     inspector_ = inspector;
-    inspector_->Bind(wxEVT_LEFT_DCLICK,[this](wxMouseEvent& e) {
+    auto* host = inspector_->GetParent();
+    fields_ = new wxPropertyGrid(host,wxID_ANY,wxDefaultPosition,wxDefaultSize,
+        wxPG_SPLITTER_AUTO_CENTER | wxPG_TOOLTIPS | wxPG_BOLD_MODIFIED | wxBORDER_NONE);
+    fields_->SetName("Room element properties");
+    // wxPropertyGrid defaults to small controls on macOS.
+    fields_->SetWindowVariant(inspector_->GetWindowVariant());
+    fields_->SetFont(inspector_->GetFont());
+    fields_->Hide();
+    host->GetSizer()->Add(fields_,1,wxEXPAND);
+    fields_->Bind(wxEVT_PG_CHANGED,[this](wxPropertyGridEvent& e) {
         auto* page = active();
-        if (session_ && page && page->designing() && roomChild() && visualOwner_.lock() == page->doc &&
-            !build_->locked()) page->visual->edit();
-        else e.Skip();
+        if (changingField_ || !session_ || !page || !page->designing() || !commitField_ ||
+            inspected_.lock() != page->doc || inspectedKeys_ != page->visual->selected() ||
+            page->visual->revision() != inspectedRevision_ || build_->locked()) return;
+        // Never destroy an editor while the native grid is dispatching its event.
+        changingField_ = true;
+        auto commit = commitField_;
+        commit(utf8(e.GetPropertyName()),e.GetValue());
+        changingField_ = false;
+        commitField_ = {};
+        CallAfter([this] { if (session_) inspect(); });
     });
     book_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,[this](wxBookCtrlEvent& e) {
         if (session_ && !busy_) {
@@ -164,6 +181,36 @@ void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCt
     });
     problems_ = problems;
     problems_->Bind(wxEVT_LEFT_DCLICK, [this](wxMouseEvent&) { showProblem(); });
+}
+
+void ResourceDesk::showFields(VisualPanel* visual)
+{
+    if (!fields_ || changingField_) return;
+    const bool same = visual && inspected_.lock() == active()->doc && inspectedKeys_ == visual->selected() &&
+                      fields_->IsShown();
+    if (same && commitField_ && inspectedRevision_ == visual->revision() && writable_ == visual->canEdit()) return;
+    if (!visual && !fields_->IsShown()) return;
+    // Keep collapsed sections and keyboard navigation when one value changes.
+    const auto state = same ? fields_->SaveEditableState() : wxString{};
+    fields_->Freeze();
+    commitField_ = {};
+    fields_->Clear();
+    inspected_.reset();
+    if (visual) {
+        inspected_ = active()->doc;
+        inspectedKeys_ = visual->selected();
+        inspectedRevision_ = visual->revision();
+        writable_ = visual->canEdit();
+        commitField_ = visual->inspect(*fields_);
+        fields_->Enable(writable_);
+    }
+    const bool show = bool(commitField_);
+    inspector_->Show(!show);
+    fields_->Show(show);
+    inspector_->GetParent()->Layout();
+    if (show && same) fields_->RestoreEditableState(state);
+    else if (show) fields_->Scroll(0,0);
+    fields_->Thaw();
 }
 
 void ResourceDesk::showProblem()
@@ -357,6 +404,7 @@ bool ResourceDesk::release()
     idle_ = 0;
     resourcePending_ = false;
     build_.reset();
+    showFields(nullptr);
     session_.reset();
     updateTree();
     return true;
@@ -1287,11 +1335,42 @@ bool kit::ResourceDesk::designSmoke(int& stage, bool failure, bool& done)
             done = true;
             return page->visual->unavailable() && !page->visual->diagnostics().empty() && fs::remove(image);
         }
+        visualSelection();
+        if (fields_->GetFont().GetPointSize() != inspector_->GetFont().GetPointSize() ||
+            !fields_->GetPropertyByName("space_Appearance") || !fields_->GetPropertyByName("space_Environment") ||
+            !fields_->IsShown() || !fields_->GetPropertyByName("x") || !fields_->GetPropertyByName("tint") ||
+            !fields_->GetPropertyValueAsString("interactive").Contains("Default (True)") ||
+            !fields_->ChangePropertyValue("x",wxVariant(wxString("43"))) || !page->doc->modified() ||
+            !session_->undo() || page->doc->modified()) return false;
+        update();
+        page->visual->select(box.property);
+        visualSelection();
+        if (!fields_->ChangePropertyValue("tint",wxVariant(wxString("#7A93CB"))) ||
+            !page->doc->text.contains("#7A93CB") || !session_->undo() || page->doc->modified()) return false;
+        update();
+        page->visual->select(box.property);
+        visualSelection();
+        auto* tree = project_.tree;
+        tree->EnsureVisible(project_.rows.at(box));
+        wxRect bounds;
+        if (!tree->GetBoundingRect(project_.rows.at(box),bounds,true)) return false;
+        auto at = flags_->ScreenToClient(tree->ClientToScreen(wxPoint(0,bounds.y+bounds.height/2)));
+        at.x = flags_->GetClientSize().x*3/4;
+        flagRows(nullptr,at,true);
+        if (fields_->IsEnabled() || page->visual->flag(box.property,true) != 1) return false;
+        flagRows(nullptr,at,true);
+        if (!fields_->IsEnabled() || page->visual->flag(box.property,true) != 0) return false;
         ++stage;
         return true;
     }
     auto* page = active();
     const auto before = stage;
+    if (stage == 1) {
+        auto* tree = project_.tree;
+        const auto corner = tree->ClientToScreen(wxPoint(tree->GetClientSize().x,0));
+        if (flags_->GetSize().x <= 0 || flags_->ClientToScreen(wxPoint(flags_->GetSize().x,0)) != corner)
+            return false;
+    }
     if (!page || !page->designing() || !page->visual->smoke(stage)) return false;
     if (before == stage) return true;
     if (stage == 2) {

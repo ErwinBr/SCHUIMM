@@ -1,6 +1,7 @@
 include(FetchContent)
 set(wxBUILD_SHARED OFF CACHE BOOL "DevKit wx option")
 set(wxBUILD_INSTALL OFF CACHE BOOL "DevKit wx option")
+set(wxUSE_PROPGRID ON CACHE BOOL "DevKit room properties")
 set(wxUSE_STC ON CACHE BOOL "DevKit source editors")
 set(wxUSE_OPENGL ON CACHE BOOL "DevKit wx option")
 set(wxUSE_GLCANVAS_EGL OFF CACHE BOOL "DevKit wx option")
@@ -29,7 +30,7 @@ target_link_libraries(devkit_controls PUBLIC wx::core wx::base)
 schuimm_configure_target(devkit_controls)
 
 add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp Composition.cpp VisualCanvas.cpp VisualPanel.cpp SourceView.cpp Explorers.cpp Declarations.cpp ResourceDesk.cpp BuildDesk.cpp ExportDialog.cpp)
-target_link_libraries(DevKit PRIVATE devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL Schuimm::RoomGraphics Schuimm::ResourceJson wx::aui wx::stc wx::gl wx::core wx::base)
+target_link_libraries(DevKit PRIVATE devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL Schuimm::RoomGraphics Schuimm::ResourceJson wx::propgrid wx::aui wx::stc wx::gl wx::core wx::base)
 if(APPLE)
     target_sources(DevKit PRIVATE Mac.mm)
     set_target_properties(DevKit PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER org.schuimm.devkit

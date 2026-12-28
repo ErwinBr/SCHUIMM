@@ -73,6 +73,13 @@ private:
     wxNotebook* book_;
     void findFiles();
     void related();
+    wxPropertyGrid* fields_ = nullptr;
+    VisualPanel::ChangeField commitField_;
+    std::weak_ptr<schuimm::editor::Document> inspected_;
+    schuimm::editor::visual::Keys inspectedKeys_;
+    std::uint64_t inspectedRevision_ = 0;
+    bool changingField_ = false, writable_ = false;
+    void showFields(VisualPanel* visual);
     wxTextCtrl *inspector_ = nullptr, *problems_ = nullptr;
     using Kind = schuimm::editor::Kind;
     struct Target {
@@ -81,6 +88,8 @@ private:
         auto operator<=>(const Target&) const = default;
     };
     struct Row;
+    wxPanel* flags_ = nullptr;
+    void flagRows(wxDC* dc, wxPoint point = {}, bool click = false);
     std::set<Target> marked_;
     struct Explorer {
         wxSearchCtrl* filter = nullptr;
