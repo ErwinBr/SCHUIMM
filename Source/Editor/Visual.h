@@ -21,6 +21,8 @@ struct Viewport {
     float gridStep(int spacing, float minimumPixels) const;
 };
 
+// Only an explicit reference attached to a depth line needs rewriting on a vertical move.
+std::optional<float> movedDepth(std::optional<float> depth,bool line,float fromY,float toY);
 struct Placement {
     Vec2 position{}, scale{1,1}, pivot{};
     float rotation = 0;
@@ -51,6 +53,7 @@ struct Element {
     std::string pointer, collection, id, artwork, note;
     std::uint64_t signature = 0; // Canonical element without its identifier.
     Placement placement;
+    void previewPlacement(const Placement& next);
     Vec2 size{32,32};
     std::optional<float> depth;
     float opacity = 1;

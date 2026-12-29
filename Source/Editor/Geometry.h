@@ -12,6 +12,7 @@ struct Shape {
     bool rectangle = false, inherited = false;
     std::vector<Vec2> points; // Opposite corners for a rectangle, otherwise authored order.
     std::string direction;
+    bool malformed=false; // No usable coordinates. Preserve the source until explicitly repaired.
     bool closed() const;
     std::string defect(Vec2 roomSize) const;
     std::vector<Vec2> outline() const;
@@ -64,6 +65,7 @@ struct RoomNode {
     std::string key, parent, owner, label;
     std::optional<ShapeKind> shape{};
     int index=-1;
+    bool malformed=false;
     bool deletable() const;
     bool renameable() const;
 };
@@ -89,6 +91,7 @@ public:
     RoomEdit(const std::shared_ptr<Document>&,const Selection&);
     const auto& source() const { return root; }
     // A named area is appended at the collection pointer, updated at its item pointer.
+    Result<Keys> renameArea(Session&,const std::string& key,const std::string& id) const;
     Result<Keys> area(Session&, const std::string&, const Shape&, const std::string& id) const;
     Result<Keys> erase(Session&) const;
     Status geometry(Session&, const std::string&, ShapeKind, const Shape*) const;

@@ -1388,6 +1388,121 @@ SCHUIMM_TEST(Editor_VirtualRoomNodes)
     CHECK(tree.reconcile(*p,roomTree(root),p->owner)==line);
 }
 
+SCHUIMM_TEST(Editor_RoomScaleBounds)
+{
+    using namespace visual;
+    auto project=createProject({temporary(),"Room","demo",640,360,true,true});
+    REQUIRE(project);
+    Session s(*project);
+    REQUIRE(s.refresh());
+    auto doc=*s.open(start);
+    auto game=roomSource(s.source(project->game));
+    game["resolution"]={{"width",320},{"height",200}};
+    REQUIRE(s.open(project->game));
+    REQUIRE(s.edit(project->game,game.dump()));
+    for (int height : {800,128}) {
+        auto root=roomSource(doc->text);
+        root["size"]={{"width",960},{"height",height}};
+        root.erase("scale_map");
+        REQUIRE(s.edit(start,root.dump()));
+        auto scale=roomSource(R"({"type":"linear","points":[{"y":0,"scale":0.5},{"y":1,"scale":1}]})");
+        scale["points"][1]["y"]=height;
+        REQUIRE(RoomEdit(doc,{}).setting(s,"scale_map",scale));
+        auto env=environment(s,roomSource(doc->text));
+        CHECK(env.screen==Extent2D(320,200));
+        REQUIRE(env.scale);
+        CHECK(env.scale->points.back().y==float(height));
+        const auto before=doc->text;
+        scale["points"][1]["y"]=height+1;
+        CHECK(!RoomEdit(doc,{}).setting(s,"scale_map",scale));
+        CHECK(doc->text==before);
+        root["scale_map"]=scale;
+        CHECK(!environment(s,root).scale);
+    }
+}
+
+SCHUIMM_TEST(Editor_MalformedCoordinates)
+{
+    using namespace visual;
+    Example example;
+    auto& s=example.session;
+    auto doc=*s.open(start);
+    const std::string source=R"({"version":1,"id":"start","size":{"width":128,"height":120},
+        "regions":[{"id":"garden","type":"polygon","points":[ "invalid", [100, 0], [100, 100] ]},
+                   {"id":"yard","type":"rectangle","position":[0,0],"size":[5,"bad"]}],
+        "navigation":{"walkable_areas":[{"id":"path","points":[[0,0],null,[10,20]]}]},
+        "objects":[{"id":"box","position":[10,20],"depth_line":[[0,0],false],"interaction":{"offset":"bad"}}]})";
+    REQUIRE(s.edit(start,source));
+    auto scene=readRoom(s,start);
+    const auto* garden=scene.find("/regions/0");
+    REQUIRE(garden && garden->features);
+    const auto& shape=garden->features->hit;
+    const auto nodes=roomTree(roomSource(source));
+    REQUIRE(nodes.find("/regions/0"));
+    CHECK(nodes.find("/regions/0")->malformed && !nodes.find("/regions/0/points/0"));
+    CHECK(shape.malformed && shape.points.empty() && !shape.defect(scene.size).empty());
+    CHECK(scene.find("/regions/1")->features->hit.malformed);
+    CHECK(scene.find("/navigation/walkable_areas/0")->features->hit.malformed);
+    const auto& box=*scene.find("/objects/0")->features;
+    CHECK(box.depth.malformed && box.approach.malformed);
+    RoomEdit edit(doc,{});
+    CHECK(!edit.area(s,"/regions/0",shape,"renamed"));
+    CHECK(!edit.geometry(s,"/objects/0",ShapeKind::Depth,&box.depth));
+    CHECK(!edit.renameArea(s,"/regions/0","yard"));
+    CHECK(!edit.renameArea(s,"/regions/0","bad id"));
+    CHECK(doc->text==source);
+    REQUIRE(edit.renameArea(s,"/regions/0","courtyard"));
+    auto expected=source;
+    expected.replace(expected.find("garden"),6,"courtyard");
+    CHECK(doc->text==expected);
+    REQUIRE(RoomEdit(doc,{}).renameArea(s,"/navigation/walkable_areas/0","route"));
+    expected.replace(expected.find("path"),4,"route");
+    CHECK(doc->text==expected);
+    REQUIRE(RoomEdit(doc,{}).setting(s,"camera",{{"zoom",2}}));
+    CHECK(doc->text.contains(R"([ "invalid", [100, 0], [100, 100] ])"));
+    REQUIRE(s.undo());
+    REQUIRE(s.undo());
+    REQUIRE(s.undo());
+    CHECK(doc->text==source);
+    auto repaired=shapeOf(roomSource(R"({"type":"polygon","points":[[0,0],[100,0],[100,100]]})"),ShapeKind::Region);
+    REQUIRE(!repaired.malformed && repaired.points.front()==Vec2{});
+    REQUIRE(RoomEdit(doc,{}).area(s,"/regions/0",repaired,"garden"));
+    CHECK(!doc->text.contains("invalid"));
+}
+
+SCHUIMM_TEST(Editor_MovedDepth)
+{
+    using namespace visual;
+    auto project=createProject({temporary(),"Room","demo",640,360,true,true});
+    REQUIRE(project);
+    Session s(*project);
+    REQUIRE(s.refresh());
+    auto doc=*s.open(start);
+    REQUIRE(s.edit(start,R"({"version":1,"id":"start","size":{"width":640,"height":360},
+        "objects":[{"id":"box","position":[2,3],"depth":12,"sprite":"Lantern.png","depth_line":[[0,2],[10,6]]},
+                   {"id":"tree","position":[2,3],"depth":12,"sprite":"Lantern.png"},
+                   {"id":"auto_box","position":[2,3],"sprite":"Lantern.png","depth_line":[[0,2],[10,6]]}]})"));
+    Selection sel;
+    sel.selected={"/objects/0","/objects/1","/objects/2"};
+    auto scene=readRoom(s,start);
+    Gesture gesture;
+    REQUIRE(gesture.begin(doc,scene,sel));
+    gesture.move({4,-6});
+    for (auto& e : scene.elements) e.previewPlacement(gesture.preview.at(e.pointer));
+    CHECK(scene.elements[0].depth==6 && scene.elements[1].depth==12 && !scene.elements[2].depth);
+    REQUIRE(gesture.commit(s));
+    auto saved=readRoom(s,start);
+    for (const auto& e : scene.elements) CHECK(saved.find(e.pointer)->depth==e.depth);
+    REQUIRE(s.undo());
+    Composition copy(s,doc,sel);
+    REQUIRE(copy.apply(s,Operation::Paste,copy.copy()));
+    auto pasted=roomSource(doc->text).at("objects");
+    REQUIRE(pasted.size()==6);
+    CHECK(pasted[3]["depth"]==28 && pasted[3]["position"][1]==19);
+    CHECK(pasted[3]["depth_line"]==pasted[0]["depth_line"]);
+    CHECK(pasted[4]["depth"]==12 && !pasted[5].contains("depth"));
+}
+
 SCHUIMM_TEST(Editor_RoomGeometry)
 {
     using namespace visual;

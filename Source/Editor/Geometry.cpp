@@ -42,6 +42,7 @@ Json roomSource(std::string_view text)
 bool Shape::closed() const { return kind == ShapeKind::Walk || kind == ShapeKind::Region || kind == ShapeKind::Hit; }
 std::string Shape::defect(Vec2 roomSize) const
 {
+    if (malformed) return "Invalid coordinates. Repair in JSON.";
     if (rectangle) {
         if (points.size()!=2 || points[0].x>=points[1].x || points[0].y>=points[1].y)
             return "Width and height must be positive.";
@@ -102,21 +103,31 @@ Shape shapeOf(const Json& value, ShapeKind kind)
 {
     Shape shape;
     shape.kind = kind;
-    auto read = [](const Json& v) {
+    const json::Decoder decoder("geometry");
+    auto read=[&](const Json& v) {
         Vec2 p{};
-        if (!json::Decoder("point").readPoint(v,"point",p)) return Vec2{};
-        return p;
+        if (!decoder.readPoint(v,"point",p)) return false;
+        shape.points.push_back(p);
+        return true;
     };
-    if (value.contains("direction") && value.at("direction").is_string()) shape.direction=value.at("direction").get<std::string>();
-    if (value.contains("offset")) shape.points.push_back(read(value.at("offset")));
-    if (value.contains("type") && value.at("type")=="rectangle") {
+    if (kind==ShapeKind::Approach || kind==ShapeKind::Speech) {
+        if (value.contains("direction") && value.at("direction").is_string())
+            shape.direction=value.at("direction").get<std::string>();
+        shape.malformed=!value.is_object() || (value.contains("offset") && !read(value.at("offset")));
+    } else if (value.contains("type") && value.at("type")=="rectangle") {
         shape.rectangle=true;
-        const auto a = value.contains("position") ? read(value.at("position")) : Vec2{};
-        shape.points={a,a+(value.contains("size") ? read(value.at("size")) : Vec2{})};
+        shape.malformed=!value.contains("position") || !value.contains("size") ||
+                        !read(value.at("position")) || !read(value.at("size"));
+        if (!shape.malformed) shape.points[1]=shape.points[0]+shape.points[1];
     } else {
-        const auto& list = value.contains("points") ? value.at("points") : value;
-        if (list.is_array()) for (const auto& p : list) shape.points.push_back(read(p));
+        const auto& list=value.contains("points") ? value.at("points") : value;
+        shape.malformed=!list.is_array();
+        if (!shape.malformed) for (const auto& p : list) if (!read(p)) {
+            shape.malformed=true;
+            break;
+        }
     }
+    if (shape.malformed) shape.points.clear();
     return shape;
 }
 
@@ -221,7 +232,8 @@ RoomTree roomTree(const Json& root)
             if (group==walks || group==regions) {
                 auto area=shapeOf(item,group==walks ? ShapeKind::Walk : ShapeKind::Region);
                 tree.rows.back().shape=area.kind;
-                if (!area.rectangle) tree.points[key]=std::move(area.points);
+                tree.rows.back().malformed=area.malformed;
+                if (!area.malformed && !area.rectangle) tree.points[key]=std::move(area.points);
                 continue;
             }
             auto child=[&](ShapeKind kind,const char* title) {
@@ -232,7 +244,8 @@ RoomTree roomTree(const Json& root)
                 auto id=key+"/"+name;
                 add({NodeKind::Geometry,id,key,key,title,kind});
                 auto shape=shapeOf(data,kind);
-                if (!shape.rectangle && (kind==ShapeKind::Hit || kind==ShapeKind::Depth))
+                tree.rows.back().malformed=shape.malformed;
+                if (!shape.malformed && !shape.rectangle && (kind==ShapeKind::Hit || kind==ShapeKind::Depth))
                     tree.points[id]=std::move(shape.points);
             };
             if (group!="/actors") child(ShapeKind::Depth,"Depth Line");
@@ -341,8 +354,29 @@ Status RoomEdit::commit(Session& owner,const Json& next) const
     return owner.edit(path,std::move(text));
 }
 
+Result<Keys> RoomEdit::renameArea(Session& owner,const std::string& key,const std::string& id) const
+{
+    if (!areaKey(key) || selection.locked.contains(key) || !room::isValidRoomIdentifier(id))
+        return invalid("Select an unlocked area and enter a valid identifier.");
+    const auto group=key.substr(0,key.rfind('/'));
+    const Pointer target(group);
+    if (!root.contains(target) || !root.at(target).is_array()) return invalid("Invalid area collection.");
+    const auto& list=root.at(target);
+    std::size_t selected=list.size();
+    for (std::size_t i=0;i<list.size();++i) {
+        if (group+"/"+std::to_string(i)==key) selected=i;
+        else if (list[i].contains("id") && list[i].at("id")==id) return invalid("Identifier already used: "+id);
+    }
+    if (selected==list.size() || !list[selected].is_object()) return invalid("Select an area.");
+    Json next=root;
+    next.at(target)[selected]["id"]=id;
+    if (auto status=commit(owner,next); !status) return std::unexpected(status.error());
+    return Keys{key};
+}
+
 Result<Keys> RoomEdit::area(Session& owner,const std::string& key,const Shape& shape,const std::string& id) const
 {
+    if (shape.malformed) return invalid("Repair invalid area coordinates in JSON first.");
     const bool walk=shape.kind==ShapeKind::Walk;
     const std::string group=walk ? walks : regions;
     const bool create=key==group;
@@ -418,6 +452,7 @@ Status RoomEdit::geometry(Session& owner,const std::string& key,ShapeKind kind,c
         return invalid("Unsupported or locked geometry.");
     Json next=root;
     auto& item=next.at(Pointer(key));
+    if (shape && shape->malformed) return invalid("Repair invalid coordinates in JSON first.");
     if (shape) {
         Json probe={{"id","sample"},{"position",{0,0}}};
         if (group=="/layers") probe["sprite"]="Example.png";
@@ -464,6 +499,10 @@ Status RoomEdit::setting(Session& owner,const std::string& name,const Json& valu
     if (value.is_null()) next.erase(name);
     else {
         Json probe={{name,value}};
+        if (name=="camera" || name=="scale_map") {
+            if (!root.contains("size")) return invalid("Set room dimensions first.");
+            probe["size"]=root.at("size");
+        }
         if (name=="light_map") {
             if (!value.is_string() || !root.contains("light_maps") || !root.at("light_maps").contains(value.get<std::string>()))
                 return invalid("Select a declared light map.");

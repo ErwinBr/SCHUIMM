@@ -577,7 +577,7 @@ Status VisualPanel::draw(Renderer2D& r)
     if (!gesture_.preview.empty()) {
         preview = scene_;
         for (auto& e : preview.elements) if (auto it = gesture_.preview.find(e.pointer); it != gesture_.preview.end())
-            e.placement = it->second;
+            e.previewPlacement(it->second);
     }
     if (!gesture_.preview.empty()) evaluateRoom(preview);
     const auto& visible = gesture_.preview.empty() ? scene_ : preview;
@@ -816,6 +816,7 @@ void VisualPanel::drawTools(Renderer2D& r,const Scene& scene,const Transform2D& 
         for (auto* marker : {&f.approach,&f.speech}) {
             const bool active=editing && t.shape.kind==marker->kind;
             auto& s=active ? t.shape : *marker;
+            if (s.malformed) continue;
             const bool speech=s.kind==ShapeKind::Speech;
             bool show=speech ? t.speeches : t.approaches;
             if (!active && !focused(s.kind) && (!overlays_ || (!show && (!current || (s.points.empty() && s.direction.empty()))))) continue;

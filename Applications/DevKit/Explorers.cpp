@@ -765,7 +765,7 @@ void ResourceDesk::rebuild(Explorer& side)
                 ensureRoom();
                 auto parent=node.parent.empty() ? resource : side.rows.at({name,node.parent});
                 const Target target{name,node.key};
-                const auto item=add(parent,target,node.label,node.kind==visual::NodeKind::Collection ? 0 : 1,
+                const auto item=add(parent,target,node.label+(node.malformed ? " (invalid coordinates)" : ""),node.kind==visual::NodeKind::Collection ? 0 : 1,
                                     name+" / "+node.label);
                 if (nodes.points.contains(node.key) && !nodes.points.at(node.key).empty()) {
                     tree->SetItemHasChildren(item);

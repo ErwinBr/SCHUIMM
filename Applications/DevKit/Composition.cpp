@@ -566,7 +566,8 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
         auto summary=[&](const Shape& shape,const wxString& title) {
             const auto key=memberName(shape.kind);
             std::string value=nodes_.lookup.contains(primary()+"/"+key) ? "Defined" : "Automatic";
-            if (shape.inherited) value="Inherited from actor";
+            if (shape.malformed) value="Invalid coordinates. Repair in JSON.";
+            else if (shape.inherited) value="Inherited from actor";
             else if (shape.rectangle) value="Rectangle";
             else if (shape.kind==ShapeKind::Depth || shape.kind==ShapeKind::Hit)
                 value=shape.points.empty() ? "None" : std::to_string(shape.points.size())+" points";
@@ -889,9 +890,10 @@ VisualPanel::ChangeField VisualPanel::geometryFields(wxPropertyGrid& grid,const 
         form.defaults["depth"]="Automatic ("+valueOf(e->placement.position.y)+")";
         form.input("depth","Reference depth",e->depth ? valueOf(*e->depth) : "",true);
     }
-    if (!marker && node->index<0) note("Shape",prefix+"shape",shape.points.empty() ? "None" : shape.rectangle ? "Rectangle" :
+    if (shape.malformed) note("Geometry",prefix+"shape","Invalid coordinates. Repair in JSON.");
+    else if (!marker && node->index<0) note("Shape",prefix+"shape",shape.points.empty() ? "None" : shape.rectangle ? "Rectangle" :
         std::to_string(shape.points.size())+" points");
-    if (shape.kind==ShapeKind::Approach) {
+    if (!shape.malformed && shape.kind==ShapeKind::Approach) {
         form.defaults[prefix+"direction"]="Automatic";
         form.choice(prefix+"direction","Approach facing",directions(),shape.direction);
         if (shape.inherited) grid.DisableProperty(text(prefix+"direction"));
@@ -909,7 +911,7 @@ VisualPanel::ChangeField VisualPanel::geometryFields(wxPropertyGrid& grid,const 
             input(id+"0","X",p.x);
             input(id+"1","Y",p.y);
         }
-        if (marker && shape.points.empty()) {
+        if (!shape.malformed && marker && shape.points.empty()) {
             form.input(prefix+"p0/0","Offset X","",true);
             form.input(prefix+"p0/1","Offset Y","",true);
             if (shape.inherited) { grid.DisableProperty(text(prefix+"p0/0")); grid.DisableProperty(text(prefix+"p0/1")); }
@@ -928,9 +930,10 @@ VisualPanel::ChangeField VisualPanel::geometryFields(wxPropertyGrid& grid,const 
         if (value.is_discarded()) { warn(this,"Enter a finite number."); return; }
         if (id=="id") {
             if (wxMessageBox("Rename this area? Check script references.","Room",wxYES_NO|wxNO_DEFAULT,this)!=wxYES) return;
-            name=valueOf(value);
+            publish(RoomEdit(doc_,selection_).renameArea(owner_,key,valueOf(value)));
+            return;
         }
-        else if (id=="direction") shape.direction=valueOf(value);
+        if (id=="direction") shape.direction=valueOf(value);
         else if (value.is_null() && marker) shape.points.clear();
         else {
             if (!value.is_number() || std::abs(value.get<double>())>1048576) { warn(this,"Enter a valid coordinate."); return; }
@@ -991,7 +994,7 @@ void VisualPanel::menu(wxMenu& target, std::string group)
             auto* element=scene_.find(pointer);
             return element && (element->collection==walks || element->collection==regions);
         });
-        if (!areas || selected().size()==1)
+        if (!areas || (selected().size()==1 && node && !node->malformed))
             item("Duplicate Elements",enabled,[this] { perform(Action::Duplicate); });
         if (!areas)
             item("Copy Elements",writable,[this] { perform(Action::Copy); });

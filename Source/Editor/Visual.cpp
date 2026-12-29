@@ -12,6 +12,17 @@
 
 namespace schuimm::editor::visual {
 using json::Json;
+std::optional<float> movedDepth(std::optional<float> depth,bool line,float fromY,float toY)
+{
+    if (!depth || !line || fromY==toY) return {};
+    return room::EntityDepth::authored(depth,true,fromY).reference(true,toY);
+}
+void Element::previewPlacement(const Placement& next)
+{
+    if (auto moved=movedDepth(depth,features && !features->depth.points.empty(),placement.position.y,next.position.y))
+        depth=*moved;
+    placement=next;
+}
 Transform2D Viewport::view() const
 {
     return Transform2D::translation(extent * .5f) * Transform2D::scaling(zoom, zoom) *
@@ -364,11 +375,11 @@ Status Gesture::commit(Session& session)
                 if (!supplied || !standard || *supplied != *standard)
                     return makeError(ErrorCode::InvalidArgument,"Invalid placement encoding.");
             }
-            if (e.depth && e.features && !e.features->depth.points.empty() && next.position.y != e.placement.position.y) {
-                const auto depth = room::EntityDepth::authored(e.depth,true,e.placement.position.y).reference(true,next.position.y);
-                if (std::abs(depth) > room::maxEntityDepth)
+            if (auto depth=movedDepth(e.depth,e.features && !e.features->depth.points.empty(),
+                                      e.placement.position.y,next.position.y)) {
+                if (std::abs(*depth) > room::maxEntityDepth)
                     return makeError(ErrorCode::InvalidArgument,"Move would exceed the depth limit.");
-                change->second["depth"] = Json(depth).dump();
+                change->second["depth"] = Json(*depth).dump();
             }
             ++verified;
         }

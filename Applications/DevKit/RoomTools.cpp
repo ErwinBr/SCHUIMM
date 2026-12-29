@@ -110,6 +110,7 @@ void VisualPanel::resetRoom()
                 case ShapeKind::Depth: t.shape=f.depth; break;
                 default: t.shape=f.hit; break;
             }
+            if (t.shape.malformed) t.mode=Mode::Artwork;
         }
     }
 }
@@ -259,7 +260,7 @@ void VisualPanel::roomAction(Action action)
     const auto key=copy ? e->collection : e->pointer;
     auto name=utf8(wxGetTextFromUser("Identifier. Check references in scripts.","Room",text(e->id+(copy ? "_copy" : "")),this));
     if (!name.empty()) {
-        auto result=edit.area(owner_,key,shape,name);
+        auto result=copy ? edit.area(owner_,key,shape,name) : edit.renameArea(owner_,key,name);
         publish(result);
         if (result) { select(*result->begin()); picked_(); }
     }
@@ -353,7 +354,7 @@ VisualPanel::Commands VisualPanel::commands(const std::string& group,bool toolba
     }
     if (node && node->shape && node->key!=node->owner) {
         const auto* owner=scene_.find(node->owner);
-        if (!owner || !owner->features) return out;
+        if (!owner || !owner->features || node->malformed) return out;
         const bool enabled=write && canModifyEntries() && !selection_.hidden.contains(node->owner);
         if (node->index<0)
             add("Edit on Canvas",[this,kind=*node->shape]{beginShape(kind,false,false);},enabled);
@@ -386,6 +387,7 @@ VisualPanel::Commands VisualPanel::commands(const std::string& group,bool toolba
         add("Draw Polygonal Region",[this]{beginShape(ShapeKind::Region,false,true);},write);
     }
     if (area && e->features) {
+        if (e->features->hit.malformed) return out;
         section="Shape";
         add("Edit Shape",[this,k=e->features->hit.kind]{beginShape(k,false,false);},enabled);
         pointCommands(out,e->features->hit,section);
@@ -503,7 +505,7 @@ bool VisualPanel::geometryDown(wxMouseEvent& event)
         refresh();
         return true;
     }
-    if (readOnly_ || !showingOverlays() || t.shape.inherited || selection_.locked.contains(t.owner) ||
+    if (readOnly_ || t.shape.malformed || !showingOverlays() || t.shape.inherited || selection_.locked.contains(t.owner) ||
         selection_.hidden.contains(t.owner)) return true;
     const auto map=mapping(scene_,t);
     auto inv=map.inverse();

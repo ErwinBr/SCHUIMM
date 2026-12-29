@@ -42,8 +42,8 @@ Environment environment(const Session& owner,const Json& root)
             d.readInteger(size.at("width"),"width",16,8192,screen.width) &&
             d.readInteger(size.at("height"),"height",16,8192,screen.height)) env.screen=screen;
     }
-    for (auto name : {"camera","scale_map"}) if (root.contains(name)) {
-        const Json probe={{"version",1},{"id","preview"},{"size",{{"width",640},{"height",360}}},{name,root.at(name)}};
+    for (auto name : {"camera","scale_map"}) if (root.contains(name) && root.contains("size")) {
+        const Json probe={{"version",1},{"id","preview"},{"size",root.at("size")},{name,root.at(name)}};
         auto bytes=probe.dump();
         auto data=room::decodeRoomResource(std::as_bytes(std::span(bytes)),"Preview.room.json");
         if (!data) continue;

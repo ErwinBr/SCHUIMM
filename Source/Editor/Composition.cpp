@@ -226,8 +226,18 @@ Result<Keys> Composition::apply(Session& owner, Operation op, Clipboard addition
             auto id = checkId ? value.at("id").get<std::string>() : std::string{};
             if (paste) {
                 value["id"] = id = unused(used,id + "_copy");
-                if (value.contains("position") && value.at("position").is_array())
-                    for (auto& axis : value["position"]) if (axis.is_number()) axis = axis.get<double>() + 16;
+                if (value.contains("position")) {
+                    const json::Decoder decoder(id);
+                    Vec2 position{};
+                    if (auto valid=decoder.readPoint(value.at("position"),"position",position); !valid) return valid;
+                    auto& axes=value.at("position");
+                    for (auto& axis : axes) axis=axis.get<double>()+16;
+                    if (value.contains("depth") && value.contains("depth_line")) {
+                        float depth{};
+                        if (auto valid=decoder.readCoordinate(value.at("depth"),"depth",depth); !valid) return valid;
+                        if (auto moved=movedDepth(depth,true,position.y,axes.at(1).get<float>())) value["depth"]=*moved;
+                    }
+                }
             }
             if (checkId && (!original || !original->contains("id") || original->at("id") != id))
                 if (!used.insert(id).second) return makeError(ErrorCode::InvalidArgument,"Identifier already used: " + id);
