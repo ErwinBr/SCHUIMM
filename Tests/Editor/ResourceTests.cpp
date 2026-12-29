@@ -1,3 +1,4 @@
+#include "Editor/Geometry.h"
 #include "Editor/Composition.h"
 #include "Editor/Visual.h"
 #include "TestFramework.h"
@@ -1355,4 +1356,296 @@ SCHUIMM_TEST(Editor_RoomLimitsAndIsolation)
     CHECK(doc->text == original);
     REQUIRE(Composition(s,doc,one).apply(s,Operation::Erase));
     CHECK(readRoom(s,start).elements.empty());
+}
+
+SCHUIMM_TEST(Editor_VirtualRoomNodes)
+{
+    using namespace visual;
+    auto root=roomSource(R"({"objects":[{"id":"lamp","depth_line":[[1,2],[5,4],[9,0]],"speech":{"color":"red"}}],
+        "actors":[{"id":"keeper","hit_area":{"type":"rectangle","position":[1,1],"size":[5,6]}}],
+        "scale_map":{"type":"linear","points":[{"y":0,"scale":1},{"y":4,"scale":2}]},
+        "light_maps":{"day":"day.png","night":"night.png"}})");
+    auto tree=roomTree(root);
+    for (auto key : {"/environment",cameraNode,perspectiveNode,lightingNode,walks,regions}) {
+        auto n=tree.find(key);
+        REQUIRE(n);
+        CHECK(!n->deletable() && !n->renameable());
+    }
+    CHECK(!tree.find("/objects/0/speech"));
+    CHECK(!tree.find("/actors/0/hit_area/points/0"));
+    CHECK(tree.find("/actors/0/hit_area")->deletable());
+    CHECK(tree.find(pointKey(mapNode,1))->kind==NodeKind::ScalePoint);
+    CHECK(tree.find("/environment/lighting/day")->renameable());
+    const std::string line="/objects/0/depth_line";
+    auto p=tree.find(pointKey(line,1));
+    REQUIRE(p);
+    CHECK(p->owner=="/objects/0" && p->deletable() && !p->renameable());
+    CHECK(!tree.find(pointKey(line,3)));
+    CHECK(tree.afterDelete(*p)==pointKey(line,1));
+    root["objects"][0]["depth_line"].erase(0);
+    CHECK(tree.reconcile(*p,roomTree(root),p->owner)==pointKey(line,0));
+    root["objects"][0]["depth_line"].erase(0);
+    CHECK(tree.reconcile(*p,roomTree(root),p->owner)==line);
+}
+
+SCHUIMM_TEST(Editor_RoomGeometry)
+{
+    using namespace visual;
+    auto project=createProject({temporary(),"Room","demo",640,360,true,true});
+    REQUIRE(project);
+    Session s(*project);
+    REQUIRE(s.refresh());
+    auto doc=*s.open(start);
+    REQUIRE(s.edit(start,R"({"version":1,"id":"start","size":{"width":128,"height":96},
+        "objects":[{"id":"box","position":[2,3],"depth":12,"sprite":"Missing.png",
+            "speech":{"color":"#FFFF00FF"}}],"extra": [ 5,  1 ]})"));
+    auto edit=[&] { return RoomEdit(doc,{}); };
+    Shape floor{ShapeKind::Walk,false,false,{{0,0},{80,0},{80,60},{0,60}},{}};
+    auto original=doc->text;
+    REQUIRE(edit().area(s,walks,floor,"floor"));
+    CHECK(doc->text.contains(R"("extra": [ 5,  1 ])"));
+    REQUIRE(s.undo());
+    CHECK(doc->text==original);
+    REQUIRE(s.redo());
+    auto obsolete=edit();
+    floor.move({15,5});
+    REQUIRE(edit().area(s,walks,floor,"overlap"));
+    CHECK(!obsolete.area(s,walks,floor,"stale"));
+    CHECK(!edit().area(s,walks,floor,"floor"));
+    floor.move({60,0});
+    CHECK(!edit().area(s,walks,floor,"outside"));
+    Shape region{ShapeKind::Region,true,false,{{-10,-20},{10,20}},{}};
+    REQUIRE(edit().area(s,regions,region,"outside"));
+    region.resize(3,{20,100});
+    CHECK(region.points.back()==Vec2(20,20));
+    region.resize(0,{1,2});
+    REQUIRE(edit().area(s,"/regions/0",region,"renamed"));
+    region.resize(0,{30,60});
+    CHECK(!edit().area(s,"/regions/0",region,"bad"));
+    floor.kind=ShapeKind::Region;
+    floor.points.insert(floor.points.begin()+1,{95,2});
+    REQUIRE(edit().area(s,regions,floor,"polygon"));
+    floor.points.erase(floor.points.begin()+1);
+    REQUIRE(edit().area(s,"/regions/1",floor,"polygon"));
+    std::swap(floor.points[0],floor.points[1]);
+    CHECK(!edit().area(s,regions,floor,"crossed"));
+    Selection sel;
+    sel.selected={"/regions/0","/regions/1"};
+    sel.locked={"/regions/1"};
+    CHECK(!RoomEdit(doc,sel).erase(s));
+    sel.locked.clear();
+    auto before=doc->text;
+    REQUIRE(RoomEdit(doc,sel).erase(s));
+    CHECK(!doc->text.contains("renamed"));
+    REQUIRE(s.undo());
+    CHECK(doc->text==before);
+    const std::string box="/objects/0";
+    Shape boundary{ShapeKind::Depth,false,false,{{0,2},{10,6}},{}};
+    REQUIRE(edit().geometry(s,box,boundary.kind,&boundary));
+    boundary.points[1].x=0;
+    CHECK(!edit().geometry(s,box,boundary.kind,&boundary));
+    Shape target{ShapeKind::Approach,false,false,{{3,4}},"north"};
+    REQUIRE(edit().geometry(s,box,target.kind,&target));
+    target.direction="invalid";
+    CHECK(!edit().geometry(s,box,target.kind,&target));
+    target.direction.clear();
+    target.kind=ShapeKind::Speech;
+    REQUIRE(edit().geometry(s,box,target.kind,&target));
+    REQUIRE(edit().geometry(s,box,target.kind,nullptr));
+    CHECK(doc->text.contains("#FFFF00FF"));
+    region.kind=ShapeKind::Hit;
+    region.resize(0,{1,2});
+    REQUIRE(edit().geometry(s,box,region.kind,&region));
+    auto scene=readRoom(s,start);
+    sel.selected={box};
+    Gesture gesture;
+    REQUIRE(gesture.begin(doc,scene,sel));
+    gesture.move({4,6});
+    REQUIRE(gesture.commit(s));
+    scene=readRoom(s,start);
+    REQUIRE(scene.find(box));
+    CHECK(scene.find(box)->depth==18);
+    CHECK(scene.find(box)->features->depth.points[1]==Vec2(10,6));
+    REQUIRE(edit().geometry(s,box,ShapeKind::Depth,nullptr));
+    REQUIRE(gesture.begin(doc,readRoom(s,start),sel));
+    gesture.move({4,6});
+    REQUIRE(gesture.commit(s));
+    CHECK(readRoom(s,start).find(box)->depth==18);
+    doc->conflict=true;
+    CHECK(!edit().geometry(s,box,ShapeKind::Hit,nullptr));
+    doc->conflict=false;
+    REQUIRE(edit().geometry(s,box,ShapeKind::Hit,nullptr));
+}
+
+SCHUIMM_TEST(Editor_RoutePreview)
+{
+    using namespace visual;
+    using navigation::DestinationPolicy;
+    auto data=roomSource(R"({"size":{"width":100,"height":100},"navigation":{"walkable_areas":[
+        {"id":"a","points":[[0,0],[40,0],[40,10],[10,10],[10,40],[0,40]]},
+        {"id":"b","points":[[40,0],[50,0],[50,10],[40,10]]},
+        {"id":"c","points":[[60,0],[80,0],[80,20],[60,20]]}]}})");
+    auto map=navigationMap(data);
+    REQUIRE(map);
+    auto path=route(*map,{5,35},{48,4},DestinationPolicy::Strict);
+    REQUIRE(path);
+    CHECK(path->path.waypoints.size()>2);
+    CHECK(!route(*map,{5,5},{65,5},DestinationPolicy::Strict));
+    auto nearest=route(*map,{5,5},{65,5},DestinationPolicy::NearestReachable);
+    REQUIRE(nearest);
+    CHECK(nearest->destination==Vec2(50,5));
+    CHECK(nearest->path.length==45);
+    CHECK(!route(*map,{55,5},{5,5},DestinationPolicy::NearestReachable));
+    auto same=route(*map,{5,5},{5,5},DestinationPolicy::Strict);
+    REQUIRE(same);
+    CHECK(same->path.length==0);
+    data["navigation"]["walkable_areas"][0]["points"][0]={1000,20};
+    CHECK(!navigationMap(data));
+    CHECK(!navigation::NavigationMap::validate(std::vector<std::vector<Vec2>>(33,{{0,0},{1,0},{0,1}})));
+}
+
+SCHUIMM_TEST(Editor_EnvironmentPreview)
+{
+    using namespace visual;
+    auto project=createProject({temporary(),"Room","demo",640,360,true,true});
+    REQUIRE(project);
+    Session s(*project);
+    REQUIRE(s.refresh());
+    auto doc=*s.open(start);
+    auto edit=[&] { return RoomEdit(doc,{}); };
+    REQUIRE(edit().setting(s,"camera",{{"zoom",2},{"position",{-100,10}},{"dead_zone",{20,10}},{"smoothing",2}}));
+    CHECK(!edit().setting(s,"camera",{{"zoom",0}}));
+    auto game=roomSource(s.source(project->game));
+    game["resolution"]={{"width",320},{"height",200}};
+    REQUIRE(s.open(project->game));
+    REQUIRE(s.edit(project->game,game.dump()));
+    auto env=environment(s,roomSource(doc->text));
+    auto camera=env.camera({640,360});
+    CHECK(camera.viewport()==Extent2D(320,200));
+    CHECK(camera.requestedPosition()==Vec2(-100,10));
+    CHECK(camera.position()==Vec2(80,50));
+    camera.follow({440,250},.1,env.initial.smoothing,env.initial.deadZone);
+    CHECK(camera.position().x>80 && camera.position().x<440);
+    CHECK(env.initial.position==Vec2(-100,10));
+    REQUIRE(edit().light(s,"","sun","Harbour.png",false));
+    REQUIRE(edit().setting(s,"light_map","sun"));
+    REQUIRE(edit().light(s,"sun","night","Lantern.png",false));
+    CHECK(environment(s,roomSource(doc->text)).light=="night");
+    CHECK(!edit().light(s,"night","","",false));
+    CHECK(!edit().light(s,"night","night","Missing.png",false));
+    REQUIRE(edit().light(s,"night","","",true));
+    CHECK(!roomSource(doc->text).contains("light_map"));
+    REQUIRE(s.undo());
+    CHECK(environment(s,roomSource(doc->text)).light=="night");
+    auto scale=roomSource(R"({"type":"linear","points":[{"y":0,"scale":1},{"y":10,"scale":3},{"y":20,"scale":2}]})");
+    REQUIRE(edit().setting(s,"scale_map",scale));
+    scale["points"][2]["y"]=10;
+    CHECK(!edit().setting(s,"scale_map",scale));
+    env=environment(s,roomSource(doc->text));
+    REQUIRE(env.scale);
+    auto perspective=room::Perspective::linear(*env.scale);
+    CHECK(perspective.scale({0,-1})==1 && perspective.scale({0,15})==2.5f && perspective.scale({0,100})==2);
+    const auto source=doc->text;
+    auto scene=readRoom(s,start);
+    auto& e=scene.elements.front();
+    e.placement.position={5,5};
+    e.placement.scale={2,3};
+    e.placement.flipX=true;
+    e.placement.rotation=90;
+    e.features->perspective=e.features->lit=true;
+    e.features->parallax={-1,0};
+    e.features->zoomFactor=2;
+    e.features->speech.points={{1,1}};
+    auto light=room::EnvironmentMap::create({1,1},room::EnvironmentMap::Channels::Rgb,{255,0,128});
+    REQUIRE(light);
+    evaluate(scene,perspective,&*light,nullptr);
+    CHECK(e.light[0]==1 && e.light[1]==0 && e.perspective==2);
+    CHECK(e.placement.scale==Vec2(2,3));
+    CHECK(length(shapeTransform(e,ShapeKind::Hit).apply({1,0})-Vec2(5,1))<.001);
+    CHECK(speechAnchor(e)==Vec2(9,11));
+    CHECK(shapeTransform(e,ShapeKind::Approach).apply({3,4})==Vec2(8,9));
+    e.form=Form::Actor;
+    CHECK(length(shapeTransform(e,ShapeKind::Hit).apply({1,0})-Vec2(5,9))<.001);
+    CHECK(shapeTransform(e,ShapeKind::Approach).apply({3,4})==Vec2(17,29));
+    evaluate(scene,perspective,nullptr,&camera);
+    auto projected=room::sceneProjection({camera.viewport(),camera.position(),camera.zoom(),camera.pixelSnap()},{-1,0},2);
+    CHECK(e.projection.apply({20,30})==projected.apply({20,30}));
+    CHECK(e.light==room::neutralLight);
+    CHECK(doc->text==source);
+}
+
+SCHUIMM_TEST(Editor_DepthConstraints)
+{
+    using namespace visual;
+    Scene scene;
+    for (int i=0;i<3;++i) {
+        auto& e=scene.elements.emplace_back();
+        e.id="plane"+std::to_string(i);
+        e.artwork="plane.png";
+        e.size={120,100};
+        e.features=std::make_shared<Features>();
+    }
+    auto& a=scene.elements[0];
+    auto& b=scene.elements[1];
+    auto& c=scene.elements[2];
+    a.depth=120.f;
+    b.depth=100.f;
+    c.depth=150.f;
+    c.placement.position.x=90;
+    a.features->depth.points={{0,0},{100,0}};
+    b.features->depth.points={{0,-100},{100,100}};
+    std::string warning;
+    auto first=scene.order(&warning);
+    CHECK(warning.contains(a.id) && warning.contains(b.id) && warning.contains(c.id));
+    CHECK(first==scene.order());
+    a.visible=false;
+    CHECK(scene.order(&warning).back()==&b);
+    CHECK(warning.empty());
+    c.placement.position.x=10;
+    CHECK(scene.order().back()==&c);
+    b.depth.reset();
+    b.placement.position={0,70};
+    CHECK(shapeTransform(b,ShapeKind::Depth).apply({10,5})==Vec2(10,75));
+    b.placement.position={15,90};
+    CHECK(shapeTransform(b,ShapeKind::Depth).apply({10,5})==Vec2(25,95));
+}
+
+SCHUIMM_TEST(Editor_MapSamplingAndInheritance)
+{
+    using namespace visual;
+    auto project=createProject({temporary(),"Maps","maps",640,360,true,true});
+    REQUIRE(project);
+    Session s(*project);
+    REQUIRE(s.refresh());
+    auto doc=*s.open(start);
+    auto actor=*s.open("Keeper.actor.json");
+    auto model=roomSource(actor->text);
+    model["hit_area"]={{"type","rectangle"},{"position",{-10,-30}},{"size",{20,30}}};
+    model["speech"]={{"offset",{-2,-35}}};
+    REQUIRE(s.edit(actor->path,model.dump()));
+    auto scene=readRoom(s,start);
+    auto* e=scene.find("/actors/0");
+    REQUIRE(e && e->features && e->features->hit.inherited && e->features->speech.inherited);
+    CHECK(speechAnchor(*e)==e->placement.position+Vec2(-2,-35));
+    Shape polygon{ShapeKind::Hit,false,false,{{1,1},{5,1},{1,6}},{}};
+    REQUIRE(RoomEdit(doc,{}).geometry(s,e->pointer,polygon.kind,&polygon));
+    scene=readRoom(s,start);
+    e=scene.find("/actors/0");
+    REQUIRE(e && e->features && !e->features->hit.inherited);
+    CHECK(e->features->hit.points==polygon.points);
+    REQUIRE(RoomEdit(doc,{}).geometry(s,e->pointer,polygon.kind,nullptr));
+    CHECK(readRoom(s,start).find("/actors/0")->features->hit.inherited);
+    CHECK(actor->text==model.dump());
+    json::Json scale={{"type","texture"},{"image","Harbour.png"},{"min_scale",0.5},{"max_scale",1.5}};
+    CHECK(!RoomEdit(doc,{}).setting(s,"scale_map",scale));
+    for (auto size : {Extent2D{1,2},Extent2D{2,1}}) {
+        auto map=room::EnvironmentMap::create(size,room::EnvironmentMap::Channels::Grey,{0,255});
+        REQUIRE(map);
+        auto p=room::Perspective::texture(std::make_shared<room::EnvironmentMap>(std::move(*map)),{640,360},.5f,1.5f);
+        CHECK(p.scale({-1,-1})==.5f);
+        CHECK(p.scale({320,180})==1);
+        CHECK(p.scale({1000,1000})==1.5f);
+        CHECK(p.scale({160,90})==.5f);
+        CHECK(p.scale({480,270})==1.5f);
+    }
 }

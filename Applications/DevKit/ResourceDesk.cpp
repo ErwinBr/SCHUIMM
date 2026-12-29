@@ -156,7 +156,7 @@ void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCt
     fields_->Bind(wxEVT_PG_CHANGED,[this](wxPropertyGridEvent& e) {
         auto* page = active();
         if (changingField_ || !session_ || !page || !page->designing() || !commitField_ ||
-            inspected_.lock() != page->doc || inspectedKeys_ != page->visual->selected() ||
+            inspected_.lock() != page->doc || inspectedNode_!=page->visual->nodeKey() || inspectedKeys_ != page->visual->selected() ||
             page->visual->revision() != inspectedRevision_ || build_->locked()) return;
         // Never destroy an editor while the native grid is dispatching its event.
         changingField_ = true;
@@ -188,9 +188,9 @@ void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCt
 void ResourceDesk::showFields(VisualPanel* visual)
 {
     if (!fields_ || changingField_) return;
-    const bool same = visual && inspected_.lock() == active()->doc && inspectedKeys_ == visual->selected() &&
+    const bool same = visual && inspectedNode_==visual->nodeKey() && inspected_.lock() == active()->doc && inspectedKeys_ == visual->selected() &&
                       fields_->IsShown();
-    if (same && commitField_ && inspectedRevision_ == visual->revision() && writable_ == visual->canModifyEntries()) return;
+    if (same && commitField_ && inspectedRevision_==visual->revision() && writable_==visual->canModifyEntries()) return;
     if (!visual && !fields_->IsShown()) return;
     // Keep collapsed sections and keyboard navigation when one value changes.
     const auto state = same ? fields_->SaveEditableState() : wxString{};
@@ -201,6 +201,7 @@ void ResourceDesk::showFields(VisualPanel* visual)
     if (visual) {
         inspected_ = active()->doc;
         inspectedKeys_ = visual->selected();
+        inspectedNode_=visual->nodeKey();
         inspectedRevision_ = visual->revision();
         writable_ = visual->canModifyEntries();
         commitField_ = visual->inspect(*fields_);
@@ -237,6 +238,8 @@ bool ResourceDesk::jumpTo(const Problem& target)
         wxMessageBox("The source changed. Refresh the results before navigating.", "Source Changed", wxOK, this);
         return false;
     }
+    if (page->designing() && target.hasTrustedLocation() && !target.line &&
+        page->visual->navigateGeometry(target.pointer)) return true;
     page->navigate(target);
     return true;
 }
@@ -1324,6 +1327,40 @@ bool kit::ResourceDesk::designSmoke(int& stage, bool failure, bool& done)
             !session_->save(room)) return false;
         update();
         const Target box{room,"/objects/0"};
+        const Target environment{room,"/environment"};
+        if (!project_.rows.contains(environment)) return false;
+        if (!failure) {
+            project_.tree->SelectItem(project_.rows.at(environment));
+            if (!active() || !active()->designing() || !fields_->GetPropertyByName("mapType") ||
+                fields_->GetPropertyByLabel("New Linear Scale Map")) return false;
+            for (auto key : {visual::lightingNode,visual::perspectiveNode,visual::cameraNode}) {
+                Target target{room,key};
+                if (!project_.rows.contains(target)) return false;
+                choose(project_,project_.rows.at(target));
+                if (active()->visual->nodeKey()!=key) return false;
+                if (key==visual::lightingNode && (!fields_->GetPropertyByName("temporary") ||
+                    !fields_->GetPropertyByName("light_map"))) return false;
+            }
+            if (!fields_->GetPropertyByName("preview0") || fields_->GetPropertyByName("temporary") ||
+                !fields_->ChangePropertyValue("preview0",wxVariant(wxString("30"))) || active()->doc->modified()) return false;
+            const auto doc=active()->doc;
+            const auto scale=visual::roomSource(R"({"type":"linear","points":[{"y":0,"scale":0.5},{"y":96,"scale":1}]})");
+            if (!visual::RoomEdit(doc,visual::Selection{}).setting(*session_,"scale_map",scale)) return false;
+            update();
+            const Target mapTarget{room,visual::mapNode};
+            const Target guide{room,visual::pointKey(visual::mapNode,1)};
+            if (!project_.rows.contains(mapTarget)) return false;
+            project_.tree->Expand(project_.rows.at(mapTarget));
+            if (!project_.rows.contains(guide)) return false;
+            choose(project_,project_.rows.at(guide));
+            if (!fields_->GetPropertyByName("/points/1/scale") ||
+                !fields_->ChangePropertyValue("/points/1/scale",wxVariant(wxString("75"))) ||
+                visual::roomSource(doc->text).at("scale_map").at("points").at(1).at("scale")!=0.75 ||
+                active()->visual->nodeKey()!=guide.property || !session_->undo() || !session_->undo() ||
+                doc->modified()) return false;
+            update();
+            if (project_.rows.contains(mapTarget) || !project_.rows.contains({room,visual::perspectiveNode})) return false;
+        }
         if (!project_.rows.contains(box)) return false;
         project_.tree->SelectItem(project_.rows.at(box));
         auto* page = active();
@@ -1340,7 +1377,9 @@ bool kit::ResourceDesk::designSmoke(int& stage, bool failure, bool& done)
         visualSelection();
         if (fields_->GetFont().GetPointSize() != inspector_->GetFont().GetPointSize() ||
             !fields_->GetPropertyByName("space_Appearance") || !fields_->GetPropertyByName("space_Environment") ||
-            !fields_->IsShown() || !fields_->GetPropertyByName("x") || !fields_->GetPropertyByName("tint") ||
+            !fields_->IsShown() || !fields_->GetPropertyByName("depth_line/shape") ||
+            !fields_->GetPropertyByName("hit_area/shape") || !fields_->GetPropertyByName("speech/shape") ||
+            !fields_->GetPropertyByName("x") || !fields_->GetPropertyByName("tint") ||
             !fields_->GetPropertyValueAsString("interactive").Contains("Default (True)") ||
             !fields_->ChangePropertyValue("x",wxVariant(wxString("43"))) || !page->doc->modified() ||
             !session_->undo() || page->doc->modified()) return false;

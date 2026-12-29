@@ -1,4 +1,4 @@
-#include "Editor/Preview.h"
+#include "Editor/Geometry.h"
 #include "Adventure/GameResource.h"
 #include "Animation/AnimationResourceLoader.h"
 #include "Animation/SpriteSheetLoader.h"
@@ -122,6 +122,20 @@ Status PreviewResources::resolve(Element& e, const Json& entry)
         auto actor = library->load(placement.actor);
         if (!actor) return std::unexpected(actor.error());
         p.resource = *actor;
+        if (e.features) {
+            auto& f=*e.features;
+            f.perspective=p.resource->perspectiveScale;
+            f.lit=data->actors.front().lightMapEnabled.value_or(p.resource->lightMapEnabled);
+            if (!entry.contains("hit_area") && p.resource->hitArea) {
+                f.hit.inherited=true;
+                if (auto* r=std::get_if<RectF>(&*p.resource->hitArea)) {
+                    f.hit.rectangle=true;
+                    f.hit.points={{r->x,r->y},{r->x+r->width,r->y+r->height}};
+                } else f.hit.points=std::get<std::vector<Vec2>>(*p.resource->hitArea);
+            }
+            f.speech.inherited=true;
+            if (p.resource->speech.offset) f.speech.points={*p.resource->speech.offset};
+        }
         p.initial = room::placementConfiguration(placement,**actor);
         e.visible = p.initial.visible;
         e.placement.scale = p.initial.scale;
@@ -154,6 +168,14 @@ Status restart(Element& e, std::string animation, std::string facing)
         auto actor = room::ActorInstance::create(e.id,p.resource,config);
         if (!actor) return std::unexpected(actor.error());
         p.actor = std::move(*actor);
+        if (e.features) {
+            const auto& pose=p.resource->interaction[room::facingIndex(p.actor->facing())];
+            auto& target=e.features->approach;
+            target.inherited=true;
+            target.points.clear();
+            if (pose.offset) target.points.push_back(*pose.offset);
+            target.direction=pose.direction ? std::string(room::facingName(*pose.direction)) : "";
+        }
     } else {
         room::ArtworkAnimation next(p.clips);
         if (!animation.empty()) {

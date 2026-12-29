@@ -41,6 +41,7 @@ struct Capabilities {
 using Members = std::map<std::string,std::string>;
 using Writer = Result<Members> (*)(const Placement&, const Placement&);
 
+struct Features;
 struct Appearance;
 enum class Form { None, Sprite, Animated, Actor, Text, Marker };
 struct Element {
@@ -57,6 +58,11 @@ struct Element {
     Capabilities capabilities;
     Writer write = nullptr;
     bool visible = true, placeholder = false;
+    std::shared_ptr<Features> features;
+    Transform2D projection{};
+    float perspective = 1;
+    std::array<float,3> light{1,1,1};
+    Transform2D artworkTransform() const;
     bool contains(Vec2 point) const;
     std::array<Vec2,4> corners() const;
     bool intersects(Vec2 a, Vec2 b) const;
@@ -70,7 +76,7 @@ struct Scene {
     std::uint64_t revision = 0;
     std::vector<Element> elements;
     const Element* find(std::string_view pointer) const;
-    std::vector<const Element*> order() const;
+    std::vector<const Element*> order(std::string* conflict = nullptr, const Keys& hidden = {}, std::string* boundary = nullptr) const;
 };
 Scene readRoom(const Session& session, const std::string& path);
 

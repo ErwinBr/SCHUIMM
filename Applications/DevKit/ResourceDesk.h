@@ -45,6 +45,7 @@ private:
     void markSelection();
     std::weak_ptr<schuimm::editor::Document> visualOwner_;
     std::map<std::string,std::uint64_t> roomRevisions_;
+    std::map<std::string,visual::RoomTree> roomTrees_;
     void select(const std::string& path, const std::string& pointer = {});
     std::string selection() const;
     std::string destination() const;
@@ -77,6 +78,7 @@ private:
     VisualPanel::ChangeField commitField_;
     std::weak_ptr<schuimm::editor::Document> inspected_;
     schuimm::editor::visual::Keys inspectedKeys_;
+    std::string inspectedNode_;
     std::uint64_t inspectedRevision_ = 0;
     bool changingField_ = false, writable_ = false;
     void showFields(VisualPanel* visual);
@@ -87,6 +89,7 @@ private:
         Kind group = Kind::Other;
         auto operator<=>(const Target&) const = default;
     };
+    void expandPoints(const Target&);
     struct Row;
     wxPanel* flags_ = nullptr;
     void flagRows(wxDC* dc, wxPoint point = {}, bool click = false);

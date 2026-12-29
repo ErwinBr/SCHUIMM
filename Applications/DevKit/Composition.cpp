@@ -301,12 +301,24 @@ void VisualPanel::publish(Result<Keys> result, bool focus)
     if (!result) { warn(this,result.error().message); return; }
     owner_.validate();
     sync(false);
+    folder_.clear();
     selection_.selected = std::move(*result);
-    if (focus) activeTool_ = Tool::Move;
+    if (focus) { activeTool_=Tool::Move; detail_.clear(); tools_.mode=RoomTools::Mode::Artwork; }
     refresh();
     changed_();
     picked_();
     if (focus) canvas_->SetFocus();
+}
+
+void VisualPanel::publishDeletion(Result<Keys> result)
+{
+    const auto key=primary();
+    const auto node=nodes_.find(key);
+    const bool single=result && node && selected().size()==1;
+    const auto fallback=single ? nodes_.afterDelete(*node) : std::string{};
+    publish(std::move(result));
+    // Array indices shift down, so the old key now identifies the next sibling.
+    if (single) revealNode(nodes_.find(key) ? key : fallback);
 }
 
 void VisualPanel::addElement(std::string group, Form form, std::string source, std::optional<Vec2> point)
@@ -395,17 +407,26 @@ void VisualPanel::previewOptions()
 bool VisualPanel::canModifyEntries() const
 {
     if (failed_ || readOnly_ || selected().empty()) return false;
-    return std::ranges::all_of(selected(),[this](const auto& pointer) {
+    if (primary()=="/environment") return true;
+    const auto* first=scene_.find(primary());
+    if (!first) return false;
+    const bool area=first->collection==walks || first->collection==regions;
+    return std::ranges::all_of(selected(),[this,area](const auto& pointer) {
         const auto* entry = scene_.find(pointer);
+        if (entry && area!=(entry->collection==walks || entry->collection==regions)) return false;
         return entry && !selection_.locked.contains(pointer) &&
-            (entry->collection == "/objects" || entry->collection == "/layers" || entry->collection == "/actors");
+            (entry->collection == walks || entry->collection == regions || entry->collection == "/objects" || entry->collection == "/layers" || entry->collection == "/actors");
     });
 }
 
 void VisualPanel::perform(Action action)
 {
     cancel();
-    if (failed_ || readOnly_ || scene_.revision != sourceRevision(doc_->text)) return;
+    if (failed_ || readOnly_ || nodeKey()!=primary() || scene_.revision != sourceRevision(doc_->text)) return;
+    if (auto* e=scene_.find(primary()); e && (e->collection==walks || e->collection==regions)) {
+        roomAction(action);
+        return;
+    }
     Composition transaction(owner_,doc_,selection_);
     const auto& entries = transaction.copy();
     if (action == Action::Paste) {
@@ -422,7 +443,7 @@ void VisualPanel::perform(Action action)
     if (action == Action::Delete) {
         if (wxMessageBox("Delete the selected room elements? Check scripts for references. Scripts will stay unchanged.",
                          "Delete room elements",wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,this) == wxYES && !readOnly_)
-            publish(transaction.apply(owner_,Operation::Erase));
+            publishDeletion(transaction.apply(owner_,Operation::Erase));
         return;
     }
     const auto& first = entries.front().value;
@@ -438,11 +459,21 @@ void VisualPanel::perform(Action action)
 
 VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
 {
+    const auto* entry=scene_.find(primary());
+    const auto node=nodes_.find(nodeKey());
+    if (!node) return {};
+    if (node->owner=="/environment") return environmentFields(grid,*node);
+    if (node->shape && entry && entry->features && selected().size()==1) {
+        const auto& f=*entry->features;
+        auto kind=*node->shape;
+        return geometryFields(grid,kind==ShapeKind::Depth ? &f.depth : kind==ShapeKind::Approach ?
+            &f.approach : kind==ShapeKind::Speech ? &f.speech : &f.hit);
+    }
     Composition transaction(owner_,doc_,selection_);
     const auto& entries = transaction.copy();
     if (entries.empty() || entries.size() != selected().size()) return {};
     const auto& first = entries.front().value;
-    if (std::ranges::any_of(entries,[](const auto& entry) { return !entry.value.is_object(); })) return {};
+    if (std::ranges::any_of(entries,[](const auto& item) { return !item.value.is_object(); })) return {};
     Inspector dialog{grid,{},{}};
     dialog.heading(entries.size() == 1 ? wxString("Element") : wxString::Format("%zu elements",entries.size()));
     if (entries.size() == 1) dialog.input("id","Identifier",valueOf(field(first,"id")));
@@ -479,12 +510,12 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
     const auto gameRoom = data(owner_,doc_->path);
     for (auto key : {"light_map_enabled","interactive","visible","blocks_picking","perspective_scale","pauseable"}) {
         std::string resolved;
-        for (const auto& entry : entries) {
+        for (const auto& element : entries) {
             std::string name(key);
             bool initial = name == "visible" || name == "interactive" || name == "pauseable";
             if (name == "pauseable" && field(gameRoom,name).is_boolean()) initial = gameRoom.at(name).get<bool>();
-            if (entry.collection == "/actors" && (name == "interactive" || name == "light_map_enabled")) {
-                auto source = data(owner_,valueOf(field(entry.value,"actor")));
+            if (element.collection == "/actors" && (name == "interactive" || name == "light_map_enabled")) {
+                auto source = data(owner_,valueOf(field(element.value,"actor")));
                 if (field(source,name).is_boolean()) initial = source.at(name).get<bool>();
                 else initial = true;
             }
@@ -525,9 +556,31 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
             };
         }
     }
-    dialog.heading("Appearance");
+    dialog.heading("Depth");
+    if (entries.size()==1 && entry)
+        dialog.defaults["depth"]="Automatic ("+valueOf(entry->placement.position.y)+")";
     common("depth","Depth",true);
     if (entries.size() > 1) dialog.choice("reset","Depth override",{"Remove for all"});
+    if (entry && entry->features && entries.size()==1) {
+        const auto& features=*entry->features;
+        auto summary=[&](const Shape& shape,const wxString& title) {
+            const auto key=memberName(shape.kind);
+            std::string value=nodes_.lookup.contains(primary()+"/"+key) ? "Defined" : "Automatic";
+            if (shape.inherited) value="Inherited from actor";
+            else if (shape.rectangle) value="Rectangle";
+            else if (shape.kind==ShapeKind::Depth || shape.kind==ShapeKind::Hit)
+                value=shape.points.empty() ? "None" : std::to_string(shape.points.size())+" points";
+            grid.SetPropertyReadOnly(grid.Append(new wxStringProperty(title,text(key+"/shape"),text(value))));
+        };
+        if (none("/actors")) summary(features.depth,"Depth Line");
+        if (none("/layers")) {
+            dialog.heading("Geometry");
+            summary(features.hit,"Hit Area");
+            summary(features.approach,"Interaction");
+            summary(features.speech,"Speech Offset");
+        }
+    }
+    dialog.heading("Appearance");
     common("opacity","Opacity (0-1)",true);
     common("tint","Tint (#RRGGBB)");
     if (none("/objects")) common("visible","Visible",false,true);
@@ -638,6 +691,280 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
     };
 }
 
+VisualPanel::ChangeField VisualPanel::environmentFields(wxPropertyGrid& grid,const RoomNode& node)
+{
+    Inspector form{grid,{},{}};
+    auto& t=tools_;
+    auto input=[&](const std::string& id,const std::string& name,float value,bool locked=false) {
+        form.input(id,text(name),valueOf(value),true);
+        if (locked) grid.DisableProperty(text(id));
+    };
+    auto pair=[&](const std::string& id,const std::string& label,Vec2 p,bool locked=false) {
+        input(id+"0",label+" X",p.x,locked);
+        input(id+"1",label+" Y",p.y,locked);
+    };
+    auto note=[&](const wxString& title,const std::string& id,const std::string& value) {
+        auto* item=grid.Append(new wxStringProperty(title,text(id),text(value)));
+        grid.SetPropertyReadOnly(item);
+    };
+    RoomEdit edit(doc_,selection_);
+    const auto type=node.kind;
+    const auto& env=t.env;
+    auto dimensions=[&](const std::string& path) {
+        auto asset=owner_.index().find(path);
+        if (asset==owner_.index().end() || asset->second.dimensions.isEmpty()) return;
+        auto size=asset->second.dimensions;
+        note("Image width","width",std::to_string(size.width));
+        note("Image height","height",std::to_string(size.height));
+    };
+    if (type==NodeKind::Camera) {
+        form.heading("Camera on Entry");
+        pair("position","Position",env.initial.position);
+        input("zoom","Zoom",env.initial.zoom);
+        input("smoothing","Smoothing",env.initial.smoothing);
+        pair("dead_zone","Dead zone",env.initial.deadZone);
+        form.heading("Effective Camera");
+        pair("clamped","Position",env.camera(scene_.size).position(),true);
+        form.heading("Preview Camera");
+        pair("preview","Position",t.camera.requestedPosition());
+        input("magnify","Zoom",t.camera.zoom());
+        pair("effective","Effective",t.camera.position(),true);
+    }
+    if (type==NodeKind::Environment) {
+        form.heading("Camera");
+        pair("initial","Position",env.initial.position,true);
+        input("initialZoom","Zoom",env.initial.zoom,true);
+    }
+    if (type==NodeKind::Environment || type==NodeKind::Perspective) {
+        form.heading("Perspective");
+        note("Scale Map","mapType",env.scale ? (env.scale->image ? "Texture" : "Linear") :
+            edit.source().contains("scale_map") ? "Invalid" : "None (100%)");
+        if (env.scale && !env.scale->image) note("Points","count",std::to_string(env.scale->points.size()));
+    }
+    if (type==NodeKind::Linear || type==NodeKind::Texture || type==NodeKind::ScalePoint) {
+        form.heading(text(node.label));
+        if (!env.scale) note("Scale map","invalid","Invalid. Repair in Source or replace.");
+        else if (type==NodeKind::Texture && env.scale->image) {
+            const auto path=env.scale->image->string();
+            form.choice("image","Scale image",owner_.choices(Kind::Image),path);
+            dimensions(path);
+            input("min_scale","Minimum scale (x)",env.scale->minScale);
+            input("max_scale","Maximum scale (x)",env.scale->maxScale);
+        } else if (type==NodeKind::Linear && !env.scale->points.empty()) {
+            const auto& points=env.scale->points;
+            auto range=std::ranges::minmax_element(points,{},[](const auto& p){return p.scale;});
+            note("Points","count",std::to_string(points.size()));
+            note("Minimum scale","minimum",valueOf(range.min->scale*100)+"%");
+            note("Maximum scale","maximum",valueOf(range.max->scale*100)+"%");
+        } else if (node.index>=0 && std::size_t(node.index)<env.scale->points.size()) {
+            const auto& p=env.scale->points[std::size_t(node.index)];
+            auto id="/points/"+std::to_string(node.index);
+            input(id+"/y","Y",p.y);
+            input(id+"/scale","Scale (%)",p.scale*100);
+        }
+    }
+    if (type==NodeKind::Environment || type==NodeKind::Lighting) {
+        form.heading("Lighting");
+        note("Light maps","lights",std::to_string(env.lights.size()));
+        if (type==NodeKind::Environment) note("Light Map on Entry","entryMap",env.light.empty() ? "None" : env.light);
+        else {
+            Options names;
+            for (auto& [name,file] : env.lights) names.push_back(name);
+            form.defaults["light_map"]="None";
+            form.choice("light_map","Light Map on Entry",names,env.light);
+            form.heading("Preview");
+            form.defaults["temporary"]="Room setting: "+(env.light.empty() ? std::string("None") : env.light);
+            form.choice("temporary","Preview Light Map",names,t.previewLight.value_or(""));
+            wxArrayString choices;
+            choices.Add("Disabled");
+            choices.Add("Enabled");
+            grid.Append(new wxEnumProperty("Lighting Effect","simulateLight",choices,wxArrayInt(),int(t.lighting)));
+        }
+    }
+    if (type==NodeKind::Light) {
+        form.heading("Light Map");
+        note("Name","name",node.label);
+        if (env.lights.contains(node.label)) {
+            auto path=env.lights.at(node.label);
+            form.choice("light/"+node.label,"Image",owner_.choices(Kind::Image),path);
+            dimensions(path);
+        }
+        form.heading("Usage");
+        note("Used on entry","entry",env.light==node.label ? "Yes" : "No");
+        note("Currently previewed","active",previewMap()==node.label ? "Yes" : "No");
+    }
+    return [this,edit=std::move(edit),readers=std::move(form.readers)](const std::string& id,const wxVariant& raw) {
+        if (readOnly_) return;
+        if (id=="simulateLight") {
+            tools_.lighting=raw.GetLong()!=0;
+            ++generation_;
+            refresh();
+            return;
+        }
+        if (!readers.contains(id)) return;
+        auto value=readers.at(id)(raw);
+        if (value.is_discarded()) { warn(this,"Enter a finite number."); return; }
+        auto& state=tools_;
+        if (id.starts_with("preview") || id=="magnify") {
+            if (!value.is_number() || std::abs(value.get<double>())>1048576) { warn(this,"Invalid preview value."); return; }
+            state.follow.reset();
+            if (id=="magnify") state.camera.setZoom(value.get<float>());
+            else {
+                auto p=state.camera.requestedPosition();
+                (id.back()=='0' ? p.x : p.y)=value.get<float>();
+                state.camera.setPosition(p);
+            }
+            ++generation_;
+            refresh();
+            return;
+        }
+        if (id=="temporary") {
+            state.previewLight.reset();
+            if (value.is_string()) state.previewLight=value.get<std::string>();
+            ++generation_;
+            refresh();
+            return;
+        }
+        if (id=="light_map") applySetting(edit.setting(owner_,id,value));
+        else if (id.starts_with("light/")) {
+            if (value.is_string()) applySetting(edit.light(owner_,id.substr(6),id.substr(6),value.get<std::string>(),false));
+        } else if (id.starts_with("/") || id=="image" || id.ends_with("_scale")) {
+            Json scale=edit.source().at("scale_map");
+            if (id.starts_with("/")) {
+                if (!value.is_number()) {warn(this,"Enter a number.");return;}
+                if (id.ends_with("/scale")) value=value.get<double>()/100;
+                scale.at(Json::json_pointer(id))=value;
+            }
+            else scale[id]=value;
+            setScale(edit,scale);
+        } else {
+            Json camera;
+            if (id.starts_with("position") || id.starts_with("dead_zone")) {
+                auto p=id.starts_with("position") ? state.env.initial.position : state.env.initial.deadZone;
+                Json coordinates=Json::array({p.x,p.y});
+                coordinates[id.back()=='0' ? 0 : 1]=value;
+                camera[id.substr(0,id.size()-1)]=coordinates;
+            } else camera[id]=value;
+            applySetting(edit.setting(owner_,"camera",camera));
+        }
+    };
+}
+
+VisualPanel::ChangeField VisualPanel::geometryFields(wxPropertyGrid& grid,const Shape* source)
+{
+    Inspector form{grid,{},{}};
+    auto& t=tools_;
+    const auto key=primary();
+    const auto node=nodes_.find(nodeKey());
+    if (!node) return {};
+    auto input=[&](const std::string& id,const std::string& name,float value,bool locked=false) {
+        form.input(id,text(name),valueOf(value),true);
+        if (locked) grid.DisableProperty(text(id));
+    };
+    auto pair=[&](const std::string& id,const std::string& label,Vec2 p,bool locked=false) {
+        input(id+"0",label+" X",p.x,locked);
+        input(id+"1",label+" Y",p.y,locked);
+    };
+    auto note=[&](const wxString& title,const std::string& id,const std::string& value) {
+        grid.SetPropertyReadOnly(grid.Append(new wxStringProperty(title,text(id),text(value))));
+    };
+    const auto* e=scene_.find(key);
+    if (!e || !source) return {};
+    auto shape=t.mode==RoomTools::Mode::Shape && !t.creating && t.owner==key &&
+        t.shape.kind==source->kind ? t.shape : *source;
+    const auto prefix=memberName(shape.kind)+"/";
+    const bool area=shape.kind==ShapeKind::Walk || shape.kind==ShapeKind::Region;
+    if (node->index>=0) form.heading(text(node->label));
+    else if (area) {
+        form.heading(shape.kind==ShapeKind::Walk ? "Walkable Area" : "Region");
+        form.input(prefix+"id","Identifier",e->id);
+    } else {
+        const wxString title=shape.kind==ShapeKind::Depth ? "Depth Line" : shape.kind==ShapeKind::Approach ?
+            "Interaction" : shape.kind==ShapeKind::Speech ? "Speech Offset" : "Hit Area";
+        form.heading(title);
+    }
+    const bool marker=shape.kind==ShapeKind::Speech || shape.kind==ShapeKind::Approach;
+    if (shape.inherited) note("Source",prefix+"source","Inherited from actor");
+    if (shape.kind==ShapeKind::Depth && node->index<0) {
+        form.defaults["depth"]="Automatic ("+valueOf(e->placement.position.y)+")";
+        form.input("depth","Reference depth",e->depth ? valueOf(*e->depth) : "",true);
+    }
+    if (!marker && node->index<0) note("Shape",prefix+"shape",shape.points.empty() ? "None" : shape.rectangle ? "Rectangle" :
+        std::to_string(shape.points.size())+" points");
+    if (shape.kind==ShapeKind::Approach) {
+        form.defaults[prefix+"direction"]="Automatic";
+        form.choice(prefix+"direction","Approach facing",directions(),shape.direction);
+        if (shape.inherited) grid.DisableProperty(text(prefix+"direction"));
+    }
+    if (shape.rectangle && shape.points.size()==2) {
+        pair(prefix+"p0/","Position",shape.points[0],shape.inherited);
+        auto size=shape.points[1]-shape.points[0];
+        input(prefix+"p1/0","Width",size.x,shape.inherited);
+        input(prefix+"p1/1","Height",size.y,shape.inherited);
+    } else {
+        if (marker && !shape.points.empty()) pair(prefix+"p0/","Offset",shape.points[0],shape.inherited);
+        if (node->index>=0 && std::size_t(node->index)<shape.points.size()) {
+            auto p=shape.points[std::size_t(node->index)];
+            auto id=prefix+"p"+std::to_string(node->index)+"/";
+            input(id+"0","X",p.x);
+            input(id+"1","Y",p.y);
+        }
+        if (marker && shape.points.empty()) {
+            form.input(prefix+"p0/0","Offset X","",true);
+            form.input(prefix+"p0/1","Offset Y","",true);
+            if (shape.inherited) { grid.DisableProperty(text(prefix+"p0/0")); grid.DisableProperty(text(prefix+"p0/1")); }
+        }
+    }
+    return [this,key,shape,area,marker,prefix,name=e->id,readers=std::move(form.readers)]
+           (const std::string& property,const wxVariant& raw) mutable {
+        if (readOnly_ || shape.inherited || !readers.contains(property)) return;
+        if (property=="depth") {
+            auto depth=readers.at(property)(raw);
+            if (!depth.is_discarded()) publish(Composition(owner_,doc_,selection_).apply(owner_,Operation::Update,{},{{"depth",depth}}),false);
+            return;
+        }
+        const auto id=property.substr(prefix.size());
+        auto value=readers.at(property)(raw);
+        if (value.is_discarded()) { warn(this,"Enter a finite number."); return; }
+        if (id=="id") {
+            if (wxMessageBox("Rename this area? Check script references.","Room",wxYES_NO|wxNO_DEFAULT,this)!=wxYES) return;
+            name=valueOf(value);
+        }
+        else if (id=="direction") shape.direction=valueOf(value);
+        else if (value.is_null() && marker) shape.points.clear();
+        else {
+            if (!value.is_number() || std::abs(value.get<double>())>1048576) { warn(this,"Enter a valid coordinate."); return; }
+            if (shape.points.empty()) shape.points.push_back({});
+            const auto i=std::size_t(std::stoul(id.substr(1)));
+            auto& p=shape.points.at(i);
+            auto& axis=id.back()=='0' ? p.x : p.y;
+            const auto old=axis;
+            axis=value.get<float>();
+            if (shape.rectangle) {
+                auto& end=id.back()=='0' ? shape.points[1].x : shape.points[1].y;
+                if (!i) end+=axis-old;
+                else end+=id.back()=='0' ? shape.points[0].x : shape.points[0].y;
+            }
+        }
+        if (auto problem=shape.defect(scene_.size); !problem.empty()) {
+            tools_.mode=RoomTools::Mode::Shape;
+            tools_.owner=key;
+            tools_.shape=shape;
+            tools_.info="Invalid geometry. "+problem+"  Esc cancels.";
+            ++generation_;
+            refresh();
+            return;
+        }
+        RoomEdit edit(doc_,selection_);
+        const auto target=nodeKey();
+        if (area) {
+            auto result=edit.area(owner_,key,shape,name);
+            publish(result,false);
+            if (result) revealNode(target);
+        } else applySetting(edit.geometry(owner_,key,shape.kind,&shape),target);
+    };
+}
+
 void VisualPanel::menu(wxMenu& target, std::string group)
 {
     const bool writable = !failed_ && !readOnly_;
@@ -646,23 +973,28 @@ void VisualPanel::menu(wxMenu& target, std::string group)
         command->Enable(enabled);
         target.Bind(wxEVT_MENU,[handler](wxCommandEvent&) { handler(); },command->GetId());
     };
-    if (group.empty() || group == "/layers") {
-        item("New Sprite Layer...",writable,[this] { addElement("/layers",Form::Sprite); });
-        item("New Animated Layer...",writable,[this] { addElement("/layers",Form::Animated); });
+    for (const auto& c : commands(group,false)) c.append(target);
+    auto node=nodes_.find(group);
+    if (node && node->key!=node->owner && group==nodeKey()) {
+        const bool enabled=canModifyEntries() && !tools_.creating && !tools_.dragging;
+        if (node->renameable()) item("Rename...",enabled,[this]{editNode(true);});
+        if (node->deletable() && node->kind!=NodeKind::Point) {
+            const bool minimum=node->kind==NodeKind::ScalePoint && nodes_.points.at(mapNode).size()<=2;
+            item("Delete",enabled && !minimum,[this]{editNode(false);});
+        }
+        return;
     }
-    if (group.empty() || group == "/objects") {
-        item("New Sprite Object...",writable,[this] { addElement("/objects",Form::Sprite); });
-        item("New Animated Object...",writable,[this] { addElement("/objects",Form::Animated); });
-        item("New Text Object...",writable,[this] { addElement("/objects",Form::Text); });
-        item("New Object Without Artwork...",writable,[this] { addElement("/objects",Form::Marker); });
-    }
-    if (group.empty() || group == "/actors")
-        item("Place Actor...",writable,[this] { addElement("/actors",Form::Actor); });
-    if (!selected().empty() && (group.empty() || group.find('/',1) != std::string::npos)) {
+    if (scene_.find(group) && group==primary()) {
         const bool enabled = canModifyEntries();
-        item("Rename Element...",enabled && selected().size() == 1,[this] { perform(Action::Rename); });
-        item("Duplicate Elements",enabled,[this] { perform(Action::Duplicate); });
-        item("Copy Elements",writable,[this] { perform(Action::Copy); });
+        if (selected().size()==1) item("Rename Element...",enabled,[this] { perform(Action::Rename); });
+        const bool areas=std::ranges::any_of(selected(),[this](const auto& pointer) {
+            auto* element=scene_.find(pointer);
+            return element && (element->collection==walks || element->collection==regions);
+        });
+        if (!areas || selected().size()==1)
+            item("Duplicate Elements",enabled,[this] { perform(Action::Duplicate); });
+        if (!areas)
+            item("Copy Elements",writable,[this] { perform(Action::Copy); });
         item("Delete Elements...",enabled,[this] { perform(Action::Delete); });
     }
     if (clipboard && !clipboard->entries.empty() && (group.empty() ||
@@ -675,6 +1007,7 @@ bool VisualPanel::drop(const std::string& path, wxPoint screen, std::uint64_t re
     auto client = canvas_->ScreenToClient(screen);
     if (!canvas_->IsShownOnScreen() || !canvas_->GetClientRect().Contains(client)) return false;
     auto cursor = canvasPoint(*canvas_,client);
+    if (tools_.cameraView || tools_.mode!=RoomTools::Mode::Artwork) return false;
     if (!cursor || readOnly_ || failed_ || revision != owner_.revision() || !owner_.index().contains(path)) {
         warn(this,"Drop unavailable. Refresh the project and try again in an editable room.");
         return true;

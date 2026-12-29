@@ -266,9 +266,11 @@ void ResourceDesk::flagRows(wxDC* dc, wxPoint point, bool click)
         auto* row = static_cast<Row*>(tree->GetItemData(item));
         if (!row) continue;
         const auto& key = row->target.property;
-        const auto group = key.substr(0,key.find('/',1));
-        if (group != "/layers" && group != "/actors" && group != "/objects") continue;
+        const auto group = key.starts_with(visual::walks) ? visual::walks : key.substr(0,key.find('/',1));
+        if (group != "/layers" && group != "/actors" && group != "/objects" &&
+            group != visual::regions && group != visual::walks) continue;
         if (key == group && !tree->ItemHasChildren(item)) continue;
+        if (key!=group && key.find('/',group.size()+1)!=std::string::npos) continue;
         VisualPanel* visual = nullptr;
         for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
             auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
@@ -425,9 +427,7 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
         }
         wxMenu menu;
         contextMenu(menu);
-        if (&side == &project_ && classify(selected_.path) == Kind::Room &&
-            (selected_.property.empty() || selected_.property.starts_with("/actors") ||
-             selected_.property.starts_with("/layers") || selected_.property.starts_with("/objects"))) {
+        if (&side == &project_ && classify(selected_.path) == Kind::Room) {
             menu.AppendSeparator();
             if (selected_.property.empty()) {
                 auto* command = menu.Append(wxID_ANY,"Add Room Element...");
@@ -458,6 +458,19 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
         if (e.GetEventType() == wxEVT_TREE_ITEM_EXPANDED) side.expanded.insert(row->target);
         else side.expanded.erase(row->target);
     };
+    if (&side==&project_) {
+        tree->Bind(wxEVT_TREE_ITEM_EXPANDING,[this](wxTreeEvent& e) {
+            if (auto* row=static_cast<Row*>(project_.tree->GetItemData(e.GetItem()))) expandPoints(row->target);
+            e.Skip();
+        });
+        tree->Bind(wxEVT_CHAR_HOOK,[this](wxKeyEvent& e) {
+            auto* page=active();
+            if (roomChild() && page && page->designing() && visualOwner_.lock()==page->doc &&
+                !busy_ && !build_->locked() && roomRevisions_[selected_.path]==sourceRevision(page->doc->text) &&
+                page->visual->nodeKey()==selected_.property && page->visual->treeKey(e.GetKeyCode(),e.CmdDown())) return;
+            e.Skip();
+        });
+    }
     tree->Bind(wxEVT_TREE_ITEM_EXPANDED, expansion);
     tree->Bind(wxEVT_TREE_ITEM_COLLAPSED, expansion);
     return panel;
@@ -480,8 +493,38 @@ ResourceDesk::Target ResourceDesk::counterpart(const Explorer& side) const
     return it == declarations_.end() ? selected_ : it->second;
 }
 
+void ResourceDesk::expandPoints(const Target& parent)
+{
+    auto found=roomTrees_.find(parent.path);
+    if (found==roomTrees_.end() || !found->second.points.contains(parent.property) ||
+        !project_.rows.contains(parent)) return;
+    auto* tree=project_.tree;
+    const auto item=project_.rows.at(parent);
+    if (tree->GetChildrenCount(item,false)) return;
+    const auto& points=found->second.points.at(parent.property);
+    for (std::size_t i=0;i<points.size();++i) {
+        const Target child{parent.path,visual::pointKey(parent.property,i)};
+        auto label=text("Point "+std::to_string(i+1));
+#ifdef __WXMSW__
+        label=static_cast<ExplorerTree*>(tree)->displayLabel(label);
+#endif
+        auto tip=utf8(wxString::Format(parent.property==visual::mapNode ? "Y %g, scale %g" : "X %g, Y %g",
+                                      double(points[i].x),double(points[i].y)));
+        project_.rows.emplace(child,tree->AppendItem(item,label,1,-1,new Row(child,tip)));
+    }
+}
+
 void ResourceDesk::highlight(Explorer& side, bool reveal)
 {
+    if (&side==&project_ && roomChild() && roomTrees_.contains(selected_.path)) {
+        const auto& nodes=roomTrees_.at(selected_.path);
+        auto node=nodes.find(selected_.property);
+        if (node && node->index>=0) expandPoints({selected_.path,node->parent});
+        while (reveal && node) {
+            side.expanded.insert({selected_.path,node->parent});
+            node=nodes.find(node->parent);
+        }
+    }
     const auto it = side.rows.find(counterpart(side));
     const auto current = side.tree->GetSelection();
     const bool wasUpdating = updating_;
@@ -522,7 +565,7 @@ void ResourceDesk::visualSelection()
     if (!session_ || !page || !page->visual) return;
     visualOwner_ = page->doc;
     source_ = &project_;
-    selected_ = {page->doc->path,page->visual->primary()};
+    selected_ = {page->doc->path,page->visual->nodeKey()};
     if (roomRevisions_[selected_.path] != sourceRevision(page->doc->text)) updateTree();
     highlight(project_,true);
     highlight(files_,true);
@@ -600,9 +643,7 @@ void ResourceDesk::updateTree()
                 project_.expanded.insert(key);
             }
         }
-        if (selected_.property.empty() || !std::ranges::any_of(visual::roomCollections(),
-            [&](const auto& group) { return group.pointer == selected_.property; }))
-            selected_.property = active()->visual->primary();
+        selected_.property = active()->visual->nodeKey();
     } else if (roomChild()) selected_.property.clear();
     media_.clear();
     declarations_.clear();
@@ -641,9 +682,12 @@ void ResourceDesk::rebuild(Explorer& side)
     const auto first = tree->GetRootItem().IsOk() ? tree->GetFirstVisibleItem() : wxTreeItemId{};
     auto* row = first.IsOk() ? static_cast<Row*>(tree->GetItemData(first)) : nullptr;
     const auto anchor = row ? row->target : Target{};
+    decltype(roomTrees_) previousTrees;
+    decltype(roomRevisions_) previousRevisions;
     if (!physical) {
         marked_.clear();
-        roomRevisions_.clear();
+        previousRevisions.swap(roomRevisions_);
+        previousTrees.swap(roomTrees_);
     }
     side.rows.clear();
     tree->DeleteAllItems();
@@ -702,31 +746,30 @@ void ResourceDesk::rebuild(Explorer& side)
                 if (match) tree->SetItemText(resource,text(label + " (repair in JSON)"));
                 continue;
             }
-            const auto& fields = model.fields;
-            for (const auto& section : visual::roomCollections()) {
-                const bool all = match || text(section.title).Lower().Contains(filter);
-                wxTreeItemId folder;
-                auto ensureFolder = [&] {
-                    ensureRoom();
-                    if (!folder.IsOk()) folder = add(resource,{name,section.pointer},section.title,0,section.pointer);
-                };
-                if (all) ensureFolder();
-                auto it = std::ranges::find(fields,section.pointer,&Field::pointer);
-                if (it == fields.end() || it->type != Value::Array) continue;
-                const auto parentIndex = static_cast<std::size_t>(it - fields.begin());
-                std::size_t count = 0;
-                for (auto child = it+1; child != fields.end() && child->begin < it->end; ++child) {
-                    if (child->parent != parentIndex) continue;
-                    if (++count > section.limit) break;
-                    std::string id;
-                    for (auto member = child+1; member != fields.end() && member->begin < child->end; ++member)
-                        if (member->parent == static_cast<std::size_t>(child-fields.begin()) &&
-                            member->name == "id" && member->type == Value::String)
-                            id = fieldValue(*member,session_->source(name));
-                    if (id.empty()) id = "(unnamed " + std::to_string(count) + ")";
-                    if (!all && !text(id).Lower().Contains(filter)) continue;
-                    ensureFolder();
-                    add(folder,{name,child->pointer},id,1,name + " " + child->pointer);
+            auto& nodes=roomTrees_[name];
+            if (previousTrees.contains(name) && previousRevisions.at(name)==roomRevisions_.at(name))
+                nodes=std::move(previousTrees.at(name));
+            else nodes=visual::roomTree(visual::roomSource(session_->source(name)));
+            std::set<std::string> visible;
+            if (!match) {
+                std::set<std::string> matches;
+                for (const auto& node : nodes.rows) {
+                    if (!matches.contains(node.parent) && !text(node.label).Lower().Contains(filter)) continue;
+                    matches.insert(node.key);
+                    for (auto key=node.key;!key.empty() && visible.insert(key).second;)
+                        key=nodes.rows.at(nodes.lookup.at(key)).parent;
+                }
+            }
+            for (const auto& node : nodes.rows) {
+                if (!match && !visible.contains(node.key)) continue;
+                ensureRoom();
+                auto parent=node.parent.empty() ? resource : side.rows.at({name,node.parent});
+                const Target target{name,node.key};
+                const auto item=add(parent,target,node.label,node.kind==visual::NodeKind::Collection ? 0 : 1,
+                                    name+" / "+node.label);
+                if (nodes.points.contains(node.key) && !nodes.points.at(node.key).empty()) {
+                    tree->SetItemHasChildren(item);
+                    if (side.expanded.contains(target)) expandPoints(target);
                 }
             }
             continue;
@@ -749,7 +792,8 @@ void ResourceDesk::rebuild(Explorer& side)
         tree->Expand(root);
     }
     for (const auto& [key, item] : side.rows)
-        if (tree->ItemHasChildren(item) && (!filter.empty() || side.expanded.contains(key))) tree->Expand(item);
+        if (tree->ItemHasChildren(item) && (side.expanded.contains(key) ||
+            (!filter.empty() && tree->GetChildrenCount(item,false)))) tree->Expand(item);
     if (session_) side.initial = false;
     highlight(side, false);
     if (!physical) markSelection();

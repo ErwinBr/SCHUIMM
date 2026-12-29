@@ -3,7 +3,7 @@
 #include "VisualPanel.h"
 #include <wx/numdlg.h>
 #include <wx/modalhook.h>
-#include <wx/wrapsizer.h>
+#include <wx/sizer.h>
 #include <algorithm>
 #include <numbers>
 
@@ -30,16 +30,21 @@ public:
 
 void VisualPanel::controls()
 {
-    auto* bar = new wxWrapSizer(wxHORIZONTAL);
+    auto* bar = firstRow_ = new wxBoxSizer(wxHORIZONTAL);
     auto add = [&](wxWindow* control) { bar->Add(control,0,wxALIGN_CENTER_VERTICAL | wxRIGHT | wxBOTTOM,FromDIP(gap/2)); };
     auto button = [&](const char* title, const char* help, std::function<void()> action) {
         auto* b = compactButton(this,text(title),text(help));
-        b->Bind(wxEVT_BUTTON,[this,action](wxCommandEvent&) { cancel(); action(); refresh(); });
+        b->Bind(wxEVT_BUTTON,[this,action](wxCommandEvent&) {
+            if (drag_!=Tool::Idle || tools_.dragging) cancel();
+            action();
+            refresh();
+        });
         add(b);
         return b;
     };
     auto* row = new wxBoxSizer(wxHORIZONTAL);
     bar->Add(row,0,wxALIGN_CENTER_VERTICAL);
+    bar->AddSpacer(FromDIP(gap));
     auto* fitButton = button("Fit","Fit all room bounds",[this] { fit_ = true; view_.fit(scene_.size,dip(16)); });
     // Match the native push button metrics, including the current theme and DPI.
     auto matchButton = [fitButton](wxToggleButton* control, bool bitmap) {
@@ -48,7 +53,7 @@ void VisualPanel::controls()
         matchButtonBezel(*control,*fitButton);
 #endif
         const int height = fitButton->GetBestSize().y;
-        const int width = bitmap ? std::max(height,control->FromDIP(34)) : wxDefaultCoord;
+        const int width = bitmap ? std::max(height,control->FromDIP(30)) : wxDefaultCoord;
         control->SetMinSize({width,height});
     };
     auto addToggle = [this,matchButton](wxSizer* parent, wxToggleButton* control, bool bitmap) {
@@ -68,26 +73,31 @@ void VisualPanel::controls()
         "M6 13V6Q8 3 10 6V12V4Q12 1 14 4V12V6Q16 3 18 6V13V9Q22 6 22 11V16L18 22H9L2 13Q1 9 6 13Z",
         "M3 14H10V21H3Z M12 12L21 3 M14 3H21V10 M3 10V3H9 M14 21H21V15",
         "M5 8A9 9 0 1 1 4 16 M4 2V9H11 M11 12H13"};
-    for (std::size_t i = 0; i < buttons_.size(); ++i) {
+    auto toolButton = [&](wxSizer* parent,const char* label,const char* path) {
         auto* control = new CompactToggle<wxBitmapToggleButton>(this,wxNullBitmap);
-        buttons_[i] = control;
-        control->SetName(labels[i]);
-        control->SetToolTip(labels[i]);
-        onAppearance(*control,[control,i,matchButton] {
+        control->SetName(label);
+        control->SetToolTip(label);
+        onAppearance(*control,[control,path,matchButton] {
             auto stroke = utf8(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT).GetAsString(wxC2S_HTML_SYNTAX));
             auto svg = std::string(R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path fill="none" stroke=")") +
-                stroke + R"(" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d=")" + paths[i] + R"("/></svg>)";
+                stroke + R"(" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d=")" + path + R"("/></svg>)";
             constexpr int toolIcon = 16;
             control->SetBitmap(wxBitmapBundle::FromSVG(svg.c_str(),wxSize(toolIcon,toolIcon)));
             matchButton(control,true);
         });
+        addToggle(parent,control,true);
+        return control;
+    };
+    for (auto i : {0u,3u,4u,1u,2u}) {
+        if (i==1) row->AddSpacer(FromDIP(gap));
+        auto* control=buttons_[i]=toolButton(row,labels[i],paths[i]);
         control->Bind(wxEVT_TOGGLEBUTTON,[this,i](wxCommandEvent&) {
             cancel();
+            switchMode(RoomTools::Mode::Artwork);
             activeTool_ = static_cast<Tool>(i);
             refresh();
             canvas_->SetFocus();
         });
-        addToggle(row,control,true);
     }
     button("100%","One artwork pixel per rendering pixel",[this] { fit_ = false; view_.zoom = 1; });
     for (auto factor : {.8f,1.25f})
@@ -100,46 +110,194 @@ void VisualPanel::controls()
         onAppearance(*control,[control,matchButton] { matchButton(control,false); });
         control->SetValue(state);
         control->Bind(wxEVT_TOGGLEBUTTON,[this,control,&state](wxCommandEvent&) {
-            cancel();
+            if (tools_.dragging || drag_!=Tool::Idle) cancel();
             state = control->GetValue();
+            if (&state==&tools_.cameraView && state) switchMode(RoomTools::Mode::Artwork);
             refresh();
         });
         addToggle(bar,control,false);
         return control;
     };
+    bar->AddSpacer(FromDIP(gap));
     grid_ = toggle("Grid",settings_.grid);
     snap_ = toggle("Snap",settings_.snap);
     snap_->SetToolTip("Hold Shift to invert snapping during a move");
-    overlayButton_ = toggle("Overlays",overlays_);
+
     button("Spacing...","Set grid and snap spacing",[this] {
         auto n = wxGetNumberFromUser("Grid and snap spacing in document pixels","Pixels","Grid",settings_.spacing,1,4096,this);
         if (n > 0) settings_.spacing = static_cast<int>(n);
     });
-    GetSizer()->Add(bar,0,wxEXPAND);
-    bar = new wxWrapSizer(wxHORIZONTAL);
-    button("Elements...","Create or manage room elements",[this] {
+    bar->AddSpacer(FromDIP(gap));
+    toggle("Camera view",tools_.cameraView);
+    // Extremely narrow editor panes still need keyboard access to every control.
+    auto overflow=[](wxMenu& popup,wxWindow* control) {
+        auto* check=dynamic_cast<wxToggleButton*>(control);
+        auto label=control->GetLabel();
+        if (label.empty()) label=control->GetName();
+        auto* item=check ? popup.AppendCheckItem(wxID_ANY,label) : popup.Append(wxID_ANY,label);
+        if (check) item->Check(check->GetValue());
+        item->Enable(control->IsEnabled());
+        popup.Bind(wxEVT_MENU,[check,control](wxCommandEvent&) {
+            wxCommandEvent click(check ? wxEVT_TOGGLEBUTTON : wxEVT_BUTTON,control->GetId());
+            if (check) check->SetValue(!check->GetValue());
+            click.SetEventObject(control);
+            control->GetEventHandler()->ProcessEvent(click);
+        },item->GetId());
+    };
+    moreView_=compactButton(this,"...","More view controls");
+    moreView_->Bind(wxEVT_BUTTON,[this,overflow](wxCommandEvent&) {
         wxMenu popup;
-        menu(popup);
-        PopupMenu(&popup);
+        for (auto* item : firstRow_->GetChildren())
+            if (item->IsWindow() && !item->IsShown()) overflow(popup,item->GetWindow());
+        if (popup.GetMenuItemCount()) moreView_->PopupMenu(&popup);
     });
-    flipX_ = button("Flip X","Mirror horizontally about the pivot",[this] { flip(true); });
-    flipY_ = button("Flip Y","Mirror vertically about the pivot",[this] { flip(false); });
-    play_ = button("Play","Play or pause appearance previews",[this] {
-        playing_ = !playing_;
-        lastFrame_ = std::chrono::steady_clock::now();
-        play_->SetLabel(playing_ ? "Pause" : "Play");
-    });
-    button("Restart","Return to authored animations and facings",[this] {
-        for (auto& e : scene_.elements) (void)restart(e);
-        lastFrame_ = std::chrono::steady_clock::now();
-    });
-    button("Preview...","Choose a temporary animation or facing",[this] { previewOptions(); });
+    add(moreView_);
     GetSizer()->Add(bar,0,wxEXPAND);
+    bar = secondRow_ = new wxBoxSizer(wxHORIZONTAL);
+    overlayButton_ = toggle("Overlays",overlays_);
+    auto show=[&](const char* title,const char* path,bool& state) {
+        auto* control=toolButton(bar,title,path);
+        visibility_.emplace_back(control,&state);
+        control->Bind(wxEVT_TOGGLEBUTTON,[this,control,&state](wxCommandEvent&) {
+            state=control->GetValue();
+            refresh();
+        });
+    };
+    show("Show Walkable Areas","M9 5A3 4 0 1 1 3 5A3 4 0 1 1 9 5 M4 12H8 M21 13A3 4 0 1 1 15 13A3 4 0 1 1 21 13 M16 20H20",tools_.showWalk);
+    show("Show Regions","M3 4L18 2L22 15L11 22L2 16Z M6 16L16 6 M11 18L18 11",tools_.showRegions);
+    show("Show Hit Areas","M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12 M2 12H8 M16 12H22 M12 2V8 M12 16V22",tools_.showHits);
+    show("Show Depth Lines","M2 16H6V20H2Z M6 16L11 6 M10 3H14V7H10Z M14 7L19 13 M18 13H22V17H18Z",tools_.showDepth);
+    show("Show Interaction Points","M12 22Q-3 5 12 2Q27 5 12 22Z M15 9A3 3 0 1 1 9 9A3 3 0 1 1 15 9",tools_.approaches);
+    show("Show Speech Points","M3 4H21V16H12L6 21V16H3Z M7 9H17",tools_.speeches);
+    show("Show Camera Bounds","M2 6H15V18H2Z M15 10L22 6V18L15 14",tools_.bounds);
+    show("Show Scale Map","M2 20H22L22 3Z M15 20V10 M9 20V15",tools_.showScale);
+    show("Show Light Map","M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12 M12 1V4 M12 20V23 M1 12H4 M20 12H23 M4 4L6 6 M18 18L20 20 M4 20L6 18 M18 6L20 4",tools_.showLight);
+    bar->AddSpacer(FromDIP(gap));
+    actions_=new wxBoxSizer(wxHORIZONTAL);
+    bar->Add(actions_,1,wxEXPAND);
+    more_=compactButton(this,"...","More actions for this selection");
+    more_->Bind(wxEVT_BUTTON,[this,overflow](wxCommandEvent&) {
+        wxMenu popup;
+        for (auto& item : visibility_) if (!item.first->IsShown()) overflow(popup,item.first);
+        if (nodeKey()=="/environment" && tools_.mode==RoomTools::Mode::Artwork)
+            for (auto& item : effects_) if (!item.first->IsShown()) overflow(popup,item.first);
+        if (popup.GetMenuItemCount() && visible_<current_.size()) popup.AppendSeparator();
+        for (auto i=visible_;i<current_.size();++i) current_[i].append(popup);
+        if (popup.GetMenuItemCount()) { more_->PopupMenu(&popup); refresh(); }
+    });
+    add(more_);
+    // The effect switches are native independent toggles in the Environment context.
+    for (auto [title,state] : {std::pair{"Perspective Effect",&tools_.perspective},
+                               std::pair{"Lighting Effect",&tools_.lighting}}) {
+        auto* effect=new CompactToggle<wxToggleButton>(this,text(title));
+        onAppearance(*effect,[effect,matchButton]{matchButton(effect,false);});
+        effect->SetToolTip(title);
+        effect->Bind(wxEVT_TOGGLEBUTTON,[this,state,effect](wxCommandEvent&) {
+            *state=effect->GetValue();
+            ++generation_;
+            refresh();
+            picked_();
+        });
+        actions_->Add(effect,0,wxALIGN_CENTER_VERTICAL|wxLEFT,FromDIP(gap/2));
+        effect->Hide();
+        effects_.emplace_back(effect,state);
+    }
+    GetSizer()->Add(bar,0,wxEXPAND);
+    Bind(wxEVT_SIZE,[this](wxSizeEvent& event) { event.Skip(); fitActions(); });
+}
+
+void VisualPanel::playback()
+{
+    playing_=!playing_;
+    lastFrame_=std::chrono::steady_clock::now();
+    refresh();
+}
+
+void VisualPanel::fitActions()
+{
+    if (!more_ || !actions_ || GetClientSize().x<=0) return;
+    const auto padding=FromDIP(gap/2);
+    const int reserve=more_->GetBestSize().x+padding;
+    int available=GetClientSize().x;
+    bool clipped=false;
+    for (auto* item : firstRow_->GetChildren()) {
+        if (item->GetWindow()==moreView_) break;
+        if (!item->IsWindow()) { available-=item->CalcMin().x; continue; }
+        const int width=item->GetWindow()->GetEffectiveMinSize().x+padding;
+        clipped|=available<width+reserve;
+        item->Show(!clipped);
+        available-=width;
+    }
+    moreView_->Show(clipped);
+    firstRow_->Layout();
+    available=GetClientSize().x-overlayButton_->GetEffectiveMinSize().x-padding-FromDIP(gap);
+    clipped=false;
+    for (auto [control,state] : visibility_) {
+        const int width=control->GetEffectiveMinSize().x+padding;
+        clipped|=available<width+reserve;
+        control->Show(!clipped);
+        if (!clipped) available-=width;
+    }
+    for (auto [control,state] : effects_) {
+        const int width=control->GetBestSize().x+padding;
+        const bool show=nodeKey()=="/environment" && tools_.mode==RoomTools::Mode::Artwork &&
+            available>=width+reserve;
+        control->Show(show);
+        if (show) available-=width;
+    }
+    visible_=0;
+    for (std::size_t i=0;i<slots_.size();++i) {
+        auto* b=slots_[i];
+        const int space=i && i<current_.size() && current_[i-1].section!=current_[i].section ? FromDIP(gap) : padding;
+        actions_->GetItem(b)->SetBorder(space);
+        const int width=b->GetBestSize().x+space;
+        const bool fits=i<current_.size() && available>=width+(i+1<current_.size() ? reserve : 0);
+        b->Show(fits);
+        available-=width;
+        if (fits) ++visible_;
+        else available=0;
+    }
+    more_->Show(clipped || visible_<current_.size() ||
+        (nodeKey()=="/environment" && tools_.mode==RoomTools::Mode::Artwork && !effects_.back().first->IsShown()));
+    // Relayout only the two tool rows. A synthetic canvas resize invalidates pointer mapping.
+    secondRow_->Layout();
+}
+
+void VisualPanel::updateActions()
+{
+    for (auto [control,state] : effects_) control->SetValue(*state);
+    auto next=commands(nodeKey(),true);
+    std::erase_if(next,[](const Command& c) { return !c.toolbar; });
+    const bool relayout=!std::ranges::equal(current_,next,{},&Command::label,&Command::label);
+    current_=std::move(next);
+    for (std::size_t i=0;i<current_.size();++i) {
+        auto& c=current_[i];
+        if (i==slots_.size()) {
+            auto* b=compactButton(this,c.label,c.label);
+            slots_.push_back(b);
+            actions_->Add(b,0,wxALIGN_CENTER_VERTICAL|wxLEFT);
+            b->Bind(wxEVT_BUTTON,[this,i](wxCommandEvent&) {
+                if (i>=current_.size() || !current_[i].enabled) return;
+                auto invoke=current_[i].run;
+                invoke();
+                refresh();
+            });
+        }
+        auto* b=slots_[i];
+        if (b->GetLabel()!=c.label) { b->SetName(c.label); b->SetLabel(c.label); b->InvalidateBestSize(); }
+        const bool changed=b->Enable(c.enabled);
+        if (relayout || changed) b->SetToolTip(c.enabled ? c.label : wxString(
+            readOnly_ ? "Room is read-only" : tools_.cameraView ? "Leave Camera view first" :
+            selection_.locked.contains(primary()) ? "Unlock the element first" :
+            selection_.hidden.contains(primary()) ? "Show the element in Project Explorer first" :
+            c.label=="Finish" ? "Add more points to finish" : "Unavailable for this selection"));
+    }
+    if (relayout) fitActions();
 }
 
 std::string VisualPanel::primary() const
 {
-    return selection_.selected.empty() ? "" : *selection_.selected.begin();
+    return selection_.selected.empty() ? folder_ : *selection_.selected.begin();
 }
 
 wxString VisualPanel::properties() const
@@ -177,7 +335,7 @@ wxString VisualPanel::properties() const
 int VisualPanel::flag(const std::string& key, bool lock) const
 {
     const auto& flags = lock ? selection_.locked : selection_.hidden;
-    if (key.find('/',1) != std::string::npos) return flags.contains(key) ? 1 : 0;
+    if (key!=walks && key.find('/',1) != std::string::npos) return flags.contains(key) ? 1 : 0;
     bool on = false, off = false;
     for (const auto& e : scene_.elements) if (e.collection == key) {
         if (flags.contains(e.pointer)) on = true;
@@ -215,28 +373,99 @@ void VisualPanel::refresh()
         hidden |= selection_.hidden.contains(item.pointer);
     }
     const bool supported = editable && editable == keys.size();
-    const bool enabled = supported && !locked && !readOnly_ && !failed_;
+    const bool enabled = nodeKey()==primary() && !tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && supported && !locked && !readOnly_ && !failed_;
     const auto shared = selection_.common(scene_);
-    play_->Enable(std::ranges::any_of(scene_.elements,[](const auto& e) { return e.appearance && e.appearance->player; }));
-    flipX_->Enable(enabled && shared.flip);
-    flipY_->Enable(enabled && shared.flip);
+    for (auto [control,state] : visibility_) {
+        control->SetValue(*state);
+        const bool available=(state!=&tools_.showScale || tools_.env.scale.has_value()) &&
+            (state!=&tools_.showLight || !previewMap().empty());
+        control->Enable(overlays_ && available);
+        auto hint=control->GetName();
+        if (!overlays_) hint+=" (enable Overlays first)";
+        else if (!available) hint+=" (select a map in Environment)";
+        if (control->GetToolTipText()!=hint) control->SetToolTip(hint);
+    }
+    updateActions();
     const bool single = enabled && keys.size()==1 && !hidden;
     buttons_[3]->Enable(single && shared.scale);
     buttons_[4]->Enable(single && shared.rotate);
     if (!buttons_[static_cast<std::size_t>(activeTool_)]->IsEnabled()) activeTool_ = Tool::Move;
-    for (std::size_t i = 0; i < buttons_.size(); ++i) buttons_[i]->SetValue(i == static_cast<std::size_t>(activeTool_));
+    for (std::size_t i = 0; i < buttons_.size(); ++i) buttons_[i]->SetValue(!tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && i == static_cast<std::size_t>(activeTool_));
     canvas_->Refresh(false);
 }
 
-void VisualPanel::select(const std::string& key, bool toggle)
+std::string VisualPanel::nodeKey() const
 {
+    const auto owner=primary();
+    const auto& t=tools_;
+    if (t.mode==RoomTools::Mode::Shape && !t.creating && t.owner==owner) {
+        auto member=memberName(t.shape.kind);
+        auto key=member.empty() ? owner : owner+"/"+member;
+        if (nodes_.lookup.contains(key)) {
+            if (t.vertex>=0 && !t.shape.rectangle && nodes_.points.contains(key) &&
+                std::size_t(t.vertex)<nodes_.points.at(key).size()) return pointKey(key,std::size_t(t.vertex));
+            return key;
+        }
+    }
+    if (!detail_.empty() && selected().size()==1) {
+        auto node=nodes_.find(detail_);
+        if (node && node->owner==owner) return detail_;
+    }
+    return owner;
+}
+
+std::string VisualPanel::previewMap() const
+{
+    if (auto n=nodes_.find(nodeKey()); n && n->kind==NodeKind::Light) return n->label;
+    return tools_.previewLight.value_or(tools_.env.light);
+}
+
+void VisualPanel::revealNode(const std::string& key)
+{
+    select(key);
+    picked_();
+}
+
+void VisualPanel::select(const std::string& target, bool toggle)
+{
+    const auto node=nodes_.find(target);
+    const auto key=node ? node->owner : target;
+    detail_=key==target ? "" : target;
+    if (!detail_.empty()) toggle=false;
     cancel();
-    if (!toggle) selection_.selected.clear();
+    tools_.info.clear();
+    folder_.clear();
+    for (const auto& section : roomCollections()) if (section.pointer==key) folder_=key;
+    if (!toggle || !folder_.empty()) selection_.selected.clear();
+    tools_.mode=RoomTools::Mode::Artwork;
+    tools_.follow.reset();
+    tools_.vertex=-1;
+    if (key=="/environment") selection_.selected={key};
+    else selection_.selected.erase("/environment");
     if (scene_.find(key) && !selection_.selected.erase(key)) selection_.selected.insert(key);
+    if (node && node->shape && node->index>=0 && !tools_.cameraView) {
+        if (const auto* e=scene_.find(key);e && e->features) {
+            tools_.owner=key;
+            tools_.mode=RoomTools::Mode::Shape;
+            tools_.shape=*node->shape==ShapeKind::Depth ? e->features->depth : e->features->hit;
+            tools_.vertex=node->index;
+        }
+    }
+    ++generation_;
     refresh();
 }
 void VisualPanel::cancel()
 {
+    if (tools_.dragging) {
+        tools_.shape=tools_.original;
+        if (tools_.mode==RoomTools::Mode::Camera) tools_.camera.setPosition(tools_.cameraStart);
+        tools_.dragging=false;
+    }
+    if (tools_.creating) {
+        tools_.info.clear();
+        tools_.creating=false;
+        tools_.mode=RoomTools::Mode::Artwork;
+    }
     drag_ = Tool::Idle;
     resizing_.reset();
     pivotHot_ = false;
@@ -261,7 +490,7 @@ void VisualPanel::finish()
 }
 void VisualPanel::flip(bool horizontal)
 {
-    if (readOnly_ || failed_ || !selection_.common(scene_).flip || !gesture_.begin(doc_,scene_,selection_)) return;
+    if (nodeKey()!=primary() || readOnly_ || failed_ || !selection_.common(scene_).flip || !gesture_.begin(doc_,scene_,selection_)) return;
     for (auto& [key,p] : gesture_.preview) {
         if (horizontal) p.flipX = !p.flipX;
         else p.flipY = !p.flipY;
@@ -323,8 +552,10 @@ void VisualPanel::bindInput()
     if (failed_) return;
     canvas_->Bind(wxEVT_CONTEXT_MENU,[this](wxContextMenuEvent& event) {
         cancel();
-        if (event.GetPosition() != wxDefaultPosition) {
+        if (!tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && event.GetPosition() != wxDefaultPosition) {
             if (auto p = canvasPoint(*canvas_,canvas_->ScreenToClient(event.GetPosition()))) {
+                folder_.clear();
+                detail_.clear();
                 auto state = selection_;
                 state.pick(scene_,view_.document(*p),false,false);
                 if (state.selected.empty() || !selection_.selected.contains(*state.selected.begin())) {
@@ -335,23 +566,27 @@ void VisualPanel::bindInput()
             }
         }
         wxMenu popup;
-        menu(popup,primary());
+        menu(popup,nodeKey());
         PopupMenu(&popup);
     });
     canvas_->Bind(wxEVT_LEAVE_WINDOW,[this](wxMouseEvent& event) {
         if (drag_ == Tool::Idle) { pivotHot_ = false; canvas_->SetCursor(wxNullCursor); canvas_->Refresh(false); }
         event.Skip();
     });
+    canvas_->Bind(wxEVT_LEFT_DCLICK,&VisualPanel::down,this);
     canvas_->Bind(wxEVT_LEFT_DOWN,&VisualPanel::down,this);
     canvas_->Bind(wxEVT_MIDDLE_DOWN,&VisualPanel::down,this);
     canvas_->Bind(wxEVT_MOTION,&VisualPanel::motion,this);
     canvas_->Bind(wxEVT_LEFT_UP,&VisualPanel::up,this);
     canvas_->Bind(wxEVT_MIDDLE_UP,&VisualPanel::up,this);
     canvas_->Bind(wxEVT_KEY_DOWN,&VisualPanel::key,this);
-    canvas_->Bind(wxEVT_KILL_FOCUS,[this](wxFocusEvent& e) { cancel(); e.Skip(); });
-    canvas_->Bind(wxEVT_MOUSE_CAPTURE_LOST,[this](wxMouseCaptureLostEvent&) { drag_ = Tool::Idle; gesture_.cancel(); refresh(); });
+    canvas_->Bind(wxEVT_KILL_FOCUS,[this](wxFocusEvent& e) {
+        if (!tools_.creating || tools_.dragging) cancel();
+        e.Skip();
+    });
+    canvas_->Bind(wxEVT_MOUSE_CAPTURE_LOST,[this](wxMouseCaptureLostEvent&) { cancel(); refresh(); });
     canvas_->Bind(wxEVT_MOUSEWHEEL,[this](wxMouseEvent& e) {
-        if (drag_ != Tool::Idle) return;
+        if (drag_ != Tool::Idle || tools_.dragging || tools_.cameraView) return;
         const auto cursor = canvasPoint(*canvas_,e.GetPosition());
         if (!cursor) return;
         fit_ = false;
@@ -362,15 +597,28 @@ void VisualPanel::bindInput()
 
 void VisualPanel::down(wxMouseEvent& event)
 {
-    if (failed_ || drag_ != Tool::Idle || scene_.revision != sourceRevision(doc_->text) ||
+    if (failed_ || drag_ != Tool::Idle || tools_.dragging || scene_.revision != sourceRevision(doc_->text) ||
         view_.extent == Vec2{}) return;
     canvas_->SetFocus();
     const auto cursor = canvasPoint(*canvas_,event.GetPosition());
     if (!cursor) return;
     origin_ = *cursor;
     pointer_ = start_ = view_.document(origin_);
+    if (tools_.cameraView) return;
+    if (!event.MiddleDown() && geometryDown(event)) return;
     additive_ = event.CmdDown();
     drag_ = event.MiddleDown() ? Tool::Pan : activeTool_;
+    if (nodeKey()!=primary() && drag_!=Tool::Pan && drag_!=Tool::Marquee) {
+        // A click can pick artwork, but must never drag a child’s owner.
+        drag_=Tool::Idle;
+        folder_.clear();
+        detail_.clear();
+        selection_.selected.erase("/environment");
+        selection_.pick(scene_,start_,additive_,event.AltDown());
+        refresh();
+        picked_();
+        return;
+    }
     resizing_.reset();
     if ((drag_ == Tool::Move || drag_ == Tool::Scale) && !additive_ && !event.AltDown()) {
         hover(event.GetPosition());
@@ -385,6 +633,9 @@ void VisualPanel::down(wxMouseEvent& event)
             onSelection |= e.contains(start_);
         }
         if (drag_ == Tool::Move && (!onSelection || additive_ || event.AltDown())) {
+            folder_.clear();
+            detail_.clear();
+            selection_.selected.erase("/environment");
             selection_.pick(scene_,start_,additive_,event.AltDown());
             picked_();
             refresh();
@@ -404,6 +655,8 @@ void VisualPanel::down(wxMouseEvent& event)
 }
 void VisualPanel::motion(wxMouseEvent& event)
 {
+    if (tools_.cameraView) return;
+    if (drag_ == Tool::Idle && geometryMotion(event)) return;
     if (drag_ == Tool::Idle) { hover(event.GetPosition()); return; }
     const auto cursor = canvasPoint(*canvas_,event.GetPosition());
     if (!cursor) { cancel(); return; }
@@ -420,7 +673,9 @@ void VisualPanel::motion(wxMouseEvent& event)
         const auto& initial = gesture_.initial().begin()->second;
         auto& p = gesture_.preview.begin()->second;
         const auto a = start_-initial.position, b = pointer_-initial.position;
-        const auto inverse = initial.transform().inverse();
+        auto visible=initial;
+        visible.scale=visible.scale*scene_.find(gesture_.initial().begin()->first)->perspective;
+        const auto inverse = visible.transform().inverse();
         if (!inverse) return;
         if (drag_ == Tool::Rotate) {
             if (length(a)>0 && length(b)>0)
@@ -448,7 +703,8 @@ void VisualPanel::motion(wxMouseEvent& event)
             }
             if (resizing_) {
                 p.position = initial.position;
-                p.position += fixed - p.transform().apply(inverse->apply(fixed));
+                visible.scale=p.scale*scene_.find(gesture_.initial().begin()->first)->perspective;
+                p.position += fixed - visible.transform().apply(inverse->apply(fixed));
             }
         }
     }
@@ -456,6 +712,7 @@ void VisualPanel::motion(wxMouseEvent& event)
 }
 void VisualPanel::up(wxMouseEvent& event)
 {
+    if (tools_.dragging) { geometryUp(event); return; }
     if (drag_ == Tool::Idle) return;
     motion(event);
     if (drag_ == Tool::Idle) return;
@@ -467,6 +724,9 @@ void VisualPanel::up(wxMouseEvent& event)
         refresh();
     }
     if (drag_ == Tool::Marquee) {
+        folder_.clear();
+        detail_.clear();
+        selection_.selected.erase("/environment");
         selection_.marquee(scene_,start_,pointer_,additive_);
         picked_();
         refresh();
@@ -477,6 +737,10 @@ void VisualPanel::up(wxMouseEvent& event)
 }
 void VisualPanel::key(wxKeyEvent& event)
 {
+    if (tools_.cameraView) { event.Skip(); return; }
+    if (!tools_.creating && !tools_.dragging && nodeKey()!=primary() &&
+        treeKey(event.GetKeyCode(),event.CmdDown())) return;
+    if (geometryKey(event)) return;
     const auto k = event.GetKeyCode();
     if (k == WXK_ESCAPE) {
         if (drag_ == Tool::Idle) { select({}); picked_(); }
@@ -498,7 +762,7 @@ void VisualPanel::key(wxKeyEvent& event)
     else if (k == WXK_UP) step.y = -1;
     else if (k == WXK_DOWN) step.y = 1;
     else { event.Skip(); return; }
-    if (readOnly_ || !selection_.common(scene_).move || !gesture_.begin(doc_,scene_,selection_)) return;
+    if (nodeKey()!=primary() || readOnly_ || !selection_.common(scene_).move || !gesture_.begin(doc_,scene_,selection_)) return;
     gesture_.move(step * (settings_.snap != event.ShiftDown() ? float(settings_.spacing) : 1.f));
     finish();
 }
@@ -521,12 +785,17 @@ bool kit::VisualPanel::smoke(int& stage)
         if (primary() != "/objects/0" || !canEdit()) return failure(__LINE__);
         auto* fitButton = FindWindowByLabel("Fit",this);
         if (!fitButton) return failure(__LINE__);
-        const int height = fitButton->GetSize().y;
+        const int height = fitButton->GetEffectiveMinSize().y;
         for (auto* control : buttons_)
             if (control->GetSize().y != height || control->GetSize().x != buttons_[0]->GetSize().x)
                 return failure(__LINE__);
-        for (auto* control : {grid_,snap_,overlayButton_})
-            if (control->GetSize().y != height) return failure(__LINE__);
+        for (auto* control : {grid_,snap_,overlayButton_}) {
+            if (control->IsShown()) {
+                if (control->GetSize().y!=height) return failure(__LINE__);
+            } else if (control==overlayButton_ || !moreView_->IsShown() ||
+                       control->GetEffectiveMinSize().y!=height) return failure(__LINE__);
+        }
+        if (visible_<current_.size() && !more_->IsShown()) return failure(__LINE__);
         for (auto* control : {buttons_[1],buttons_[2],buttons_[0]}) {
             wxCommandEvent click(wxEVT_TOGGLEBUTTON,control->GetId());
             click.SetEventObject(control);
@@ -551,14 +820,59 @@ bool kit::VisualPanel::smoke(int& stage)
                 std::array{grid_->GetValue(),snap_->GetValue(),overlayButton_->GetValue()} != expected)
                 return failure(__LINE__);
         }
+        auto action=[this](const wxString& title) {
+            auto found=std::ranges::find(current_,title,&Command::label);
+            if (found==current_.end() || !found->enabled) {
+                std::fprintf(stderr,"Unavailable action %s. Available actions:",utf8(title).c_str());
+                for (const auto& option : current_)
+                    std::fprintf(stderr," %s%s",utf8(option.label).c_str(),option.enabled ? "" : " (disabled)");
+                std::fprintf(stderr,"\n");
+                return false;
+            }
+            auto* button=slots_.at(std::size_t(found-current_.begin()));
+            wxCommandEvent click(wxEVT_BUTTON,button->GetId());
+            click.SetEventObject(button);
+            button->GetEventHandler()->ProcessEvent(click);
+            return true;
+        };
+        if (!RoomEdit(doc_,selection_).light(owner_,"","day","Design.png",true)) return failure(__LINE__);
+        sync(false);
+        revealNode(lightingNode);
+        if (current_.size()!=1 || current_.front().label!="Add Light Map...") return failure(__LINE__);
+        const auto beforePreview=doc_->text;
+        const auto dayNode=std::string(lightingNode)+"/day";
+        revealNode(dayNode);
+        if (previewMap()!="day" || tools_.previewLight || current_.size()!=2) return failure(__LINE__);
+        revealNode(cameraNode);
+        if (!previewMap().empty()) return failure(__LINE__);
+        revealNode(dayNode);
+        if (!action("Preview Map")) return failure(__LINE__);
+        revealNode(cameraNode);
+        if (previewMap()!="day" || doc_->text!=beforePreview || !owner_.undo()) return failure(__LINE__);
+        sync(false);
+        if (!previewMap().empty() || doc_->modified()) return failure(__LINE__);
+        revealNode(perspectiveNode);
+        if (!action("New Linear Scale Map") || nodeKey()!=mapNode || !doc_->modified()) return failure(__LINE__);
+        revealNode(pointKey(mapNode,0));
+        auto sourceMap=doc_->text;
+        if (!treeKey(WXK_DELETE,false) || sourceMap!=doc_->text || !owner_.undo()) return failure(__LINE__);
+        sync(false);
+        revealNode(walks);
+        if (primary()!=walks || !selected().empty() || current_.size()!=2 ||
+            !action("Test Navigation") || !action("Strict") || !tools_.nearest ||
+            !action("Nearest Reachable") || !action("Done") || !action("Draw Walkable Area") ||
+            !tools_.creating || !action("Cancel") || primary()!=walks || doc_->modified()) return failure(__LINE__);
+        select("/objects/0");
+        if (visibility_.size()!=9 || buttons_[3]->GetPosition().x>=buttons_[1]->GetPosition().x ||
+            buttons_[4]->GetPosition().x>=buttons_[1]->GetPosition().x) return failure(__LINE__);
         // Exercise a non-contiguous set of tools without adding a new room editor.
         for (auto& item : scene_.elements) if (item.pointer == primary()) {
             const auto saved = item.capabilities;
             item.capabilities = {.move=true,.rotate=true};
             refresh();
-            if (flipX_->IsEnabled() || flipY_->IsEnabled() || buttons_[3]->IsEnabled() || !buttons_[4]->IsEnabled()) return failure(__LINE__);
+            if (std::ranges::any_of(current_,[](const auto& c){return c.label.StartsWith("Flip") && c.enabled;}) || buttons_[3]->IsEnabled() || !buttons_[4]->IsEnabled()) return failure(__LINE__);
             select("/layers/0",true);
-            if (!canEdit() || flipX_->IsEnabled() || buttons_[4]->IsEnabled()) return failure(__LINE__);
+            if (!canEdit() || std::ranges::any_of(current_,[](const auto& c){return c.label.StartsWith("Flip") && c.enabled;}) || buttons_[4]->IsEnabled()) return failure(__LINE__);
             item.capabilities = {};
             select("/objects/0");
             if (canEdit() || !canModifyEntries()) return failure(__LINE__);
@@ -576,6 +890,79 @@ bool kit::VisualPanel::smoke(int& stage)
             e.SetPosition({wxRound(double(v.x)/scale),wxRound(double(v.y)/scale)});
             return e;
         };
+        // Geometry uses the same framebuffer mapping as artwork. Exercise
+        // cancellation and a complete local rectangle drag at two zooms.
+        {
+            const auto view=view_;
+            const bool snap=settings_.snap;
+            settings_.snap=false;
+            const auto source=doc_->text;
+            if (!action("Add Depth Line")) return failure(__LINE__);
+            for (auto point : {Vec2{40,40},Vec2{46,44},Vec2{50,42}}) {
+                auto press=event(wxEVT_LEFT_DOWN,point);
+                down(press);
+            }
+            if (!action("Undo Last Point") || !action("Finish") || !doc_->modified() ||
+                !doc_->text.contains("depth_line") || nodeKey()!="/objects/0/depth_line" || !action("Done"))
+                return failure(__LINE__);
+            const std::string line="/objects/0/depth_line";
+            select(line);
+            if (!action("Edit on Canvas")) return failure(__LINE__);
+            revealNode(pointKey(line,0));
+            if (!action("Insert Point") || tools_.shape.points.size()!=3 || nodeKey()!=pointKey(line,1)) return failure(__LINE__);
+            if (!treeKey(WXK_DELETE,false) || tools_.shape.points.size()!=2) return failure(__LINE__);
+            if (!treeKey(WXK_DELETE,false) || tools_.shape.points.size()!=2 || !action("Done")) return failure(__LINE__);
+            select(line);
+            wxMenu child;
+            menu(child,line);
+            if (child.FindItem("Delete")==wxNOT_FOUND || child.FindItem("Delete Elements...")!=wxNOT_FOUND)
+                return failure(__LINE__);
+            applySetting(RoomEdit(doc_,selection_).geometry(owner_,primary(),ShapeKind::Depth,nullptr),primary());
+            if (doc_->text.contains("depth_line")) return failure(__LINE__);
+            for (int i=0;i<4;++i) if (!owner_.undo()) return failure(__LINE__);
+            sync(false);
+            select("/objects/0");
+            picked_();
+            if (doc_->text!=source) return failure(__LINE__);
+            for (float factor : {1.f,1.3f}) {
+                view_.zoom=view.zoom*factor;
+                beginShape(ShapeKind::Hit,true,true);
+                auto a=event(wxEVT_LEFT_DOWN,{40,40});
+                auto b=event(wxEVT_MOTION,{50,52});
+                auto c=event(wxEVT_LEFT_UP,{50,52});
+                down(a);
+                motion(b);
+                if (doc_->text!=source || !tools_.dragging) return failure(__LINE__);
+                cancel();
+                up(c);
+                if (doc_->text!=source) return failure(__LINE__);
+                beginShape(ShapeKind::Hit,true,true);
+                down(a);
+                motion(b);
+                up(c);
+                auto* e=scene_.find("/objects/0");
+                if (!e || !e->features || e->features->hit.points.size()!=2 ||
+                    length(e->features->hit.points[0]-Vec2{2,2})>1 ||
+                    length(e->features->hit.points[1]-Vec2{12,14})>1 || !owner_.undo()) return failure(__LINE__);
+                sync(false);
+                select("/objects/0");
+                picked_();
+                if (doc_->text!=source) return failure(__LINE__);
+            }
+            settings_.snap=snap;
+            view_=view;
+            auto* camera=dynamic_cast<wxToggleButton*>(FindWindowByLabel("Camera view",this));
+            if (!camera) return failure(__LINE__);
+            for (bool on : {true,false}) {
+                camera->SetValue(on);
+                wxCommandEvent click(wxEVT_TOGGLEBUTTON,camera->GetId());
+                click.SetEventObject(camera);
+                camera->GetEventHandler()->ProcessEvent(click);
+                verifyCanvasFrame(*canvas_);
+                if (tools_.cameraView!=on || view_.center!=view.center || view_.zoom!=view.zoom ||
+                    primary()!="/objects/0" || doc_->text!=source) return failure(__LINE__);
+            }
+        }
         // The allocating wx window can already be larger than its X drawable.
         const CanvasMapping split{{400,300},{600,300},{100,100},2,false};
         if (split.project({100,75}) != Vec2{0,25} || split.project({300,225}) != Vec2{100,75})

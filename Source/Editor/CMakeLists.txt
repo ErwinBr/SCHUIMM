@@ -1,6 +1,6 @@
-add_library(schuimm_editor STATIC Composition.cpp Preview.cpp Visual.cpp Process.cpp Events.cpp Build.cpp Script.cpp Project.cpp Preferences.cpp Authoring.cpp Validation.cpp Inventory.cpp Documents.cpp Transactions.cpp)
+add_library(schuimm_editor STATIC Geometry.cpp Environment.cpp Composition.cpp Preview.cpp Visual.cpp Process.cpp Events.cpp Build.cpp Script.cpp Project.cpp Preferences.cpp Authoring.cpp Validation.cpp Inventory.cpp Documents.cpp Transactions.cpp)
 add_library(Schuimm::Editor ALIAS schuimm_editor)
-target_link_libraries(schuimm_editor PUBLIC Schuimm::FileSystem PRIVATE Schuimm::Room Schuimm::ScriptLexer Schuimm::AdventureApi Schuimm::GameResource Schuimm::ResourceJson)
+target_link_libraries(schuimm_editor PUBLIC Schuimm::FileSystem PRIVATE Schuimm::Graphics Schuimm::Room Schuimm::ScriptLexer Schuimm::AdventureApi Schuimm::GameResource Schuimm::ResourceJson)
 schuimm_configure_target(schuimm_editor)
 
 file(READ "${PROJECT_SOURCE_DIR}/cmake/Export/Info.plist.in" PLIST)

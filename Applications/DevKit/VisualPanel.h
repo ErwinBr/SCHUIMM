@@ -1,4 +1,5 @@
 #pragma once
+#include "RoomTools.h"
 #include "Canvas.h"
 #include <chrono>
 #include "Design.h"
@@ -30,10 +31,13 @@ public:
     bool resumeSmoke(const std::function<void()>& activate);
     void select(const std::string& key, bool toggle = false);
     std::string primary() const;
+    std::string nodeKey() const;
+    bool treeKey(int key,bool command);
     const auto& selected() const { return selection_.selected; }
     wxString properties() const;
     bool canModifyEntries() const;
-    bool canEdit() const { return !readOnly_ && !failed_ && selection_.common(scene_).numeric(); }
+    bool navigateGeometry(const std::string& pointer);
+    bool canEdit() const { return nodeKey()==primary() && !tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && !readOnly_ && !failed_ && selection_.common(scene_).numeric(); }
     int flag(const std::string& key, bool lock) const;
     void toggleFlag(const std::string& key, bool lock);
     using ChangeField = std::function<void(const std::string&,const wxVariant&)>;
@@ -52,6 +56,53 @@ public:
     bool smoke(int& stage);
     bool unavailable() const { return failed_; }
 private:
+    RoomTools tools_;
+    visual::RoomTree nodes_;
+    std::string detail_;
+    std::string previewMap() const;
+    void revealNode(const std::string&);
+    void editNode(bool rename);
+    void changeScalePoint(bool remove);
+    void manageLight(bool remove);
+
+    void resetRoom();
+    void setScale(const visual::RoomEdit&,const schuimm::json::Json&);
+    struct Command {
+        wxString label;
+        std::function<void()> run;
+        bool enabled;
+        wxString section;
+        bool toolbar;
+        void append(wxMenu&) const;
+    };
+    using Commands = std::vector<Command>;
+    Commands commands(const std::string& group, bool toolbar);
+    void environmentCommands(Commands&,bool toolbar);
+    void pointCommands(Commands&,const visual::Shape&,const wxString& section);
+    void updateActions();
+    void fitActions();
+    wxBoxSizer* firstRow_ = nullptr;
+    wxButton* moreView_ = nullptr;
+    wxBoxSizer* secondRow_ = nullptr;
+    wxBoxSizer* actions_ = nullptr;
+    wxButton* more_ = nullptr;
+    std::vector<wxButton*> slots_;
+    Commands current_;
+    std::size_t visible_ = 0;
+    std::vector<std::pair<wxToggleButton*,bool*>> visibility_,effects_;
+    std::string folder_;
+    bool showingOverlays() const { return overlays_ || tools_.mode!=RoomTools::Mode::Artwork; }
+    void beginShape(visual::ShapeKind,bool rectangle,bool create);
+    void saveShape();
+    void switchMode(RoomTools::Mode);
+    bool geometryDown(wxMouseEvent&);
+    bool geometryMotion(wxMouseEvent&);
+    bool geometryKey(wxKeyEvent&);
+    void geometryUp(wxMouseEvent&);
+    void drawTools(schuimm::Renderer2D&,const Scene&,const schuimm::Transform2D&);
+    void applySetting(schuimm::Status,std::string target={});
+    ChangeField geometryFields(wxPropertyGrid&,const visual::Shape* shape=nullptr);
+    ChangeField environmentFields(wxPropertyGrid&,const visual::RoomNode&);
     struct Artwork;
     std::shared_ptr<Artwork> art_;
     Session& owner_;
@@ -81,13 +132,15 @@ private:
     wxWindow* canvas_ = nullptr;
     wxToggleButton *grid_ = nullptr, *snap_ = nullptr, *overlayButton_ = nullptr;
     wxStaticText* status_ = nullptr;
-    wxButton *flipX_ = nullptr, *flipY_ = nullptr;
+
     enum class Action { Rename, Duplicate, Delete, Copy, Paste };
     void perform(Action action);
+    void roomAction(Action action);
     std::uint64_t generation_ = 0;
+    void publishDeletion(schuimm::Result<schuimm::editor::visual::Keys> result);
     void publish(schuimm::Result<schuimm::editor::visual::Keys> result, bool focus = true);
     void previewOptions();
-    wxButton *play_ = nullptr;
+    void playback();
     bool playing_ = false, suspended_ = false;
     std::chrono::steady_clock::time_point lastFrame_;
     wxTimer poll_{this};

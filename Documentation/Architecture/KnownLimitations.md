@@ -20,6 +20,12 @@ engine class rather than to what a game sees, the class is named.
   Ogg Vorbis music and long recordings stream, decoded a little at a time on the main thread
   ([Audio.md](Audio.md#streaming)).
 
+## DevKit room preview
+
+* [Visual authoring](../DevKit/VisualAuthoring.md) edits room geometry in the ordinary canvas. Camera view is for inspection. Use the preview fields there for numeric camera movement. Placement-specific hit areas are editable. Actor speech, approach directions and perspective participation come from the reusable actor resource.
+* Navigation tests calculate a path without simulating walking or dispatching scripts. Use playtesting for gameplay picking and speech. Map overlays use a 48 by 48 sample grid. Appearance evaluation uses the original map. Missing or invalid maps use a neutral preview until repaired. Images are selected from assets and painted externally.
+* Interface, inventory, reusable actor and media authoring remain later stages. Animation timelines belong to Milestone 8.
+
 ## Rendering
 
 * One blend mode (premultiplied "over"). No additive, multiply or masking modes, no custom

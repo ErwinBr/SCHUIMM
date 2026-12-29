@@ -1,4 +1,5 @@
-#include "Editor/Preview.h"
+#include "Editor/Geometry.h"
+#include "Room/EntityDepth.h"
 #include "Editor/Inventory.h"
 #include "Core/Text/ColorCode.h"
 #include "Room/AppearanceLoader.h"
@@ -52,14 +53,14 @@ Transform2D Placement::transform() const
 }
 bool Element::contains(Vec2 point) const
 {
-    const auto inv = placement.transform().inverse();
+    const auto inv = artworkTransform().inverse();
     if (!inv) return false;
     const auto p = inv->applyChecked(point);
     return p && p->x >= offset.x && p->y >= offset.y && p->x <= offset.x+size.x && p->y <= offset.y+size.y;
 }
 std::array<Vec2,4> Element::corners() const
 {
-    const auto t = placement.transform();
+    const auto t = artworkTransform();
     return {t.apply(offset), t.apply(offset+Vec2{size.x,0}), t.apply(offset+size), t.apply(offset+Vec2{0,size.y})};
 }
 bool Element::intersects(Vec2 a, Vec2 b) const
@@ -149,8 +150,7 @@ void readArtwork(Element& e, const Json& value, const Index& index)
     } else {
         const auto dims = it->second.dimensions;
         e.size = {static_cast<float>(dims.width), static_cast<float>(dims.height)};
-        if (field("depth_line") || field("light_map_enabled") || field("perspective_scale"))
-            e.note = "Static preview uses scalar depth, manual scale and unlit artwork.";
+
     }
 }
 }
@@ -187,15 +187,25 @@ Scene readRoom(const Session& session, const std::string& path)
             value.erase("id");
             e.signature = sourceRevision(value.dump());
             if (e.collection == "/layers" || e.collection == "/objects" || e.collection == "/actors") {
+                readFeatures(e,value);
                 readArtwork(e,value,session.index());
+                for (auto k : {"interaction","speech","depth_line","parallax","zoom_factor","perspective_scale"})
+                    value.erase(k);
+                value.erase("hit_area");
+                value.erase("light_map_enabled");
+                value["id"] = e.id;
                 if (e.write && e.form != Form::Sprite && e.form != Form::Marker) {
-                    if (auto status = resources.resolve(e,list[i]); !status) {
+                    if (auto status = resources.resolve(e,value); !status) {
                         e.placeholder = true;
                         e.note = status.error().message;
+                    } else if (e.form==Form::Actor && e.features) {
+                        if (list[i].contains("hit_area")) e.features->hit=shapeOf(list[i].at("hit_area"),ShapeKind::Hit);
+                        if (list[i].contains("light_map_enabled") && list[i].at("light_map_enabled").is_boolean())
+                            e.features->lit=list[i].at("light_map_enabled").get<bool>();
                     }
                 }
             }
-            else e.note = "Use Properties or JSON for this element.";
+            else readFeatures(e,value);
         }
     }
     return result;
@@ -205,19 +215,6 @@ const Element* Scene::find(std::string_view key) const
     auto it = std::ranges::find(elements,key,&Element::pointer);
     return it == elements.end() ? nullptr : &*it;
 }
-std::vector<const Element*> Scene::order() const
-{
-    std::vector<const Element*> result;
-    for (const auto& e : elements) if ((e.write || e.placeholder || !e.artwork.empty()) && e.visible) result.push_back(&e);
-    std::ranges::sort(result,[this](const Element* a, const Element* b) {
-        return room::sceneDepthBefore(a->depth.value_or(a->placement.position.y),
-                                      static_cast<std::size_t>(a-elements.data()),
-                                      b->depth.value_or(b->placement.position.y),
-                                      static_cast<std::size_t>(b-elements.data()));
-    });
-    return result;
-}
-
 void Selection::reconcile(const Scene& before, const Scene& after)
 {
     if (before.revision == after.revision || (selected.empty() && hidden.empty() && locked.empty())) return;
@@ -276,7 +273,7 @@ Capabilities Selection::common(const Scene& scene) const
 
 void Selection::pick(const Scene& scene, Vec2 point, bool toggle, bool cycle)
 {
-    auto order = scene.order();
+    auto order = scene.order(nullptr,hidden);
     std::vector<std::string> hits;
     for (auto i = order.rbegin(); i != order.rend(); ++i)
         if (!hidden.contains((*i)->pointer) && !locked.contains((*i)->pointer) && (*i)->contains(point))
@@ -366,6 +363,12 @@ Status Gesture::commit(Session& session)
                 auto standard = decoder.parse(std::as_bytes(std::span(expected->at(key))));
                 if (!supplied || !standard || *supplied != *standard)
                     return makeError(ErrorCode::InvalidArgument,"Invalid placement encoding.");
+            }
+            if (e.depth && e.features && !e.features->depth.points.empty() && next.position.y != e.placement.position.y) {
+                const auto depth = room::EntityDepth::authored(e.depth,true,e.placement.position.y).reference(true,next.position.y);
+                if (std::abs(depth) > room::maxEntityDepth)
+                    return makeError(ErrorCode::InvalidArgument,"Move would exceed the depth limit.");
+                change->second["depth"] = Json(depth).dump();
             }
             ++verified;
         }

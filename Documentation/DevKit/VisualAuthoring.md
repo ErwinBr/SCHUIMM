@@ -1,11 +1,11 @@
 # Visual authoring in the DevKit
 
-Milestone 7 Part II adds room composition. Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
+Milestone 7 Part III extends room composition with geometry and environment controls. Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
 
 ## Compose a room
 
 1. Import artwork with **Import Files** in File Explorer. Keep animation, sheet, rig and actor dependencies at the paths used by their definitions. To use text, declare a font under **Fonts** in Project Explorer.
-2. Right-click a room and choose **Add Room Element**, right-click **Layers**, **Objects** or **Actors**, or open **Elements** in Design. Choose a type and the corresponding asset. A background is an ordinary layer. For an animation choose a clip. The editor creates a logical animation called `idle` and uses it as the initial animation.
+2. Right-click a room and choose **Add Room Element**, right-click **Layers**, **Objects** or **Actors**, or select one of those folders and use the second toolbar row in Design. Choose a type and the corresponding asset. A background is an ordinary layer. For an animation choose a clip. The editor creates a logical animation called `idle` and uses it as the initial animation.
 3. Enter a unique identifier and an anchor position. Layers and objects share IDs. Actors use a separate namespace and can share an actor resource. Position, facing and initial animation belong to the placement. Editing them leaves the actor resource unchanged.
 4. In the workspace **Properties** pane, expand **Transform** for position, scale, rotation and static pivot. Edit tint and opacity under **Appearance**. Set **Depth** or remove the override to return to automatic ordering. **Block picking** on a layer affects gameplay. Layers have no interaction handlers.
 5. Save, reopen and playtest to check the composed room in the game camera.
@@ -18,7 +18,7 @@ The position is the drop point in room coordinates. Snap uses the current grid s
 
 ### Edit room entries
 
-Right-click an element to act on the selection. Right-click a collection to add elements of its type or paste compatible entries. Use **Elements** or right-click empty canvas space for room-wide creation commands. Rename with F2, duplicate with Cmd/Ctrl+D, copy or paste with Cmd/Ctrl+C or V, and delete with Delete or Backspace on the canvas. Check scripts when renaming or deleting. The editor cannot safely infer dynamic references and leaves script text alone.
+Right-click an element to act on the selection. Right-click a collection to add elements of its type or paste compatible entries. Right-click empty canvas space for room-wide creation commands. Rename with F2, duplicate with Cmd/Ctrl+D, copy or paste with Cmd/Ctrl+C or V, and delete with Delete or Backspace on the canvas. Check scripts when renaming or deleting. The editor cannot safely infer dynamic references and leaves script text alone.
 
 The room clipboard stays in the current project. Paste and duplicate generate unique IDs and offset positions by 16 pixels on each axis. A group counts as one undo step. The **Properties** pane shows the fields shared by a selection. Leave mixed fields untouched to preserve differences. To clear mixed depth values choose **Remove for all**. Use the **Properties** view inside the document tab for detailed animation mappings, channel configuration and other existing fields.
 
@@ -36,7 +36,7 @@ For text, choose the game font by declaration and pixel size. Change the size in
 
 Open a supported room to start in **Design**. The frame marks the authored room size. You can pan beyond it to find artwork. **Properties** exposes the structured resource and **JSON** exposes the text. Switching views keeps the same document, saved baseline, modified marker and history. The DevKit never saves or reformats a room just because you switch views. Other resource types keep their existing editors.
 
-Expand the room in **Project Explorer** to see Layers, Objects, Actors, Walkable Areas and Regions. The lists follow the authored arrays. The canvas draws supported artwork in ascending scalar depth, falling back to position Y, with stable order for ties. Hierarchy position does not change depth. Filter by element name or room. File Explorer continues to show files, including the owning room and the actual image assets.
+Expand the room in **Project Explorer** to see Layers, Objects, Actors, Walkable Areas, Regions and Environment. The lists follow the authored arrays. The runtime scene composer combines stable scalar depth ordering with position-dependent depth lines. Hierarchy position does not change depth. Filter by element name or room. File Explorer continues to show files, including the owning room and the actual image assets.
 
 Select an element to activate its room tab and inspect it in the workspace Properties pane. Use the context menu to visit the structured property or locate the owning file. A missing ID gets a temporary label. Selecting a child never creates a file or a separate document. File operations apply to files. Use the element commands for room contents and File Explorer for the file itself.
 
@@ -47,7 +47,7 @@ Select an element to activate its room tab and inspect it in the workspace Prope
 | Navigate | Middle-drag or choose Pan. Wheel zooms around the pointer. − and + zoom around the centre. Fit follows the room bounds. 100% sets one document pixel per rendering pixel. The status line reports size, zoom and selection count. |
 | Align | Grid and Snap are independent. Spacing accepts 1–4096 document pixels. At low zoom the display skips grid lines. Shift inverts snapping for a move or arrow nudge. |
 | Move | Drag in Move or nudge with arrows by one pixel or a grid step. A snapped drag aligns the first selected JSON pointer in lexical order. The same delta applies to every selected position. Free drags retain fractional positions. |
-| Choose a tool | The five icons are Move, Marquee, Pan, Scale and Rotate. The selected tool stays pressed. **Overlays** controls the visibility and hit testing of selection handles. |
+| Choose a tool | The five icons are Move, Scale, Rotate, Marquee and Pan. The selected tool stays pressed. **Overlays** controls the visibility and hit testing of selection handles. |
 | Resize | In Move or Scale, drag a corner to keep the aspect ratio. Side handles resize along the local X or Y axis. Hold Shift to keep proportions while dragging a side or using Scale. The opposite handle stays fixed. The cursor indicates the resize direction. |
 | Set a pivot | With one static sprite selected in Move or Scale, drag the red cross. It turns white under the pointer. The editor updates both position and pivot so the artwork stays in place. If a handle coincides with the pivot it appears slightly farther out. Editing Pivot X or Y numerically keeps position fixed instead. |
 | Rotate or mirror | Drag in Rotate to turn around the anchor. Positive angles are clockwise. Flip X and Flip Y mirror around the anchor. |
@@ -63,13 +63,74 @@ Design uses the engine renderer for PNGs, animation frames, single-sprite and ri
 
 **Play** starts elapsed-time playback and changes to **Pause**. **Preview** temporarily selects an animation or actor facing for one element. **Restart** restores authored playback from the beginning. Pausing lets you inspect a pose. Switching tabs pauses the animation clock. Returning to an unchanged room continues from the previous pose, excluding time spent in other tabs. Room or dependency edits may restart playback. Preview controls create no history and dispatch no scripts, lifecycle callbacks or animation events.
 
-The preview shows scalar depth, manual scale and unlit artwork. It preserves depth lines, parallax, zoom factors and environment flags. Use playtesting for camera motion, position-dependent ordering, lighting, perspective and gameplay picking. Geometry and environment tools belong to Part III.
+Design evaluates camera projection in Camera view and uses room coordinates otherwise. Both views use the same depth composer as the game. If boundaries contradict each other, Problems identifies the conflict and the engine applies its deterministic fallback. Edit the lines or split the scenery. Playtest to check gameplay picking, walking, speech and script behaviour.
 
 A crossed rectangle marks pending or unavailable artwork. Check **Problems** and the selected element's properties. Missing images have a provisional 32 × 32 footprint. You can still rename the object, adjust depth and opacity, or replace its image. If several animation files are missing, repair them one at a time. A replacement must provide the clips you assign to it. An invalid transform disables transform tools. You can still select the entry in Project Explorer, repair independent fields or delete it. Undo restores a deleted entry, including malformed data. New entries, duplicates and pasted entries require valid artwork and settings. Resolve outstanding errors before building.
 
 If a room exceeds the preview budget, hide some artwork with the eye in Project Explorer. Visible artwork gets priority and the preview retries budget-limited entries automatically. Editor visibility does not change the compiled room.
 
 Invalid room size is flagged. Syntactically invalid or unsupported source opens in JSON and blocks visual writes. Resolve missing documents and external conflicts before transforming. If graphics fail, switch to Properties or JSON, correct the graphics issue and reopen the tab.
+
+## Draw and edit geometry
+
+Select **Walkable Areas** or **Regions** in Project Explorer, even when the folder is empty. The second toolbar row offers drawing commands for that collection. Select an existing area to see its coordinates and choose **Edit Shape** to work on its handles. Return to the collection to draw another area.
+
+The first row groups transform tools, selection and panning, zoom, grid settings and Camera view. The second starts with **Overlays** and nine visibility buttons for walkable areas, regions, hit areas, depth lines, interaction points, speech points, camera bounds, the scale map and the light map. Hover for names. Turning off Overlays preserves individual preferences. Editing temporarily reveals the geometry required for that operation. The eye and lock beside an area or folder affect only this editor tab.
+
+Actions to the right follow the selection or current operation. Use **…** for controls that do not fit. The toolbar stays two rows high. Properties shows values for the selected item. Use the toolbar to create or edit shapes and the Project Explorer context menu to manage them. F2 renames supported items. Delete removes an authored item from the open room. Containers stay in place, even when empty. Save writes the change to the room file. Undo reverses it.
+
+* **Polygons** — Click each vertex in order. Click the first vertex again, choose **Finish** or press Return. Backspace removes the last point while drawing. Give the area a unique identifier. The engine closes polygons automatically.
+* **Rectangles** — Drag between opposite corners. Drag a corner handle to change two dimensions or a midpoint handle to change one. Width and height must stay positive.
+* **Existing shapes** — Drag a handle to move a vertex. Drag the interior or an edge to move the shape. Double-click or Alt-click an edge to insert a vertex. Click a vertex and press Delete to remove it. Enter precise coordinates in Properties. Snap uses room pixels and Shift reverses it for a drag.
+* **Corrections** — Invalid points are highlighted. Correct the draft or press Escape to discard it. Escape also cancels a drag. A completed valid change creates one undo step. Choose **Done** or a transform tool to leave geometry mode.
+* **Manage areas** — Use the area context menu to rename, duplicate or delete. A duplicate starts in the same position. Move it after naming it. Check script references after renaming or deleting.
+
+Walkable polygons must be simple and inside the room. They may touch or overlap. Their union defines the walking domain. Arrange several polygons around a gap to leave an island inaccessible. Rectangular and polygonal regions can extend outside the room and have no built-in behaviour. The editor creates no script handlers.
+
+### Test a route
+
+Select **Walkable Areas** and choose **Test Navigation** and click a start and a destination. To start at an actor's authored ground point, select the actor and choose **Test Route From Actor**. The next click supplies the destination. The policy button shows the current policy. Click it to switch between **Strict** and **Nearest Reachable**. **Reset** clears the route and **Done** exits the test. Strict reports a destination outside the connected walking area as unreachable. Nearest Reachable finds a point in the start component. A start outside the domain is always invalid.
+
+The start uses the selection colour. The requested destination uses the warning colour. A larger success marker identifies the resolved destination, with smaller points along the path. The status line gives the result and length in room pixels. A new pair replaces the previous test. No actor moves. The path disappears while changed geometry is being processed.
+
+### Edit geometry attached to an element
+
+Select an object, layer or actor to inspect its transform, appearance and geometry summary. The toolbar offers additions supported by that placement. Expand the owner to select existing geometry. Choose **Edit on Canvas** to drag it. Polygon and depth line branches reveal numbered points when expanded. Select a point to highlight its handle and edit its coordinates in Properties. Picking a handle also selects its point in the tree. Rectangles use position and size. **Insert Point** splits an adjacent segment. **Delete Point** leaves at least three polygon vertices or two depth points. The following positions are stored relative to their owner.
+
+| Command | Coordinates and behaviour |
+|---|---|
+| Add Hit Area or Create Hit Area Override | Points are local to the object position or actor ground point. The editor reverses the displayed scale and rotation for you. Object flips affect the area. An actor changing facing does not mirror it. Remove the override to restore inherited or automatic picking. The editor still selects artwork independently of gameplay picking. |
+| Add Depth Line | Place two or more points from left to right and press Return. X is relative to the anchor. Y is relative to the reference depth. Artwork rotation, mirroring and scale leave this boundary unchanged. Edit the reference in Properties, or clear it for automatic position Y. Moving a lined element moves its explicit reference too. A scalar override without a line stays absolute. |
+| Add Interaction | Click or drag the approach marker. Set the approaching actor's final facing in Properties. Clear the offset or choose the default direction to remove just that setting. An object uses room-pixel offsets. Actors inherit facing-specific approaches from the actor resource. |
+| Add Speech Offset | Click or drag the speech marker or enter an offset. Removing it restores automatic positioning above the current artwork. Speech offsets follow effective scale and projection independently of flips and rotation. Text size is independent of perspective. |
+
+An inherited actor hit area, interaction or speech setting is labelled in Properties. Create a placement hit override to customize just one actor. Reusable actor settings belong to the actor resource. An approach outside the walking domain remains where you placed it. Use a route test to check reachability.
+
+## Camera and environment
+
+Select **Environment** beneath a room for an overview, the effect toggles and **Sample Under Pointer**. Expand it to see **Camera**, **Perspective** and **Lighting**. These branches are always available. Opening or expanding them creates no room settings. Their children represent authored data inside the room. File Explorer continues to show the room and its image files.
+
+### Camera
+
+Select **Camera**. The initial position is a requested centre in room pixels. The effective centre reflects room bounds and the game's virtual resolution. Zoom changes the visible rectangle. Dead zone X and Y are half extents in virtual-screen pixels. Smoothing zero follows immediately.
+
+1. Choose **Move Camera**. Drag the frame, click outside it to centre it there, or edit the Preview Camera fields. The ordinary viewport can still pan with the middle button.
+2. Toggle **Camera view** to see the virtual screen. The editor preserves the ordinary viewport and disables projected canvas drags. Change the preview position or zoom in Properties to compare foreground and background motion. The renderer uses the game pixel-snap policy, both parallax axes and the exponential zoom factor of each entity.
+3. For a following preview, turn Camera view off, choose **Follow Target**, then drag a target. Inspect the dead zone and response. No authored actor moves.
+4. **Reset Preview** restores the initial camera. **Apply to Room** writes the requested centre and zoom together. The initial smoothing and dead zone are retained. The change is undoable. Use **Restore Defaults** in the Camera context menu to remove the saved camera settings.
+
+### Perspective and lighting
+
+Select **Perspective** to create a scale map. A room can have one. Select the map to **Replace Scale Map** or press Delete to restore 100% scale.
+
+* **New Linear Scale Map** creates two guides. Select **Linear Scale Map** to **Add Scale Point**. Expand it and select a point to edit Y and Scale (%) in Properties. Delete leaves at least two points. Y must strictly increase. Scale may rise or fall. **Show Scale Map** displays guides and a graph whose horizontal extent represents the largest authored scale. Values clamp at the ends.
+* **New Texture Scale Map** checks an existing PNG for grayscale. Select the map to change the image or minimum and maximum scales. Black gives the minimum and white gives the maximum. Check the effective size as you drag participating artwork. An actor's resource controls its participation. Objects and layers opt in individually.
+
+Select **Lighting** to **Add Light Map**. Expand Lighting to see each named map. Use F2 to rename a map, change its image in Properties or press Delete to remove it. The image file is kept. Renaming updates the room's entry setting. Confirming deletion of the entry map clears that setting. Check script references separately.
+
+Selecting a map previews it until you leave that node. **Preview Map** keeps that preview active in the tab. To return to the room setting, select **Lighting** and reset **Preview Light Map** in Properties. **Set as Entry Map** changes the authored **Light Map on Entry**. Scripts can change the active map during play. **Lighting Effect** controls preview lighting and **Perspective Effect** controls preview scaling. **Show Light Map** displays the map independently of the effect.
+
+Use **Sample Under Pointer** to see the room position, scale and RGB channels. The map dimensions appear in the status line. Each map spans the room regardless of its aspect ratio or resolution. The inspection overlay samples a bounded grid. The effect uses runtime bilinear sampling at each participating anchor, including single-texel axes. Lighting multiplies the authored tint and rig node tint. Neither lighting nor perspective changes the stored colour or manual scale.
 
 ## Implementation boundaries
 
@@ -83,7 +144,7 @@ See [verification](Testing.md#visual-authoring-checks) for the automated and man
 
 ## Complete Milestone 7 roadmap
 
-Parts I and II are implemented. Parts III–V remain planned.
+Parts I–III cover room authoring. Parts IV and V remain planned.
 
 ### Part I — Visual Editing Foundations
 - Shared visual editing canvas.

@@ -309,7 +309,7 @@ VisualPanel::VisualPanel(wxWindow* parent, Session& owner, std::shared_ptr<Docum
     status_ = new wxStaticText(this,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxST_ELLIPSIZE_END);
     CanvasOptions options;
     options.mappingChanged = [this](const std::optional<CanvasMapping>& mapping) {
-        if (drag_ != Tool::Idle) cancel();
+        if (drag_ != Tool::Idle || tools_.dragging || tools_.creating) cancel();
         if (!mapping) return;
         view_.extent = {float(mapping->target.width),float(mapping->target.height)};
         if (fit_) view_.fit(scene_.size,dip(16));
@@ -345,7 +345,30 @@ VisualPanel::VisualPanel(wxWindow* parent, Session& owner, std::shared_ptr<Docum
         const auto now = std::chrono::steady_clock::now();
         if (suspended_) return;
         if (!canvas_->IsShownOnScreen()) { suspend(); return; }
-        if (art_->ready() || art_->fontReady() || playing_) {
+        if (tools_.validating.valid() && tools_.validating.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+            auto checked=tools_.validating.get();
+            tools_.info.clear();
+            auto edit=std::move(tools_.pendingEdit);
+            tools_.pendingEdit.reset();
+            if (!checked) tools_.info=checked.error().message;
+            else if (!readOnly_ && edit) {
+                auto status=edit->setting(owner_,"scale_map",tools_.candidate,&*checked);
+                if (status) {
+                    auto& grey=tools_.grey;
+                    if (!grey.loading.valid()) {
+                        grey.file=checked->file;
+                        grey.stamp=checked->revision;
+                        grey.data=checked->data;
+                        grey.issue.clear();
+                    }
+                    applySetting(status,nodeKey()==perspectiveNode ? mapNode : "");
+                } else tools_.info=status.error().message;
+            }
+            refresh();
+        }
+        if (tools_.follow) tools_.camera.follow(*tools_.follow,std::chrono::duration<double>(now-lastFrame_).count(),
+                                                  tools_.env.initial.smoothing,tools_.env.initial.deadZone);
+        if (tools_.busy() || art_->ready() || art_->fontReady() || playing_) {
             if (playing_ && drag_ == Tool::Idle) {
                 const double elapsed = std::chrono::duration<double>(now-lastFrame_).count();
                 for (auto& item : scene_.elements) advance(item,elapsed);
@@ -403,6 +426,11 @@ std::vector<Problem> VisualPanel::diagnostics() const
         out.push_back(std::move(p));
     };
     if (failed_) add(failure_,{},Severity::Warning);
+    if (!tools_.cycle.empty()) add(tools_.cycle,tools_.boundary,Severity::Warning);
+    if (!tools_.grey.issue.empty()) add(tools_.grey.issue,"/scale_map/image",Severity::Warning);
+    if (!tools_.rgb.issue.empty()) add(tools_.rgb.issue,"/light_maps",Severity::Warning);
+    if (!tools_.navIssue.empty() && tools_.navIssue!="No walkable areas.")
+        add(tools_.navIssue,walks,Severity::Error);
     for (const auto& e : scene_.elements) {
         if (e.note.starts_with("Repair ") || e.note.starts_with("Expected ")) add(e.note,e.pointer,Severity::Error);
         else if (e.placeholder) add(e.note,e.pointer + (e.form == Form::Sprite ? "/sprite" : ""),Severity::Warning);
@@ -440,16 +468,31 @@ void VisualPanel::sync(bool readOnly)
         auto inputs = previewInputs(owner_,doc_->path);
         synced_ = owner_.revision();
         if (!changed && inputs == inputs_) { refresh(); return; }
-        if (!gesture_.preview.empty()) cancel();
+        if (!gesture_.preview.empty() || tools_.dragging || tools_.creating) cancel();
         inputs_ = std::move(inputs);
         auto next = read_(owner_,doc_->path);
+        auto previous=nodes_.find(nodeKey());
+        const bool env=primary()=="/environment";
         selection_.reconcile(scene_,next);
+        if (env) selection_.selected={"/environment"};
         if (next.size != scene_.size) { fit_ = true; view_.fit(next.size,dip(16)); }
         scene_ = std::move(next);
+        auto projected=roomTree(roomSource(doc_->text));
+        if (previous && previous->key!=previous->owner) {
+            auto target=nodes_.reconcile(*previous,projected,primary());
+            detail_=target==primary() ? "" : target;
+            auto nextNode=projected.find(target);
+            if (tools_.mode==RoomTools::Mode::Shape) {
+                if (!nextNode || !nextNode->shape) tools_.mode=RoomTools::Mode::Artwork;
+                tools_.vertex=nextNode ? nextNode->index : -1;
+            }
+        }
+        nodes_=std::move(projected);
+        resetRoom();
         ++generation_;
         if (!std::ranges::any_of(scene_.elements,[](const auto& e) { return e.appearance && e.appearance->player; })) {
             playing_ = false;
-            play_->SetLabel("Play");
+
         }
     }
     refresh();
@@ -465,19 +508,68 @@ Status VisualPanel::draw(Renderer2D& r)
     const auto extent = view_.extent;
     r.clear(ink(Role::Canvas));
     if (suspended_ || !doc_->model.supported || scene_.revision != sourceRevision(doc_->text)) return {};
-    bool changed = art_->reserve(scene_,selection_.hidden,owner_.index());
+    auto& t=tools_;
+    bool changed=t.pollMap();
+    auto request=[&](RoomTools::MapJob& job,std::string file,bool grey) {
+        auto it=owner_.index().find(file);
+        auto stamp=it==owner_.index().end() ? 0 : it->second.fingerprint;
+        if (job.file!=file || job.stamp!=stamp) {
+            job.data.reset();
+            job.issue.clear();
+            changed=true;
+            if (job.loading.valid()) {
+                if (job.loading.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return;
+                (void)job.loading.get();
+            }
+            job.file=file;
+            job.stamp=stamp;
+            if (file.empty()) return;
+            if (it==owner_.index().end() || it->second.kind!=Kind::Image || !it->second.issue.empty()) {
+                job.issue="Missing or unreadable map: "+file;
+                return;
+            }
+            try {
+                job.loading=std::async(std::launch::async,[project=owner_.project(),file,stamp,grey,stop=art_->stop]()->Result<RoomTools::ImageMap> {
+                    try {
+                        if (*stop) return makeError(ErrorCode::InvalidState,"Preview closed.");
+                        auto map=loadMap(project,file,stamp,grey);
+                        if (!map) return std::unexpected(map.error());
+                        return map->data;
+                    } catch (const std::bad_alloc&) {
+                        return makeError(ErrorCode::InvalidState,"Insufficient memory for environment preview.");
+                    }
+                });
+            } catch (const std::system_error&) { job.issue="Cannot start map decoder."; }
+        }
+        if (job.loading.valid() && job.loading.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
+            auto result=job.loading.get();
+            if (result) job.data=*result;
+            else job.issue=result.error().message;
+            changed=true;
+            if (t.dragging || !gesture_.preview.empty()) cancel();
+        }
+    };
+    request(t.grey,t.env.scale && t.env.scale->image ? t.env.scale->image->string() : "",true);
+    auto light=previewMap();
+    request(t.rgb,t.env.lights.contains(light) ? t.env.lights.at(light) : "",false);
+    auto evaluateRoom=[&](Scene& scene) {
+        evaluate(scene,t.scale(scene.size),t.lighting ? t.rgb.data.get() : nullptr,t.cameraView ? &t.camera : nullptr);
+    };
+    evaluateRoom(scene_);
+    changed |= art_->reserve(scene_,selection_.hidden,owner_.index());
     changed |= art_->prepare(r,owner_);
     changed |= art_->typeset(r,scene_,owner_,selection_.hidden);
-    if (changed) changed_();
     for (auto& e : scene_.elements) if (e.form == Form::Marker ||
         (e.form == Form::Text && e.appearance && e.appearance->block && e.appearance->block->size.x == 0)) {
         const float side = dip(16)/view_.zoom;
         e.size = {side/e.placement.scale.x,side/e.placement.scale.y};
         e.offset = e.size * -.5f;
     }
-    if (art_->job.valid() || art_->loading.valid() || playing_) { if (!poll_.IsRunning()) poll_.Start(30); }
+    if (t.busy() || art_->job.valid() || art_->loading.valid() || playing_) { if (!poll_.IsRunning()) poll_.Start(30); }
     else poll_.Stop();
-    const auto camera = view_.view();
+    auto display=view_;
+    if (t.cameraView) display.fit({float(t.env.screen.width),float(t.env.screen.height)},0);
+    const auto camera = display.view();
     const auto a = camera.apply({});
     const auto b = camera.apply(scene_.size);
     r.fillRect({a.x,a.y,b.x-a.x,b.y-a.y},ink(Role::Grid,.36f));
@@ -487,13 +579,17 @@ Status VisualPanel::draw(Renderer2D& r)
         for (auto& e : preview.elements) if (auto it = gesture_.preview.find(e.pointer); it != gesture_.preview.end())
             e.placement = it->second;
     }
+    if (!gesture_.preview.empty()) evaluateRoom(preview);
     const auto& visible = gesture_.preview.empty() ? scene_ : preview;
-    const auto order = visible.order();
+    std::string conflict;
+    const auto order = visible.order(&conflict,selection_.hidden,&t.boundary);
+    if (gesture_.preview.empty() && t.cycle!=conflict) { t.cycle=conflict; changed=true; }
+    if (changed) changed_();
     for (const auto* e : order) {
         if (selection_.hidden.contains(e->pointer)) continue;
         Sprite s;
         s.destination = {0,0,e->size.x,e->size.y};
-        s.transform = camera * e->placement.transform();
+        s.transform = camera * e->artworkTransform();
         if (e->form == Form::Marker || (e->appearance && e->appearance->block && e->appearance->block->size.x == 0)) {
             auto q = e->corners();
             for (auto& v : q) v = camera.apply(v);
@@ -508,7 +604,7 @@ Status VisualPanel::draw(Renderer2D& r)
             auto f = art_->fonts.find({appearance.font,appearance.pixels});
             if (f != art_->fonts.end() && f->second.font) {
                 r.setView(*s.transform);
-                drawTextBlock(r,*f->second.font,*appearance.block,e->offset,room::textPaint(*appearance.text,0,e->tint,e->opacity));
+                drawTextBlock(r,*f->second.font,*appearance.block,e->offset,room::textPaint(*appearance.text,0,e->tint,e->opacity,e->light));
                 r.resetView();
                 continue;
             }
@@ -526,7 +622,10 @@ Status VisualPanel::draw(Renderer2D& r)
                 node.flipX = part.flipX;
                 node.flipY = part.flipY;
                 node.transform = part.transform ? *s.transform * *part.transform : *s.transform;
-                node.tint = room::tintColor(e->tint,e->opacity*part.opacity,part.tint);
+                node.tint = room::tintColor(e->tint,e->opacity*part.opacity,e->light);
+                node.tint.r*=part.tint[0];
+                node.tint.g*=part.tint[1];
+                node.tint.b*=part.tint[2];
                 r.drawSprite(node);
             }
             if (complete) continue;
@@ -534,7 +633,7 @@ Status VisualPanel::draw(Renderer2D& r)
         const auto it = art_->assets.find(e->artwork);
         if (it != art_->assets.end()) s.texture = it->second.texture.get();
         if (s.texture) {
-            s.tint = {float(e->tint>>24)/255.f,float((e->tint>>16)&255)/255.f,float((e->tint>>8)&255)/255.f,e->opacity};
+            s.tint = room::tintColor(e->tint,e->opacity,e->light);
             r.drawSprite(s);
         } else {
             auto corners = e->corners();
@@ -545,15 +644,16 @@ Status VisualPanel::draw(Renderer2D& r)
             line(r,corners[1],corners[3],dip(2),c);
         }
     }
-    if (settings_.grid) {
+    if (settings_.grid && !t.cameraView) {
         const auto step = view_.gridStep(settings_.spacing,dip(10))*view_.zoom;
         for (float x = std::fmod(a.x,step); x < extent.x; x += step)
             line(r,{x,0},{x,extent.y},1,ink(Role::Grid,.68f));
         for (float y = std::fmod(a.y,step); y < extent.y; y += step)
             line(r,{0,y},{extent.x,y},1,ink(Role::Grid,.68f));
     }
-    outline(r,{a,{b.x,a.y},b,{a.x,b.y}},dip(1),ink(Role::Grid));
-    if (overlays_) for (const auto* e : order) {
+    if (!t.cameraView) outline(r,{a,{b.x,a.y},b,{a.x,b.y}},dip(1),ink(Role::Grid));
+    drawTools(r,visible,camera);
+    if (overlays_ && !t.cameraView && t.mode==RoomTools::Mode::Artwork && nodeKey()==primary()) for (const auto* e : order) {
         if (!selection_.selected.contains(e->pointer) || selection_.hidden.contains(e->pointer)) continue;
         auto q = e->corners();
         for (auto& v : q) v = camera.apply(v);
@@ -582,11 +682,177 @@ Status VisualPanel::draw(Renderer2D& r)
     }
     const auto label = wxString::Format("%d x %d px    %.1f%%    %zu selected",int(scene_.size.x),int(scene_.size.y),
                                         static_cast<double>(view_.zoom)*100,selection_.selected.size());
-    const auto message = label + (art_->job.valid() ? "    Loading artwork..." :
-        scene_.size == Vec2{} ? "    Repair room size in JSON" : playing_ ? "    Playing preview" : "    Manual scale / unlit");
+    auto message = label + (art_->job.valid() ? "    Loading artwork..." :
+        scene_.size == Vec2{} ? "    Repair room size in JSON" : playing_ ? "    Playing preview" : "");
+    if (t.mode==RoomTools::Mode::Shape)
+        message=t.creating ? "Click to add points. Enter finishes, Esc cancels." : "Drag a point or edge. Double-click an edge to insert a point. Esc exits.";
+    if (!t.info.empty()) message=text(t.info);
+    if (t.cameraView || t.mode==RoomTools::Mode::Camera || t.mode==RoomTools::Mode::Follow) {
+        auto p=t.camera.position();
+        message=wxString::Format("Camera %.1f, %.1f   Zoom %.3f",double(p.x),double(p.y),double(t.camera.zoom()));
+        if (p!=t.camera.requestedPosition()) message+="   Clamped";
+    }
+    if (primary()=="/environment" || t.mode==RoomTools::Mode::Sample) {
+        if (t.grey.data) message+=wxString::Format("   Scale %dx%d",t.grey.data->size().width,t.grey.data->size().height);
+        if (t.rgb.data) message+=text("   "+light)+wxString::Format(" %dx%d",t.rgb.data->size().width,t.rgb.data->size().height);
+    }
     if (status_->GetLabel() != message) status_->SetLabelText(message);
     return {};
 }
+void VisualPanel::drawTools(Renderer2D& r,const Scene& scene,const Transform2D& camera)
+{
+    auto& t=tools_;
+    auto rect=[&](Vec2 a,Vec2 b,Role role) {
+        outline(r,{a,{b.x,a.y},b,{a.x,b.y}},dip(1.5f),ink(role));
+    };
+    auto dotAt=[&](Vec2 v,Color c,float size=4) {
+        float d=dip(size);
+        r.fillRect({v.x-d-1,v.y-d-1,2*d+2,2*d+2},ink(Role::Canvas));
+        r.fillRect({v.x-d,v.y-d,2*d,2*d},c);
+    };
+    if (t.cameraView) {
+        const auto a=camera.apply({}),b=camera.apply({float(t.env.screen.width),float(t.env.screen.height)});
+        r.fillRect({0,0,a.x,view_.extent.y},ink(Role::Canvas));
+        r.fillRect({b.x,0,view_.extent.x-b.x,view_.extent.y},ink(Role::Canvas));
+        r.fillRect({0,0,view_.extent.x,a.y},ink(Role::Canvas));
+        r.fillRect({0,b.y,view_.extent.x,view_.extent.y-b.y},ink(Role::Canvas));
+        if (overlays_) rect(a,b,Role::Grid);
+    }
+    const auto selectedNode=nodes_.find(nodeKey());
+    const bool geometry=selectedNode && selectedNode->kind==NodeKind::Geometry;
+    if (!showingOverlays() && !geometry && nodeKey()!=cameraNode && !nodeKey().starts_with(std::string(mapNode)+"/")) return;
+    if (!t.cameraView && scene.size.x>0 && scene.size.y>0) {
+        const Extent2D size{int(scene.size.x),int(scene.size.y)};
+        // A bounded inspection lattice. Artwork itself uses the exact anchor sample.
+        auto overlay=[&](const RoomTools::ImageMap& map) {
+            if (!map) return;
+            Vec2 step=scene.size/48.f;
+            for (int i=0;i<48;++i) for (int j=0;j<48;++j) {
+                Vec2 p{float(i)*step.x,float(j)*step.y};
+                auto rgb=map->sample(size,p+step*.5f);
+                auto v=camera.apply(p);
+                r.fillRect({v.x,v.y,step.x*camera.a,step.y*camera.a},{rgb[0],rgb[1],rgb[2],.42f});
+            }
+        };
+        if (overlays_ && t.showLight) overlay(t.rgb.data);
+        const bool guide=selectedNode && selectedNode->kind==NodeKind::ScalePoint;
+        if ((overlays_ && t.showScale) || guide) {
+            overlay(t.grey.data);
+            if (t.env.scale && !t.env.scale->image) {
+                float maximum=0;
+                for (auto v : t.env.scale->points) maximum=std::max(maximum,v.scale);
+                std::optional<Vec2> last;
+                int index=0;
+                for (auto v : t.env.scale->points) {
+                    const bool highlight=guide && selectedNode->index==index++;
+                    if (highlight) line(r,camera.apply({0,v.y}),camera.apply({scene.size.x,v.y}),dip(4),ink(Role::Modified));
+                    auto p=camera.apply({scene.size.x*v.scale/maximum,v.y});
+                    line(r,camera.apply({0,v.y}),camera.apply({scene.size.x,v.y}),dip(1),ink(Role::Focus));
+                    if (last) line(r,*last,p,dip(2),ink(Role::Selection));
+                    dotAt(p,ink(Role::Focus));
+                    last=p;
+                }
+            }
+        }
+        if (nodeKey()==cameraNode || (overlays_ && t.bounds) || t.mode==RoomTools::Mode::Camera || t.mode==RoomTools::Mode::Follow) {
+            auto b=t.camera.visibleWorldRect();
+            rect(camera.apply({b.x,b.y}),camera.apply({b.x+b.width,b.y+b.height}),Role::Modified);
+        }
+        if (t.follow) dotAt(camera.apply(*t.follow),ink(Role::Focus));
+    }
+    if ((t.follow || t.mode==RoomTools::Mode::Follow) && t.env.initial.deadZone!=Vec2{}) {
+        Vec2 half{float(t.env.screen.width)*.5f,float(t.env.screen.height)*.5f};
+        auto world=[&](Vec2 v) { return camera.apply(t.cameraView ? v : t.camera.screenToWorld(v)); };
+        rect(world(half-t.env.initial.deadZone),world(half+t.env.initial.deadZone),Role::Warning);
+    }
+    auto drawShape=[&](const Shape& s,Transform2D transform,bool active,Role role) {
+        const auto points=s.outline();
+        auto color=ink(active && t.info.starts_with("Invalid") ? Role::Error : role);
+        const auto map=camera*transform;
+        for (std::size_t i=1;i<points.size();++i)
+            line(r,map.apply(points[i-1]),map.apply(points[i]),dip(active ? 2.5f : 1.5f),color);
+        if (!points.empty() && s.closed() && (!active || !t.creating || s.rectangle))
+            line(r,map.apply(points.back()),map.apply(points.front()),dip(2),color);
+        if (active && t.creating && !points.empty() && !s.rectangle)
+            line(r,map.apply(points.back()),camera.apply(t.cursor),dip(1),color);
+        if (active && !t.cameraView) {
+            int index=0;
+            auto handle=[&](Vec2 p) {
+                dotAt(map.apply(p),index==t.hot || index==t.vertex ? ink(Role::Focus) : color);
+                ++index;
+            };
+            for (std::size_t i=0;i<points.size();++i) {
+                handle(points[i]);
+                if (s.rectangle) handle((points[i]+points[(i+1)%points.size()])*.5f);
+            }
+        }
+    };
+    for (const auto& e : scene.elements) {
+        if (!e.features || selection_.hidden.contains(e.pointer)) continue;
+        const auto& f=*e.features;
+        const bool current=!geometry && selection_.selected.contains(e.pointer);
+        auto focused=[&](ShapeKind kind) {
+            return geometry && selectedNode->owner==e.pointer && selectedNode->shape==kind;
+        };
+        const bool editing=t.mode==RoomTools::Mode::Shape && t.owner==e.pointer;
+        auto draw=[&](const Shape& s,Role role,bool show) {
+            bool active=editing && t.shape.kind==s.kind;
+            const bool route=t.mode==RoomTools::Mode::Path && s.kind==ShapeKind::Walk;
+            if (!active && !route && !focused(s.kind) && (!overlays_ || !show)) return;
+            auto map=shapeTransform(e,s.kind);
+            if (s.kind==ShapeKind::Walk || s.kind==ShapeKind::Region)
+                map=t.cameraView ? t.camera.viewTransform() : Transform2D{};
+            drawShape(active ? t.shape : s,map,active,focused(s.kind) ? Role::Focus : role);
+        };
+        if (e.collection==walks || e.collection==regions) {
+            draw(f.hit,e.collection==walks ? Role::Success : Role::Modified,current ||
+                 (e.collection==walks ? t.showWalk || t.mode==RoomTools::Mode::Path : t.showRegions));
+            continue;
+        }
+        if (!e.visible) continue;
+        draw(f.hit,Role::Selection,current || t.showHits || e.form==Form::Marker);
+        draw(f.depth,Role::Warning,current || t.showDepth);
+        if (e.collection!="/actors" && e.collection!="/objects") continue;
+        for (auto* marker : {&f.approach,&f.speech}) {
+            const bool active=editing && t.shape.kind==marker->kind;
+            auto& s=active ? t.shape : *marker;
+            const bool speech=s.kind==ShapeKind::Speech;
+            bool show=speech ? t.speeches : t.approaches;
+            if (!active && !focused(s.kind) && (!overlays_ || (!show && (!current || (s.points.empty() && s.direction.empty()))))) continue;
+            auto pos=s.points.empty() && speech ? speechAnchor(e) :
+                shapeTransform(e,s.kind).apply(s.points.empty() ? Vec2{} : s.points[0]);
+            auto anchor=camera.apply(e.projection.apply(e.placement.position));
+            auto v=camera.apply(pos);
+            auto color=ink(focused(s.kind) ? Role::Focus : speech ? Role::Modified : Role::Success);
+            line(r,anchor,v,dip(1),color);
+            dotAt(v,color);
+            if (speech) rect(v-Vec2{dip(7),dip(10)},v+Vec2{dip(7),0},Role::Modified);
+            if (auto facing=room::parseFacing(s.direction)) {
+                float angle=float(room::facingIndex(*facing))*.7853981634f;
+                Vec2 d{std::sin(angle),-std::cos(angle)},n{-d.y,d.x};
+                auto end=v+d*dip(22);
+                line(r,v,end,dip(2),color);
+                for (float sign : {-1.f,1.f}) line(r,end,end-d*dip(6)+n*dip(5*sign),dip(2),color);
+            }
+        }
+    }
+    if (t.creating && (t.owner==walks || t.owner==regions))
+        drawShape(t.shape,{},true,t.owner==walks ? Role::Success : Role::Modified);
+    if (t.mode==RoomTools::Mode::Path) {
+        auto project=[&](Vec2 p) { return camera.apply(t.cameraView ? t.camera.worldToScreen(p) : p); };
+        if (t.path) {
+            auto& list=t.path->path.waypoints;
+            for (std::size_t i=1;i<list.size();++i) {
+                line(r,project(list[i-1]),project(list[i]),dip(2),ink(Role::Success));
+                dotAt(project(list[i]),ink(Role::Success),3);
+            }
+            dotAt(project(t.path->destination),ink(Role::Success),6);
+        }
+        if (t.from) dotAt(project(*t.from),ink(Role::Selection));
+        if (t.to) dotAt(project(*t.to),ink(Role::Warning),3);
+    }
+}
+
 bool VisualPanel::resumeSmoke(const std::function<void()>& activate)
 {
     const auto now = std::chrono::steady_clock::now();
@@ -622,8 +888,7 @@ bool VisualPanel::appearanceReady(bool rig)
         }
     }
     if (!found || doc_->modified() || !Artwork::budgetSmoke()) return false;
-    wxCommandEvent toggle(wxEVT_BUTTON,play_->GetId());
-    play_->GetEventHandler()->ProcessEvent(toggle);
+    playback();
     return playing_ && !doc_->modified();
 }
 } // namespace kit

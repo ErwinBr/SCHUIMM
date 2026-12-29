@@ -1,4 +1,5 @@
 #include "Editor/Composition.h"
+#include "Editor/Geometry.h"
 #include "GamePlayer.h"
 #include "Editor/Resources.h"
 #include <cstdio>
@@ -24,6 +25,12 @@ int main(int argc, char** argv)
                     {"/actors",{{"id","visitor"},{"actor","Keeper.actor.json"},{"position",{280,290}},{"rotation",15}}}
                 };
                 if (!room || !Composition(session,*room,{}).apply(session,Operation::Create,entries) ||
+                    !RoomEdit(*room,{}).area(session,regions,{ShapeKind::Region,true,false,{{2,3},{40,60}},{}},"entry") ||
+                    !RoomEdit(*room,{}).setting(session,"camera",{{"zoom",1.25},{"position",{320,180}}}) ||
+                    !RoomEdit(*room,{}).light(session,"","sun","Harbour.png",false) ||
+                    !RoomEdit(*room,{}).setting(session,"light_map","sun") ||
+                    !RoomEdit(*room,{}).setting(session,"scale_map",{{"type","linear"},{"points",{
+                        {{"y",0},{"scale",0.7}},{{"y",360},{"scale",1.1}}}}}) ||
                     !session.saveAll() || !session.close(path) || !session.open(path)) return 1;
                 auto scene = readRoom(session,path);
                 auto* actor = scene.find("/actors/1");
