@@ -1,5 +1,8 @@
 #include "Editor/Definitions.h"
 #include "Room/ActorResourceLoader.h"
+#include "Room/SpeechStyleLoader.h"
+#include "Room/AppearanceLoader.h"
+#include "Room/Facing.h"
 #include "Adventure/ItemResource.h"
 #include "Adventure/GameResource.h"
 #include "Script/Compiler/Lexer.h"
@@ -102,36 +105,166 @@ Status checkDefinition(const Session& owner,const std::string& path,const Json& 
     return {};
 }
 namespace {
-// The decoder returns its first error. Repairing a broken alias can expose
-// another unrelated error. Check the replacement and every clip using it.
-bool repairedReferences(const Session& owner,const Json& before,const Json& after)
+Json gameFragment()
 {
-    constexpr auto refs="animation_resources";
-    if (!after.contains(refs) || !after.at(refs).is_object() || !before.contains(refs) ||
-        !before.at(refs).is_object() || after.at(refs)==before.at(refs)) return false;
-    auto restored=after;
-    restored[refs]=before.at(refs);
-    if (restored!=before) return false;
-    for (const auto& member : before.at(refs).items())
-        if (!after.at(refs).contains(member.key())) return false;
+    return {{"version",adventure::gameResourceVersion},{"id","preview"},
+            {"program","Game.schb"},{"rooms",{"Room.room.json"}}};
+}
+bool changed(const Json& before,const Json& after,const std::string& key)
+{
+    return before.contains(key)!=after.contains(key) ||
+        (after.contains(key) && before.at(key)!=after.at(key));
+}
+
+// A rig or an alias may be assigned before the first mapping exists.
+// Check all consumers of a replacement, even when another alias is broken.
+bool validArtwork(const Session& owner,const Json& after,const Json& oldAliases,
+                  const Json& mappings,bool actor,bool rig)
+{
     PreviewResources preview(owner);
     if (!preview.library) return false;
-    for (const auto& [alias,value] : after.at(refs).items()) {
-        if (before.at(refs).contains(alias) && before.at(refs).at(alias)==value) continue;
-        if (!isValidIdentifier(alias) || !value.is_string()) return false;
-        auto file=AssetPath::parse(value.get<std::string>());
-        if (!file) return false;
+    if (rig) {
+        auto file=AssetPath::parse(stringAt(after,"rig"));
+        if (!file || classify(file->string())!=Kind::Rig || !preview.library->loadRig(*file)) return false;
+        return true;
+    }
+    const auto& aliases=after.at("animation_resources");
+    for (const auto& entry : aliases.items()) {
+        const auto& alias=entry.key();
+        if (!changed(oldAliases,aliases,alias)) continue;
+        auto file=AssetPath::parse(stringAt(aliases,alias));
+        if (!isValidIdentifier(alias) || !file || classify(file->string())!=Kind::Animation) return false;
         auto animation=preview.library->loadAnimation(*file);
         if (!animation) return false;
         auto compatible=[&](const Json& mapping) {
-            return stringAt(mapping,"resource")!=alias || (*animation)->findClip(stringAt(mapping,"clip")).has_value();
+            return stringAt(mapping,"resource")!=alias ||
+                (*animation)->findClip(stringAt(mapping,"clip")).has_value();
         };
-        if (after.contains("animations")) for (const auto& logical : after.at("animations")) {
-            if (!compatible(logical)) return false;
-            if (logical.is_object()) for (const auto& mapping : logical) if (!compatible(mapping)) return false;
+        for (const auto& logical : mappings) {
+            if (!actor && !compatible(logical)) return false;
+            if (actor && logical.is_object()) for (const auto& mapping : logical) if (!compatible(mapping)) return false;
         }
     }
     return true;
+}
+
+// Remove only fields that can be validated independently. Everything
+// remaining must pass the full decoder with its dependencies below.
+bool independentFields(const std::string& path,Json& part,bool actor,bool noMappings)
+{
+    json::Decoder decoder(path);
+    std::string id,name;
+    int version=0;
+    if (!decoder.readVersion(part,"definition",1,1,version) || !part.contains("id") ||
+        !decoder.readIdentifier(part.at("id"),"id",id)) return false;
+    part.erase("version");
+    part.erase("id");
+    if (part.contains("name")) {
+        if (!decoder.readString(part.at("name"),"name",name)) return false;
+        part.erase("name");
+    }
+    const auto scale=actor?"default_scale":"scale";
+    if (part.contains(scale)) {
+        Vec2 value;
+        if (!room::readManualScale(decoder,part.at(scale),scale,value)) return false;
+        part.erase(scale);
+    }
+    if (part.contains("script")) {
+        std::optional<AssetPath> script;
+        if (!decoder.readAssetPath(part.at("script"),"script",script) || script->extension()!=".sch") return false;
+        part.erase("script");
+    }
+    for (auto key : {"pauseable","interactive","light_map_enabled","perspective_scale"}) {
+        if (!part.contains(key) || (!actor && std::string_view(key)!="pauseable")) continue;
+        if (!part.at(key).is_boolean()) return false;
+        part.erase(key);
+    }
+    if (actor && noMappings && part.contains("default_facing")) {
+        if (!room::parseFacing(stringAt(part,"default_facing"))) return false;
+        part.erase("default_facing");
+    }
+    return true;
+}
+
+// Validate an edit independently of unchanged, broken sections. These
+// projections are decoder inputs only, never the source of a document edit.
+bool validRepair(const Session& owner,const std::string& path,const Json& before,const Json& after)
+{
+    const auto kind=classify(path);
+    const bool actor=kind==Kind::Actor;
+    auto edited=[&](const std::string& key){return changed(before,after,key);};
+    Json part=kind==Kind::Game ? gameFragment() : Json{{"version",1},{"id","preview"}};
+    for (const auto& [key,value] : after.items()) if (edited(key)) part[key]=value;
+    for (const auto& [key,value] : before.items()) if (!after.contains(key)) part.erase(key);
+    auto include=[&](const std::string& key){if (after.contains(key)) part[key]=after.at(key);};
+    if (kind==Kind::Game) {
+        if (edited("fonts") || edited("speech")) { include("fonts"); include("speech"); }
+        if (edited("cursors") || edited("default_cursor")) { include("cursors"); include("default_cursor"); }
+        return checkDefinition(owner,path,part).has_value();
+    }
+    if (!actor && kind!=Kind::Item) return false;
+    constexpr auto refs="animation_resources";
+    constexpr auto clips="animations";
+    if (after.contains("sprite")) {
+        if (actor || after.contains(refs) || after.contains(clips) || after.contains("default_animation") ||
+            after.contains("channels")) return false;
+        include("sprite");
+        include("hotspot");
+        return checkDefinition(owner,path,part).has_value();
+    }
+    if (before.contains("sprite") || (after.contains("rig") && (!actor || after.contains(refs))) ||
+        (edited("rig") && !after.contains("rig")) || (edited(refs) && !after.contains(refs)) ||
+        (edited(clips) && !after.contains(clips)) ||
+        (edited("default_animation") && !after.contains("default_animation")) ||
+        (edited("default_facing") && !after.contains("default_facing"))) return false;
+
+    const Json empty=Json::object();
+    const auto& mappings=after.contains(clips)?after.at(clips):empty;
+    const auto& aliases=after.contains(refs)?after.at(refs):empty;
+    const auto& oldAliases=before.contains(refs)?before.at(refs):empty;
+    const auto limit=actor?room::maxActorEntries:room::maxAnimationEntries;
+    if (edited(refs) && (!aliases.is_object() || aliases.empty() || aliases.size()>limit)) return false;
+    if (edited(clips) && (!mappings.is_object() || mappings.empty() || mappings.size()>limit)) return false;
+    if (edited(refs) && oldAliases.is_object())
+        for (const auto& entry : oldAliases.items()) if (!aliases.contains(entry.key())) return false;
+
+    if (edited(refs) || (edited("rig") && mappings.empty())) {
+        if (!validArtwork(owner,after,oldAliases,mappings,actor,edited("rig"))) return false;
+        part.erase(refs);
+        part.erase("rig");
+    }
+    if (!independentFields(path,part,actor,mappings.empty())) return false;
+    if (part.empty()) return true;
+    part["version"]=1;
+    part["id"]="preview";
+    // Keep mappings and their dependencies together, but leave unrelated
+    // unused aliases out of the decoder's input.
+    include(clips);
+    include("default_animation");
+    // Validate a first clip even when the default is a subsequent edit.
+    if (!after.contains("default_animation") && mappings.is_object() && !mappings.empty())
+        part["default_animation"]=mappings.begin().key();
+    if (actor) include("default_facing");
+    if (after.contains("rig")) include("rig");
+    else {
+        part[refs]=Json::object();
+        auto use=[&](const Json& mapping) {
+            auto alias=stringAt(mapping,"resource");
+            if (aliases.contains(alias)) part[refs][alias]=aliases.at(alias);
+        };
+        for (const auto& logical : mappings) {
+            if (actor) { for (const auto& mapping : logical) use(mapping); }
+            else use(logical);
+        }
+    }
+    if (edited("channels") || edited("speech")) { include("channels"); include("speech"); }
+    if (edited(clips) && before.contains(clips) && before.at(clips).is_object()) {
+        for (const auto& entry : before.at(clips).items()) if (!mappings.contains(entry.key())) {
+            include("movement"); include("speech"); include("channels");
+            break;
+        }
+    }
+    return checkDefinition(owner,path,part).has_value();
 }
 }
 DefinitionEdit::DefinitionEdit(const Session& s,std::shared_ptr<Document> d)
@@ -143,13 +276,7 @@ Status DefinitionEdit::commit(Session& owner,const std::map<std::string,Json>& r
         return reject("Resource changed. Refresh and retry.");
     const auto previous=roomSource(doc->text);
     if (auto result=checkDefinition(owner,path,root); !result) {
-        auto before=checkDefinition(owner,path,previous);
-        if (before) return result;
-        const bool changedAlias=previous.contains("animation_resources") && root.contains("animation_resources") &&
-            root.at("animation_resources")!=previous.at("animation_resources") &&
-            previous.contains("animations") && root.contains("animations") && root.at("animations")==previous.at("animations");
-        if ((changedAlias || before.error().message!=result.error().message) &&
-            !repairedReferences(owner,previous,root)) return result;
+        if (checkDefinition(owner,path,previous) || !validRepair(owner,path,previous,root)) return result;
     }
     auto edited=editedSource(*doc,root);
     if (!edited) return std::unexpected(edited.error());
@@ -319,6 +446,11 @@ Scene DefinitionView::read(const Session& owner,const std::string& path) const
             target.note=result.error().message;
         }
     };
+    auto fontSample=[&](const std::string& id) {
+        text(e,{{"value",sample},{"font",id},{"color",colour},{"outline_color",outline},
+                {"outline_width",width},{"horizontal_alignment","center"},{"vertical_alignment","middle"},
+                {"max_width",scene.size.x*.9f}});
+    };
     if (kind==Kind::Actor) {
         e.form=Form::Actor;
         e.collection="/actors";
@@ -350,21 +482,16 @@ Scene DefinitionView::read(const Session& owner,const std::string& path) const
             scene.size=e.size;
             e.placement.position=e.placement.pivot;
         } else if (classify(raw)==Kind::Font) {
-            e.form=Form::Text;
-            e.appearance=std::make_shared<Appearance>();
-            e.appearance->font=raw;
-            e.appearance->pixels=24;
-            auto& t=e.appearance->text.emplace();
-            t.value=sample;
+            // Bind an undeclared file only in this preview's font table.
+            resources.fonts.insert_or_assign("preview_font",std::pair{raw,24});
+            fontSample("preview_font");
         } else scene.elements.clear();
         return scene;
     } else if (!node.empty() && root.contains(Ptr(node))) {
         const auto& record=root.at(Ptr(node).parent_pointer());
         e.id=stringAt(record,"id");
         if (node.starts_with("/fonts/")) {
-            text(e,{{"value",sample},{"font",e.id},{"color",colour},{"outline_color",outline},
-                {"outline_width",width},{"horizontal_alignment","center"},{"vertical_alignment","middle"},
-                {"max_width",scene.size.x*.9f}});
+            fontSample(e.id);
         } else if (node.starts_with("/cursors/")) {
             if (record.contains("animation")) {
                 play({{"animation_resources",{{"main",stringAt(record,"animation")}}},
@@ -382,17 +509,27 @@ Scene DefinitionView::read(const Session& owner,const std::string& path) const
     if (native) e.placement.scale={1,1};
     if (cursor) e.placement.position=env.snap ? Vec2{std::round(pointer.x),std::round(pointer.y)} : pointer;
     if (speaking && (kind==Kind::Actor || kind==Kind::Item)) {
-        auto game=roomSource(owner.source(owner.project().game));
-        Json style={{"value",sample},{"horizontal_alignment","center"},{"vertical_alignment","bottom"}};
-        if (game.contains("speech")) for (auto key : {"font","color","outline_color","outline_width","max_width"})
-            if (game.at("speech").contains(key)) style[key]=game.at("speech").at(key);
-        if (root.contains("speech")) {
+        // Decode just the game's speech dependencies. An unfinished room or
+        // cursor declaration must not disable the speaker preview.
+        const auto game=roomSource(owner.source(owner.project().game));
+        auto input=gameFragment();
+        for (auto key : {"fonts","speech"}) if (game.contains(key)) input[key]=game.at(key);
+        const auto source=input.dump();
+        auto settings=adventure::decodeGameResource(std::as_bytes(std::span(source)),owner.project().game);
+        if (!settings) {
+            scene.previewWarnings.push_back(settings.error().message);
+            return scene;
+        }
+        const auto& defaults=settings->speech;
+        room::SpeechStyle style;
+        if (root.contains("speech") && !root.at("speech").is_null()) {
             const auto& speech=root.at("speech");
-            for (auto key : {"font","color","outline_color","outline_width"})
-                if (speech.contains(key)) style[key]=speech.at(key);
-            if (kind==Kind::Actor && !stringAt(speech,"animation").empty()) {
-                auto channel=stringAt(speech,"channel");
-                if (auto s=channelAction(e,channel.empty()?"base":channel,stringAt(speech,"animation"),"",false); !s)
+            if (auto result=room::readSpeechStyle(json::Decoder(path),speech,"speech",kind==Kind::Actor,style); !result) {
+                scene.previewWarnings.push_back(result.error().message);
+                return scene;
+            }
+            if (style.animation) {
+                if (auto s=channelAction(e,style.channel.value_or("base"),*style.animation,"",false); !s)
                     scene.previewWarnings.push_back(s.error().message);
             }
         }
@@ -400,7 +537,15 @@ Scene DefinitionView::read(const Session& owner,const std::string& path) const
         auto& caption=scene.elements.emplace_back();
         caption.pointer="@speech";
         caption.placement.position=at;
-        text(caption,style);
+        auto font=style.font.value_or(defaults.font.value_or(settings->fonts.empty()?"":settings->fonts.front().id));
+        text(caption,{{"value",sample},{"font",font},{"horizontal_alignment","center"},{"vertical_alignment","bottom"}});
+        if (caption.appearance && caption.appearance->text) {
+            auto& line=*caption.appearance->text;
+            line.color=style.color.value_or(defaults.color);
+            line.outlineColor=style.outlineColor.value_or(defaults.outlineColor);
+            line.outlineWidth=style.outlineWidth.value_or(defaults.outlineWidth);
+            line.maxWidth=std::min(defaults.maxWidth,std::max(scene.size.x-2.f*defaults.margin,1.f));
+        }
     }
     return scene;
 }

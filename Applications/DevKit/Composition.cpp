@@ -1,5 +1,6 @@
 // Read the room APIs before Windows headers define the interface macro.
 #include "Editor/Composition.h"
+#include "Adventure/GameResource.h"
 #include "VisualPanel.h"
 #include "Properties.h"
 #include "Room/Facing.h"
@@ -592,6 +593,9 @@ VisualPanel::ChangeField VisualPanel::definitionFields(wxPropertyGrid& grid)
         for (const auto& f : declarations) fonts.push_back(stringAt(f,"id"));
         for (auto key : {"font","color","outline_color","outline_width"}) {
             auto inherited=valueOf(field(defaults,key));
+            if (inherited.empty() && std::string_view(key)=="font" && !fonts.empty()) inherited=fonts.front();
+            if (inherited.empty() && std::string_view(key)=="outline_width")
+                inherited=std::to_string(adventure::SpeechSettings{}.outlineWidth);
             form.defaults[key]=inherited.empty() ? fallback(key) : inherited;
         }
         form.choice("font","Font",fonts,stringAt(speech,"font"));

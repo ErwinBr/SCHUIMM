@@ -2239,3 +2239,110 @@ SCHUIMM_TEST(Editor_DefinitionScripts)
     REQUIRE(behaviourIndex(inspectScript(script,src->text),Kind::Interface,"icon"));
     REQUIRE(s.undo() && src->text==first && s.redo());
 }
+
+SCHUIMM_TEST(Editor_DefinitionProgressiveRepair)
+{
+    using namespace visual;
+    auto demo=loadProject(path::join(ACTOR_ROOT,"ActorDemo.schuimm-project.json"));
+    REQUIRE(demo);
+    Session s(*demo);
+    REQUIRE(s.refresh());
+    for (auto file : {"Actors/Puppet/puppet.actor.json","Actors/Strider/strider.actor.json","Items/Orb/Orb.item.json"}) {
+        auto doc=*s.open(file);
+        auto original=roomSource(doc->text);
+        bool rig=original.contains("rig"),actor=classify(file)==Kind::Actor;
+        auto art=rig?"rig":"animation_resources";
+        auto scale=actor?"default_scale":"scale";
+        json::Json draft={{"version",1},{"id",original.at("id")},{"animations",json::Json::object()}};
+        draft[art]=rig?json::Json(""):json::Json::object();
+        if (actor) draft["default_facing"]="south";
+        REQUIRE(s.edit(file,draft.dump()));
+        DefinitionEdit edit(s,doc);
+        edit.root[scale]={0,1};
+        REQUIRE(!edit.commit(s));
+        edit.root=draft;
+        if (rig) edit.root["rig"]="missing.rig.json";
+        else edit.root[art]["main"]="missing.anim.json";
+        REQUIRE(!edit.commit(s));
+        edit.root[art]=original.at(art);
+        edit.root[scale]={-1,1};
+        REQUIRE(!edit.commit(s));
+        edit.root.erase(scale);
+        REQUIRE(edit.commit(s));
+        REQUIRE(!checkDefinition(s,file,edit.root));
+        REQUIRE(s.undo() && roomSource(doc->text)==draft && s.redo());
+        DefinitionEdit map(s,doc);
+        auto id=actor?"idle":"glow";
+        map.root["animations"][id]=original["animations"][id];
+        REQUIRE(map.commit(s));
+        REQUIRE(!roomSource(doc->text).contains("default_animation"));
+        DefinitionEdit choose(s,doc);
+        choose.root["default_animation"]="unknown";
+        REQUIRE(!choose.commit(s));
+        choose.root["default_animation"]=id;
+        REQUIRE(choose.commit(s));
+        REQUIRE(checkDefinition(s,file,roomSource(doc->text)));
+        REQUIRE(!DefinitionView{}.read(s,file).elements.front().placeholder);
+    }
+}
+
+SCHUIMM_TEST(Editor_DefinitionSpeechAndFontSamples)
+{
+    using namespace visual;
+    auto demo=loadProject(path::join(ACTOR_ROOT,"ActorDemo.schuimm-project.json"));
+    REQUIRE(demo);
+    Session s(*demo);
+    REQUIRE(s.refresh());
+    auto game=*s.open(demo->game);
+    auto config=roomSource(game->text);
+    config.erase("speech");
+    config["fonts"][0]["id"]="z_first";
+    config["fonts"][0]["size"]=24;
+    config["resolution"]["width"]=800;
+    REQUIRE(s.edit(game->path,config.dump()));
+    DefinitionView preview;
+    preview.speaking=true;
+    for (auto file : {"Actors/Strider/strider.actor.json","Items/Coins.item.json"}) {
+        auto doc=*s.open(file);
+        auto caption=[&] {
+            auto scene=preview.read(s,file);
+            REQUIRE(scene.elements.size()==2);
+            const auto& line=scene.elements.back();
+            REQUIRE(!line.placeholder && line.appearance && line.appearance->text);
+            return *line.appearance->text;
+        };
+        auto line=caption();
+        REQUIRE(line.font=="z_first" && line.outlineWidth==2 && line.maxWidth==600);
+        config["speech"]={{"font","speech"},{"outline_width",4},{"color","#123456"},{"max_width",900},{"margin",50}};
+        REQUIRE(s.edit(game->path,config.dump()));
+        line=caption();
+        REQUIRE(line.font=="speech" && line.outlineWidth==4 && line.maxWidth==700 && line.color==0x123456FFu);
+        DefinitionEdit edit(s,doc);
+        edit.root["speech"]={{"font","z_first"},{"outline_width",0},{"outline_color","#102030"}};
+        REQUIRE(edit.commit(s));
+        line=caption();
+        REQUIRE(line.font=="z_first" && line.outlineWidth==0 && line.outlineColor==0x102030FFu);
+        REQUIRE(line.maxWidth==700 && line.color==0x123456FFu);
+        config.erase("speech");
+        REQUIRE(s.edit(game->path,config.dump()));
+    }
+    preview.node="/fonts/0/id";
+    preview.colour="#ABCDEF";
+    preview.outline="#112233";
+    preview.width=3;
+    preview.sample="Two\nlines";
+    auto named=preview.read(s,game->path).elements.front();
+    REQUIRE(named.appearance && named.appearance->text);
+    preview.raw=config["fonts"][0]["file"].get<std::string>();
+    preview.node.clear();
+    config.erase("fonts");
+    REQUIRE(s.edit(game->path,config.dump()));
+    auto raw=preview.read(s,game->path).elements.front();
+    REQUIRE(!raw.placeholder && raw.appearance && raw.appearance->text);
+    REQUIRE(raw.appearance->font==preview.raw && raw.appearance->pixels==named.appearance->pixels);
+    auto sample=*raw.appearance->text;
+    REQUIRE(sample.color==0xABCDEFFFu && sample.outlineColor==0x112233FFu && sample.outlineWidth==3);
+    sample.font=named.appearance->text->font;
+    REQUIRE(sample==*named.appearance->text && named.placement.position==raw.placement.position);
+    REQUIRE(roomSource(game->text)==config);
+}
