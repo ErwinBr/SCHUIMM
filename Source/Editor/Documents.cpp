@@ -50,7 +50,8 @@ void Session::invalidate(const std::string& path)
 {
     if (committing_) return;
     for (auto i = history_.size(); i-- > 0;) {
-        if (history_[i].document && history_[i].document->lock() == docs_.at(path)) {
+        if ((history_[i].document && history_[i].document->lock() == docs_.at(path)) ||
+            std::ranges::any_of(history_[i].buffers,[&](const auto& b){return b.target.lock()==docs_.at(path);})) {
             history_.erase(history_.begin() + i);
             if (i < cursor_) --cursor_;
         }
@@ -77,9 +78,14 @@ void Session::record(Command command)
     history_.resize(cursor_);
     history_.push_back(std::move(command));
     std::size_t bytes = 0;
-    for (const auto& c : history_) bytes += c.before.size() + c.after.size();
+    auto weight=[](const Command& c) {
+        auto n=c.before.size()+c.after.size();
+        for (const auto& b : c.buffers) n+=b.before.size()+b.after.size();
+        return n;
+    };
+    for (const auto& c : history_) bytes+=weight(c);
     while (history_.size() > 1 && (history_.size() > 128 || bytes > 32 * 1024 * 1024)) {
-        bytes -= history_.front().before.size() + history_.front().after.size();
+        bytes-=weight(history_.front());
         history_.erase(history_.begin());
     }
     cursor_ = history_.size();
@@ -220,12 +226,60 @@ std::string Session::historyLabel(bool forward) const
     return c.label;
 }
 
+Status Session::applyBuffers(Command& c,bool forward)
+{
+    for (const auto& b : c.buffers) {
+        auto d=b.target.lock();
+        if (!d || d->missing || d->conflict || d->text!=(forward ? b.before : b.after))
+            return makeError(ErrorCode::InvalidState,"A related document changed. Resolve conflicts first.");
+    }
+    if (!c.steps.empty()) if (auto result=apply(c,forward); !result) return result;
+    for (const auto& b : c.buffers) {
+        auto d=b.target.lock();
+        d->text=forward ? b.after : b.before;
+        d->model=analyse(d->path,d->text);
+    }
+    validate();
+    return {};
+}
+
+Status Session::editTogether(const std::map<std::string,std::string>& changes,
+                             const std::string& scriptPath,const std::string& scriptText)
+{
+    Command command;
+    command.label="Edit related resources";
+    for (const auto& [path,value] : changes) {
+        const auto& original=source(path);
+        if (value==original) continue;
+        if (value.size()>textLimit || !utf8::isValid(value) || value.contains('\0'))
+            return makeError(ErrorCode::InvalidData,"Invalid or oversized document.");
+        auto doc=open(path);
+        if (!doc) return std::unexpected(doc.error());
+        if ((*doc)->text!=original || (*doc)->conflict || (*doc)->missing)
+            return makeError(ErrorCode::InvalidState,"Refresh or resolve changes to "+path);
+        command.buffers.push_back({*doc,original,value});
+    }
+    if (!scriptPath.empty()) {
+        if (classify(scriptPath)!=Kind::Script || scriptText.size()>textLimit || !utf8::isValid(scriptText))
+            return makeError(ErrorCode::InvalidArgument,"Choose a new .sch source.");
+        if (auto result=destination(scriptPath); !result) return result;
+        if (auto result=prepare(); !result) return result;
+        if (auto result=stage(command,scriptPath,scriptText); !result) return result;
+    }
+    if (command.buffers.empty()) return command.steps.empty() ? Status{} : commit(std::move(command));
+    if (auto result=applyBuffers(command,true); !result) return result;
+    record(std::move(command));
+    return {};
+}
+
 Status Session::travel(bool forward)
 {
     typed_ = 0;
     if (historyLabel(forward).empty()) return makeError(ErrorCode::InvalidState, "No command available.");
     auto& c = history_[forward ? cursor_ : cursor_ - 1];
-    if (!c.document) {
+    if (!c.buffers.empty()) {
+        if (auto result=applyBuffers(c,forward); !result) return result;
+    } else if (!c.document) {
         if (auto s = apply(c, forward); !s) return s;
     } else {
         auto target = c.document->lock();

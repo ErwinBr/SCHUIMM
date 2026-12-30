@@ -301,6 +301,16 @@ Status RoomEdit::commit(Session& owner,const Json& next) const
         owner.documents().at(path)!=doc || sourceRevision(doc->text)!=revision)
         return invalid("Scene changed. Refresh and retry.");
     if (root==next) return {};
+    auto result=editedSource(*doc,next);
+    if (!result) return std::unexpected(result.error());
+    return owner.edit(path,std::move(*result));
+}
+
+Result<std::string> editedSource(const Document& current,const Json& next)
+{
+    const auto* doc=&current;
+    const auto& path=current.path;
+    const auto root=roomSource(current.text);
     const auto& fields=doc->model.fields;
     if (fields.empty()) return invalid("Invalid room.");
     std::vector<std::vector<std::size_t>> children(fields.size());
@@ -354,7 +364,7 @@ Status RoomEdit::commit(Session& owner,const Json& next) const
     text.replace(fields.front().begin,fields.front().end-fields.front().begin,render(render,0,root,next));
     if (text.size()>textLimit || roomSource(text)!=next || !analyse(path,text).supported)
         return invalid("Cannot safely apply this edit within document limits.");
-    return owner.edit(path,std::move(text));
+    return text;
 }
 
 Result<Keys> RoomEdit::renameArea(Session& owner,const std::string& key,const std::string& id) const

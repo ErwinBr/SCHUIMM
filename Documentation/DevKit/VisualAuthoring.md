@@ -1,6 +1,6 @@
 # Visual authoring in the DevKit
 
-Design supports [rooms](#compose-a-room) and [interfaces](#compose-an-interface). Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
+Design supports [rooms](#compose-a-room), [interfaces](#compose-an-interface), [actors and items](#configure-actors-and-inventory-items) and [media](#inspect-media). Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
 
 ## Compose a room
 
@@ -176,9 +176,46 @@ Preview choices belong to the tab. They never enter undo history, recovery, save
 
 See [verification](Testing.md#visual-authoring-checks) for the automated and manual checks.
 
+## Configure actors and inventory items
+
+Open an actor file to edit the reusable definition. All placements using it share these settings unless the room supplies an override. To change one placement, select it under **Actors** in its room. To work on an unplaced actor, open it in File Explorer. Its editing nodes appear in Project Explorer while the file is open. Creating an actor never places it.
+
+**Definition** returns to general settings. Use the Properties panel for the name, script, manual X and Y scale and pauseability. Actors also have default facing, interaction, perspective and lighting switches. Clear an optional input or choose its displayed default to restore inheritance. Clearing a coordinate removes the pair. Use **Fit**, **100%**, the zoom buttons or wheel, and Pan or middle-drag. **Native Scale** temporarily removes the manual scale. **Use Default Scale** restores it. The origin belongs to the resource, even when the displayed frame changes.
+
+### Set up animation
+
+1. For a sprite actor or animated item, choose **Animation Resources → Add Reference**. An alias identifies a file within this definition. Select the alias to replace or open its file. For a rigged actor choose an existing rig on the definition instead.
+2. Select **Animations → Add Animation**. Supply your own logical name. Choose an alias and a clip, or a compatible keyframe clip file for a rig. Select a logical animation and use **Map Clip** to change its source. A rig and its clips must bind successfully.
+3. For an actor, choose **any** for direction-independent playback or map individual directions. Mapping a direction can include horizontal mirroring. Set **Fallback** to an explicitly mapped facing. Review the direction list for explicit, mirrored, fallback and unresolved results. Switching between **any** and separate directions replaces the previous mappings after confirmation.
+4. Choose the default animation on the definition. **Preserve phase** starts disabled. Try Strider's walk, turn with **Face** during playback and compare the two Striders. **Hold** keeps the final pose and **release** gives up that channel's contribution on completion.
+5. Enter additional channel names separated by spaces. The base channel always exists. Select a logical animation, use **Start** and choose a channel. Try Puppet's wave and face animations on separate channels. The most recently started contributing channel is marked with an asterisk. Sprite playback shows its frame. Rig playback combines tracks and resolves competing properties by start order. **Restart** starts a channel again. **Stop** stops one channel. Play, Pause and Speed control the preview as a whole. No script events run.
+
+Rename updates known structured uses together, including matching room animation overrides. Remove rejects known dependencies. Assign alternatives first. Review any script uses yourself. No preview control changes the default animation, authored channels or playback speed.
+
+### Edit geometry, speech and movement
+
+* **Hit Area** draws a rectangle or polygon in actor coordinates. Drag opposite corners or click vertices and press Return. Use **Edit Hit Area** to drag the interior, edges or vertices. Double-click an edge to insert a vertex. Delete removes a selected vertex. Escape cancels the draft. Numerical coordinates are available in Properties. A mirrored frame leaves the hit shape unchanged. Remove the custom area to restore artwork picking.
+* **Interaction** uses **Face** to choose the target actor's facing. Set the offset and desired approach direction independently. **Move Offset** works on the canvas. Reset removes just that facing's override.
+* **Speech** offers font, colours, outline width and an offset. Actors also have a speech animation and channel. Use **Sample Text** for temporary multiline speech. Actor scale affects the anchor while text retains its declared pixel size. This is a local preview without dialogue timing or game screen edge adjustments.
+* **Movement** is optional. Choose walking and arrival animations and set room pixels per second at perspective scale one. Preview Walk and Preview Arrival play those animations in place. Decorative actors can omit movement entirely.
+
+### Inspect an item or software cursor
+
+Drag the red origin of a static item or static cursor, or enter hotspot X and Y. **Centre Hotspot** removes the item's override. Animated items and cursors show the current frame pivot. Change an animated cursor's file and clip together. **Preview as Cursor** follows the pointer inside the virtual screen using the game's pixel alignment and the item's manual scale. **End Cursor Preview** returns to ordinary inspection. Only **Set as Default** assigns the game's default cursor.
+
+## Inspect media
+
+Double-click an entry in **Fonts**, **Audio** or **Cursors** to work on its declaration in the game document. Use the second toolbar row or its overflow for Rename, Duplicate, Remove and Open Asset. Deleting a declaration keeps the media file. Rename repairs known font uses in text and speech and the configured default cursor. Check names embedded in scripts manually.
+
+* **Fonts** selects the file and declared size. Compare multiline sample text at 100%, change contrast, colour or outline and check Problems for missing glyphs. Sample settings are temporary.
+* **Audio** opens WAV or Ogg Vorbis recordings. Check file size, sample rate, channels and elapsed and total time. Play, Pause / Resume, Stop and Volume affect only DevKit playback. Switching away stops the recording.
+* Open an image, font or recording directly in File Explorer for inspection without registration. Images show transparency over a checkerboard. Move over loaded artwork to read pixel coordinates and RGBA. Use **Open Externally** to edit the asset, then **Refresh and Validate** if needed.
+
+**Behaviour** and **Open Script** use the [integrated script editor](Scripts.md). Authored edits use the ordinary Undo, Redo, Save and Save All commands. View position, preview channels, cursor motion, sample text and audio controls stay outside project history, builds and exports.
+
 ## Complete Milestone 7 roadmap
 
-Parts I–III cover room authoring. Part IV completes interface authoring. Part V remains planned.
+All five parts cover the shared workspace, rooms, interfaces, reusable definitions and media.
 
 ### Part I — Visual Editing Foundations
 - Shared visual editing canvas.
@@ -222,7 +259,7 @@ Parts I–III cover room authoring. Part IV completes interface authoring. Part 
 - Preview multiple interface scenes together.
 - Limited preview-only sample dynamic content.
 
-### Part V — Actor, Item and Media Editors
+### Part V — Actor, Item and Media Editors (complete)
 - Visual configuration of actors using existing animation resources and rigs.
 - Logical animations, direction mappings, mirroring and fallback directions.
 - Animation channels and playback previews.
@@ -236,4 +273,6 @@ Parts I–III cover room authoring. Part IV completes interface authoring. Part 
 - Explicit script navigation and optional declaration creation.
 - Final integration, documentation and verification.
 
-Milestone 8 remains dedicated to Animation Studio, including spritesheet authoring, sprite animation timelines, rig construction, keyframe clip editing and animation event authoring.
+### Milestone 8 — Animation Studio (planned)
+
+The next milestone covers reusable spritesheets with multiple texture pages, grid and manual sprite definitions, rectangles and pivots. Traditional animation timelines will use FPS-based frame sequences with per-frame holds. Rig construction includes hierarchical nodes and rest poses. Keyframe clips include property tracks, independent X and Y scale tracks, rotation and easing. Animation events, playback, scrubbing and integrated resource validation are also planned. Detailed scope will be agreed separately. Milestone 7 uses existing animation resources.

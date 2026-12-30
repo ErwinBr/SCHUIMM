@@ -305,6 +305,7 @@ void ResourceDesk::newDeclaration(Kind group, const std::string& file)
     }
     session_->validate();
     select(game, *pointer);
+    openEntry();
     update();
 }
 

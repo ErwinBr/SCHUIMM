@@ -1,3 +1,4 @@
+#include "Editor/Definitions.h"
 #include "Editor/Geometry.h"
 #include "Editor/InterfacePreview.h"
 #include "Editor/Composition.h"
@@ -2076,4 +2077,165 @@ SCHUIMM_TEST(Editor_MissingInterfaceContext)
     scene=readScene(s,file);
     context.compose(s,scene);
     CHECK(scene.previewWarnings.empty());
+}
+
+SCHUIMM_TEST(Editor_DefinitionActors)
+{
+    using namespace visual;
+    auto demo=loadProject(path::join(ACTOR_ROOT,"ActorDemo.schuimm-project.json"));
+    REQUIRE(demo);
+    Session s(*demo);
+    REQUIRE(s.refresh());
+    auto actor=*s.open("Actors/Strider/strider.actor.json");
+    auto rig=*s.open("Actors/Puppet/puppet.actor.json");
+    auto hall=*s.open("Rooms/Hall.room.json");
+    DefinitionView preview;
+    auto scene=preview.read(s,actor->path);
+    auto& e=scene.elements.front();
+    REQUIRE(!e.placeholder && e.appearance);
+    REQUIRE(resolvedDirection(e,"walk","west")=="Explicit (mirrored)");
+    REQUIRE(channelAction(e,"base","walk","west",false));
+    advance(e,.15);
+    REQUIRE(channelInfo(e).contains("walk"));
+    REQUIRE(behaviourIndex(inspectScript("a.sch",s.source("Actors/Strider/strider.sch")),Kind::Actor,""));
+    auto puppet=preview.read(s,rig->path);
+    auto& p=puppet.elements.front();
+    REQUIRE(!p.placeholder && resolvedDirection(p,"walk","south")=="Fallback");
+    REQUIRE(resolvedDirection(p,"wave","west")=="Any");
+    REQUIRE(channelAction(p,"gesture","wave","",false));
+    REQUIRE(channelAction(p,"face","sad","",false));
+    REQUIRE(channelInfo(p).contains("gesture = wave") && channelInfo(p).contains("*face = sad"));
+    REQUIRE(channelAction(p,"gesture","","",false));
+    REQUIRE(channelInfo(p).contains("*gesture = wave"));
+    REQUIRE(channelAction(p,"face","","",true));
+    REQUIRE(!actor->modified() && !rig->modified() && s.historyLabel(false).empty());
+    DefinitionEdit bad(s,rig);
+    bad.root["animations"]["wave"]["any"]["clip"]="Missing.clip.json";
+    REQUIRE(!bad.commit(s));
+    auto broken=roomSource(actor->text);
+    broken["animation_resources"]={{"main","lost.anim.json"},{"other","also_lost.anim.json"}};
+    REQUIRE(s.edit(actor->path,broken.dump()));
+    DefinitionEdit repair(s,actor);
+    repair.root["animation_resources"]["main"]="Items/Orb/orb.anim.json";
+    REQUIRE(!repair.commit(s));
+    repair.root["animation_resources"]["main"]="Actors/Strider/strider.anim.json";
+    REQUIRE(repair.commit(s));
+    REQUIRE(s.undo() && s.undo() && !actor->modified());
+    REQUIRE(DefinitionEdit(s,actor).rename(s,"/animation_resources/main","extra",true));
+    REQUIRE(DefinitionEdit(s,actor).rename(s,"/animation_resources/extra",""));
+    REQUIRE(!DefinitionEdit(s,actor).rename(s,"/animation_resources/main",""));
+    REQUIRE(DefinitionEdit(s,actor).rename(s,"/animation_resources/main","body"));
+    REQUIRE(roomSource(actor->text)["animations"]["walk"]["east"]["resource"]=="body");
+    REQUIRE(DefinitionEdit(s,actor).rename(s,"/animations/walk","run",true));
+    REQUIRE(DefinitionEdit(s,actor).rename(s,"/animations/run",""));
+    auto room=roomSource(hall->text);
+    room["actors"][4]["animation"]="idle";
+    REQUIRE(s.edit(hall->path,room.dump()));
+    auto original=hall->text;
+    REQUIRE(DefinitionEdit(s,actor).rename(s,"/animations/idle","rest"));
+    REQUIRE(roomSource(hall->text)["actors"][4]["animation"]=="rest");
+    REQUIRE(roomSource(actor->text)["movement"]["idle_animation"]=="rest");
+    REQUIRE(roomSource(actor->text)["default_animation"]=="rest");
+    REQUIRE(s.undo() && hall->text==original && s.redo());
+    DefinitionEdit edit(s,actor);
+    edit.root["default_scale"]={2,1};
+    edit.root["channels"]={"gesture"};
+    edit.root["movement"]["speed"]=88;
+    edit.root["animations"]["walk"]["preserve_phase"]=false;
+    edit.root["animations"]["walk"]["on_finish"]="hold";
+    edit.root["interaction"]["south"]={{"direction","north"},{"offset",{3,5}}};
+    edit.root["speech"]={{"color","#FFFFFF"},{"offset",{0,-30}}};
+    edit.root["hit_area"]={{"type","polygon"},{"points",{{0,0},{10,0},{10,12}}}};
+    REQUIRE(edit.commit(s));
+    preview.speaking=true;
+    scene=preview.read(s,actor->path);
+    REQUIRE(scene.elements.size()==2 && !scene.elements[0].placeholder && !scene.elements[1].placeholder);
+    REQUIRE(scene.elements[0].features->hit.points.size()==3 && !scene.elements[0].features->hit.inherited);
+    REQUIRE(!scene.elements[0].features->approach.inherited && !scene.elements[0].features->speech.inherited);
+    REQUIRE(s.undo() && s.redo());
+}
+
+SCHUIMM_TEST(Editor_DefinitionMedia)
+{
+    using namespace visual;
+    auto demo=loadProject(path::join(ACTOR_ROOT,"ActorDemo.schuimm-project.json"));
+    REQUIRE(demo);
+    Session s(*demo);
+    REQUIRE(s.refresh());
+    auto coins=*s.open("Items/Coins.item.json");
+    auto orb=*s.open("Items/Orb/Orb.item.json");
+    auto game=*s.open(demo->game);
+    DefinitionView preview;
+    preview.cursor=true;
+    preview.pointer={1.6f,12.2f};
+    auto e=preview.read(s,coins->path).elements.front();
+    REQUIRE((e.placement.position==Vec2{2,12} && e.placement.pivot==Vec2{12,12}));
+    auto a=preview.read(s,orb->path).elements.front();
+    REQUIRE(a.appearance && !a.placeholder && channelAction(a,"base","activate","",false));
+    REQUIRE(!orb->modified() && s.historyLabel(false).empty());
+    DefinitionEdit item(s,coins);
+    item.root["hotspot"]={1,2};
+    item.root["scale"]={1,3};
+    item.root["speech"]={{"color","#FFAAAA"}};
+    REQUIRE(item.commit(s));
+    REQUIRE((preview.read(s,coins->path).elements.front().placement.scale==Vec2{1,3}));
+    for (auto k : {"rotation","flip_x","flip_y"}) {
+        DefinitionEdit unsupported(s,coins);
+        unsupported.root[k]=true;
+        REQUIRE(!unsupported.commit(s));
+    }
+    DefinitionEdit reset(s,coins);
+    reset.root.erase("hotspot");
+    REQUIRE(reset.commit(s) && s.undo() && s.redo());
+    preview={};
+    for (auto key : {"/fonts/0/id","/cursors/0/id","/cursors/2/id"}) {
+        preview.node=key;
+        auto value=preview.read(s,game->path).elements.front();
+        REQUIRE(!value.placeholder && (value.appearance || !value.artwork.empty()));
+    }
+    preview.raw="Items/coins.png";
+    REQUIRE(preview.read(s,game->path).size==e.size);
+    preview.raw="missing.png";
+    REQUIRE(preview.read(s,game->path).elements.front().placeholder);
+    DefinitionEdit bad(s,game);
+    bad.root["cursors"][0]["hotspot"]={10000,1};
+    REQUIRE(!bad.commit(s));
+    bad.root["cursors"][0]["hotspot"]={1,2};
+    bad.root["cursors"][2]["clip"]="missing";
+    REQUIRE(!bad.commit(s));
+    bad.root["cursors"][2]["clip"]="spin";
+    REQUIRE(bad.commit(s));
+    REQUIRE(!DefinitionEdit(s,game).rename(s,"/cursors/0/id",""));
+    REQUIRE(DefinitionEdit(s,game).rename(s,"/cursors/0/id","normal"));
+    REQUIRE(roomSource(game->text)["default_cursor"]=="normal");
+    REQUIRE(DefinitionEdit(s,game).rename(s,"/fonts/0/id","menu"));
+    REQUIRE(s.undo() && s.redo());
+    REQUIRE(DefinitionEdit(s,game).rename(s,"/audio/0/id","alternative",true));
+    auto record=roomSource(game->text)["audio"];
+    REQUIRE(DefinitionEdit(s,game).rename(s,"/audio/"+std::to_string(record.size()-1)+"/id",""));
+    REQUIRE(s.index().contains("Audio/Voices/hero_hello.wav"));
+}
+
+SCHUIMM_TEST(Editor_DefinitionScripts)
+{
+    using namespace visual;
+    Example ex;
+    auto& s=ex.session;
+    const std::string file="Hud.interface.json",script="Hud.sch";
+    REQUIRE(s.create(file,initialSource(Kind::Interface,"hud"),true));
+    auto doc=*s.open(file);
+    auto before=doc->text;
+    REQUIRE(!DefinitionEdit(s,doc).script(s,"../Hud.sch","","custom"));
+    REQUIRE(DefinitionEdit(s,doc).script(s,script,"","custom"));
+    REQUIRE(roomSource(doc->text)["script"]==script);
+    REQUIRE(behaviourIndex(inspectScript(script,s.source(script)),Kind::Interface,""));
+    REQUIRE(!DefinitionEdit(s,doc).script(s,script,"","other"));
+    REQUIRE(s.undo() && doc->text==before && !s.index().contains(script));
+    REQUIRE(s.redo() && s.index().contains(script));
+    auto src=*s.open(script);
+    auto first=src->text;
+    REQUIRE(DefinitionEdit(s,doc).script(s,script,"icon","choose"));
+    REQUIRE(src->text.starts_with(first));
+    REQUIRE(behaviourIndex(inspectScript(script,src->text),Kind::Interface,"icon"));
+    REQUIRE(s.undo() && src->text==first && s.redo());
 }

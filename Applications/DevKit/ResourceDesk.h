@@ -116,7 +116,10 @@ private:
     Target counterpart(const Explorer& side) const;
     void revealIn(Explorer& side);
     bool inFiles() const { return source_ == &files_; }
+    void revealEdits();
     void openEntry();
+    void openAsset(const std::string&);
+    void behaviour(const std::string&);
     void newDeclaration(Kind group, const std::string& file = {});
     Kind dropGroup(const std::string& file) const;
     void dropResource(const std::string& file, Kind group);

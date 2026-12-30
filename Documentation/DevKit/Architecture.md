@@ -1,6 +1,6 @@
 # SCHUIMM DevKit
 
-The native DevKit provides project setup, [resource and document management](Resources.md), [script editing](Scripts.md), [build and playtesting](Playtesting.md), [visual room and interface editing](VisualAuthoring.md), a dockable workspace and an embedded rendering example. See [Building](Building.md), [Projects](Projects.md), [Design System](DesignSystem.md), [Controls](UIComponents.md), [Embedded Rendering](EmbeddedRendering.md) and [Testing](Testing.md).
+The native DevKit provides project setup, [resource and document management](Resources.md), [script editing](Scripts.md), [build and playtesting](Playtesting.md), [visual resource editing](VisualAuthoring.md), a dockable workspace and an embedded rendering example. See [Building](Building.md), [Projects](Projects.md), [Design System](DesignSystem.md), [Controls](UIComponents.md), [Embedded Rendering](EmbeddedRendering.md) and [Testing](Testing.md).
 
 ## Ownership
 
@@ -137,3 +137,9 @@ remain foreground work. These costs grow with file count and document size.
 Closing may wait for an in-progress read or decoder. Avoid concurrent writers
 on removable media. Application data initialization checks each parent for
 links and non-directory entries independently of preference loading.
+
+## Definition and media previews
+
+Editor Core's DefinitionView projects the current actor, item or game declaration into the shared scene using the editor dependency snapshot. ActorInstance and ArtworkAnimation own disposable playback. Frame bounds and poses come from runtime evaluation. DefinitionEdit patches authored fields only. Session::editTogether checks participating document identities and source snapshots before applying grouped edits. New associated scripts use the existing file transaction journal. Named media live in the game buffer. The editor tracks the selected declaration by group and identifier when array indices change.
+
+VisualPanel owns the temporary sample and playback options. The existing texture and font workers verify input fingerprints. RecordingPreview owns a separate audio device on a worker, streams Vorbis and decodes bounded WAV data. Suspending the panel releases the worker and device. Closing a tab leaves no audio controls attached to the player process.

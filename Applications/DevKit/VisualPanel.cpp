@@ -45,7 +45,18 @@ void VisualPanel::controls()
     auto* row = new wxBoxSizer(wxHORIZONTAL);
     bar->Add(row,0,wxALIGN_CENTER_VERTICAL);
     bar->AddSpacer(FromDIP(gap));
-    auto* fitButton = button("Fit","Fit scene bounds",[this] { fit_ = true; view_.fit(scene_.size,dip(16)); });
+    auto* fitButton = button("Fit","Fit scene bounds",[this] {
+        fit_=true;
+        view_.fit(scene_.size,dip(16));
+        if (specialised() && !subject_.cursor && !subject_.speaking && !scene_.elements.empty() &&
+            classify(doc_->path)!=Kind::Game) {
+            auto corners=scene_.elements.front().corners();
+            auto span=corners[2]-corners[0];
+            view_.fit({std::abs(span.x),std::abs(span.y)},dip(32));
+            view_.center=(corners[0]+corners[2])*.5f;
+            fit_=false;
+        }
+    });
     // Match the native push button metrics, including the current theme and DPI.
     auto matchButton = [fitButton](wxToggleButton* control, bool bitmap) {
 #ifdef __APPLE__
@@ -89,6 +100,7 @@ void VisualPanel::controls()
         return control;
     };
     for (auto i : {0u,3u,4u,1u,2u}) {
+        if (specialised() && i!=0 && i!=2) continue;
         if (i==1) row->AddSpacer(FromDIP(gap));
         auto* control=buttons_[i]=toolButton(row,labels[i],paths[i]);
         control->Bind(wxEVT_TOGGLEBUTTON,[this,i](wxCommandEvent&) {
@@ -129,7 +141,8 @@ void VisualPanel::controls()
         if (n > 0) settings_.spacing = static_cast<int>(n);
     });
     bar->AddSpacer(FromDIP(gap));
-    if (!isInterface()) toggle("Camera view",tools_.cameraView);
+    if (specialised()) button("Definition","Return to resource settings",[this]{revealNode({});});
+    else if (!isInterface()) toggle("Camera view",tools_.cameraView);
     else button("Interface","Select the interface and its preview controls",[this]{revealNode({});});
     // Extremely narrow editor panes still need keyboard access to every control.
     auto overflow=[](wxMenu& popup,wxWindow* control) {
@@ -165,15 +178,15 @@ void VisualPanel::controls()
             refresh();
         });
     };
-    if (!isInterface()) show("Show Walkable Areas","M9 5A3 4 0 1 1 3 5A3 4 0 1 1 9 5 M4 12H8 M21 13A3 4 0 1 1 15 13A3 4 0 1 1 21 13 M16 20H20",tools_.showWalk);
-    if (!isInterface()) show("Show Regions","M3 4L18 2L22 15L11 22L2 16Z M6 16L16 6 M11 18L18 11",tools_.showRegions);
-    show("Show Hit Areas","M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12 M2 12H8 M16 12H22 M12 2V8 M12 16V22",tools_.showHits);
-    if (!isInterface()) show("Show Depth Lines","M2 16H6V20H2Z M6 16L11 6 M10 3H14V7H10Z M14 7L19 13 M18 13H22V17H18Z",tools_.showDepth);
-    if (!isInterface()) show("Show Interaction Points","M12 22Q-3 5 12 2Q27 5 12 22Z M15 9A3 3 0 1 1 9 9A3 3 0 1 1 15 9",tools_.approaches);
-    show("Show Speech Points","M3 4H21V16H12L6 21V16H3Z M7 9H17",tools_.speeches);
-    if (!isInterface()) show("Show Camera Bounds","M2 6H15V18H2Z M15 10L22 6V18L15 14",tools_.bounds);
-    if (!isInterface()) show("Show Scale Map","M2 20H22L22 3Z M15 20V10 M9 20V15",tools_.showScale);
-    if (!isInterface()) show("Show Light Map","M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12 M12 1V4 M12 20V23 M1 12H4 M20 12H23 M4 4L6 6 M18 18L20 20 M4 20L6 18 M18 6L20 4",tools_.showLight);
+    if (!specialised() && !isInterface()) show("Show Walkable Areas","M9 5A3 4 0 1 1 3 5A3 4 0 1 1 9 5 M4 12H8 M21 13A3 4 0 1 1 15 13A3 4 0 1 1 21 13 M16 20H20",tools_.showWalk);
+    if (!specialised() && !isInterface()) show("Show Regions","M3 4L18 2L22 15L11 22L2 16Z M6 16L16 6 M11 18L18 11",tools_.showRegions);
+    if (!specialised() || classify(doc_->path)==Kind::Actor) show("Show Hit Areas","M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12 M2 12H8 M16 12H22 M12 2V8 M12 16V22",tools_.showHits);
+    if (!specialised() && !isInterface()) show("Show Depth Lines","M2 16H6V20H2Z M6 16L11 6 M10 3H14V7H10Z M14 7L19 13 M18 13H22V17H18Z",tools_.showDepth);
+    if (!specialised() && !isInterface()) show("Show Interaction Points","M12 22Q-3 5 12 2Q27 5 12 22Z M15 9A3 3 0 1 1 9 9A3 3 0 1 1 15 9",tools_.approaches);
+    if (classify(doc_->path)!=Kind::Game) show("Show Speech Points","M3 4H21V16H12L6 21V16H3Z M7 9H17",tools_.speeches);
+    if (!specialised() && !isInterface()) show("Show Camera Bounds","M2 6H15V18H2Z M15 10L22 6V18L15 14",tools_.bounds);
+    if (!specialised() && !isInterface()) show("Show Scale Map","M2 20H22L22 3Z M15 20V10 M9 20V15",tools_.showScale);
+    if (!specialised() && !isInterface()) show("Show Light Map","M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12 M12 1V4 M12 20V23 M1 12H4 M20 12H23 M4 4L6 6 M18 18L20 20 M4 20L6 18 M18 6L20 4",tools_.showLight);
     bar->AddSpacer(FromDIP(gap));
     actions_=new wxBoxSizer(wxHORIZONTAL);
     bar->Add(actions_,1,wxEXPAND);
@@ -389,15 +402,16 @@ void VisualPanel::refresh()
     }
     updateActions();
     const bool single = enabled && keys.size()==1 && !hidden;
-    buttons_[3]->Enable(single && shared.scale);
-    buttons_[4]->Enable(single && shared.rotate);
+    if (buttons_[3]) buttons_[3]->Enable(single && shared.scale);
+    if (buttons_[4]) buttons_[4]->Enable(single && shared.rotate);
     if (!buttons_[static_cast<std::size_t>(activeTool_)]->IsEnabled()) activeTool_ = Tool::Move;
-    for (std::size_t i = 0; i < buttons_.size(); ++i) buttons_[i]->SetValue(!tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && i == static_cast<std::size_t>(activeTool_));
+    for (std::size_t i = 0; i < buttons_.size(); ++i) if (buttons_[i]) buttons_[i]->SetValue(!tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && i == static_cast<std::size_t>(activeTool_));
     canvas_->Refresh(false);
 }
 
 std::string VisualPanel::nodeKey() const
 {
+    if (specialised()) return subject_.node;
     const auto owner=primary();
     const auto& t=tools_;
     if (t.mode==RoomTools::Mode::Shape && !t.creating && t.owner==owner) {
@@ -431,6 +445,25 @@ void VisualPanel::revealNode(const std::string& key)
 void VisualPanel::select(const std::string& target, bool toggle)
 {
     movingScene_=testingPick_=false;
+    if (specialised()) {
+        cancel();
+        tools_.mode=RoomTools::Mode::Artwork;
+        tools_.info.clear();
+        const bool media=classify(doc_->path)==Kind::Game;
+        if (media && (subject_.node!=target || !subject_.raw.empty())) {
+            subject_={};
+            subject_.node=target;
+            declarationID_.clear();
+            audio_.reset();
+            inputs_.clear();
+            synced_=~owner_.revision();
+            sync(readOnly_);
+        }
+        subject_.node=target;
+        ++generation_;
+        refresh();
+        return;
+    }
     const auto node=nodes_.find(target);
     const auto key=node ? node->owner : target;
     detail_=key==target ? "" : target;
@@ -459,6 +492,12 @@ void VisualPanel::select(const std::string& target, bool toggle)
 }
 void VisualPanel::cancel()
 {
+    if (hotspotDrag_ && !scene_.elements.empty()) {
+        auto& e=scene_.elements.front();
+        e.placement.position=e.placement.position+room::scaledBy(originalPivot_-e.placement.pivot,e.placement.scale);
+        e.placement.pivot=originalPivot_;
+    }
+    hotspotDrag_=false;
     if (drag_==Tool::SceneMove && !scene_.planes.empty()) {
         scene_.planes.front().origin=sceneStart_;
         scene_.projectInterfaces();
@@ -559,7 +598,7 @@ void VisualPanel::bindInput()
     if (failed_) return;
     canvas_->Bind(wxEVT_CONTEXT_MENU,[this](wxContextMenuEvent& event) {
         cancel();
-        if (!tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && event.GetPosition() != wxDefaultPosition) {
+        if (!specialised() && !tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && event.GetPosition() != wxDefaultPosition) {
             if (auto p = canvasPoint(*canvas_,canvas_->ScreenToClient(event.GetPosition()))) {
                 folder_.clear();
                 detail_.clear();
@@ -624,6 +663,23 @@ void VisualPanel::down(wxMouseEvent& event)
         return;
     }
     if (!event.MiddleDown() && geometryDown(event)) return;
+    if (specialised()) {
+        if (!event.MiddleDown() && activeTool_!=Tool::Pan && !subject_.cursor && !readOnly_ &&
+            !scene_.elements.empty() && scene_.elements.front().form==Form::Sprite &&
+            subject_.raw.empty() && (classify(doc_->path)==Kind::Item || subject_.node.starts_with("/cursors/"))) {
+            auto& e=scene_.elements.front();
+            if (!e.placeholder && length(start_-e.placement.position)*double(view_.zoom)<=double(dip(10))) {
+                originalPivot_=e.placement.pivot;
+                hotspotDrag_=true;
+                drag_=Tool::Pivot;
+                canvas_->CaptureMouse();
+                return;
+            }
+        }
+        drag_=Tool::Pan;
+        canvas_->CaptureMouse();
+        return;
+    }
     additive_ = event.CmdDown();
     drag_ = event.MiddleDown() ? Tool::Pan : activeTool_;
     if (nodeKey()!=primary() && drag_!=Tool::Pan && drag_!=Tool::Marquee) {
@@ -674,13 +730,26 @@ void VisualPanel::down(wxMouseEvent& event)
 void VisualPanel::motion(wxMouseEvent& event)
 {
     if (tools_.cameraView) return;
+    if (specialised() && drag_==Tool::Idle && tools_.mode==RoomTools::Mode::Artwork) {
+        if (auto c=canvasPoint(*canvas_,event.GetPosition())) inspectPixel(view_.document(*c));
+        return;
+    }
     if (drag_ == Tool::Idle && geometryMotion(event)) return;
     if (drag_ == Tool::Idle) { hover(event.GetPosition()); return; }
     const auto cursor = canvasPoint(*canvas_,event.GetPosition());
     if (!cursor) { cancel(); return; }
     const auto screen = *cursor;
     pointer_ = view_.document(screen);
-    if (drag_ == Tool::Pan) {
+    if (hotspotDrag_) {
+        auto& e=scene_.elements.front();
+        const auto scale=e.placement.scale;
+        auto p=e.placement.pivot+Vec2{(pointer_.x-e.placement.position.x)/scale.x,(pointer_.y-e.placement.position.y)/scale.y};
+        if (classify(doc_->path)==Kind::Game) p={std::round(p.x),std::round(p.y)};
+        if (p.x>=0 && p.y>=0 && p.x<e.size.x && p.y<e.size.y) {
+            e.placement.position+=room::scaledBy(p-e.placement.pivot,scale);
+            e.placement.pivot=p;
+        }
+    } else if (drag_ == Tool::Pan) {
         fit_ = false;
         view_.pan(screen-origin_);
         origin_ = screen;
@@ -740,6 +809,12 @@ void VisualPanel::up(wxMouseEvent& event)
     if (drag_ == Tool::Idle) return;
     motion(event);
     if (drag_ == Tool::Idle) return;
+    if (hotspotDrag_) {
+        auto value=scene_.elements.front().placement.pivot;
+        cancel();
+        if (value!=originalPivot_) hotspot(value);
+        return;
+    }
     if (drag_==Tool::SceneMove) {
         const auto position=scene_.origin();
         cancel();
@@ -777,6 +852,11 @@ void VisualPanel::key(wxKeyEvent& event)
     if (!tools_.creating && !tools_.dragging && nodeKey()!=primary() &&
         treeKey(event.GetKeyCode(),event.CmdDown())) return;
     if (geometryKey(event)) return;
+    if (specialised()) {
+        if (event.GetKeyCode()==WXK_ESCAPE) { cancel(); switchMode(RoomTools::Mode::Artwork); }
+        else event.Skip();
+        return;
+    }
     const auto k = event.GetKeyCode();
     if (k == WXK_ESCAPE) {
         if (drag_ == Tool::Idle) { select({}); picked_(); }

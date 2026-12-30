@@ -69,7 +69,7 @@ DocumentPage::DocumentPage(wxWindow* parent, Session& owner, std::shared_ptr<Doc
         properties->SetSizer(column);
         tree_->Bind(wxEVT_TREE_ITEM_ACTIVATED, [this](wxTreeEvent&) { modify(Change::Set); });
         source_ = new wxStyledTextCtrl(pages_, wxID_ANY);
-        if (visual::visualDocument(classify(doc->path))) {
+        if (visual::visualDocument(classify(doc->path)) || visual::definition(classify(doc->path))) {
             visual = new VisualPanel(pages_,owner,doc,prefs.visual,visual::readScene,[this] {
                 sync();
                 changed_();
@@ -88,7 +88,7 @@ DocumentPage::DocumentPage(wxWindow* parent, Session& owner, std::shared_ptr<Doc
     setupSource();
     layout->Add(pages_, 1, wxEXPAND);
     SetSizer(layout);
-    if (visual && doc->model.supported) design();
+    if (visual && doc->model.supported && classify(doc->path)!=Kind::Game) design();
     else showSource(!doc->model.supported);
 }
 
@@ -114,7 +114,8 @@ void DocumentPage::showSource(bool visible)
     if (script_) { sync(); source_->SetFocus(); return; }
     if (!doc->model.supported) visible = true;
     if (visual) visual->suspend();
-    if (!visible && visual && pendingProperty_.empty() && !visual->primary().empty()) {
+    if (!visible && visual && visual->specialised() && pendingProperty_.empty()) pendingProperty_=visual->nodeKey();
+    if (!visible && visual && !visual->specialised() && pendingProperty_.empty() && !visual->primary().empty()) {
         pendingProperty_ = visual->primary();
         rendered_.clear();
     }

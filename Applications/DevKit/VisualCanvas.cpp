@@ -1,3 +1,4 @@
+#include "Core/Text/Utf8.h"
 // Read the room APIs before Windows headers define the interface macro.
 #include "Editor/Preview.h"
 #include "RoomGraphics/RoomRenderer.h"
@@ -71,6 +72,7 @@ struct VisualPanel::Artwork {
         std::uint64_t fingerprint = 0;
         std::unique_ptr<Texture> texture;
         std::unique_ptr<room::AlphaMask> alpha;
+        std::optional<Image> pixels;
         std::string error;
     };
     std::map<std::string,Asset> assets;
@@ -237,7 +239,20 @@ struct VisualPanel::Artwork {
                 f.font = std::move(*font);
                 f.metrics = std::move(*metrics);
             }
-            if (!a.block) a.block = layoutTextBlock(*f.metrics,a.text->value,room::layoutSettings(*a.text));
+            if (!a.block) {
+                a.block = layoutTextBlock(*f.metrics,a.text->value,room::layoutSettings(*a.text));
+                if (e.pointer=="@definition" || e.pointer=="@speech") {
+                    std::string_view remaining=a.text->value;
+                    char32_t cp{};
+                    while (!remaining.empty() && schuimm::utf8::decodeNext(remaining,cp)) {
+                        if (cp>=32 && !f.face->glyphIndex(cp)) {
+                            e.note="Some sample characters are unavailable in "+a.font;
+                            changed=true;
+                            break;
+                        }
+                    }
+                }
+            }
             if (a.block->size.x > 0) {
                 e.size = a.block->size;
                 e.offset = alignBlock({},e.size,a.text->horizontal,a.text->vertical);
@@ -254,12 +269,13 @@ struct VisualPanel::Artwork {
     {
         return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     }
-    bool prepare(Renderer2D& renderer, const Session& owner)
+    bool prepare(Renderer2D& renderer, const Session& owner,const std::string& inspect)
     {
         bool changed = false;
         for (auto& [name,a] : assets) {
             const auto revision = owner.index().at(name).fingerprint;
-            if (a.fingerprint != revision) {
+            if (name!=inspect) a.pixels.reset();
+            if (a.fingerprint != revision || (name==inspect && a.texture && !a.pixels)) {
                 a = {};
                 a.fingerprint = revision;
             }
@@ -273,6 +289,7 @@ struct VisualPanel::Artwork {
                     if (uploaded) {
                         a.texture=std::move(*uploaded);
                         a.alpha=std::make_unique<room::AlphaMask>(*data);
+                        if (inspect==pending) a.pixels=std::move(*data);
                     }
                     else a.error = uploaded.error().message;
                 } else a.error = data.error().message;
@@ -310,6 +327,7 @@ VisualPanel::VisualPanel(wxWindow* parent, Session& owner, std::shared_ptr<Docum
 {
     auto* layout = new wxBoxSizer(wxVERTICAL);
     SetSizer(layout);
+    if (specialised()) selection_.selected={"@definition"};
     controls();
     status_ = new wxStaticText(this,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxST_ELLIPSIZE_END);
     CanvasOptions options;
@@ -350,6 +368,7 @@ VisualPanel::VisualPanel(wxWindow* parent, Session& owner, std::shared_ptr<Docum
         const auto now = std::chrono::steady_clock::now();
         if (suspended_) return;
         if (!canvas_->IsShownOnScreen()) { suspend(); return; }
+        if (audio_) status_->SetLabelText(text(audio_->status()));
         if (tools_.validating.valid() && tools_.validating.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
             auto checked=tools_.validating.get();
             tools_.info.clear();
@@ -376,7 +395,7 @@ VisualPanel::VisualPanel(wxWindow* parent, Session& owner, std::shared_ptr<Docum
         if (tools_.busy() || art_->ready() || art_->fontReady() || playing_) {
             if (playing_ && drag_ == Tool::Idle) {
                 const double elapsed = std::chrono::duration<double>(now-lastFrame_).count();
-                for (auto& item : scene_.elements) advance(item,elapsed);
+                for (auto& item : scene_.elements) advance(item,elapsed*subject_.rate);
             }
             canvas_->Refresh(false);
         }
@@ -397,12 +416,14 @@ void VisualPanel::resume()
     if (suspended_) {
         lastFrame_ = std::chrono::steady_clock::now();
         suspended_ = false;
+        audioSync();
     }
     refresh();
 }
 
 void VisualPanel::suspend()
 {
+    audio_.reset();
     suspended_ = true;
     cancel();
     poll_.Stop();
@@ -447,10 +468,10 @@ std::vector<Problem> VisualPanel::diagnostics() const
         add(tools_.navIssue,walks,Severity::Error);
     for (const auto& e : scene_.elements) {
         auto warn=[&](const std::string& message,const std::string& suffix="") {
-            if (e.contextual() || e.sample) preview(e.pointer+" "+message);
+            if (specialised() || e.contextual() || e.sample) preview(e.pointer+" "+message);
             else add(message,e.pointer+suffix,Severity::Warning);
         };
-        if (e.contextual()) {
+        if (specialised() || e.contextual()) {
             if (!e.note.empty()) warn(e.note);
         } else if (e.note.starts_with("Repair ") || e.note.starts_with("Expected ")) add(e.note,e.pointer,Severity::Error);
         else if (e.placeholder && !e.note.empty()) warn(e.note,e.form==Form::Sprite ? "/sprite" : "");
@@ -489,6 +510,29 @@ std::string VisualPanel::pickAt(Vec2 point) const
         return it==art_->assets.end() ? nullptr : it->second.alpha.get();
     });
 }
+void VisualPanel::inspectPixel(Vec2 point)
+{
+    if (scene_.elements.empty()) return;
+    auto& e=scene_.elements.front();
+    if (subject_.cursor) {
+        subject_.pointer=point;
+        if (environment(owner_,json::Json::object()).snap) point={std::round(point.x),std::round(point.y)};
+        e.placement.position=point;
+    }
+    pivotHot_=!subject_.cursor && e.form==Form::Sprite && subject_.raw.empty() &&
+              length(point-e.placement.position)*double(view_.zoom)<=double(dip(10));
+    canvas_->SetCursor(pivotHot_ ? wxCursor(wxCURSOR_CROSS) : wxNullCursor);
+    auto file=art_->assets.find(subject_.raw);
+    if (file!=art_->assets.end() && file->second.pixels) {
+        pixelInfo_.clear();
+        if (point.x>=0 && point.x<e.size.x && point.y>=0 && point.y<e.size.y) {
+            auto pixel=file->second.pixels->pixel(int(point.x),int(point.y));
+            pixelInfo_=utf8(wxString::Format("%d, %d    RGBA %d %d %d %d",int(point.x),int(point.y),
+                int(pixel[0]),int(pixel[1]),int(pixel[2]),int(pixel[3])));
+        }
+    }
+    canvas_->Refresh(false);
+}
 void VisualPanel::reloadContext()
 {
     inputs_.clear();
@@ -503,13 +547,49 @@ void VisualPanel::sync(bool readOnly)
     const bool changed = scene_.revision != sourceRevision(doc_->text);
     if (readOnly_ || changed || (!gesture_.preview.empty() && gesture_.documentPath() != doc_->path)) cancel();
     if (changed || synced_ != owner_.revision()) {
+        // An array index can identify a different declaration after a source edit.
+        if (classify(doc_->path)==Kind::Game && !subject_.node.empty()) {
+            const auto group=subject_.node.substr(0,subject_.node.find('/',1)+1);
+            auto key=std::exchange(subject_.node,{});
+            for (const auto& [pointer,id] : doc_->model.declarations) {
+                if (declarationID_.empty() ? pointer==key : pointer.starts_with(group) && id==declarationID_) {
+                    subject_.node=pointer;
+                    declarationID_=id;
+                    break;
+                }
+            }
+            if (subject_.node.empty()) { declarationID_.clear(); subject_={}; }
+        }
         auto inputs = previewInputs(owner_,doc_->path);
         if (isInterface()) context_.inputs(owner_,inputs);
+        if (!subject_.raw.empty()) inputs.merge(previewInputs(owner_,subject_.raw));
+        if (subject_.node.starts_with("/cursors/") || subject_.node.starts_with("/audio/")) {
+            for (const auto& reference : doc_->model.references)
+                if (reference.pointer.starts_with(subject_.node.substr(0,subject_.node.size()-2)))
+                    inputs.merge(previewInputs(owner_,reference.target));
+        }
         synced_ = owner_.revision();
-        if (!changed && inputs == inputs_) { refresh(); return; }
+        if (!changed && inputs == inputs_) {
+            if (specialised()) ++generation_;
+            refresh();
+            return;
+        }
         if (!gesture_.preview.empty() || tools_.dragging || tools_.creating) cancel();
         inputs_ = std::move(inputs);
-        auto next = read_(owner_,doc_->path);
+        auto next = specialised() ? subject_.read(owner_,doc_->path) : read_(owner_,doc_->path);
+        if (specialised()) {
+            if (next.size!=scene_.size) { fit_=true; view_.fit(next.size,dip(16)); }
+            scene_=std::move(next);
+            selection_.selected={"@definition"};
+            nodes_=definitionTree(roomSource(doc_->text),classify(doc_->path));
+            tools_.mode=RoomTools::Mode::Artwork;
+            tools_.info.clear();
+            if (scene_.elements.empty() || !scene_.elements.front().appearance) playing_=false;
+            audioSync();
+            ++generation_;
+            refresh();
+            return;
+        }
         if (isInterface()) context_.compose(owner_,next);
         auto previous=nodes_.find(nodeKey());
         const bool env=primary()=="/environment";
@@ -549,7 +629,7 @@ Status VisualPanel::draw(Renderer2D& r)
     r.clear(ink(Role::Canvas));
     if (suspended_ || !doc_->model.supported || scene_.revision != sourceRevision(doc_->text)) return {};
     auto& t=tools_;
-    bool changed=t.pollMap();
+    bool changed=classify(doc_->path)==Kind::Room && t.pollMap();
     auto request=[&](RoomTools::MapJob& job,std::string file,bool grey) {
         auto it=owner_.index().find(file);
         auto stamp=it==owner_.index().end() ? 0 : it->second.fingerprint;
@@ -593,13 +673,13 @@ Status VisualPanel::draw(Renderer2D& r)
     auto light=previewMap();
     request(t.rgb,t.env.lights.contains(light) ? t.env.lights.at(light) : "",false);
     auto evaluateRoom=[&](Scene& scene) {
-        if (!isInterface() || scene.backgroundSize!=Vec2{})
+        if (!specialised() && (!isInterface() || scene.backgroundSize!=Vec2{}))
             evaluate(scene,t.scale(isInterface() ? scene.backgroundSize : scene.size),t.lighting ? t.rgb.data.get() : nullptr,
                      t.cameraView || isInterface() ? &t.camera : nullptr);
         scene.projectInterfaces();
     };
     changed |= art_->reserve(scene_,selection_.hidden,owner_.index());
-    changed |= art_->prepare(r,owner_);
+    changed |= art_->prepare(r,owner_,subject_.raw);
     changed |= art_->typeset(r,scene_,owner_,selection_.hidden);
     for (auto& e : scene_.elements) if (!e.imageSample() && (e.form == Form::Marker ||
         (e.form == Form::Text && e.appearance && e.appearance->block && e.appearance->block->size.x == 0))) {
@@ -608,7 +688,9 @@ Status VisualPanel::draw(Renderer2D& r)
         e.offset = e.size * -.5f;
     }
     evaluateRoom(scene_);
-    if (t.busy() || art_->job.valid() || art_->loading.valid() || playing_) { if (!poll_.IsRunning()) poll_.Start(30); }
+    if (specialised() && scene_.elements.size()==2 && scene_.elements.back().pointer=="@speech")
+        scene_.elements.back().placement.position=speechAnchor(scene_.elements.front());
+    if (audio_ || t.busy() || art_->job.valid() || art_->loading.valid() || playing_) { if (!poll_.IsRunning()) poll_.Start(30); }
     else poll_.Stop();
     auto display=view_;
     if (t.cameraView) display.fit({float(t.env.screen.width),float(t.env.screen.height)},0);
@@ -616,6 +698,14 @@ Status VisualPanel::draw(Renderer2D& r)
     const auto a = camera.apply({});
     const auto b = camera.apply(scene_.size);
     r.fillRect({a.x,a.y,b.x-a.x,b.y-a.y},ink(Role::Grid,.36f));
+    if (specialised() && (subject_.contrast || classify(subject_.raw)==Kind::Image)) {
+        const auto tile=dip(14);
+        if (subject_.contrast) r.fillRect({a.x,a.y,b.x-a.x,b.y-a.y},{.08f,.08f,.08f,1});
+        else for (float y=std::max(a.y,0.f);y<std::min(b.y,extent.y);y+=tile)
+            for (float x=std::max(a.x,0.f);x<std::min(b.x,extent.x);x+=tile)
+                if ((int(x/tile)+int(y/tile))%2==0)
+                    r.fillRect({x,y,std::min(tile,b.x-x),std::min(tile,b.y-y)},ink(Role::Grid,.32f));
+    }
     Scene preview;
     if (!gesture_.preview.empty()) {
         preview = scene_;
@@ -625,7 +715,11 @@ Status VisualPanel::draw(Renderer2D& r)
     if (!gesture_.preview.empty()) evaluateRoom(preview);
     const auto& visible = gesture_.preview.empty() ? scene_ : preview;
     std::string conflict;
-    const auto order = visible.order(&conflict,selection_.hidden,&t.boundary);
+    auto order = visible.order(&conflict,selection_.hidden,&t.boundary);
+    if (specialised()) {
+        order.clear();
+        for (const auto& element : visible.elements) order.push_back(&element);
+    }
     if (gesture_.preview.empty() && t.cycle!=conflict) { t.cycle=conflict; changed=true; }
     if (changed) changed_();
     for (const auto* e : order) {
@@ -702,7 +796,15 @@ Status VisualPanel::draw(Renderer2D& r)
     }
     if (!t.cameraView) outline(r,{a,{b.x,a.y},b,{a.x,b.y}},dip(1),ink(Role::Grid));
     drawTools(r,visible,camera);
-    if (overlays_ && !t.cameraView && t.mode==RoomTools::Mode::Artwork && nodeKey()==primary()) for (const auto* e : order) {
+    if (specialised() && overlays_ && !visible.elements.empty() && subject_.raw.empty() &&
+        !subject_.node.starts_with("/fonts/")) {
+        const auto anchor=camera.apply(visible.elements.front().placement.position);
+        for (auto v : {Vec2{dip(8),0},Vec2{0,dip(8)}}) {
+            line(r,anchor-v,anchor+v,dip(4),ink(Role::Canvas));
+            line(r,anchor-v,anchor+v,dip(2),pivotHot_ || hotspotDrag_ ? Color{1,1,1,1} : Color{1,.12f,.1f,1});
+        }
+    }
+    if (!specialised() && overlays_ && !t.cameraView && t.mode==RoomTools::Mode::Artwork && nodeKey()==primary()) for (const auto* e : order) {
         if (!selection_.selected.contains(e->pointer) || selection_.hidden.contains(e->pointer)) continue;
         auto q = e->corners();
         for (auto& v : q) v = camera.apply(v);
@@ -740,6 +842,16 @@ Status VisualPanel::draw(Renderer2D& r)
         if (!context_.scenes.empty()) message+=context_.isolated ? wxString("   Other interfaces hidden") :
             wxString::Format("   +%zu interfaces",context_.scenes.size());
         if (!context_.text.empty() || !context_.images.empty() || !context_.items.empty()) message+="   Sample content";
+    }
+    if (specialised() && t.mode==RoomTools::Mode::Artwork) {
+        message=wxString::Format("%.1f%%   ",double(view_.zoom)*100);
+        if (!subject_.raw.empty()) message+=text(subject_.raw+"   "+pixelInfo_);
+        else if (!scene_.elements.empty()) {
+            const auto& e=scene_.elements.front();
+            message+=text(e.placeholder ? e.note : e.id+"  "+channelInfo(e));
+            if (e.form==Form::Animated) message+=wxString::Format("   Pivot %.2f, %.2f",-double(e.offset.x),-double(e.offset.y));
+        } else message+="Select a font, audio or cursor declaration in Project Explorer.";
+        if (audio_) message=text(audio_->status());
     }
     if (!t.info.empty()) message=text(t.info);
     if (t.cameraView || t.mode==RoomTools::Mode::Camera || t.mode==RoomTools::Mode::Follow) {
@@ -907,6 +1019,41 @@ void VisualPanel::drawTools(Renderer2D& r,const Scene& scene,const Transform2D& 
         if (t.from) dotAt(project(*t.from),ink(Role::Selection));
         if (t.to) dotAt(project(*t.to),ink(Role::Warning),3);
     }
+}
+
+bool VisualPanel::mediaReady(int stage)
+{
+    // A non-interactive Windows desktop may never dispatch a paint event.
+    // Drive the same renderer as the room and interface checks.
+    verifyCanvasFrame(*canvas_);
+    if (failed_ || suspended_ || tools_.building.valid() || !tools_.navIssue.empty()) return false;
+    if (stage>=24) {
+        if (!audio_) return false;
+        auto state=audio_->status();
+        if (stage==24 || stage==28) {
+            if (!state.contains(" Hz") || !state.contains("Stopped")) return false;
+            audio_=std::make_unique<RecordingPreview>(owner_.project(),audioFile_,audioStamp_,true);
+            audio_->request=RecordingPreview::Play;
+        } else if (stage==25 || stage==29) {
+            if (!state.contains("Playing")) return false;
+            audio_->request=RecordingPreview::Pause;
+        } else if (stage==26 || stage==30) {
+            if (!state.contains("Paused")) return false;
+            audio_->request=RecordingPreview::Stop;
+        } else if (!state.contains("Stopped")) return false;
+        return true;
+    }
+    if (scene_.elements.empty() || scene_.elements.front().placeholder) return false;
+    const auto& e=scene_.elements.front();
+    if (stage==20) return e.appearance && e.appearance->block && !e.appearance->block->glyphs.empty();
+    if (art_->job.valid() || art_->currentImages.empty()) return false;
+    for (const auto& file : art_->currentImages)
+        if (!art_->assets.contains(file) || !art_->assets.at(file).texture) return false;
+    if (stage==23) {
+        inspectPixel({1,1});
+        return !pixelInfo_.empty();
+    }
+    return !e.artwork.empty() || (e.appearance && !e.appearance->parts.empty());
 }
 
 bool VisualPanel::resumeSmoke(const std::function<void()>& activate)

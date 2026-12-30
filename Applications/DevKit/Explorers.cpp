@@ -442,6 +442,9 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
             } else if (active() && active()->designing() && visualOwner_.lock() == active()->doc)
                 active()->visual->menu(menu,selected_.property);
         }
+        if (&side==&project_ && active() && active()->designing() && active()->visual->specialised() &&
+            active()->doc->path==selected_.path && active()->visual->nodeKey()==selected_.property)
+            active()->visual->menu(menu,selected_.property);
         PopupMenu(&menu);
     });
     tree->Bind(wxEVT_MOTION, [tree](wxMouseEvent& e) {
@@ -540,7 +543,8 @@ void ResourceDesk::highlight(Explorer& side, bool reveal)
 
 bool ResourceDesk::roomChild() const
 {
-    return !selected_.property.empty() && visual::visualDocument(classify(selected_.path));
+    const auto kind=classify(selected_.path);
+    return !selected_.property.empty() && (visual::visualDocument(kind) || kind==Kind::Actor || kind==Kind::Item);
 }
 
 void ResourceDesk::markSelection()
@@ -566,7 +570,7 @@ void ResourceDesk::visualSelection()
     visualOwner_ = page->doc;
     source_ = &project_;
     selected_ = {page->doc->path,page->visual->nodeKey()};
-    if (roomRevisions_[selected_.path] != sourceRevision(page->doc->text)) updateTree();
+    if (classify(selected_.path)!=Kind::Game && roomRevisions_[selected_.path] != sourceRevision(page->doc->text)) updateTree();
     highlight(project_,true);
     highlight(files_,true);
     markSelection();
@@ -580,7 +584,7 @@ void ResourceDesk::choose(Explorer& side, wxTreeItemId item)
     selected_ = row ? row->target : Target{};
     visualOwner_.reset();
     if (auto* page = active(); page && page->designing() && page->doc->path == selected_.path &&
-        selected_.property.empty()) page->visual->select({});
+        (selected_.property.empty() || classify(selected_.path)==Kind::Game)) page->visual->select(selected_.property);
     if (roomChild() && session_ && !busy_ && !updating_) {
         const auto key = selected_;
         if (roomRevisions_[key.path] != sourceRevision(session_->source(key.path))) {
@@ -665,7 +669,8 @@ void ResourceDesk::updateTree()
     }
     if (session_ && !inFiles() && selected_.property.empty() && !selected_.path.empty()) {
         auto it = session_->index().find(selected_.path);
-        if (it != session_->index().end() && !it->second.reachable) source_ = &files_;
+        if (it != session_->index().end() && !it->second.reachable &&
+            !(visual::definition(it->second.kind) && session_->documents().contains(selected_.path))) source_ = &files_;
     }
     rebuild(project_);
     rebuild(files_);
@@ -730,11 +735,12 @@ void ResourceDesk::rebuild(Explorer& side)
             }
         }
         const auto kind = entry.kind;
-        if (!physical && (!entry.reachable || kind > Kind::Script)) continue;
+        const bool editingDefinition=(kind==Kind::Actor || kind==Kind::Item) && session_->documents().contains(name);
+        if (!physical && ((!entry.reachable && !editingDefinition) || kind > Kind::Script)) continue;
         const auto label = physical ? path::fileName(name) : logicalName(name, kind, model);
         if (physical && kind != Kind::Folder && (label == ".DS_Store" || label == "Thumbs.db" || label == "desktop.ini"))
             continue;
-        if (!physical && visual::visualDocument(kind)) {
+        if (!physical && (visual::visualDocument(kind) || kind==Kind::Actor || kind==Kind::Item)) {
             roomRevisions_[name] = sourceRevision(session_->source(name));
             const bool match = filter.empty() || text(label + " " + name).Lower().Contains(filter);
             wxTreeItemId resource;
@@ -749,6 +755,7 @@ void ResourceDesk::rebuild(Explorer& side)
             auto& nodes=roomTrees_[name];
             if (previousTrees.contains(name) && previousRevisions.at(name)==roomRevisions_.at(name))
                 nodes=std::move(previousTrees.at(name));
+            else if (visual::definition(kind)) nodes=visual::definitionTree(visual::roomSource(session_->source(name)),kind);
             else nodes=visual::roomTree(visual::roomSource(session_->source(name)),kind==Kind::Interface);
             std::set<std::string> visible;
             if (!match) {
@@ -806,7 +813,7 @@ void ResourceDesk::inspect()
 {
     if (!inspector_ || !session_) return;
     auto* current = active();
-    showFields(current && current->designing() && ((roomChild() && visualOwner_.lock()==current->doc) ||
+    showFields(current && current->designing() && (current->visual->specialised() || (roomChild() && visualOwner_.lock()==current->doc) ||
                (classify(selected_.path)==Kind::Interface && selected_.property.empty())) &&
                current->doc->path == selected_.path ? current->visual : nullptr);
     const auto name = selection();

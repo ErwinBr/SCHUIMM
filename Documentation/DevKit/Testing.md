@@ -196,3 +196,11 @@ For a manual pass use a disposable ActorDemo copy on each desktop.
 3. Try multiline dialogue, an empty label and a Saves thumbnail. Inspect wrapping, outlines and image size. Clear samples and check that the modified marker and undo history are unchanged. Inspect PauseMenu, VerbCoin and Preview as well.
 4. Narrow the window, try overflow commands, change display scale and appearance, and check keyboard navigation, colour controls and pointer alignment. Change an included resource in another tab and check refresh.
 5. Save an authored edit with samples visible. Reopen, build, play and export. Verify the authored layout persists, samples are absent and scripts still control visibility and behaviour.
+
+## Definition checks
+
+Editor_DefinitionActors, Editor_DefinitionMedia and Editor_DefinitionScripts exercise ActorDemo playback and authored edits, grouped references and explicit behaviour creation. DevKit-composition also drives the actor and item inspector, declaration selection, font layout, pixel inspection and WAV and Ogg play, pause and stop on a silent device. Check audible output separately.
+
+For a manual pass, use a copy of ActorDemo. Compare both Striders while turning, overlap Puppet's gesture and face channels, then inspect a decorative actor. Edit and undo a polygon, a facing override and speech positioning. Drag Coins' hotspot and compare the Orb's frame pivots as a cursor. Inspect both static and busy cursors, a font, voice, effect and music. Switch tabs during playback. Replace a PNG externally, check RGBA, then restore it. Check narrow toolbars, keyboard navigation, light and dark appearance and scaled displays.
+
+Create traditional and rigged actors using existing artwork. Create a script with a designer-chosen function name, then undo and redo. Save All, reopen and build. Play and export. Confirm preview-only text, playback settings and cursor selections leave the sources and exported game unchanged.

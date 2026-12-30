@@ -213,6 +213,12 @@ void VisualPanel::saveShape()
         refresh();
         return;
     }
+    if (specialised()) {
+        auto result=saveLocalShape(shape);
+        if (!result) { t.creating=create; t.info="Invalid geometry. "+result.error().message; refresh(); return; }
+        saveDefinition(result);
+        return;
+    }
     RoomEdit edit(doc_,selection_);
     if (shape.kind==ShapeKind::Walk || shape.kind==ShapeKind::Region) {
         const auto* existing=scene_.find(key);
@@ -347,6 +353,14 @@ VisualPanel::Commands VisualPanel::commands(const std::string& group,bool toolba
         }
         add(t.info.starts_with("Invalid") ? "Discard Draft" : "Done",done);
         return out;
+    }
+    if (specialised()) { definitionCommands(out); return out; }
+    const auto* target=scene_.find(group);
+    if (group.empty() || (target && target->collection=="/objects")) {
+        const auto id=target ? target->id : std::string{};
+        if (!target || !id.empty()) add("Behaviour...",[this,id]{if (behaviour) behaviour(id);});
+        auto file=stringAt(roomSource(doc_->text),"script");
+        if (!file.empty()) add("Open Script",[this,file]{if (openAsset) openAsset(file);});
     }
     if (isInterface()) interfaceCommands(out,group);
     auto node=nodes_.find(group);
@@ -676,6 +690,7 @@ void VisualPanel::setScale(const RoomEdit& edit,const Json& value)
 }
 bool VisualPanel::treeKey(int key,bool command)
 {
+    if (specialised()) return false;
     if (key!=WXK_F2 && key!=WXK_DELETE && key!=WXK_BACK && !(command && key=='D')) return false;
     auto node=nodes_.find(nodeKey());
     if (!node || readOnly_ || failed_ || tools_.creating || tools_.dragging ||

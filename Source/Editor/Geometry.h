@@ -27,6 +27,7 @@ struct Features {
     Vec2 parallax{1,1};
     float zoomFactor = 1;
 };
+Result<std::string> editedSource(const Document&,const json::Json& next);
 void readFeatures(Element&,const json::Json&);
 Transform2D shapeTransform(const Element&, ShapeKind);
 Vec2 speechAnchor(const Element&);

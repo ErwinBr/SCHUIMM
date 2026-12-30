@@ -409,6 +409,7 @@ void VisualPanel::previewOptions()
 
 bool VisualPanel::canModifyEntries() const
 {
+    if (specialised()) return !readOnly_;
     if (failed_ || readOnly_) return false;
     if (selected().empty()) return isInterface() && primary().empty();
     if (primary()=="/environment") return true;
@@ -461,8 +462,238 @@ void VisualPanel::perform(Action action)
     }
 }
 
+VisualPanel::ChangeField VisualPanel::definitionFields(wxPropertyGrid& grid)
+{
+    Inspector form{grid,{},{}};
+    DefinitionEdit edit(owner_,doc_);
+    const auto kind=classify(doc_->path);
+    const bool actor=kind==Kind::Actor,game=kind==Kind::Game;
+    const auto node=subject_.node;
+    auto& root=edit.root;
+    using P=Json::json_pointer;
+    auto note=[&](const wxString& title,const std::string& id,const std::string& value) {
+        grid.SetPropertyReadOnly(grid.Append(new wxStringProperty(title,text(id),text(value))));
+    };
+    if (!subject_.raw.empty()) {
+        auto it=owner_.index().find(subject_.raw);
+        form.heading("Media inspection");
+        note("Asset","file",subject_.raw);
+        if (it!=owner_.index().end()) {
+            auto& entry=it->second;
+            note("Bytes","bytes",std::to_string(entry.size));
+            note("Format","format",subject_.raw.substr(subject_.raw.rfind('.')+1));
+            if (!entry.dimensions.isEmpty()) note("Pixels","dimensions",std::to_string(entry.dimensions.width)+" × "+std::to_string(entry.dimensions.height));
+            if (!entry.issue.empty()) note("Problem","problem",entry.issue);
+        }
+        return [](const auto&,const auto&){};
+    }
+    const bool declaration=game && node.ends_with("/id") && root.contains(P(node));
+    if (game && !declaration) return {};
+    if (actor && node=="/hit_area" && !scene_.elements.empty() && scene_.elements.front().features) {
+        const auto& hit=scene_.elements.front().features->hit;
+        if (!hit.points.empty() || tools_.mode==RoomTools::Mode::Shape) return geometryFields(grid,&hit);
+    }
+    const bool mapping=node.starts_with("/animations/");
+    const bool alias=node.starts_with("/animation_resources/");
+    if ((mapping || alias) && !root.contains(P(node))) return {};
+    const auto base=declaration ? P(node).parent_pointer().to_string() : mapping ? node : "";
+    const auto& value=root.at(P(base));
+    auto input=[&](const std::string& key,const wxString& label,bool numeric=false) {
+        form.input(key,label,valueOf(field(value,key)),numeric);
+    };
+    auto flag=[&](const std::string& key,const wxString& label,bool def) {
+        form.defaults[key]=def?"True":"False";
+        form.choice(key,label,{"true","false"},valueOf(field(value,key)),false,true,{"True","False"});
+    };
+    auto asset=[&](const std::string& key,const wxString& label,Kind family) {
+        form.choice(key,label,owner_.choices(family),stringAt(value,key));
+    };
+    auto vector=[&](const std::string& key,const wxString& label,Json pair,const std::string& def) {
+        for (auto i : {0u,1u}) {
+            auto id=key+(i==0?"X":"Y");
+            form.defaults[id]=def;
+            form.input(id,label+(i==0?" X":" Y"),valueOf(pair.is_array() && pair.size()==2 ? pair[i] : pair),true);
+        }
+    };
+    const auto logical=names(field(root,"animations"));
+    const auto face=subject_.facing.empty()?stringAt(root,"default_facing"):subject_.facing;
+    std::string target=base;
+    if (declaration) {
+        form.heading("Game declaration");
+        note("Identifier","id",stringAt(value,"id"));
+        if (node.starts_with("/fonts/")) {
+            asset("file","Font file",Kind::Font);
+            input("size","Size in pixels",true);
+        } else if (node.starts_with("/audio/")) asset("file","Recording",Kind::Audio);
+        else {
+            note("Default cursor","default",stringAt(root,"default_cursor")==stringAt(value,"id")?"Yes":"No");
+            if (value.contains("animation")) {
+                asset("animation","Animation",Kind::Animation);
+                form.choice("clip","Clip",names(field(data(owner_,stringAt(value,"animation")),"clips")),stringAt(value,"clip"));
+            } else {
+                asset("image","Image",Kind::Image);
+                vector("hotspot","Hotspot",field(value,"hotspot"),"Required");
+            }
+        }
+    } else if (alias) {
+        form.heading("Animation resource");
+        note("Alias","alias",node.substr(node.rfind('/')+1));
+        form.choice("reference","File",owner_.choices(Kind::Animation),valueOf(root.at(P(node))));
+    } else if (mapping) {
+        form.heading("Logical animation");
+        auto name=node.substr(node.rfind('/')+1);
+        note("Name","logical",name);
+        form.defaults["on_finish"]="hold";
+        form.choice("on_finish","On finish",{"hold","release"},stringAt(value,"on_finish"));
+        if (actor) {
+            flag("preserve_phase","Preserve phase",false);
+            if (!value.contains("any")) {
+                Options explicitFaces;
+                for (auto& dir : directions()) if (value.contains(dir)) explicitFaces.push_back(dir);
+                form.defaults["fallback"]="None";
+                form.choice("fallback","Fallback",explicitFaces,stringAt(value,"fallback"));
+            }
+            form.heading("Directional mappings");
+            for (const auto& dir : directions()) {
+                auto source=field(value,dir);
+                auto state=scene_.elements.empty() ? "" : resolvedDirection(scene_.elements.front(),name,dir);
+                if (source.is_object()) state+=" "+stringAt(source,"resource")+" "+stringAt(source,"clip");
+                note(text(dir),"face/"+dir,state);
+            }
+            if (value.contains("any")) note("Any","any",stringAt(value.at("any"),"resource")+" "+stringAt(value.at("any"),"clip"));
+        } else note("Source","source",stringAt(value,"resource")+" / "+stringAt(value,"clip"));
+    } else if (node=="/movement") {
+        form.heading("Movement");
+        const auto movement=field(root,"movement");
+        if (!movement.is_object()) note("Walking","enabled","Not configured");
+        else {
+            target=node;
+            form.input("speed","Pixels per second",valueOf(field(movement,"speed")),true);
+            for (auto key : {"walk_animation","idle_animation"})
+                form.choice(key,key==std::string_view("walk_animation")?"Walking":"On arrival",logical,stringAt(movement,key));
+            form.defaults["perspective_speed"]="True";
+            form.choice("perspective_speed","Perspective speed",{"true","false"},valueOf(field(movement,"perspective_speed")),false,true);
+        }
+    } else if (node=="/interaction") {
+        form.heading("Interaction");
+        note("Target facing","target",face);
+        target=node+"/"+face;
+        auto point=field(field(root,"interaction"),face);
+        vector("offset","Offset",field(point,"offset"),"Actor origin");
+        form.defaults["direction"]="Unspecified";
+        form.choice("direction","Approaching actor",directions(),stringAt(point,"direction"));
+    } else if (node=="/speech") {
+        form.heading("Speech");
+        target=node;
+        auto speech=field(root,"speech");
+        auto defaults=field(data(owner_,owner_.project().game),"speech");
+        Options fonts;
+        auto declarations=field(data(owner_,owner_.project().game),"fonts");
+        for (const auto& f : declarations) fonts.push_back(stringAt(f,"id"));
+        for (auto key : {"font","color","outline_color","outline_width"}) {
+            auto inherited=valueOf(field(defaults,key));
+            form.defaults[key]=inherited.empty() ? fallback(key) : inherited;
+        }
+        form.choice("font","Font",fonts,stringAt(speech,"font"));
+        form.input("color","Colour",stringAt(speech,"color"));
+        form.input("outline_color","Outline colour",stringAt(speech,"outline_color"));
+        form.input("outline_width","Outline width",valueOf(field(speech,"outline_width")),true);
+        vector("offset","Offset",field(speech,"offset"),"Above artwork");
+        if (actor) {
+            form.defaults["animation"]="None";
+            form.defaults["channel"]="base";
+            form.choice("animation","Speech animation",logical,stringAt(speech,"animation"));
+            Options channels{"base"};
+            auto extra=field(root,"channels");
+            if (extra.is_array()) for (const auto& c : extra) if (c.is_string()) channels.push_back(c.get<std::string>());
+            form.choice("channel","Channel",channels,stringAt(speech,"channel"));
+        }
+    } else {
+        form.heading(actor?"Reusable actor":"Inventory item");
+        input("id","Identifier");
+        input("name","Name");
+        form.defaults["script"]="None";
+        asset("script","Script",Kind::Script);
+        if (actor) flag("interactive","Interactive",true);
+        flag("pauseable","Pauseable",true);
+        form.heading("Appearance");
+        const auto scale=actor?"default_scale":"scale";
+        vector(scale,"Scale",field(root,scale),"1");
+        if (actor) {
+            flag("perspective_scale","Perspective scale",true);
+            flag("light_map_enabled","Light maps",true);
+            form.choice("default_facing","Default facing",directions(),stringAt(root,"default_facing"));
+            if (root.contains("rig")) asset("rig","Rig",Kind::Rig);
+        }
+        if (!actor && root.contains("sprite")) {
+            asset("sprite","Image",Kind::Image);
+            vector("hotspot","Hotspot",field(root,"hotspot"),"Image centre");
+        } else {
+            form.choice("default_animation","Default animation",logical,stringAt(root,"default_animation"));
+            std::string channels;
+            auto list=field(root,"channels");
+            for (auto& c : list) if (c.is_string()) channels+=(channels.empty()?"":" ")+c.get<std::string>();
+            form.defaults["channels"]="Base only";
+            form.input("channels","Extra channels",channels);
+        }
+    }
+    return [this,edit=std::move(edit),readers=std::move(form.readers),target,node,game,alias](const std::string& key,const wxVariant& raw) mutable {
+        if (readOnly_ || !readers.contains(key)) return;
+        auto v=readers.at(key)(raw);
+        if (v.is_discarded()) return warn(this,"Enter a finite value.");
+        if ((key=="id" || key=="reference" || key=="rig" || key=="animation") &&
+            wxMessageBox("This change may affect placements, mappings or scripts. Continue?","Edit resource",wxYES_NO|wxNO_DEFAULT,this)!=wxYES) return;
+        try {
+            if (alias) edit.root.at(P(node))=v;
+            else {
+                auto& obj=edit.root[P(target)];
+                if (!obj.is_null() && !obj.is_object()) return warn(this,"Repair the malformed section first.");
+                if (obj.is_null()) obj=Json::object();
+                if (game && key=="animation" && v.is_string()) {
+                    auto clips=names(field(data(owner_,v.get<std::string>()),"clips"));
+                    if (clips.empty()) return warn(this,"Choose an animation with clips.");
+                    auto clip=pickResource(this,clips,"Cursor clip");
+                    if (!clip) return;
+                    obj["clip"]=*clip;
+                }
+                if (key=="channels" && v.is_string()) {
+                    std::istringstream inputStream(v.get<std::string>());
+                    std::string word;
+                    v=Json::array();
+                    while (inputStream>>word) v.push_back(word);
+                }
+                if ((key=="size" || (game && key.starts_with("hotspot"))) && v.is_number()) {
+                    auto n=v.get<double>();
+                    if (n!=std::floor(n) || n<0 || n>16384) return warn(this,"Enter a whole pixel value.");
+                    v=int(n);
+                }
+                if (key.ends_with("X") || key.ends_with("Y")) {
+                    auto name=key.substr(0,key.size()-1);
+                    auto pair=field(obj,name);
+                    if (v.is_null()) obj.erase(name);
+                    else {
+                        if (pair.is_number()) pair=Json::array({pair,pair});
+                        if (pair.is_null()) {
+                            Vec2 def{};
+                            if (name.contains("scale")) def={1,1};
+                            if (name=="hotspot" && !scene_.elements.empty()) def=scene_.elements.front().placement.pivot;
+                            pair={def.x,def.y};
+                        }
+                        if (!pair.is_array() || pair.size()!=2) return warn(this,"Repair this coordinate first.");
+                        pair[key.ends_with("X")?0:1]=v;
+                        obj[name]=pair;
+                    }
+                } else if (v.is_null()) obj.erase(key);
+                else obj[key]=v;
+            }
+            saveDefinition(edit.commit(owner_));
+        } catch (const Json::exception&) { warn(this,"Repair the containing property first."); }
+    };
+}
+
 VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
 {
+    if (specialised()) return definitionFields(grid);
     if (isInterface() && primary().empty()) return interfaceFields(grid);
     const auto* entry=scene_.find(primary());
     const auto node=nodes_.find(nodeKey());
@@ -1182,6 +1413,10 @@ VisualPanel::ChangeField VisualPanel::geometryFields(wxPropertyGrid& grid,const 
         input(prefix+"p1/1","Height",size.y,shape.inherited);
     } else {
         if (marker && !shape.points.empty()) pair(prefix+"p0/","Offset",shape.points[0],shape.inherited);
+        if (specialised() && !marker && !shape.malformed) {
+            for (std::size_t i=0;i<shape.points.size();++i)
+                pair(prefix+"p"+std::to_string(i)+"/","Point "+std::to_string(i+1),shape.points[i]);
+        }
         if (node->index>=0 && std::size_t(node->index)<shape.points.size()) {
             auto p=shape.points[std::size_t(node->index)];
             auto id=prefix+"p"+std::to_string(node->index)+"/";
@@ -1241,7 +1476,8 @@ VisualPanel::ChangeField VisualPanel::geometryFields(wxPropertyGrid& grid,const 
             auto result=edit.area(owner_,key,shape,name);
             publish(result,false);
             if (result) revealNode(target);
-        } else applySetting(edit.geometry(owner_,key,shape.kind,&shape),target);
+        } else if (specialised()) saveDefinition(saveLocalShape(shape));
+        else applySetting(edit.geometry(owner_,key,shape.kind,&shape),target);
     };
 }
 
@@ -1254,6 +1490,7 @@ void VisualPanel::menu(wxMenu& target, std::string group)
         target.Bind(wxEVT_MENU,[handler](wxCommandEvent&) { handler(); },command->GetId());
     };
     for (const auto& c : commands(group,false)) c.append(target);
+    if (specialised()) return;
     auto node=nodes_.find(group);
     if (node && node->key!=node->owner && group==nodeKey()) {
         const bool enabled=canModifyEntries() && !tools_.creating && !tools_.dragging;
@@ -1284,6 +1521,7 @@ void VisualPanel::menu(wxMenu& target, std::string group)
 
 bool VisualPanel::drop(const std::string& path, wxPoint screen, std::uint64_t revision)
 {
+    if (specialised()) return false;
     auto client = canvas_->ScreenToClient(screen);
     if (!canvas_->IsShownOnScreen() || !canvas_->GetClientRect().Contains(client)) return false;
     auto cursor = canvasPoint(*canvas_,client);

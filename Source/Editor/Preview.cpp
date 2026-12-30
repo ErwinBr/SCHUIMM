@@ -1,4 +1,4 @@
-#include "Editor/Geometry.h"
+#include "Editor/Definitions.h"
 #include "Adventure/GameResource.h"
 #include "Animation/AnimationResourceLoader.h"
 #include "Animation/SpriteSheetLoader.h"
@@ -239,5 +239,61 @@ void advance(Element& e, double seconds)
     }
     e.offset = {bounds.x,bounds.y};
     e.size = {bounds.width,bounds.height};
+}
+
+// Resource previews keep a runtime player per open tab. No reporter calls scripts.
+Status channelAction(Element& e,const std::string& channel,const std::string& name,const std::string& direction,bool stop)
+{
+    if (!e.appearance || !e.appearance->player) return makeError(ErrorCode::InvalidState,"No playable artwork.");
+    auto& p=*e.appearance->player;
+    Status result;
+    if (p.actor) {
+        if (!direction.empty()) {
+            auto f=room::parseFacing(direction);
+            if (!f) return makeError(ErrorCode::InvalidArgument,"Unknown facing.");
+            if (!name.empty() && channel=="base") result=p.actor->setAnimation(name,*f);
+            else result=p.actor->setFacing(*f);
+            if (!result) return result;
+            auto& target=e.features->approach;
+            const auto& pose=p.resource->interaction[room::facingIndex(*f)];
+            target.points.clear();
+            if (pose.offset) target.points.push_back(*pose.offset);
+            target.direction=pose.direction ? std::string(room::facingName(*pose.direction)) : "";
+        }
+        if (stop) result=p.actor->stopAnimation(channel);
+        else if (!name.empty()) result=p.actor->playAnimation(name,channel);
+        else if (direction.empty()) result=p.actor->restartAnimation(channel);
+    } else if (p.artwork) {
+        if (stop) result=p.artwork->stop(channel,{},e.id);
+        else if (!name.empty()) result=p.artwork->play(name,channel,{},e.id);
+        else result=p.artwork->restart(channel,{},e.id);
+    } else return makeError(ErrorCode::InvalidState,"Repair the configuration first.");
+    if (result) advance(e,0);
+    return result;
+}
+std::string channelInfo(const Element& e)
+{
+    if (!e.appearance || !e.appearance->player) return {};
+    auto& p=*e.appearance->player;
+    if (!p.actor && !p.artwork) return {};
+    const auto& channels=p.actor ? p.actor->channels() : p.artwork->channels();
+    std::string out;
+    if (p.actor) out=room::facingName(p.actor->facing());
+    for (std::size_t i=0;i<channels.size();++i) {
+        const auto& c=channels.channel(i);
+        if (!c.animation.empty()) out+=(channels.front()==i ? "  *" : "  ")+c.name+" = "+c.animation+" ("+animation::playbackStatusName(c.player.status())+")";
+    }
+    return out;
+}
+std::string resolvedDirection(const Element& e,const std::string& animation,const std::string& facing)
+{
+    auto f=room::parseFacing(facing);
+    if (!f || !e.appearance || !e.appearance->player || !e.appearance->player->resource) return "Unavailable";
+    auto& resource=*e.appearance->player->resource;
+    auto resolved=resource.resolve(animation,*f);
+    if (!resolved) return "Unresolved";
+    auto& a=resource.animations.at(animation);
+    auto origin=a.directions[room::facingIndex(*f)] ? "Explicit" : a.any ? "Any" : "Fallback";
+    return std::string(origin)+(resolved->flipX ? " (mirrored)" : "");
 }
 } // namespace schuimm::editor::visual

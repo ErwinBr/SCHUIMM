@@ -1,5 +1,7 @@
 #pragma once
 #include "RoomTools.h"
+#include "Editor/Definitions.h"
+#include "RecordingPreview.h"
 #include "Editor/InterfacePreview.h"
 #include "Canvas.h"
 #include <chrono>
@@ -38,7 +40,11 @@ public:
     wxString properties() const;
     bool canModifyEntries() const;
     bool navigateGeometry(const std::string& pointer);
-    bool canEdit() const { return nodeKey()==primary() && !tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && !readOnly_ && !failed_ && selection_.common(scene_).numeric(); }
+    bool specialised() const { return visual::definition(schuimm::editor::classify(doc_->path)); }
+    void inspectMedia(const std::string&);
+    std::function<void(const std::string&)> openAsset;
+    std::function<void(const std::string&)> behaviour;
+    bool canEdit() const { return !specialised() && nodeKey()==primary() && !tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && !readOnly_ && !failed_ && selection_.common(scene_).numeric(); }
     int flag(const std::string& key, bool lock) const;
     void toggleFlag(const std::string& key, bool lock);
     using ChangeField = std::function<void(const std::string&,const wxVariant&)>;
@@ -46,7 +52,7 @@ public:
     auto revision() const { return generation_; }
     void edit();
     bool ownsFocus() const { return wxWindow::FindFocus() == canvas_; }
-    void transfer(bool paste) { perform(paste ? Action::Paste : Action::Copy); }
+    void transfer(bool paste) { if (!specialised()) perform(paste ? Action::Paste : Action::Copy); }
     std::shared_ptr<RoomClipboard> clipboard;
     void menu(wxMenu& target, std::string group = {});
     bool drop(const std::string& path, wxPoint screen, std::uint64_t revision);
@@ -55,9 +61,11 @@ public:
     std::vector<schuimm::editor::Problem> diagnostics() const;
     bool appearanceReady(bool rig);
     bool interfaceSmoke(bool setup);
+    bool mediaReady(int stage);
     bool smoke(int& stage);
     bool unavailable() const { return failed_; }
 private:
+    std::string declarationID_;
     RoomTools tools_;
     visual::RoomTree nodes_;
     std::string detail_;
@@ -90,6 +98,19 @@ private:
     wxButton* more_ = nullptr;
     std::vector<wxButton*> slots_;
     Commands current_;
+    visual::DefinitionView subject_;
+    std::unique_ptr<RecordingPreview> audio_;
+    std::string audioFile_,pixelInfo_;
+    std::uint64_t audioStamp_=0;
+    Vec2 originalPivot_{};
+    bool hotspotDrag_=false;
+    void definitionCommands(Commands&);
+    void audioSync();
+    void inspectPixel(Vec2);
+    void hotspot(Vec2);
+    void saveDefinition(schuimm::Status);
+    schuimm::Status saveLocalShape(const visual::Shape&);
+    ChangeField definitionFields(wxPropertyGrid&);
     bool isInterface() const { return schuimm::editor::classify(doc_->path)==schuimm::editor::Kind::Interface; }
     visual::InterfacePreview context_;
     void interfaceCommands(Commands&,const std::string&);
