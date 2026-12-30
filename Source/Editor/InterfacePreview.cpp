@@ -55,7 +55,7 @@ auto stack(const Scene& scene)
     });
     return indices;
 }
-bool covers(const Element& e,Vec2 point,const AlphaTest& alpha)
+std::optional<bool> covers(const Element& e,Vec2 point,const MaskLookup& alpha)
 {
     if (e.opacity<=0 && (e.form!=Form::Marker || e.imageSample())) return false;
     if (e.features && !e.features->hit.points.empty()) {
@@ -67,18 +67,35 @@ bool covers(const Element& e,Vec2 point,const AlphaTest& alpha)
         const auto a=hit.points.front(),size=hit.points.back()-a;
         return room::sceneAreaCovers(RectF{a.x,a.y,size.x,size.y},p,{},{1,1});
     }
-    if (!e.contains(point) || (e.form==Form::Marker && !e.imageSample())) return false;
-    if (e.form==Form::Text && !e.imageSample()) return e.appearance && e.appearance->block && e.appearance->block->size.x>0;
-    auto inverse=e.artworkTransform().inverse();
-    if (!inverse) return false;
-    auto p=inverse->apply(point)-e.offset;
-    if (e.imageSample()) return alpha(e.artwork,int(p.x*e.samplePixels.x/e.size.x),int(p.y*e.samplePixels.y/e.size.y));
-    if (e.appearance && !e.appearance->parts.empty()) {
-        const auto& part=e.appearance->parts.front();
-        if (!part.image) return false;
-        return alpha(part.image->string(),part.source.x+int(p.x),part.source.y+int(p.y));
+    if (e.form==Form::Marker && !e.imageSample()) return false;
+    const auto& placement=e.placement;
+    const auto anchor=e.projection.apply(placement.position);
+    if (placement.rotation!=0) {
+        const auto inverse=room::rotationAbout(anchor,placement.rotation).inverse();
+        if (!inverse) return false;
+        point=inverse->apply(point);
     }
-    return alpha(e.artwork,int(p.x),int(p.y));
+    // Mirror the destination and source indices as the player does. Mirroring
+    // the pointer instead would swap the inclusive and exclusive edges.
+    auto rect=e.artworkRect();
+    rect.x+=anchor.x-placement.pivot.x;
+    rect.y+=anchor.y-placement.pivot.y;
+    room::RoomSprite sprite;
+    if (!e.imageSample() && e.appearance && !e.appearance->parts.empty())
+        sprite=e.appearance->parts.front();
+    sprite.destination=room::scaledAbout(rect,anchor,placement.scale);
+    if (e.form==Form::Text && !e.imageSample()) {
+        if (!e.appearance || !e.appearance->block) return std::nullopt;
+        return e.appearance->block->size.x>0 && room::textCovers(sprite.destination,point);
+    }
+    sprite=room::flippedSprite(std::move(sprite),anchor,placement.flipX,placement.flipY);
+    const auto* mask=alpha(sprite.image ? sprite.image->string() : e.artwork);
+    if (!mask) {
+        if (e.placeholder || room::textCovers(sprite.destination,point)) return std::nullopt;
+        return false;
+    }
+    if (!sprite.image) sprite.source={0,0,mask->size().width,mask->size().height};
+    return room::sceneSpriteCovers(sprite,point,*mask);
 }
 }
 std::vector<const Element*> Scene::interfaceOrder(const Keys& hidden) const
@@ -99,7 +116,7 @@ std::vector<const Element*> Scene::interfaceOrder(const Keys& hidden) const
     }
     return result;
 }
-std::string pickInterface(const Scene& scene,Vec2 point,const Keys& hidden,const AlphaTest& alpha)
+std::string pickInterface(const Scene& scene,Vec2 point,const Keys& hidden,const MaskLookup& alpha)
 {
     const auto order=scene.interfaceOrder(hidden);
     auto planes=stack(scene);
@@ -109,7 +126,10 @@ std::string pickInterface(const Scene& scene,Vec2 point,const Keys& hidden,const
         while (cursor!=order.rend() && (*cursor)->plane==int(*it)) {
             const auto& e=**cursor++;
             const bool layer=e.collection=="/layers";
-            if ((layer ? e.blocks : e.interactive) && covers(e,point,alpha))
+            if (!(layer ? e.blocks : e.interactive)) continue;
+            const auto covered=covers(e,point,alpha);
+            if (!covered) return "Picking unavailable for "+plane.path+" / "+e.id+". Check preview artwork or retry after loading.";
+            if (*covered)
                 return plane.path+" / "+e.id+(layer ? " (blocked)" : "");
         }
         if (plane.modal) return plane.path+" (modal)";
@@ -137,9 +157,9 @@ void InterfacePreview::compose(const Session& owner,Scene& scene) const
     if (scene.planes.empty()) return;
     auto sprite=[&](Element& e,const SampleImage& image) {
         auto it=owner.index().find(image.file);
-        if (it==owner.index().end() || it->second.kind!=Kind::Image || it->second.dimensions.isEmpty()) {
-            e.note="Missing sample image: "+image.file;
-            e.placeholder=true;
+        if (it==owner.index().end() || it->second.kind!=Kind::Image || !it->second.issue.empty() || it->second.dimensions.isEmpty()) {
+            scene.previewWarnings.push_back("Missing or unreadable sample image: "+image.file);
+            if (e.sampleItem) e.placeholder=true;
             return;
         }
         const auto size=it->second.dimensions;
@@ -176,6 +196,11 @@ void InterfacePreview::compose(const Session& owner,Scene& scene) const
         e.pointer="@item/"+item.file;
         e.collection="/objects";
         e.placement.position=item.position;
+        if (!owner.index().contains(item.file)) {
+            e.placeholder=true;
+            e.note="Sample item is missing.";
+            continue;
+        }
         const auto source=owner.source(item.file);
         auto def=adventure::decodeItemDefinition(std::as_bytes(std::span(source)),item.file);
         if (!def) { e.placeholder=true; e.note=def.error().message; continue; }
@@ -197,13 +222,20 @@ void InterfacePreview::compose(const Session& owner,Scene& scene) const
         }
     }
     auto include=[&](const std::string& file,bool room) {
-        if (file.empty() || file==scene.planes.front().path || !owner.index().contains(file) ||
-            classify(file)!=(room ? Kind::Room : Kind::Interface)) return;
+        if (file.empty() || file==scene.planes.front().path) return;
+        const std::string role=room ? "Background room" : "Included interface";
+        if (!owner.index().contains(file) || classify(file)!=(room ? Kind::Room : Kind::Interface)) {
+            scene.previewWarnings.push_back(role+" is unavailable: "+file);
+            return;
+        }
         auto other=readScene(owner,file);
+        if (room ? other.size==Vec2{} : other.planes.empty()) {
+            scene.previewWarnings.push_back(role+" cannot be previewed: "+file);
+            return;
+        }
         int plane=-1;
         if (room) scene.backgroundSize=other.size;
         else {
-            if (other.planes.empty()) return;
             plane=int(scene.planes.size());
             scene.planes.push_back(other.planes.front());
         }

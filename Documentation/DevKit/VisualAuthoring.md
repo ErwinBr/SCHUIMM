@@ -156,7 +156,7 @@ Select **Interface** for the preview commands. **Background...** switches betwee
 
 Larger signed 64-bit stacking orders draw in front. For ties, Design loads the edited scene first, followed by the other interfaces in inclusion order. A game can load them in a different sequence. Within each interface the runtime sorts layers and objects together by Y, preserving the runtime tie order. A layer can cover an object. The active interface keeps its place even while editing.
 
-Use **Test Picking** and click to inspect the frontmost eligible target, blocking layer or modal interface. Custom hit areas and artwork coverage matter here. **Stop Picking Test** or Escape returns to editing. Ordinary selection can reach noninteractive or obstructed content in the active document. Neither mode dispatches scripts.
+Use **Test Picking** and click to inspect the frontmost eligible target, blocking layer or modal interface. Custom hit areas and artwork coverage matter here. Sprite picking follows the player's source pixels, including flips, and excludes the right and bottom edges. If a necessary mask is still loading or unavailable, retry after loading or check Problems. Preview warnings identify missing contextual scenes, unavailable artwork, font failures and resource limits. They do not block builds. The compiler still validates actual game resources. **Stop Picking Test** or Escape returns to editing. Ordinary selection can reach noninteractive or obstructed content in the active document. Neither mode dispatches scripts.
 
 ### Supply temporary content
 

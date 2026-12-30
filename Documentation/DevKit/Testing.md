@@ -187,7 +187,7 @@ The same focused command above exercises the following scenarios.
 
 ### Interface authoring checks
 
-`Editor_InterfaceComposition` covers scene properties, signed order limits, local transforms, structural transactions, stale edits and invalid source preservation. `Editor_InterfaceContext` checks sample substitution, animation, isolation, resolution and pixel alignment. `Editor_InterfacePicking` checks transformed hit areas, scene ties, alpha rejection, blocking layers and modality. `DevKit-composition` exercises the ActorDemo interfaces after the room checks. `BareGame` authors, reopens, compiles and launches a project with an interface.
+`Editor_InterfaceComposition` covers scene properties, signed order limits, local transforms, structural transactions, stale edits and invalid source preservation. `Editor_InterfaceContext` checks sample substitution, animation, isolation, resolution and pixel alignment. `Editor_InterfacePicking` checks transformed hit areas, scene ties, alpha rejection, blocking layers and modality. `Editor_InterfaceSpriteCoverage` exercises adjacent frames, mirrored pixel boundaries and transformed sample hotspots. `Editor_MissingInterfaceContext` checks missing resources and clearing temporary warnings. The native composition test injects contextual font, animation, texture and budget failures and checks their severity and location. `DevKit-composition` exercises the ActorDemo interfaces after the room checks. `BareGame` authors, reopens, compiles and launches a project with an interface.
 
 For a manual pass use a disposable ActorDemo copy on each desktop.
 

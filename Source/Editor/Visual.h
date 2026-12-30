@@ -70,6 +70,7 @@ struct Element {
     Transform2D projection{};
     float perspective = 1;
     std::array<float,3> light{1,1,1};
+    RectF artworkRect() const { return {offset.x,offset.y,size.x,size.y}; }
     Transform2D artworkTransform() const;
     bool contains(Vec2 point) const;
     std::array<Vec2,4> corners() const;
@@ -92,6 +93,7 @@ struct Scene {
     std::vector<InterfacePlane> planes{};
     bool pixelPerfect=false;
     Vec2 backgroundSize{};
+    std::vector<std::string> previewWarnings{};
     Vec2 origin() const { return planes.empty() ? Vec2{} : planes.front().origin; }
     void projectInterfaces();
     std::vector<const Element*> interfaceOrder(const Keys& hidden) const;

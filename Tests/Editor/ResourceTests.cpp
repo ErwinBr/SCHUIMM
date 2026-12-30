@@ -1975,7 +1975,12 @@ SCHUIMM_TEST(Editor_InterfacePicking)
         "layers":[{"id":"block","position":[0,0],"sprite":"Test.png","blocks_picking":true}]})");
     REQUIRE(s.refresh());
     auto scene=readScene(s,file);
-    auto test=[](const std::string&,int,int){return true;};
+    auto pixels=Image::create({32,32});
+    REQUIRE(pixels);
+    const room::AlphaMask clear(*pixels);
+    pixels->pixel(1,2)[3]=255;
+    const room::AlphaMask mask(*pixels);
+    auto test=[&](const std::string&){return &mask;};
     CHECK(pickInterface(scene,{19,37},{},test).contains("hot"));
     CHECK(pickInterface(scene,{29,37},{},test)=="No interface hit");
     InterfacePreview context;
@@ -1983,7 +1988,92 @@ SCHUIMM_TEST(Editor_InterfacePicking)
     context.compose(s,scene);
     CHECK(pickInterface(scene,{1,2},{},test).contains("blocked"));
     CHECK(pickInterface(scene,{19,37},{},test).contains("modal"));
-    CHECK(pickInterface(scene,{1,2},{},[](const std::string&,int,int){return false;}).contains("modal"));
+    CHECK(pickInterface(scene,{1,2},{},[&](const std::string&){return &clear;}).contains("modal"));
+    CHECK(pickInterface(scene,{1,2},{},[](const std::string&){return nullptr;}).contains("unavailable"));
     scene.planes.front().order=8;
     CHECK(pickInterface(scene,{19,37},{},test).contains("hot"));
+}
+
+SCHUIMM_TEST(Editor_InterfaceSpriteCoverage)
+{
+    using namespace visual;
+    Scene scene;
+    scene.planes.emplace_back().path="Game.interface.json";
+    auto& e=scene.elements.emplace_back();
+    e.id="button";
+    e.collection="/objects";
+    e.form=Form::Animated;
+    e.appearance=std::make_shared<Appearance>();
+    auto& frame=e.appearance->parts.emplace_back();
+    frame.image=*AssetPath::parse("Sheet.png");
+    frame.source={1,1,2,2};
+    frame.destination={-1,-1,2,2};
+    e.size={2,2};
+    e.offset={-1,-1};
+    e.placement.position={11,11};
+    auto image=Image::create({4,4});
+    REQUIRE(image);
+    image->pixel(1,1)[3]=1;
+    image->pixel(3,1)[3]=255; // Adjacent frames must never count.
+    image->pixel(1,3)[3]=255;
+    const room::AlphaMask mask(*image);
+    auto hit=[&](Vec2 p) {
+        return pickInterface(scene,p,{},[&](const std::string&){return &mask;}).contains("button");
+    };
+    CHECK(hit({10,10}) && !hit({11,10}));
+    CHECK(!hit({12,10}) && !hit({10,12}));
+    e.placement.flipX=true;
+    CHECK(!hit({10,10}) && hit({11,10}) && !hit({12,10}));
+    frame.flipX=true;
+    CHECK(hit({10,10}) && !hit({11,10}));
+    e.placement.flipY=true;
+    CHECK(!hit({10,10}) && hit({10,11}) && !hit({10,12}));
+
+    e.sampleSize={200,200};
+    e.samplePixels={4,4};
+    e.artwork="Sample.png";
+    e.placement.position={250,200};
+    e.placement.rotation=90;
+    scene.projectInterfaces();
+    const RectF animated{-100,-100,200,200};
+    CHECK(e.artworkRect()==animated);
+    const auto corners=e.corners();
+    CHECK(length(corners.front()-Vec2{150,300})<0.001);
+    CHECK(hit({225,225}) && !hit({275,275}));
+    e.form=Form::Sprite;
+    e.appearance.reset();
+    e.authoredSize={100,100};
+    e.placement.pivot={50,50};
+    scene.projectInterfaces();
+    const RectF resized{-50,-50,200,200};
+    CHECK(e.artworkRect()==resized);
+    CHECK(length(e.corners().front()-corners.front())<0.001);
+    CHECK(hit({225,225}) && !hit({275,275}));
+}
+
+SCHUIMM_TEST(Editor_MissingInterfaceContext)
+{
+    using namespace visual;
+    Example example;
+    auto& s=example.session;
+    const std::string file="Overlay.interface.json";
+    put(s.absolute(file),R"({"version":1,"id":"overlay","objects":[{"id":"label","position":[2,3]}]})");
+    REQUIRE(s.refresh());
+    auto doc=*s.open(file);
+    InterfacePreview context;
+    context.background="Missing.room.json";
+    context.scenes={"Missing.interface.json"};
+    context.images["label"]={"Missing.png",{100,80}};
+    auto scene=readScene(s,file);
+    context.compose(s,scene);
+    REQUIRE(scene.previewWarnings.size()==3);
+    for (const auto* name : {"Missing.room.json","Missing.interface.json","Missing.png"})
+        CHECK(std::ranges::any_of(scene.previewWarnings,[&](const auto& issue){return issue.contains(name);}));
+    CHECK(!scene.elements.front().placeholder && !doc->modified() && !s.undo());
+    context.isolated=true;
+    context.clearSamples();
+    context.background.clear();
+    scene=readScene(s,file);
+    context.compose(s,scene);
+    CHECK(scene.previewWarnings.empty());
 }

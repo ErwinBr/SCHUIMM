@@ -431,48 +431,62 @@ std::vector<Problem> VisualPanel::diagnostics() const
         out.push_back(std::move(p));
     };
     if (failed_) add(failure_,{},Severity::Warning);
-    if (!tools_.cycle.empty()) add(tools_.cycle,tools_.boundary,Severity::Warning);
-    if (!tools_.grey.issue.empty()) add(tools_.grey.issue,"/scale_map/image",Severity::Warning);
-    if (!tools_.rgb.issue.empty()) add(tools_.rgb.issue,"/light_maps",Severity::Warning);
+    auto preview=[&](const std::string& message) {
+        add("Preview: "+message,{},Severity::Warning);
+    };
+    for (const auto& warning : scene_.previewWarnings) preview(warning);
+    auto roomIssue=[&](const std::string& message,const std::string& pointer) {
+        if (message.empty()) return;
+        if (isInterface()) preview(context_.background+" "+message);
+        else add(message,pointer,Severity::Warning);
+    };
+    roomIssue(tools_.cycle,tools_.boundary);
+    roomIssue(tools_.grey.issue,"/scale_map/image");
+    roomIssue(tools_.rgb.issue,"/light_maps");
     if (!tools_.navIssue.empty() && tools_.navIssue!="No walkable areas.")
         add(tools_.navIssue,walks,Severity::Error);
     for (const auto& e : scene_.elements) {
+        auto warn=[&](const std::string& message,const std::string& suffix="") {
+            if (e.contextual() || e.sample) preview(e.pointer+" "+message);
+            else add(message,e.pointer+suffix,Severity::Warning);
+        };
         if (e.contextual()) {
-            if (!e.note.empty()) add("Preview "+e.pointer+" "+e.note,{},Severity::Warning);
-            continue;
-        }
-        if (e.note.starts_with("Repair ") || e.note.starts_with("Expected ")) add(e.note,e.pointer,Severity::Error);
-        else if (e.placeholder) add(e.note,e.pointer + (e.form == Form::Sprite ? "/sprite" : ""),Severity::Warning);
-        else if (e.appearance && e.appearance->text) {
-            auto f = art_->fonts.find({e.appearance->font,e.appearance->pixels});
-            if (f != art_->fonts.end() && !f->second.error.empty()) add(f->second.error,e.pointer+"/text/font",Severity::Warning);
-        }
-        else if (!e.note.empty() && (e.collection == "/objects" || e.collection == "/layers"))
+            if (!e.note.empty()) warn(e.note);
+        } else if (e.note.starts_with("Repair ") || e.note.starts_with("Expected ")) add(e.note,e.pointer,Severity::Error);
+        else if (e.placeholder && !e.note.empty()) warn(e.note,e.form==Form::Sprite ? "/sprite" : "");
+        else if (!e.note.empty() && (e.collection=="/objects" || e.collection=="/layers"))
             add(e.note,e.pointer,Severity::Info);
-        if (e.visible && !selection_.hidden.contains(e.pointer)) {
-            const auto& a = e.appearance;
-            if (a && a->text && art_->blockedFonts.contains({a->font,a->pixels}))
-                add("Preview limited to 16 font sizes per room.",e.pointer+"/text/font",Severity::Warning);
-            if (art_->blockedImages.contains(e.artwork) || (a && std::ranges::any_of(a->parts,[&](const auto& part) {
-                return part.image && art_->blockedImages.contains(part.image->string());
-            }))) add("Preview texture limit reached (256 MiB). Hide artwork or use smaller images.",e.pointer,Severity::Warning);
+        if (!e.visible || selection_.hidden.contains(e.pointer)) continue;
+        auto imageIssue=[&](const std::string& path,const std::string& suffix) {
+            if (path.empty()) return;
+            auto asset=art_->assets.find(path);
+            if (art_->blockedImages.contains(path))
+                warn(path+" exceeds the 256 MiB preview texture budget. Hide artwork or use smaller images.",suffix);
+            else if (asset!=art_->assets.end() && !asset->second.error.empty())
+                warn(path+": "+asset->second.error,suffix);
+            else if (!owner_.index().contains(path) && !e.placeholder)
+                warn("Missing artwork: "+path,suffix);
+        };
+        imageIssue(e.artwork,"/sprite");
+        if (!e.appearance || e.imageSample()) continue;
+        const auto& a=*e.appearance;
+        if (a.text) {
+            auto f=art_->fonts.find({a.font,a.pixels});
+            if (art_->blockedFonts.contains({a.font,a.pixels}))
+                warn("Preview limited to 16 font sizes per tab.","/text/font");
+            else if (f!=art_->fonts.end() && !f->second.error.empty())
+                warn(a.font+": "+f->second.error,"/text/font");
         }
-        if (e.appearance) for (const auto& part : e.appearance->parts) if (part.image) {
-            auto page = art_->assets.find(part.image->string());
-            if (page != art_->assets.end() && !page->second.error.empty()) { add(page->second.error,e.pointer,Severity::Warning); break; }
-        }
-        auto it = art_->assets.find(e.artwork);
-        if (it != art_->assets.end() && !it->second.error.empty())
-            add(it->second.error,e.pointer+"/sprite",Severity::Warning);
+        for (const auto& part : a.parts) if (part.image) imageIssue(part.image->string(),"");
     }
     return out;
 }
 
 std::string VisualPanel::pickAt(Vec2 point) const
 {
-    return pickInterface(scene_,point,selection_.hidden,[this](const std::string& path,int x,int y) {
+    return pickInterface(scene_,point,selection_.hidden,[this](const std::string& path) {
         auto it=art_->assets.find(path);
-        return it!=art_->assets.end() && it->second.alpha && it->second.alpha->covers(x,y);
+        return it==art_->assets.end() ? nullptr : it->second.alpha.get();
     });
 }
 void VisualPanel::reloadContext()
@@ -617,7 +631,7 @@ Status VisualPanel::draw(Renderer2D& r)
     for (const auto* e : order) {
         if (selection_.hidden.contains(e->pointer)) continue;
         Sprite s;
-        s.destination = {0,0,e->size.x,e->size.y};
+        s.destination = e->artworkRect();
         s.transform = camera * e->artworkTransform();
         if (!e->imageSample() && (e->form == Form::Marker || (e->appearance && e->appearance->block && e->appearance->block->size.x == 0))) {
             if (e->contextual()) continue;
@@ -946,6 +960,36 @@ bool VisualPanel::interfaceSmoke(bool setup)
 
     const auto source=doc_->text;
     const auto initial=scene_.origin();
+    // Inject failures after loading to exercise the same warnings as a real
+    // budget exclusion, failed sample upload or failed contextual decoder.
+    const auto page=orb->appearance->parts.front().image;
+    if (!page || !art_->assets.contains(page->string()) || !art_->assets.contains(image->artwork)) return false;
+    const auto font=std::ranges::find_if(scene_.elements,[](const Element& e) {
+        return e.contextual() && e.visible && e.appearance && e.appearance->text && e.appearance->block;
+    });
+    if (font==scene_.elements.end()) return false;
+    const Artwork::FontKey face{font->appearance->font,font->appearance->pixels};
+    art_->assets.at(page->string()).error="Animation upload failed";
+    art_->assets.at(image->artwork).error="Sample upload failed";
+    art_->fonts.at(face).error="Context font failed";
+    art_->blockedImages.insert("PreviewBudget.png");
+    scene_.previewWarnings.push_back("Missing preview room");
+    const auto artwork=font->artwork;
+    font->artwork="PreviewBudget.png";
+    auto issues=diagnostics();
+    font->artwork=artwork;
+    scene_.previewWarnings.pop_back();
+    art_->blockedImages.erase("PreviewBudget.png");
+    art_->assets.at(page->string()).error.clear();
+    art_->assets.at(image->artwork).error.clear();
+    art_->fonts.at(face).error.clear();
+    for (auto message : {"Animation upload failed","Sample upload failed","Context font failed",
+                         "PreviewBudget.png","Missing preview room"}) {
+        if (!std::ranges::any_of(issues,[&](const Problem& issue) {
+            return issue.severity==Severity::Warning && issue.pointer.empty() &&
+                   issue.message.starts_with("Design: Preview: ") && issue.message.contains(message);
+        })) return false;
+    }
     const auto local=label->placement.position;
     auto move=std::ranges::find(current_,wxString("Move Interface"),&Command::label);
     if (move==current_.end() || !move->enabled) return false;

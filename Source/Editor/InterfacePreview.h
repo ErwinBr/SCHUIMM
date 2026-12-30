@@ -1,5 +1,6 @@
 #pragma once
 #include "Editor/Geometry.h"
+#include "Room/AlphaMask.h"
 #include <functional>
 
 namespace schuimm::editor::visual {
@@ -24,6 +25,6 @@ struct InterfacePreview {
     void inputs(const Session&,Inputs&) const;
     void compose(const Session&,Scene&) const;
 };
-using AlphaTest=std::function<bool(const std::string&,int,int)>;
-std::string pickInterface(const Scene&,Vec2,const Keys&,const AlphaTest&);
+using MaskLookup=std::function<const room::AlphaMask*(const std::string&)>;
+std::string pickInterface(const Scene&,Vec2,const Keys&,const MaskLookup&);
 } // namespace schuimm::editor::visual
