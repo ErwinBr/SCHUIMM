@@ -24,5 +24,6 @@ private:
     Selection selection;
     json::Json root;
     Clipboard entries;
+    Keys reserved;
 };
 } // namespace schuimm::editor::visual

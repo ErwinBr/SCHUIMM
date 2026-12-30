@@ -4,6 +4,8 @@
 #include "Properties.h"
 #include "Room/Facing.h"
 #include <algorithm>
+#include <charconv>
+#include <sstream>
 #include <wx/choicdlg.h>
 #include <wx/colordlg.h>
 #include <wx/propgrid/propgrid.h>
@@ -49,7 +51,7 @@ std::string valueOf(const Json& value)
 }
 void warn(wxWindow* parent, const std::string& message)
 {
-    wxMessageBox(text(message),"Room composition",wxOK | wxICON_WARNING,parent);
+    wxMessageBox(text(message),"Scene composition",wxOK | wxICON_WARNING,parent);
 }
 
 std::string fallback(const std::string& key)
@@ -69,7 +71,7 @@ std::string fallback(const std::string& key)
 
 bool colourKey(const std::string& key)
 {
-    return key == "tint" || key == "color" || key == "outline_color";
+    return key == "tint" || key == "color" || key == "outline_color" || key=="speech/color" || key=="speech/outline_color";
 }
 
 wxString selectColour(wxWindow* parent, wxString value, bool alpha)
@@ -136,7 +138,7 @@ struct Inspector {
             if (!number) return utf8(str);
             double n = 0;
             if (!str.ToCDouble(&n) || !std::isfinite(n)) return Json(Json::value_t::discarded);
-            if (key == "outline_width" && n >= 0 && n < 1000 && n == std::floor(n)) return int(n);
+            if ((key == "outline_width" || key=="speech/outline_width") && n >= 0 && n < 1000 && n == std::floor(n)) return int(n);
             return n;
         };
     }
@@ -206,7 +208,7 @@ public:
             else if (number) {
                 double n = 0;
                 if (!value.ToCDouble(&n) || !std::isfinite(n)) { box->SetFocus(); return false; }
-                if (key == "outline_width" && n >= 0 && n < 1000 && n == std::floor(n)) values[key] = int(n);
+                if ((key == "outline_width" || key=="speech/outline_width") && n >= 0 && n < 1000 && n == std::floor(n)) values[key] = int(n);
                 else values[key] = n;
             } else values[key] = utf8(value);
             return true;
@@ -261,7 +263,7 @@ std::optional<std::string> chooseOne(wxWindow* parent, const wxString& label, co
     }
     wxArrayString choices;
     for (const auto& item : options) choices.Add(text(item));
-    wxSingleChoiceDialog dialog(parent,label,"Room composition",choices);
+    wxSingleChoiceDialog dialog(parent,label,"Scene composition",choices);
     if (dialog.ShowModal() != wxID_OK) return {};
     return utf8(dialog.GetStringSelection());
 }
@@ -324,13 +326,14 @@ void VisualPanel::publishDeletion(Result<Keys> result)
 void VisualPanel::addElement(std::string group, Form form, std::string source, std::optional<Vec2> point)
 {
     cancel();
-    if (failed_ || readOnly_ || scene_.revision != sourceRevision(doc_->text)) { warn(this,"Open an editable room in Design first."); return; }
-    Composition transaction(owner_,doc_,selection_);
-    PreviewResources resources(owner_);
+    if (failed_ || readOnly_ || scene_.revision != sourceRevision(doc_->text)) { warn(this,"Open an editable scene in Design first."); return; }
+    Composition transaction(owner_,doc_,{});
+    PreviewResources resources(owner_,isInterface());
     const bool actor = form == Form::Actor;
     Json value = Json::object();
     auto position = point.value_or(view_.center);
     if (!point && settings_.snap) position = Viewport::snap(position,settings_.spacing);
+    if (isInterface()) position=position-scene_.origin();
     if (actor || form == Form::Sprite || form == Form::Animated) {
         if (source.empty()) {
             const auto paths = owner_.choices(actor ? Kind::Actor : form == Form::Sprite ? Kind::Image : Kind::Animation);
@@ -350,7 +353,7 @@ void VisualPanel::addElement(std::string group, Form form, std::string source, s
     }
     const auto id = transaction.unique(group,actor ? "actor" : group == "/layers" ? "layer" : "object");
     value["id"] = id;
-    FormDialog dialog(this,actor ? "Place actor" : group == "/layers" ? "New scenery layer" : "New room object");
+    FormDialog dialog(this,actor ? "Place actor" : group == "/layers" ? "New scenery layer" : "New object");
     dialog.input("id","Identifier",id);
     dialog.input("x","Position X",valueOf(position.x),true);
     dialog.input("y","Position Y",valueOf(position.y),true);
@@ -406,7 +409,8 @@ void VisualPanel::previewOptions()
 
 bool VisualPanel::canModifyEntries() const
 {
-    if (failed_ || readOnly_ || selected().empty()) return false;
+    if (failed_ || readOnly_) return false;
+    if (selected().empty()) return isInterface() && primary().empty();
     if (primary()=="/environment") return true;
     const auto* first=scene_.find(primary());
     if (!first) return false;
@@ -459,6 +463,7 @@ void VisualPanel::perform(Action action)
 
 VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
 {
+    if (isInterface() && primary().empty()) return interfaceFields(grid);
     const auto* entry=scene_.find(primary());
     const auto node=nodes_.find(nodeKey());
     if (!node) return {};
@@ -476,7 +481,11 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
     if (std::ranges::any_of(entries,[](const auto& item) { return !item.value.is_object(); })) return {};
     Inspector dialog{grid,{},{}};
     dialog.heading(entries.size() == 1 ? wxString("Element") : wxString::Format("%zu elements",entries.size()));
-    if (entries.size() == 1) dialog.input("id","Identifier",valueOf(field(first,"id")));
+    if (entries.size() == 1) {
+        dialog.input("id","Identifier",valueOf(field(first,"id")));
+        if (entry && entry->sample)
+            grid.SetPropertyReadOnly(grid.Append(new wxStringProperty("Preview","sample","Sample content")));
+    }
     using Access = std::function<float&(Placement&)>;
     std::map<std::string,Access> axes;
     auto axis = [&](const char* key,const char* label,Access get) {
@@ -493,7 +502,7 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
     auto unlocked = selection_;
     unlocked.locked.clear();
     auto caps = unlocked.common(scene_);
-    if (caps.numeric()) dialog.heading("Transform");
+    if (caps.numeric()) dialog.heading(isInterface() ? "Transform (interface local)" : "Transform");
     if (caps.move) {
         axis("x","Position X",[](Placement& p)->float& {return p.position.x;});
         axis("y","Position Y",[](Placement& p)->float& {return p.position.y;});
@@ -556,11 +565,13 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
             };
         }
     }
-    dialog.heading("Depth");
-    if (entries.size()==1 && entry)
-        dialog.defaults["depth"]="Automatic ("+valueOf(entry->placement.position.y)+")";
-    common("depth","Depth",true);
-    if (entries.size() > 1) dialog.choice("reset","Depth override",{"Remove for all"});
+    if (!isInterface()) {
+        dialog.heading("Depth");
+        if (entries.size()==1 && entry)
+            dialog.defaults["depth"]="Automatic ("+valueOf(entry->placement.position.y)+")";
+        common("depth","Depth",true);
+        if (entries.size() > 1) dialog.choice("reset","Depth override",{"Remove for all"});
+    }
     if (entry && entry->features && entries.size()==1) {
         const auto& features=*entry->features;
         auto summary=[&](const Shape& shape,const wxString& title) {
@@ -573,11 +584,11 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
                 value=shape.points.empty() ? "None" : std::to_string(shape.points.size())+" points";
             grid.SetPropertyReadOnly(grid.Append(new wxStringProperty(title,text(key+"/shape"),text(value))));
         };
-        if (none("/actors")) summary(features.depth,"Depth Line");
+        if (!isInterface() && none("/actors")) summary(features.depth,"Depth Line");
         if (none("/layers")) {
             dialog.heading("Geometry");
             summary(features.hit,"Hit Area");
-            summary(features.approach,"Interaction");
+            if (!isInterface()) summary(features.approach,"Interaction");
             summary(features.speech,"Speech Offset");
         }
     }
@@ -585,10 +596,12 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
     common("opacity","Opacity (0-1)",true);
     common("tint","Tint (#RRGGBB)");
     if (none("/objects")) common("visible","Visible",false,true);
-    dialog.heading("Environment");
-    common("zoom_factor","Zoom factor",true);
-    common("light_map_enabled","Light map",false,true);
-    if (none("/actors")) common("perspective_scale","Perspective scale",false,true);
+    if (!isInterface()) {
+        dialog.heading("Environment");
+        common("zoom_factor","Zoom factor",true);
+        common("light_map_enabled","Light map",false,true);
+        if (none("/actors")) common("perspective_scale","Perspective scale",false,true);
+    }
     dialog.heading("Gameplay");
     if (none("/layers")) common("interactive","Interactive",false,true);
     if (all("/layers")) common("blocks_picking","Block picking",false,true);
@@ -598,10 +611,12 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
     if (entries.size() == 1) {
         dialog.heading("Placement");
         if (none("/layers")) common("name","Name");
-        auto parallax = field(first,"parallax");
-        if (!parallax.is_array() || parallax.size() != 2) parallax = Json::array({1,1});
-        dialog.input("px","Parallax X",valueOf(parallax[0]),true);
-        dialog.input("py","Parallax Y",valueOf(parallax[1]),true);
+        if (!isInterface()) {
+            auto parallax = field(first,"parallax");
+            if (!parallax.is_array() || parallax.size() != 2) parallax = Json::array({1,1});
+            dialog.input("px","Parallax X",valueOf(parallax[0]),true);
+            dialog.input("py","Parallax Y",valueOf(parallax[1]),true);
+        }
         if (first.contains("sprite")) dialog.choice("sprite","Image",owner_.choices(Kind::Image),valueOf(first.at("sprite")));
         if (all("/actors")) {
             auto actor = valueOf(field(first,"actor"));
@@ -619,11 +634,42 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
             dialog.heading("Text");
             textFields(dialog,first.at("text"),PreviewResources(owner_));
         }
+        if (isInterface() && all("/objects")) {
+            dialog.heading("Speech");
+            const auto speech=field(first,"speech");
+            Options fonts;
+            for (const auto& [id,info] : PreviewResources(owner_).fonts) fonts.push_back(id);
+            dialog.defaults["speech/font"]="Game font";
+            dialog.choice("speech/font","Speech font",fonts,valueOf(field(speech,"font")));
+            for (std::string name : {"color","outline_color","outline_width"}) {
+                dialog.defaults["speech/"+name]="Inherit";
+                dialog.input("speech/"+name,name=="color" ? "Colour" : name=="outline_color" ? "Outline colour" :
+                             "Outline width",valueOf(field(speech,name)),name=="outline_width");
+            }
+        }
         if (first.contains("animation_resources")) {
             for (auto& name : names(first.at("animation_resources")))
                 dialog.choice("resource/"+name,text("Animation / " + name),owner_.choices(Kind::Animation),
                               valueOf(first.at("animation_resources").at(name)));
             dialog.choice("default_animation","Initial animation",names(field(first,"animations")),valueOf(field(first,"default_animation")));
+            if (isInterface()) {
+                std::string channels;
+                for (auto& channel : field(first,"channels")) if (channel.is_string()) {
+                    if (!channels.empty()) channels+=" ";
+                    channels+=valueOf(channel);
+                }
+                dialog.defaults["channels"]="Base only";
+                dialog.input("channels","Extra channels (space separated)",channels);
+                auto mappings=field(first,"animations");
+                for (const auto& logical : names(mappings)) {
+                    const auto& mapping=mappings.at(logical);
+                    const auto file=valueOf(field(first.at("animation_resources"),valueOf(field(mapping,"resource"))));
+                    dialog.heading(text("Animation / "+logical));
+                    dialog.choice("clip/"+logical,"Clip",names(field(data(owner_,file),"clips")),valueOf(field(mapping,"clip")));
+                    dialog.defaults["finish/"+logical]="hold";
+                    dialog.choice("finish/"+logical,"On finish",{"hold","release"},valueOf(field(mapping,"on_finish")));
+                }
+            }
         }
     }
     return [this,axes=std::move(axes),readers=std::move(dialog.readers),transaction=std::move(transaction)]
@@ -632,6 +678,10 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
         auto value = readers.at(key)(raw);
         if (value.is_discarded()) {
             if (raw.GetType() == "string") warn(this,"Enter a finite number.");
+            return;
+        }
+        if (isInterface() && key.starts_with("speech/")) {
+            applySetting(RoomEdit(doc_,selection_).interfaceSpeech(owner_,primary(),key.substr(7),value));
             return;
         }
         if (axes.contains(key) || key == "flip_x" || key == "flip_y") {
@@ -656,6 +706,21 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
         changes[key] = std::move(value);
         const auto& targets = transaction.copy();
         const auto& original = targets.front().value;
+        if (key=="channels" && value.is_string()) {
+            std::istringstream input(value.get<std::string>());
+            auto channels=Json::array();
+            for (std::string name; input>>name;) channels.push_back(name);
+            changes["channels"]=channels;
+        }
+        if (key.starts_with("clip/") || key.starts_with("finish/")) {
+            const auto logical=key.substr(key.find('/')+1);
+            auto mappings=field(original,"animations");
+            if (!mappings.contains(logical) || !mappings.at(logical).is_object()) return;
+            if (key.starts_with("clip/")) mappings[logical]["clip"]=value;
+            else if (value.is_null()) mappings[logical].erase("on_finish");
+            else mappings[logical]["on_finish"]=value;
+            changes={{"animations",mappings}};
+        }
         if (changes.erase("reset")) changes["depth"] = nullptr;
         if (changes.contains("px") || changes.contains("py")) {
             auto pair = field(original,"parallax");
@@ -690,6 +755,218 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
         }
         if (!readOnly_) publish(transaction.apply(owner_,Operation::Update,{},changes),false);
     };
+}
+
+VisualPanel::ChangeField VisualPanel::interfaceFields(wxPropertyGrid& grid)
+{
+    Inspector form{grid,{},{}};
+    RoomEdit edit(doc_,selection_);
+    const auto& root=edit.source();
+    form.heading("Interface");
+    form.input("id","Identifier",valueOf(field(root,"id")));
+    form.defaults["script"]="None";
+    form.choice("script","Script",owner_.choices(Kind::Script),valueOf(field(root,"script")));
+    form.heading("Virtual screen");
+    const auto origin=scene_.origin();
+    form.input("sceneX","Scene X",valueOf(origin.x),true);
+    form.input("sceneY","Scene Y",valueOf(origin.y),true);
+    form.defaults["order"]="0";
+    form.input("order","Stacking order",valueOf(field(root,"order")));
+    form.heading("Runtime");
+    auto flag=[&](const std::string& id,const wxString& label,bool initial) {
+        form.defaults[id]=initial ? "True" : "False";
+        form.choice(id,label,{"true","false"},valueOf(field(root,id)),false,true,{"True","False"});
+    };
+    flag("visible","Initially visible",false);
+    flag("modal","Modal",false);
+    flag("persistent","Persistent",false);
+    flag("pauseable","Pauseable",true);
+    form.heading("Preview only");
+    auto note=[&](const wxString& label,const char* key,const std::string& value) {
+        grid.SetPropertyReadOnly(grid.Append(new wxStringProperty(label,key,text(value))));
+    };
+    note("Background","backdrop",context_.background.empty() ? "Neutral" : context_.background);
+    for (std::size_t n=0;n<context_.scenes.size();++n)
+        grid.SetPropertyReadOnly(grid.Append(new wxStringProperty(context_.isolated ? "Excluded" : "Included",
+            text("included"+std::to_string(n)),text(context_.scenes[n]))));
+    note("Sample items","items",std::to_string(context_.items.size()));
+    return [this,edit=std::move(edit),readers=std::move(form.readers)](const std::string& key,const wxVariant& raw) {
+        if (readOnly_ || !readers.contains(key)) return;
+        auto value=readers.at(key)(raw);
+        if (value.is_discarded()) { warn(this,"Enter a finite coordinate."); return; }
+        if (key=="order" && value.is_string()) {
+            auto str=value.get<std::string>();
+            std::int64_t number{};
+            const auto end=str.data()+str.size();
+            auto parsed=std::from_chars(str.data(),end,number);
+            if (parsed.ec!=std::errc{} || parsed.ptr!=end) { warn(this,"Enter a signed 64-bit integer."); return; }
+            value=number;
+        }
+        if (key=="sceneX" || key=="sceneY") {
+            auto position=field(edit.source(),"position");
+            if (position.is_null()) position=Json::array({0,0});
+            if (!position.is_array() || position.size()!=2) { warn(this,"Repair the scene position in JSON first."); return; }
+            position[key=="sceneX" ? 0 : 1]=value.is_null() ? Json(0) : value;
+            applySetting(edit.interfaceProperty(owner_,"position",position));
+        } else {
+            if (key=="id" && wxMessageBox("Rename this interface? Check script references.","Interface",
+                wxYES_NO|wxNO_DEFAULT,this)!=wxYES) return;
+            applySetting(edit.interfaceProperty(owner_,key,value));
+        }
+    };
+}
+
+void VisualPanel::interfaceCommands(Commands& out,const std::string& group)
+{
+    auto add=[&](const wxString& label,std::function<void()> run,bool enabled=true) {
+        out.push_back({label,std::move(run),enabled,"Preview only",true});
+    };
+    if (group.empty()) {
+        out.push_back({"Move Interface",[this] {
+            movingScene_=true;
+            testingPick_=false;
+            tools_.info="Drag to move the interface. Escape cancels.";
+            canvas_->SetFocus();
+        },!readOnly_ && !failed_,"Interface",true});
+        add("Background...",[this] {
+            auto options=owner_.choices(Kind::Room);
+            options.insert(options.begin(),"Neutral");
+            if (auto file=chooseOne(this,"Preview background",options)) {
+                context_.background=*file=="Neutral" ? "" : *file;
+                reloadContext();
+            }
+        });
+        add("Include Interface...",[this] {
+            auto options=owner_.choices(Kind::Interface);
+            std::erase_if(options,[&](const auto& file){return file==doc_->path || std::ranges::contains(context_.scenes,file);});
+            if (auto file=chooseOne(this,"Include in preview",options)) {
+                context_.scenes.push_back(*file);
+                context_.isolated=false;
+                reloadContext();
+            }
+        });
+        if (!context_.scenes.empty()) {
+            add(context_.isolated ? "Show Others" : "Hide Others",[this]{context_.isolated=!context_.isolated;reloadContext();});
+            add("Exclude Interface...",[this] {
+                if (auto file=chooseOne(this,"Exclude from preview",context_.scenes)) {
+                    std::erase(context_.scenes,*file);
+                    reloadContext();
+                }
+            });
+        }
+        add(testingPick_ ? "Stop Picking Test" : "Test Picking",[this] {
+            movingScene_=false;
+            testingPick_=!testingPick_;
+            tools_.info=testingPick_ ? "Click to inspect runtime picking. Escape exits." : "";
+            canvas_->SetFocus();
+        });
+        add("Sample Item...",[this] {
+            auto file=pickResource(this,owner_.choices(Kind::Item),"Preview inventory item");
+            if (!file) return;
+            auto& items=context_.items;
+            auto it=std::ranges::find(items,*file,&SampleItem::file);
+            auto value=it==items.end() ? SampleItem{*file,scene_.size*.5f-scene_.origin(),{}} : *it;
+            FormDialog dialog(this,"Sample item (preview only)");
+            dialog.input("x","Local X",valueOf(value.position.x),true);
+            dialog.input("y","Local Y",valueOf(value.position.y),true);
+            auto clips=names(field(data(owner_,*file),"animations"));
+            if (!clips.empty()) dialog.choice("clip","Animation",clips,value.animation);
+            auto changes=dialog.ask();
+            if (!changes) return;
+            for (auto key : {"x","y"}) if (changes->contains(key)) {
+                auto& n=changes->at(key);
+                if (!n.is_number() || std::abs(n.get<double>())>1048576) {warn(this,"Enter a valid coordinate.");return;}
+                (key[0]=='x' ? value.position.x : value.position.y)=n.get<float>();
+            }
+            if (changes->contains("clip")) value.animation=valueOf(changes->at("clip"));
+            if (it==items.end()) items.push_back(value);
+            else *it=value;
+            reloadContext();
+        });
+        if (!context_.items.empty()) add("Remove Sample Item...",[this] {
+            Options options;
+            for (auto& item : context_.items) options.push_back(item.file);
+            if (auto file=chooseOne(this,"Remove sample item",options)) {
+                std::erase_if(context_.items,[&](const SampleItem& item){return item.file==*file;});
+                reloadContext();
+            }
+        });
+        if (!context_.items.empty() || !context_.text.empty() || !context_.images.empty())
+            add("Clear Samples",[this]{context_.clearSamples();reloadContext();});
+        return;
+    }
+    const auto* object=scene_.find(group);
+    if (object && object->form==Form::Animated && selected().size()==1) {
+        const auto configure=[this](bool remove) {
+            Composition transaction(owner_,doc_,selection_);
+            if (!canModifyEntries() || transaction.copy().size()!=1) return;
+            const auto& entry=transaction.copy().front().value;
+            auto resources=field(entry,"animation_resources");
+            auto mappings=field(entry,"animations");
+            if (!resources.is_object() || !mappings.is_object()) {warn(this,"Repair animation mappings first.");return;}
+            if (remove) {
+                auto options=names(mappings);
+                std::erase(options,valueOf(field(entry,"default_animation")));
+                if (options.empty()) {warn(this,"Keep the initial animation. Choose a different initial animation first.");return;}
+                auto name=chooseOne(this,"Remove mapping",options);
+                if (!name) return;
+                mappings.erase(*name);
+            } else {
+                auto file=pickResource(this,owner_.choices(Kind::Animation),"Animation resource");
+                if (!file) return;
+                auto clip=chooseOne(this,"Clip",names(field(data(owner_,*file),"clips")));
+                if (!clip) return;
+                FormDialog dialog(this,"Add logical animation");
+                dialog.input("name","Logical name");
+                auto values=dialog.ask();
+                if (!values) return;
+                const auto name=valueOf(field(*values,"name"));
+                if (name.empty() || mappings.contains(name)) {warn(this,"Choose a unique animation name.");return;}
+                std::string resource=name;
+                while (resources.contains(resource) && resources.at(resource)!=*file) resource+="_";
+                for (const auto& [alias,path] : resources.items()) if (path==*file) resource=alias;
+                resources[resource]=*file;
+                mappings[name]={{"resource",resource},{"clip",*clip}};
+            }
+            if (!readOnly_) publish(transaction.apply(owner_,Operation::Update,{},{{"animation_resources",resources},{"animations",mappings}}),false);
+        };
+        out.push_back({"Add Animation...",[configure]{configure(false);},canModifyEntries(),"Animation",true});
+        out.push_back({"Remove Animation...",[configure]{configure(true);},canModifyEntries(),"Animation",true});
+    }
+    if (!object || object->collection!="/objects" || selected().size()!=1 || object->id.empty()) return;
+    const auto id=object->id;
+    if (object->form==Form::Text) add("Sample Text...",[this,id] {
+        FormDialog dialog(this,"Sample text (preview only)");
+        auto initial=context_.text.contains(id) ? context_.text.at(id) : "";
+        dialog.input("value","Multiline text",initial,false,false,true);
+        if (auto values=dialog.ask()) {
+            context_.images.erase(id);
+            context_.text[id]=values->value("value",initial);
+            reloadContext();
+        }
+    });
+    add("Sample Image...",[this,id] {
+        auto file=pickResource(this,owner_.choices(Kind::Image),"Sample image (preview only)");
+        if (!file || !owner_.index().contains(*file)) return;
+        auto size=owner_.index().at(*file).dimensions;
+        FormDialog dialog(this,"Sample display size");
+        dialog.input("width","Width",std::to_string(size.width),true);
+        dialog.input("height","Height",std::to_string(size.height),true);
+        if (auto values=dialog.ask()) {
+            auto w=field(*values,"width"),h=field(*values,"height");
+            if (w.is_null()) w=size.width;
+            if (h.is_null()) h=size.height;
+            if (!w.is_number() || !h.is_number() || w<=0 || h<=0 || w>16384 || h>16384) {
+                warn(this,"Enter positive dimensions up to 16384 pixels.");return;
+            }
+            context_.text.erase(id);
+            context_.images[id]={*file,{w.get<float>(),h.get<float>()}};
+            reloadContext();
+        }
+    });
+    if (context_.text.contains(id) || context_.images.contains(id)) add("Reset Sample",[this,id]{
+        context_.text.erase(id); context_.images.erase(id); reloadContext();
+    });
 }
 
 VisualPanel::ChangeField VisualPanel::environmentFields(wxPropertyGrid& grid,const RoomNode& node)
@@ -1012,12 +1289,13 @@ bool VisualPanel::drop(const std::string& path, wxPoint screen, std::uint64_t re
     auto cursor = canvasPoint(*canvas_,client);
     if (tools_.cameraView || tools_.mode!=RoomTools::Mode::Artwork) return false;
     if (!cursor || readOnly_ || failed_ || revision != owner_.revision() || !owner_.index().contains(path)) {
-        warn(this,"Drop unavailable. Refresh the project and try again in an editable room.");
+        warn(this,"Drop unavailable. Refresh the project and try again in an editable scene.");
         return true;
     }
     auto position = view_.document(*cursor);
     if (settings_.snap != wxGetKeyState(WXK_SHIFT)) position = Viewport::snap(position,settings_.spacing);
     const auto kind = owner_.index().at(path).kind;
+    if (kind==Kind::Actor && isInterface()) { warn(this,"Actors belong to rooms."); return true; }
     if (kind == Kind::Actor) addElement("/actors",Form::Actor,path,position);
     else if (kind == Kind::Animation || kind == Kind::Image || kind == Kind::Sheet) {
         auto source = path;
@@ -1028,9 +1306,9 @@ bool VisualPanel::drop(const std::string& path, wxPoint screen, std::uint64_t re
             if (!animation) return true;
             source = *animation;
         }
-        auto type = chooseOne(this,"Place as",{"Scenery layer","Room object"});
+        auto type = chooseOne(this,"Place as",{"Scenery layer","Object"});
         if (type && revision != owner_.revision()) warn(this,"Project changed. Retry the drop.");
-        else if (type) addElement(*type == "Room object" ? "/objects" : "/layers",
+        else if (type) addElement(*type == "Object" ? "/objects" : "/layers",
                                                             kind == Kind::Image ? Form::Sprite : Form::Animated,source,position);
     } else warn(this,"Drop an image, animation, referenced spritesheet or actor.");
     return true;

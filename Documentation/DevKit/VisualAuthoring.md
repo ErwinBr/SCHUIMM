@@ -1,6 +1,6 @@
 # Visual authoring in the DevKit
 
-Milestone 7 Part III extends room composition with geometry and environment controls. Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
+Design supports [rooms](#compose-a-room) and [interfaces](#compose-an-interface). Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
 
 ## Compose a room
 
@@ -34,7 +34,7 @@ For text, choose the game font by declaration and pixel size. Change the size in
 
 ## Work with a room
 
-Open a supported room to start in **Design**. The frame marks the authored room size. You can pan beyond it to find artwork. **Properties** exposes the structured resource and **JSON** exposes the text. Switching views keeps the same document, saved baseline, modified marker and history. The DevKit never saves or reformats a room just because you switch views. Other resource types keep their existing editors.
+Open a supported room to start in **Design**. The frame marks the authored room size. You can pan beyond it to find artwork. **Properties** exposes the structured resource and **JSON** exposes the text. Switching views keeps the same document, saved baseline, modified marker and history. The DevKit never saves or reformats a room just because you switch views. Interfaces share these three views.
 
 Expand the room in **Project Explorer** to see Layers, Objects, Actors, Walkable Areas, Regions and Environment. The lists follow the authored arrays. The runtime scene composer combines stable scalar depth ordering with position-dependent depth lines. Hierarchy position does not change depth. Filter by element name or room. File Explorer continues to show files, including the owning room and the actual image assets.
 
@@ -133,19 +133,52 @@ Selecting a map previews it until you leave that node. **Preview Map** keeps tha
 
 Use **Sample Under Pointer** to see the room position, scale and RGB channels. The map dimensions appear in the status line. Each map spans the room regardless of its aspect ratio or resolution. The inspection overlay samples a bounded grid. The effect uses runtime bilinear sampling at each participating anchor, including single-texel axes. Lighting multiplies the authored tint and rig node tint. Neither lighting nor perspective changes the stored colour or manual scale.
 
+## Compose an interface
+
+Open a registered `.interface.json` under **Interfaces** in Project Explorer, or open the file in File Explorer. To start from scratch, choose **New Resource**, select Interface, supply a unique identifier and register it with the game. Use **Design** for layout, **Properties** for structured data and **JSON** for source. All three views edit one document. You can use the latter two even if rendering is unavailable.
+
+### Position the scene
+
+**Fit** frames the game's virtual screen. Its top left is (0, 0), X grows right and Y grows down. Panning or zooming changes only the editor view. Select **Interface** to inspect the script, ID, **Scene X**, **Scene Y**, stacking order, initial visibility, modality, persistence and pauseability. Opening a hidden menu shows it in Design without changing **Initially visible**. The eye and lock in the explorer are local editing aids.
+
+Choose **Move Interface** and drag to translate the whole scene. Escape cancels. Children keep their local positions. For example, an interface at (100, 40) with a label at (12, 8) places the label's anchor at (112, 48). Moving just the label edits (12, 8). Negative, off-screen and fractional values are useful for sliding panels. Grid snapping uses screen coordinates. Pixel-perfect presentation rounds the displayed placement without rewriting authored fractions.
+
+### Build a menu
+
+1. Expand **Layers** or **Objects**. Use the collection's creation commands or drop an image, sprite sheet or animation from the project. Layers can use static or animated artwork. Objects can also hold text or have no artwork. Use distinct IDs across the game.
+2. Select a child and edit the applicable transform, appearance and picking fields in the Properties pane. Use the same [selection and transform controls](#work-with-a-room) as in rooms, including Alt/Option-click to cycle, Cmd/Ctrl-click to extend, arrows to nudge and Shift to invert snapping. Copy, paste, duplicate, rename and delete work on the owning document. Use Undo and Redo for authored edits.
+3. For a label, select a game font and set text, alignment, maximum width, spacing, colour and outline. Check the actual wrapping at 100%. Select an empty label or invisible hotspot through the explorer. For animated artwork, configure the resource, logical animations, channels and default animation. Preview playback, pause and restart do not advance a game.
+4. To give a button a larger target, select the object and [draw a rectangular or polygonal hit area](#edit-geometry-attached-to-an-element). The coordinates are local to the object. Moving, scaling or rotating the object carries the target with it. Select its hit area or a point to refine it. Room navigation, depth lines, lighting and perspective controls do not apply to interfaces.
+
+### Compare scenes and test picking
+
+Select **Interface** for the preview commands. **Background...** switches between **Neutral** and a project room seen through its initial camera. The room stays behind the screen-space artwork. Its zoom, perspective and lighting affect only the room. **Include Interface...** adds another scene even if it starts hidden. **Hide Others** and **Show Others** temporarily isolate and restore the active scene. **Exclude Interface...** removes one scene. Edit a contextual resource by opening its own document.
+
+Larger signed 64-bit stacking orders draw in front. For ties, Design loads the edited scene first, followed by the other interfaces in inclusion order. A game can load them in a different sequence. Within each interface the runtime sorts layers and objects together by Y, preserving the runtime tie order. A layer can cover an object. The active interface keeps its place even while editing.
+
+Use **Test Picking** and click to inspect the frontmost eligible target, blocking layer or modal interface. Custom hit areas and artwork coverage matter here. **Stop Picking Test** or Escape returns to editing. Ordinary selection can reach noninteractive or obstructed content in the active document. Neither mode dispatches scripts.
+
+### Supply temporary content
+
+* Select a text object and choose **Sample Text...** for a multiline conversation or save description. **Sample Image...** shows an existing project image at the requested display size, including on an object without art. **Reset Sample** restores the authored view.
+* Select **Interface** and choose **Sample Item...** to place an existing inventory item. Enter local X and Y and, for animated items, choose a logical animation. Pick the same resource again to reposition it. Use **Remove Sample Item...** to remove it.
+* Check **Preview only** in the inspector and the sample indicator on the canvas. **Clear Samples** removes all substitutions and sample items. Object samples follow IDs, so clear them before reusing identifiers.
+
+Preview choices belong to the tab. They never enter undo history, recovery, saved JSON, compiled games or exports. The preview shows a layout at rest. Use [playtesting](Playtesting.md) for script-driven changes, real inventory, fades, save slots and interaction.
+
 ## Implementation boundaries
 
-* [Editor Core](../../Source/Editor/Visual.h) provides viewport math, transformed selection geometry, overlap and marquee picking, selection reconciliation and a transient gesture. The room reader projects the current text and inventory into a disposable scene. The collection descriptors also drive the explorer. No runtime session or additional authored format is involved.
+* [Editor Core](../../Source/Editor/Visual.h) provides viewport math, transformed selection geometry, overlap and marquee picking, selection reconciliation and a transient gesture. The shared scene reader projects the current text and inventory into a disposable scene. The collection descriptors also drive the explorer. No runtime session or additional authored format is involved.
 * A pointer belongs to one source revision and one document. Reconciliation matches unique IDs within each collection and unique unchanged element bodies for renames. Ambiguous matches can lose selection. After an invalid intermediate edit, reselect if needed. The explorer checks its snapshot before applying a row selection. Open tabs follow the document object across path changes.
 * Gestures retain the original placements, document identity, path and source fingerprint. Mouse motion updates a preview. On completion the core verifies the open document, validates all changes, replaces only changed value spans and inserts absent changed fields. A single session edit records the result. Unrelated text and unknown fields survive. Capture loss, focus changes, mode switches and build entry discard pending drags. Existing recovery, validation and external reconciliation operate on committed text.
-* [VisualPanel](../../Applications/DevKit/VisualPanel.h) owns wx input, controls, presentation and overlays. The room adapter supplies bounds, elements, geometry and editable placements. Each element declares move, scale, rotation, flip and pivot capabilities and supplies a writer for its changed properties. Editor Core captures the intersection at gesture start and checks the final values before any patch reaches the document. [Preview evaluation](../../Source/Editor/Preview.cpp) resolves current editor inputs with engine resource decoders and animation players. [Collection edits](../../Source/Editor/Composition.cpp) validate additions and changes before publishing a single session edit. The [canvas](EmbeddedRendering.md) owns the private device and handles resize, display scale and context teardown.
+* [VisualPanel](../../Applications/DevKit/VisualPanel.h) owns wx input, controls, presentation and overlays. The room and interface adapters supply bounds, elements, geometry and editable placements. Each element declares move, scale, rotation, flip and pivot capabilities and supplies a writer for its changed properties. Editor Core captures the intersection at gesture start and checks the final values before any patch reaches the document. [Preview evaluation](../../Source/Editor/Preview.cpp) resolves current editor inputs with engine resource decoders and animation players. [Collection edits](../../Source/Editor/Composition.cpp) validate additions and changes before publishing a single session edit. The [canvas](EmbeddedRendering.md) owns the private device and handles resize, display scale and context teardown.
 * The editor camera maps document units to render-target pixels. Pointer conversion uses the logical client size, actual framebuffer dimensions, target resolution and scaling policy for the rendered frame. If those no longer match, the canvas waits for a fresh frame before accepting input. Zoom limits belong to the viewport. The render target follows the drawable up to 4096 pixels on its longest side. Above this, presentation scales the target to fit.
 
 See [verification](Testing.md#visual-authoring-checks) for the automated and manual checks.
 
 ## Complete Milestone 7 roadmap
 
-Parts I–III cover room authoring. Parts IV and V remain planned.
+Parts I–III cover room authoring. Part IV completes interface authoring. Part V remains planned.
 
 ### Part I — Visual Editing Foundations
 - Shared visual editing canvas.
@@ -180,7 +213,7 @@ Parts I–III cover room authoring. Parts IV and V remain planned.
 - Texture scale map inspection.
 - Named light map management and visualization.
 
-### Part IV — Interface Authoring
+### Part IV — Interface Authoring (complete)
 - Reuse the shared scene editing infrastructure.
 - Virtual-screen coordinate editing.
 - Interface layer, object and text authoring.

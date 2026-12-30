@@ -351,7 +351,7 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
 #endif
         flags_ = new wxPanel(panel,wxID_ANY,wxDefaultPosition,wxSize(0,0),wxBORDER_NONE);
         flags_->SetBackgroundStyle(wxBG_STYLE_PAINT);
-        flags_->SetName("Room visibility and locking");
+        flags_->SetName("Element visibility and locking");
         flags_->Raise();
         // Pin the icons to the client edge, leaving both native scrollbars exposed.
         // Scrollbars can appear or disappear on expansion without a panel resize.
@@ -427,10 +427,10 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
         }
         wxMenu menu;
         contextMenu(menu);
-        if (&side == &project_ && classify(selected_.path) == Kind::Room) {
+        if (&side == &project_ && visual::visualDocument(classify(selected_.path))) {
             menu.AppendSeparator();
             if (selected_.property.empty()) {
-                auto* command = menu.Append(wxID_ANY,"Add Room Element...");
+                auto* command = menu.Append(wxID_ANY,classify(selected_.path)==Kind::Interface ? "Interface Actions..." : "Add Room Element...");
                 menu.Bind(wxEVT_MENU,[this,name=selected_.path](wxCommandEvent&) {
                     if (auto* current = show(name); current && current->visual) {
                         current->design();
@@ -540,7 +540,7 @@ void ResourceDesk::highlight(Explorer& side, bool reveal)
 
 bool ResourceDesk::roomChild() const
 {
-    return !selected_.property.empty() && classify(selected_.path) == Kind::Room;
+    return !selected_.property.empty() && visual::visualDocument(classify(selected_.path));
 }
 
 void ResourceDesk::markSelection()
@@ -734,7 +734,7 @@ void ResourceDesk::rebuild(Explorer& side)
         const auto label = physical ? path::fileName(name) : logicalName(name, kind, model);
         if (physical && kind != Kind::Folder && (label == ".DS_Store" || label == "Thumbs.db" || label == "desktop.ini"))
             continue;
-        if (!physical && kind == Kind::Room) {
+        if (!physical && visual::visualDocument(kind)) {
             roomRevisions_[name] = sourceRevision(session_->source(name));
             const bool match = filter.empty() || text(label + " " + name).Lower().Contains(filter);
             wxTreeItemId resource;
@@ -749,7 +749,7 @@ void ResourceDesk::rebuild(Explorer& side)
             auto& nodes=roomTrees_[name];
             if (previousTrees.contains(name) && previousRevisions.at(name)==roomRevisions_.at(name))
                 nodes=std::move(previousTrees.at(name));
-            else nodes=visual::roomTree(visual::roomSource(session_->source(name)));
+            else nodes=visual::roomTree(visual::roomSource(session_->source(name)),kind==Kind::Interface);
             std::set<std::string> visible;
             if (!match) {
                 std::set<std::string> matches;
@@ -806,7 +806,8 @@ void ResourceDesk::inspect()
 {
     if (!inspector_ || !session_) return;
     auto* current = active();
-    showFields(roomChild() && current && current->designing() && visualOwner_.lock() == current->doc &&
+    showFields(current && current->designing() && ((roomChild() && visualOwner_.lock()==current->doc) ||
+               (classify(selected_.path)==Kind::Interface && selected_.property.empty())) &&
                current->doc->path == selected_.path ? current->visual : nullptr);
     const auto name = selection();
     if (roomChild()) {

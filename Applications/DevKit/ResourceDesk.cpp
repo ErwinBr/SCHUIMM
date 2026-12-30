@@ -1452,6 +1452,42 @@ bool kit::ResourceDesk::compositionSmoke(int& stage)
             return true;
         }
         return false;
+    } else if (stage>=5 && stage<14) {
+        static constexpr const char* names[]={"MainMenu","VerbBar","VerbCoin","PauseMenu","Notice",
+                                               "Preview","Dialogue","Inventory","Saves"};
+        const auto path=std::string("Interface/")+names[stage-5]+".interface.json";
+        auto* page=show(path);
+        if (!page || !page->designing() || page->doc->modified()) return false;
+        visualSelection();
+        const Target first{path,"/objects/0"};
+        if (!project_.rows.contains(first) || project_.rows.contains({path,"/environment"}) ||
+            project_.rows.contains({path,"/actors"}) || !fields_->GetPropertyByName("sceneX") ||
+            !fields_->GetPropertyByName("order")) return false;
+        if (stage==5) {
+            const auto before=page->doc->text;
+            if (!fields_->ChangePropertyValue("order",wxVariant(wxString("-9223372036854775808"))) ||
+                !page->doc->text.contains("-9223372036854775808") || !session_->undo()) return false;
+            update();
+            choose(project_,project_.rows.at(first));
+            if (!fields_->GetPropertyByName("value") || fields_->GetPropertyByName("depth") ||
+                fields_->GetPropertyByName("flip_x") || !fields_->ChangePropertyValue("x",wxVariant(wxString("-2.5"))) ||
+                !page->doc->modified() || !session_->undo() || !session_->redo() || !session_->undo()) return false;
+            update();
+            choose(project_,project_.rows.at({path,"/objects/1/hit_area"}));
+            if (!fields_->GetPropertyByName("hit_area/p1/0") ||
+                !fields_->ChangePropertyValue("hit_area/p1/0",wxVariant(wxString("145"))) ||
+                !page->doc->modified() || !session_->undo() || page->doc->text!=before) return false;
+            update();
+            page->showSource(false);
+            if (page->designing()) return false;
+            page->showSource(true);
+            if (!page->editor()->GetText().Contains("menu_new_game")) return false;
+            page->design();
+        }
+        if (!page->visual->interfaceSmoke(true)) return false;
+        ++stage;
+    } else if (stage==14) {
+        if (active() && active()->visual && active()->visual->interfaceSmoke(false)) ++stage;
     } else if (active() && active()->visual && active()->visual->appearanceReady(stage == 3)) {
         ++stage;
     }

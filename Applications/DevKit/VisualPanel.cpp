@@ -45,7 +45,7 @@ void VisualPanel::controls()
     auto* row = new wxBoxSizer(wxHORIZONTAL);
     bar->Add(row,0,wxALIGN_CENTER_VERTICAL);
     bar->AddSpacer(FromDIP(gap));
-    auto* fitButton = button("Fit","Fit all room bounds",[this] { fit_ = true; view_.fit(scene_.size,dip(16)); });
+    auto* fitButton = button("Fit","Fit scene bounds",[this] { fit_ = true; view_.fit(scene_.size,dip(16)); });
     // Match the native push button metrics, including the current theme and DPI.
     auto matchButton = [fitButton](wxToggleButton* control, bool bitmap) {
 #ifdef __APPLE__
@@ -94,6 +94,7 @@ void VisualPanel::controls()
         control->Bind(wxEVT_TOGGLEBUTTON,[this,i](wxCommandEvent&) {
             cancel();
             switchMode(RoomTools::Mode::Artwork);
+            movingScene_=testingPick_=false;
             activeTool_ = static_cast<Tool>(i);
             refresh();
             canvas_->SetFocus();
@@ -128,7 +129,8 @@ void VisualPanel::controls()
         if (n > 0) settings_.spacing = static_cast<int>(n);
     });
     bar->AddSpacer(FromDIP(gap));
-    toggle("Camera view",tools_.cameraView);
+    if (!isInterface()) toggle("Camera view",tools_.cameraView);
+    else button("Interface","Select the interface and its preview controls",[this]{revealNode({});});
     // Extremely narrow editor panes still need keyboard access to every control.
     auto overflow=[](wxMenu& popup,wxWindow* control) {
         auto* check=dynamic_cast<wxToggleButton*>(control);
@@ -163,15 +165,15 @@ void VisualPanel::controls()
             refresh();
         });
     };
-    show("Show Walkable Areas","M9 5A3 4 0 1 1 3 5A3 4 0 1 1 9 5 M4 12H8 M21 13A3 4 0 1 1 15 13A3 4 0 1 1 21 13 M16 20H20",tools_.showWalk);
-    show("Show Regions","M3 4L18 2L22 15L11 22L2 16Z M6 16L16 6 M11 18L18 11",tools_.showRegions);
+    if (!isInterface()) show("Show Walkable Areas","M9 5A3 4 0 1 1 3 5A3 4 0 1 1 9 5 M4 12H8 M21 13A3 4 0 1 1 15 13A3 4 0 1 1 21 13 M16 20H20",tools_.showWalk);
+    if (!isInterface()) show("Show Regions","M3 4L18 2L22 15L11 22L2 16Z M6 16L16 6 M11 18L18 11",tools_.showRegions);
     show("Show Hit Areas","M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12 M2 12H8 M16 12H22 M12 2V8 M12 16V22",tools_.showHits);
-    show("Show Depth Lines","M2 16H6V20H2Z M6 16L11 6 M10 3H14V7H10Z M14 7L19 13 M18 13H22V17H18Z",tools_.showDepth);
-    show("Show Interaction Points","M12 22Q-3 5 12 2Q27 5 12 22Z M15 9A3 3 0 1 1 9 9A3 3 0 1 1 15 9",tools_.approaches);
+    if (!isInterface()) show("Show Depth Lines","M2 16H6V20H2Z M6 16L11 6 M10 3H14V7H10Z M14 7L19 13 M18 13H22V17H18Z",tools_.showDepth);
+    if (!isInterface()) show("Show Interaction Points","M12 22Q-3 5 12 2Q27 5 12 22Z M15 9A3 3 0 1 1 9 9A3 3 0 1 1 15 9",tools_.approaches);
     show("Show Speech Points","M3 4H21V16H12L6 21V16H3Z M7 9H17",tools_.speeches);
-    show("Show Camera Bounds","M2 6H15V18H2Z M15 10L22 6V18L15 14",tools_.bounds);
-    show("Show Scale Map","M2 20H22L22 3Z M15 20V10 M9 20V15",tools_.showScale);
-    show("Show Light Map","M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12 M12 1V4 M12 20V23 M1 12H4 M20 12H23 M4 4L6 6 M18 18L20 20 M4 20L6 18 M18 6L20 4",tools_.showLight);
+    if (!isInterface()) show("Show Camera Bounds","M2 6H15V18H2Z M15 10L22 6V18L15 14",tools_.bounds);
+    if (!isInterface()) show("Show Scale Map","M2 20H22L22 3Z M15 20V10 M9 20V15",tools_.showScale);
+    if (!isInterface()) show("Show Light Map","M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12 M12 1V4 M12 20V23 M1 12H4 M20 12H23 M4 4L6 6 M18 18L20 20 M4 20L6 18 M18 6L20 4",tools_.showLight);
     bar->AddSpacer(FromDIP(gap));
     actions_=new wxBoxSizer(wxHORIZONTAL);
     bar->Add(actions_,1,wxEXPAND);
@@ -287,7 +289,7 @@ void VisualPanel::updateActions()
         if (b->GetLabel()!=c.label) { b->SetName(c.label); b->SetLabel(c.label); b->InvalidateBestSize(); }
         const bool changed=b->Enable(c.enabled);
         if (relayout || changed) b->SetToolTip(c.enabled ? c.label : wxString(
-            readOnly_ ? "Room is read-only" : tools_.cameraView ? "Leave Camera view first" :
+            readOnly_ ? "Document is read-only" : tools_.cameraView ? "Leave Camera view first" :
             selection_.locked.contains(primary()) ? "Unlock the element first" :
             selection_.hidden.contains(primary()) ? "Show the element in Project Explorer first" :
             c.label=="Finish" ? "Add more points to finish" : "Unavailable for this selection"));
@@ -337,7 +339,7 @@ int VisualPanel::flag(const std::string& key, bool lock) const
     const auto& flags = lock ? selection_.locked : selection_.hidden;
     if (key!=walks && key.find('/',1) != std::string::npos) return flags.contains(key) ? 1 : 0;
     bool on = false, off = false;
-    for (const auto& e : scene_.elements) if (e.collection == key) {
+    for (const auto& e : scene_.elements) if (!e.contextual() && e.collection == key) {
         if (flags.contains(e.pointer)) on = true;
         else off = true;
     }
@@ -349,7 +351,7 @@ void VisualPanel::toggleFlag(const std::string& key, bool lock)
     cancel();
     auto& flags = lock ? selection_.locked : selection_.hidden;
     const bool clear = flag(key,lock) == 1;
-    for (const auto& e : scene_.elements) if (e.collection == key || e.pointer == key) {
+    for (const auto& e : scene_.elements) if (!e.contextual() && (e.collection == key || e.pointer == key)) {
         if (clear) flags.erase(e.pointer);
         else flags.insert(e.pointer);
     }
@@ -428,6 +430,7 @@ void VisualPanel::revealNode(const std::string& key)
 
 void VisualPanel::select(const std::string& target, bool toggle)
 {
+    movingScene_=testingPick_=false;
     const auto node=nodes_.find(target);
     const auto key=node ? node->owner : target;
     detail_=key==target ? "" : target;
@@ -442,7 +445,7 @@ void VisualPanel::select(const std::string& target, bool toggle)
     tools_.vertex=-1;
     if (key=="/environment") selection_.selected={key};
     else selection_.selected.erase("/environment");
-    if (scene_.find(key) && !selection_.selected.erase(key)) selection_.selected.insert(key);
+    if (const auto* e=scene_.find(key); e && !e->contextual() && !selection_.selected.erase(key)) selection_.selected.insert(key);
     if (node && node->shape && node->index>=0 && !tools_.cameraView) {
         if (const auto* e=scene_.find(key);e && e->features) {
             tools_.owner=key;
@@ -456,6 +459,10 @@ void VisualPanel::select(const std::string& target, bool toggle)
 }
 void VisualPanel::cancel()
 {
+    if (drag_==Tool::SceneMove && !scene_.planes.empty()) {
+        scene_.planes.front().origin=sceneStart_;
+        scene_.projectInterfaces();
+    }
     if (tools_.dragging) {
         tools_.shape=tools_.original;
         if (tools_.mode==RoomTools::Mode::Camera) tools_.camera.setPosition(tools_.cameraStart);
@@ -605,6 +612,17 @@ void VisualPanel::down(wxMouseEvent& event)
     origin_ = *cursor;
     pointer_ = start_ = view_.document(origin_);
     if (tools_.cameraView) return;
+    if (!event.MiddleDown() && testingPick_) {
+        tools_.info=pickAt(start_);
+        refresh();
+        return;
+    }
+    if (!event.MiddleDown() && movingScene_ && !scene_.planes.empty() && !readOnly_) {
+        sceneStart_=scene_.origin();
+        drag_=Tool::SceneMove;
+        canvas_->CaptureMouse();
+        return;
+    }
     if (!event.MiddleDown() && geometryDown(event)) return;
     additive_ = event.CmdDown();
     drag_ = event.MiddleDown() ? Tool::Pan : activeTool_;
@@ -666,13 +684,19 @@ void VisualPanel::motion(wxMouseEvent& event)
         fit_ = false;
         view_.pan(screen-origin_);
         origin_ = screen;
+    } else if (drag_==Tool::SceneMove) {
+        auto position=sceneStart_+(pointer_-start_);
+        if (settings_.snap!=event.ShiftDown() && pointer_!=start_) position=Viewport::snap(position,settings_.spacing);
+        scene_.planes.front().origin=position;
+        scene_.projectInterfaces();
     } else if (drag_ == Tool::Move) {
         const int spacing = settings_.snap != event.ShiftDown() ? settings_.spacing : 0;
         gesture_.move(pointer_-start_,pointer_ == start_ ? 0 : spacing);
     } else if (drag_ != Tool::Marquee && !gesture_.initial().empty()) {
         const auto& initial = gesture_.initial().begin()->second;
         auto& p = gesture_.preview.begin()->second;
-        const auto a = start_-initial.position, b = pointer_-initial.position;
+        const auto shift=scene_.find(gesture_.initial().begin()->first)->projection.apply({});
+        const auto a = start_-initial.position-shift, b = pointer_-initial.position-shift;
         auto visible=initial;
         visible.scale=visible.scale*scene_.find(gesture_.initial().begin()->first)->perspective;
         const auto inverse = visible.transform().inverse();
@@ -684,8 +708,8 @@ void VisualPanel::motion(wxMouseEvent& event)
             p.pivot = initial.pivot + inverse->applyVector(pointer_-start_);
             p.position = initial.position + (pointer_-start_);
         } else if (drag_ == Tool::Scale) {
-            const Vec2 fixed = resizing_ ? resizing_->fixed : initial.position;
-            const auto u = inverse->applyVector((resizing_ ? resizing_->point : start_) - fixed);
+            const Vec2 fixed = resizing_ ? resizing_->fixed-shift : initial.position;
+            const auto u = inverse->applyVector((resizing_ ? resizing_->point : start_) - shift - fixed);
             const auto delta = inverse->applyVector(pointer_-start_);
             const bool x = !resizing_ || resizing_->x, y = !resizing_ || resizing_->y;
             p = initial;
@@ -716,6 +740,15 @@ void VisualPanel::up(wxMouseEvent& event)
     if (drag_ == Tool::Idle) return;
     motion(event);
     if (drag_ == Tool::Idle) return;
+    if (drag_==Tool::SceneMove) {
+        const auto position=scene_.origin();
+        cancel();
+        movingScene_=false;
+        tools_.info.clear();
+        if (position!=sceneStart_) applySetting(RoomEdit(doc_,selection_).interfaceProperty(owner_,"position",{position.x,position.y}));
+        refresh();
+        return;
+    }
     // A selected background may cover every other sprite. A stationary
     // click still picks the frontmost item. A drag moves the prior selection.
     if (drag_ == Tool::Move && pointer_ == start_) {
@@ -737,6 +770,9 @@ void VisualPanel::up(wxMouseEvent& event)
 }
 void VisualPanel::key(wxKeyEvent& event)
 {
+    if (event.GetKeyCode()==WXK_ESCAPE && (movingScene_ || testingPick_)) {
+        cancel(); revealNode({}); return;
+    }
     if (tools_.cameraView) { event.Skip(); return; }
     if (!tools_.creating && !tools_.dragging && nodeKey()!=primary() &&
         treeKey(event.GetKeyCode(),event.CmdDown())) return;
@@ -972,7 +1008,7 @@ bool kit::VisualPanel::smoke(int& stage)
             int answer = wxID_CANCEL;
             int Enter(wxDialog* dialog) override
             {
-                if (dialog->GetTitle() == "Room composition" || dialog->GetTitle() == "New scenery layer") return answer;
+                if (dialog->GetTitle() == "Scene composition" || dialog->GetTitle() == "New scenery layer") return answer;
                 return wxID_CANCEL;
             }
         };
@@ -1123,7 +1159,7 @@ std::vector<VisualPanel::Handle> VisualPanel::handles(const Element& e) const
             const auto direction = point-fixed;
             const float distance = static_cast<float>(length(direction));
             if (distance < .00001f) return;
-            if (e.capabilities.pivot && length(point-e.placement.position)*double(view_.zoom) < double(dip(12)))
+            if (e.capabilities.pivot && length(point-e.projection.apply(e.placement.position))*double(view_.zoom) < double(dip(12)))
                 point += direction * (dip(14)/(view_.zoom*distance));
             result.push_back({point,fixed,x,y});
         };
@@ -1144,7 +1180,7 @@ void VisualPanel::hover(wxPoint point)
         !selection_.hidden.contains(e->pointer) && (activeTool_ == Tool::Move || activeTool_ == Tool::Scale)) {
         if (auto screen = canvasPoint(*canvas_,point)) {
             const auto camera = view_.view();
-            pivotHot_ = e->capabilities.pivot && length(camera.apply(e->placement.position)-*screen) <= double(dip(6));
+            pivotHot_ = e->capabilities.pivot && length(camera.apply(e->projection.apply(e->placement.position))-*screen) <= double(dip(6));
             if (pivotHot_) cursor = wxCURSOR_CROSS;
             else {
                 double nearest = double(dip(6));

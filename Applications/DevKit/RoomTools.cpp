@@ -76,17 +76,18 @@ bool RoomTools::pollMap()
 void VisualPanel::resetRoom()
 {
     auto& t=tools_;
-    const auto root=roomSource(doc_->text);
+    const auto root=isInterface() ? (context_.background.empty() ? Json::object() :
+                    roomSource(owner_.source(context_.background))) : roomSource(doc_->text);
     auto env=environment(owner_,root);
-    if (env.initial!=t.env.initial || env.screen!=t.env.screen || env.snap!=t.env.snap) {
-        t.camera=env.camera(scene_.size);
+    if (isInterface() || env.initial!=t.env.initial || env.screen!=t.env.screen || env.snap!=t.env.snap) {
+        t.camera=env.camera(isInterface() ? scene_.backgroundSize : scene_.size);
         t.follow.reset();
     }
-    t.camera.setBounds(RectF{0,0,scene_.size.x,scene_.size.y});
+    if (!isInterface()) t.camera.setBounds(RectF{0,0,scene_.size.x,scene_.size.y});
     t.env=std::move(env);
     if (t.previewLight && !t.env.lights.contains(*t.previewLight)) t.previewLight.reset();
     Json data=Json::object();
-    for (auto field : {"size","navigation"}) if (root.contains(field)) data[field]=root.at(field);
+    for (auto field : {"size","navigation"}) if (!isInterface() && root.contains(field)) data[field]=root.at(field);
     auto revision=sourceRevision(data.dump());
     if (revision!=t.navRevision) {
         t.navRevision=revision;
@@ -347,6 +348,7 @@ VisualPanel::Commands VisualPanel::commands(const std::string& group,bool toolba
         add(t.info.starts_with("Invalid") ? "Discard Draft" : "Done",done);
         return out;
     }
+    if (isInterface()) interfaceCommands(out,group);
     auto node=nodes_.find(group);
     if (node && node->owner=="/environment") {
         environmentCommands(out,toolbar);
@@ -375,14 +377,14 @@ VisualPanel::Commands VisualPanel::commands(const std::string& group,bool toolba
     creation("New Animated Object...","/objects",Form::Animated);
     creation("New Text Object...","/objects",Form::Text);
     creation("New Object Without Artwork...","/objects",Form::Marker);
-    creation("Place Actor...","/actors",Form::Actor);
+    if (!isInterface()) creation("Place Actor...","/actors",Form::Actor);
     const bool area=single && (e->collection==walks || e->collection==regions);
     const bool enabled=write && canModifyEntries() && !selection_.hidden.contains(group);
-    if (root || group==walks)
+    if (!isInterface() && (root || group==walks))
         add("Draw Walkable Area",[this]{beginShape(ShapeKind::Walk,false,true);},write);
     if (group==walks || (area && e->collection==walks))
         add("Test Navigation",[this]{tools_.from.reset(); tools_.to.reset(); switchMode(Mode::Path);},!t.cameraView);
-    if (root || group==regions) {
+    if (!isInterface() && (root || group==regions)) {
         add("Draw Rectangular Region",[this]{beginShape(ShapeKind::Region,true,true);},write);
         add("Draw Polygonal Region",[this]{beginShape(ShapeKind::Region,false,true);},write);
     }
@@ -395,7 +397,7 @@ VisualPanel::Commands VisualPanel::commands(const std::string& group,bool toolba
     }
     if (single && e->features) {
         auto absent=[&](ShapeKind kind) {return !nodes_.lookup.contains(group+"/"+memberName(kind));};
-        if (e->collection!="/actors" && absent(ShapeKind::Depth))
+        if (!isInterface() && e->collection!="/actors" && absent(ShapeKind::Depth))
             add("Add Depth Line",[this]{beginShape(ShapeKind::Depth,false,true);},enabled);
         if (e->collection!="/layers") {
             if (e->form==Form::Actor) add("Test Route From Actor",[this,p=e->placement.position] {
@@ -406,7 +408,7 @@ VisualPanel::Commands VisualPanel::commands(const std::string& group,bool toolba
                 if (!choice.empty()) beginShape(ShapeKind::Hit,choice=="Rectangle",true);
             },enabled);
             if (e->collection=="/objects") {
-                if (absent(ShapeKind::Approach)) add("Add Interaction",[this]{beginShape(ShapeKind::Approach,false,false);},enabled);
+                if (!isInterface() && absent(ShapeKind::Approach)) add("Add Interaction",[this]{beginShape(ShapeKind::Approach,false,false);},enabled);
                 if (absent(ShapeKind::Speech)) add("Add Speech Offset",[this]{beginShape(ShapeKind::Speech,false,false);},enabled);
             }
         }

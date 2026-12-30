@@ -1,5 +1,6 @@
 #include "Editor/Composition.h"
 #include "Editor/Geometry.h"
+#include "Editor/InterfacePreview.h"
 #include "GamePlayer.h"
 #include "Editor/Resources.h"
 #include <cstdio>
@@ -32,6 +33,24 @@ int main(int argc, char** argv)
                     !RoomEdit(*room,{}).setting(session,"scale_map",{{"type","linear"},{"points",{
                         {{"y",0},{"scale",0.7}},{{"y",360},{"scale",1.1}}}}}) ||
                     !session.saveAll() || !session.close(path) || !session.open(path)) return 1;
+                const std::string ui="Overlay.interface.json";
+                if (!session.create(ui,R"({"version":1,"id":"overlay","visible":false})",true)) return 1;
+                auto overlay=session.open(ui);
+                entries[0].value["id"]="overlay_glow";
+                entries[2].value["id"]="overlay_reflection";
+                entries[1].value.erase("depth");
+                entries[1].value["id"]="thumbnail";
+                if (!overlay || !Composition(session,*overlay,{}).apply(session,Operation::Create,{entries[0],entries[2],entries[1]}) ||
+                    !RoomEdit(*overlay,{}).interfaceProperty(session,"position",{-2.5,20}) ||
+                    !RoomEdit(*overlay,{}).geometry(session,"/objects/0",ShapeKind::Hit,nullptr)) return 1;
+                InterfacePreview samples;
+                samples.background=path;
+                samples.images["thumbnail"]={"Harbour.png",{60,30}};
+                auto projection=readScene(session,ui);
+                samples.compose(session,projection);
+                auto* thumb=projection.find("/objects/1");
+                if (!thumb || !thumb->sample || !session.saveAll() || !session.close(ui) || !session.open(ui) ||
+                    session.source(ui).contains("Harbour.png") || readScene(session,ui).origin()!=schuimm::Vec2(-2.5f,20)) return 1;
                 auto scene = readRoom(session,path);
                 auto* actor = scene.find("/actors/1");
                 auto* animation = scene.find("/objects/2");

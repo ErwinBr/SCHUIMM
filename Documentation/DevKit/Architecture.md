@@ -1,6 +1,6 @@
 # SCHUIMM DevKit
 
-The native DevKit provides project setup, [resource and document management](Resources.md), [script editing](Scripts.md), [build and playtesting](Playtesting.md), [visual room editing](VisualAuthoring.md), a dockable workspace and an embedded rendering example. See [Building](Building.md), [Projects](Projects.md), [Design System](DesignSystem.md), [Controls](UIComponents.md), [Embedded Rendering](EmbeddedRendering.md) and [Testing](Testing.md).
+The native DevKit provides project setup, [resource and document management](Resources.md), [script editing](Scripts.md), [build and playtesting](Playtesting.md), [visual room and interface editing](VisualAuthoring.md), a dockable workspace and an embedded rendering example. See [Building](Building.md), [Projects](Projects.md), [Design System](DesignSystem.md), [Controls](UIComponents.md), [Embedded Rendering](EmbeddedRendering.md) and [Testing](Testing.md).
 
 ## Ownership
 
@@ -108,7 +108,9 @@ Preference version 1 stores normal window bounds (screen position and DIP dimens
 
 ## Decisions for later parts
 
-The [visual editor](VisualAuthoring.md#implementation-boundaries) follows the [Editor Core contract](Resources.md#editor-core-contract). The current text, saved baseline, schema references and undo commands belong to the session. Recreate views from that state. Room composition validates individual entries with the room decoder so unrelated unfinished entries can remain in the document. Selection, preview players, artwork caches and the project-local room clipboard belong to the editing workspace. Animation evaluation uses the engine actor library with editor sources. It requires no game or script session.
+The [visual editor](VisualAuthoring.md#implementation-boundaries) follows the [Editor Core contract](Resources.md#editor-core-contract). The current text, saved baseline, schema references and undo commands belong to the session. Recreate views from that state. Scene composition validates individual entries with the corresponding room or interface decoder so unrelated unfinished entries can remain in the document. Selection, preview players, artwork caches and the project-local scene clipboard belong to the editing workspace. Animation evaluation uses the engine actor library with editor sources. It requires no game or script session.
+
+[InterfacePreview](../../Source/Editor/InterfacePreview.h) composes disposable views of the active interface, optional room, included interfaces and samples. Plane zero owns edits. Other planes and sample items participate in rendering but cannot enter ordinary selection or transform transactions. The shared canvas tracks dependency revisions and serves the whole composition from one artwork cache. Scene translation and pixel alignment are applied for display and picking. Child placements remain local in source. The build pipeline reads documents only.
 
 ## Cross-platform export
 

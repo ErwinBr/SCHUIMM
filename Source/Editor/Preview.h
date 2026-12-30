@@ -21,7 +21,8 @@ struct Appearance {
     Keys animations;
 };
 struct PreviewResources {
-    explicit PreviewResources(const Session& session);
+    explicit PreviewResources(const Session& session,bool forInterface=false);
+    bool forInterface=false;
     Status resolve(Element& e, const json::Json& entry);
     Result<room::RoomResource> decode(const std::string& collection, const json::Json& entry) const;
     Result<AssetLocator> locator;

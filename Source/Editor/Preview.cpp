@@ -8,6 +8,7 @@
 #include "Room/ActorResourceLoader.h"
 #include "Room/ArtworkAnimation.h"
 #include "Room/RoomResourceLoader.h"
+#include "Room/InterfaceResource.h"
 
 namespace schuimm::editor::visual {
 using json::Json;
@@ -36,8 +37,8 @@ Inputs previewInputs(const Session& owner, const std::string& path)
     return result;
 }
 
-PreviewResources::PreviewResources(const Session& session)
-    : locator(AssetLocator::create(session.project().assetRoot()))
+PreviewResources::PreviewResources(const Session& session,bool ui)
+    : forInterface(ui),locator(AssetLocator::create(session.project().assetRoot()))
 {
     // Resolve through the editor snapshot, including unsaved dependencies.
     const auto bytes = [&session](const AssetPath& p) -> std::span<const std::byte> {
@@ -90,6 +91,16 @@ Result<room::RoomResource> PreviewResources::decode(const std::string& collectio
 {
     Json root = {{"version",room::roomResourceVersion},{"id","preview"},{"size",{{"width",128},{"height",96}}},
                  {collection.substr(1),Json::array({entry})}};
+    if (forInterface) {
+        root.erase("size");
+        auto bytes=root.dump();
+        auto scene=room::decodeInterfaceResource(std::as_bytes(std::span(bytes)),"Preview.interface.json");
+        if (!scene) return std::unexpected(scene.error());
+        room::RoomResource result;
+        result.layers=std::move(scene->layers);
+        result.objects=std::move(scene->objects);
+        return result;
+    }
     auto data = root.dump();
     return room::decodeRoomResource(std::as_bytes(std::span(data)),"Preview.room.json");
 }

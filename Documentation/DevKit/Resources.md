@@ -19,7 +19,7 @@ Hover over a row for its path. Select it to see the type, available ID, file, st
 
 ## Edit and save
 
-Supported rooms open in [Design](VisualAuthoring.md). Use the tab selector to switch to **Properties** or **JSON**. Double-click an entry in the property tree or use **Edit**. File references offer a searchable chooser and also accept a relative path. **Add** appends an array value or prompts for an object key and an initial value. **Remove** omits an entry. **Set null** leaves an explicit null. **Up** and **Down** move entries within a collection. These operations do not insert absent defaults.
+Supported rooms and interfaces open in [Design](VisualAuthoring.md). Use the tab selector to switch to **Properties** or **JSON**. Double-click an entry in the property tree or use **Edit**. File references offer a searchable chooser and also accept a relative path. **Add** appends an array value or prompts for an object key and an initial value. **Remove** omits an entry. **Set null** leaves an explicit null. **Up** and **Down** move entries within a collection. These operations do not insert absent defaults.
 
 The tree supports all nine JSON resource families. It uses shared numeric, text, boolean, coordinate, rectangle, colour, choice and file-reference controls. Complex properties such as polygons, animation mappings and keyframes can be edited by expanding the tree or editing their JSON value. Use [room composition](VisualAuthoring.md#compose-a-room) to create and arrange scenery, animated or static objects, text, objects without artwork and actors. Right-click an embedded element to edit, rename, copy, duplicate or delete it in its owning room. Dropping a compatible resource onto the room creates a placement and leaves the original file alone. Animation timelines are planned for Milestone 8. Adding new schema fields can require entering the property name and a JSON value. Refer to the [engine resource documentation](../Architecture/ResourceFormats.md).
 
@@ -28,6 +28,8 @@ JSON mode provides syntax colours, line numbers, automatic indentation, Find, Re
 An asterisk means the buffer differs from the saved text. An exclamation mark indicates an error, missing file or conflict. Tabs use `[warning]` or `[info]` for lower severities. Save and Save All ask about errors only on modified documents being saved. Use **Save** or **Save All** to publish edits. [Building a game](Playtesting.md) also saves all modified documents automatically, including unfinished text. You may explicitly save unfinished text. Unchanged files are left untouched. Save All reports individual failures and keeps unsuccessful buffers open. Saving retains undo history. Undoing a saved edit makes the document modified again.
 
 Close Document uses the platform's usual close shortcut. Close Other Documents and Close All Documents apply to resource tabs. Close Project is separate. When closing, choose Save, Discard or Cancel. A replacement project is loaded and indexed before the existing documents are asked to close.
+
+For [interface authoring](VisualAuthoring.md#compose-an-interface), register a `.interface.json` in the game and expand its Layers and Objects in Project Explorer. These children live in the interface file. The background, other preview interfaces and temporary samples stay outside the document.
 
 ## Create a font, audio entry or cursor
 

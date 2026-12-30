@@ -1,6 +1,7 @@
 #include "Editor/Geometry.h"
 #include "Editor/Inventory.h"
 #include "Room/RoomResourceLoader.h"
+#include "Room/InterfaceResource.h"
 #include <algorithm>
 #include <cmath>
 #include <charconv>
@@ -187,37 +188,39 @@ std::string RoomTree::reconcile(const RoomNode& old,const RoomTree& next,const s
     if (std::ranges::count(before,value)!=1 || std::ranges::count(values,value)!=1) return key;
     return pointKey(key,std::size_t(std::ranges::find(values,value)-values.begin()));
 }
-RoomTree roomTree(const Json& root)
+RoomTree roomTree(const Json& root,bool ui)
 {
     RoomTree tree;
     auto add=[&](RoomNode row) {
         tree.lookup.emplace(row.key,tree.rows.size());
         tree.rows.push_back(std::move(row));
     };
-    const std::string env="/environment";
-    add({NodeKind::Environment,env,"",env,"Environment"});
-    add({NodeKind::Camera,cameraNode,env,env,"Camera"});
-    add({NodeKind::Perspective,perspectiveNode,env,env,"Perspective"});
-    if (root.contains("scale_map")) {
-        const auto& map=root.at("scale_map");
-        const bool texture=map.contains("image") || (map.contains("type") && map.at("type")=="texture");
-        add({texture ? NodeKind::Texture : NodeKind::Linear,mapNode,perspectiveNode,env,
-             texture ? "Texture Scale Map" : "Linear Scale Map"});
-        if (!texture && map.contains("points") && map.at("points").is_array()) {
-            for (const auto& p : map.at("points")) {
-                if (!p.contains("y") || !p.at("y").is_number() || !p.contains("scale") || !p.at("scale").is_number()) {
-                    tree.points.erase(mapNode);
-                    break;
+    if (!ui) {
+        const std::string env="/environment";
+        add({NodeKind::Environment,env,"",env,"Environment"});
+        add({NodeKind::Camera,cameraNode,env,env,"Camera"});
+        add({NodeKind::Perspective,perspectiveNode,env,env,"Perspective"});
+        if (root.contains("scale_map")) {
+            const auto& map=root.at("scale_map");
+            const bool texture=map.contains("image") || (map.contains("type") && map.at("type")=="texture");
+            add({texture ? NodeKind::Texture : NodeKind::Linear,mapNode,perspectiveNode,env,
+                 texture ? "Texture Scale Map" : "Linear Scale Map"});
+            if (!texture && map.contains("points") && map.at("points").is_array()) {
+                for (const auto& p : map.at("points")) {
+                    if (!p.contains("y") || !p.at("y").is_number() || !p.contains("scale") || !p.at("scale").is_number()) {
+                        tree.points.erase(mapNode);
+                        break;
+                    }
+                    tree.points[mapNode].push_back({p.at("y").get<float>(),p.at("scale").get<float>()});
                 }
-                tree.points[mapNode].push_back({p.at("y").get<float>(),p.at("scale").get<float>()});
             }
         }
+        add({NodeKind::Lighting,lightingNode,env,env,"Lighting"});
+        if (root.contains("light_maps") && root.at("light_maps").is_object())
+            for (auto it=root.at("light_maps").begin();it!=root.at("light_maps").end();++it)
+                add({NodeKind::Light,std::string(lightingNode)+"/"+it.key(),lightingNode,env,it.key()});
     }
-    add({NodeKind::Lighting,lightingNode,env,env,"Lighting"});
-    if (root.contains("light_maps") && root.at("light_maps").is_object())
-        for (auto it=root.at("light_maps").begin();it!=root.at("light_maps").end();++it)
-            add({NodeKind::Light,std::string(lightingNode)+"/"+it.key(),lightingNode,env,it.key()});
-    for (auto section : roomCollections()) {
+    for (auto section : ui ? roomCollections().first(2) : roomCollections()) {
         const std::string group=section.pointer;
         add({NodeKind::Collection,group,"",group,section.title});
         const Pointer path(group);
@@ -248,10 +251,10 @@ RoomTree roomTree(const Json& root)
                 if (!shape.malformed && !shape.rectangle && (kind==ShapeKind::Hit || kind==ShapeKind::Depth))
                     tree.points[id]=std::move(shape.points);
             };
-            if (group!="/actors") child(ShapeKind::Depth,"Depth Line");
+            if (!ui && group!="/actors") child(ShapeKind::Depth,"Depth Line");
             if (group!="/layers") child(ShapeKind::Hit,group=="/actors" ? "Hit Area Override" : "Hit Area");
             if (group=="/objects") {
-                child(ShapeKind::Approach,"Interaction");
+                if (!ui) child(ShapeKind::Approach,"Interaction");
                 child(ShapeKind::Speech,"Speech Offset");
             }
         }
@@ -294,9 +297,9 @@ Status RoomEdit::commit(Session& owner,const Json& next) const
 {
     auto doc=document.lock();
     if (!doc || !root.is_object() || doc->conflict || doc->missing || !doc->model.supported ||
-        doc->path!=path || classify(path)!=Kind::Room || !owner.documents().contains(path) ||
+        doc->path!=path || !visualDocument(classify(path)) || !owner.documents().contains(path) ||
         owner.documents().at(path)!=doc || sourceRevision(doc->text)!=revision)
-        return invalid("Room changed. Refresh and retry.");
+        return invalid("Scene changed. Refresh and retry.");
     if (root==next) return {};
     const auto& fields=doc->model.fields;
     if (fields.empty()) return invalid("Invalid room.");
@@ -356,6 +359,7 @@ Status RoomEdit::commit(Session& owner,const Json& next) const
 
 Result<Keys> RoomEdit::renameArea(Session& owner,const std::string& key,const std::string& id) const
 {
+    if (classify(path)!=Kind::Room) return invalid("Only available in rooms.");
     if (!areaKey(key) || selection.locked.contains(key) || !room::isValidRoomIdentifier(id))
         return invalid("Select an unlocked area and enter a valid identifier.");
     const auto group=key.substr(0,key.rfind('/'));
@@ -376,6 +380,7 @@ Result<Keys> RoomEdit::renameArea(Session& owner,const std::string& key,const st
 
 Result<Keys> RoomEdit::area(Session& owner,const std::string& key,const Shape& shape,const std::string& id) const
 {
+    if (classify(path)!=Kind::Room) return invalid("Only available in rooms.");
     if (shape.malformed) return invalid("Repair invalid area coordinates in JSON first.");
     const bool walk=shape.kind==ShapeKind::Walk;
     const std::string group=walk ? walks : regions;
@@ -425,6 +430,7 @@ Result<Keys> RoomEdit::area(Session& owner,const std::string& key,const Shape& s
 }
 Result<Keys> RoomEdit::erase(Session& owner) const
 {
+    if (classify(path)!=Kind::Room) return invalid("Only available in rooms.");
     Json next=root;
     std::size_t removed=0;
     for (std::string group : {walks,regions}) if (next.contains(Pointer(group))) {
@@ -445,6 +451,9 @@ Result<Keys> RoomEdit::erase(Session& owner) const
 Status RoomEdit::geometry(Session& owner,const std::string& key,ShapeKind kind,const Shape* shape) const
 {
     const auto group=key.substr(0,key.rfind('/'));
+    const bool ui=classify(path)==Kind::Interface;
+    if (ui && (group!="/objects" || (kind!=ShapeKind::Hit && kind!=ShapeKind::Speech)))
+        return invalid("Unsupported interface geometry.");
     const auto member=memberName(kind);
     if (member.empty() || (shape && shape->kind!=kind) || selection.locked.contains(key) ||
         (group!="/objects" && !(group=="/actors" && kind==ShapeKind::Hit) &&
@@ -458,7 +467,11 @@ Status RoomEdit::geometry(Session& owner,const std::string& key,ShapeKind kind,c
         if (group=="/layers") probe["sprite"]="Example.png";
         if (group=="/actors") probe["actor"]="Example.actor.json";
         probe[member]=shape->encode();
-        if (auto result=check({{group.substr(1),Json::array({probe})}}); !result) return std::unexpected(result.error());
+        if (ui) {
+            auto bytes=Json{{"version",1},{"id","preview"},{"objects",Json::array({probe})}}.dump();
+            auto result=room::decodeInterfaceResource(std::as_bytes(std::span(bytes)),"Preview.interface.json");
+            if (!result) return std::unexpected(result.error());
+        } else if (auto result=check({{group.substr(1),Json::array({probe})}}); !result) return std::unexpected(result.error());
         if (kind!=ShapeKind::Speech) item[member]=probe.at(member);
     } else if (kind!=ShapeKind::Speech) item.erase(member);
     if (kind==ShapeKind::Speech) {
@@ -491,8 +504,49 @@ Result<MapImage> loadMap(const Project& project,const std::string& file,std::uin
     if (!map) return std::unexpected(map.error());
     return MapImage{file,revision,std::make_shared<const room::EnvironmentMap>(std::move(*map))};
 }
+Status RoomEdit::interfaceSpeech(Session& owner,const std::string& key,const std::string& field,const Json& value) const
+{
+    static const Keys fields{"font","color","outline_color","outline_width"};
+    if (classify(path)!=Kind::Interface || !key.starts_with("/objects/") ||
+        key.find('/',9)!=std::string::npos || selection.locked.contains(key) || !fields.contains(field) ||
+        !root.contains(Pointer(key)) || !root.at(Pointer(key)).is_object()) return invalid("Select an unlocked interface object.");
+    Json next=root;
+    auto& object=next.at(Pointer(key));
+    if (object.contains("speech") && !object.at("speech").is_object()) return invalid("Repair speech settings first.");
+    if (value.is_null()) {
+        if (object.contains("speech")) {
+            object["speech"].erase(field);
+            if (object["speech"].empty()) object.erase("speech");
+        }
+    } else {
+        Json probe={{"id","sample"},{"position",{0,0}},{"speech",{{field,value}}}};
+        auto bytes=Json{{"version",1},{"id","preview"},{"objects",Json::array({probe})}}.dump();
+        auto decoded=room::decodeInterfaceResource(std::as_bytes(std::span(bytes)),"Preview.interface.json");
+        if (!decoded) return std::unexpected(decoded.error());
+        object["speech"][field]=value;
+    }
+    return commit(owner,next);
+}
+
+Status RoomEdit::interfaceProperty(Session& owner,const std::string& name,const Json& value) const
+{
+    static const Keys fields{"id","script","position","visible","modal","persistent","order","pauseable"};
+    if (classify(path)!=Kind::Interface || !root.is_object() || !fields.contains(name) || (name=="id" && value.is_null()))
+        return invalid("Unsupported interface property.");
+    Json next=root,probe={{"version",1},{"id","preview"}};
+    if (value.is_null()) next.erase(name);
+    else next[name]=probe[name]=value;
+    auto bytes=probe.dump();
+    auto result=room::decodeInterfaceResource(std::as_bytes(std::span(bytes)),"Preview.interface.json");
+    if (!result) return std::unexpected(result.error());
+    if (name=="script" && result->script && !owner.index().contains(result->script->string()))
+        return invalid("Select an existing script.");
+    return commit(owner,next);
+}
+
 Status RoomEdit::setting(Session& owner,const std::string& name,const Json& value,const MapImage* verified) const
 {
+    if (classify(path)!=Kind::Room) return invalid("Only available in rooms.");
     if (!root.is_object() || (name!="camera" && name!="scale_map" && name!="light_map"))
         return invalid("Unsupported setting.");
     Json next=root;
@@ -532,6 +586,7 @@ Status RoomEdit::setting(Session& owner,const std::string& name,const Json& valu
 }
 Status RoomEdit::light(Session& owner,const std::string& oldName,const std::string& name,const std::string& file,bool clearInitial) const
 {
+    if (classify(path)!=Kind::Room) return invalid("Only available in rooms.");
     if (!root.is_object() || (oldName.empty() && name.empty())) return invalid("Enter a light map name.");
     Json next=root;
     if (!next.contains("light_maps")) next["light_maps"]=Json::object();

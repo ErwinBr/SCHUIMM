@@ -1,5 +1,6 @@
 #pragma once
 #include "RoomTools.h"
+#include "Editor/InterfacePreview.h"
 #include "Canvas.h"
 #include <chrono>
 #include "Design.h"
@@ -53,6 +54,7 @@ public:
                     std::string source = {}, std::optional<Vec2> point = {});
     std::vector<schuimm::editor::Problem> diagnostics() const;
     bool appearanceReady(bool rig);
+    bool interfaceSmoke(bool setup);
     bool smoke(int& stage);
     bool unavailable() const { return failed_; }
 private:
@@ -88,6 +90,14 @@ private:
     wxButton* more_ = nullptr;
     std::vector<wxButton*> slots_;
     Commands current_;
+    bool isInterface() const { return schuimm::editor::classify(doc_->path)==schuimm::editor::Kind::Interface; }
+    visual::InterfacePreview context_;
+    void interfaceCommands(Commands&,const std::string&);
+    void reloadContext();
+    ChangeField interfaceFields(wxPropertyGrid&);
+    Vec2 sceneStart_{};
+    bool movingScene_=false,testingPick_=false;
+    std::string pickAt(Vec2) const;
     std::size_t visible_ = 0;
     std::vector<std::pair<wxToggleButton*,bool*>> visibility_,effects_;
     std::string folder_;
@@ -114,7 +124,7 @@ private:
     schuimm::editor::visual::Selection selection_;
     schuimm::editor::visual::Viewport view_;
     schuimm::editor::visual::Gesture gesture_;
-    enum class Tool { Move, Marquee, Pan, Scale, Rotate, Pivot, Idle };
+    enum class Tool { Move, Marquee, Pan, Scale, Rotate, Pivot, SceneMove, Idle };
     Tool activeTool_ = Tool::Move;
     std::array<wxBitmapToggleButton*,5> buttons_{};
     struct Handle { Vec2 point, fixed; bool x, y; };

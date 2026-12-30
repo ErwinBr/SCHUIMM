@@ -21,6 +21,18 @@ Keys identifiers(const Json& root, const std::string& collection)
     }
     return used;
 }
+void reserveIdentifiers(const Session& owner,Keys& reserved)
+{
+    // The compiler exposes all scene entities in a single script namespace.
+    for (const auto& [file,entry] : owner.index()) {
+        if (!entry.reachable || (!visualDocument(entry.kind) && entry.kind!=Kind::Item)) continue;
+        const auto& model=owner.model(file);
+        reserved.insert(model.id);
+        for (const auto& f : model.fields)
+            if (f.name=="id" && (f.pointer.starts_with("/objects/") || f.pointer.starts_with("/actors/") ||
+                f.pointer.starts_with("/layers/"))) reserved.insert(fieldValue(f,owner.source(file)));
+    }
+}
 std::string unused(const Keys& used, const std::string& base)
 {
     if (!used.contains(base)) return base;
@@ -90,14 +102,14 @@ Status check(PreviewResources& resources, const Session& owner, const std::strin
     return resources.resolve(e,value);
 }
 
-// Reuse the room decoder for the fields being written. The other fields in
+// Reuse the matching scene decoder for the fields being written. The other fields in
 // this probe are valid stand-ins only and never enter the document.
 Status checkUpdate(PreviewResources& resources, const Session& owner, const std::string& group,
                    const Json& before, const Json& after, const Json& changes)
 {
     Json probe = {{"id","preview"},{"position",{0,0}}};
     const bool editsAnimation = changes.contains("animation_resources") || changes.contains("animations") ||
-                           changes.contains("default_animation");
+                           changes.contains("default_animation") || changes.contains("channels");
     if (group == "/layers" && !editsAnimation) probe["sprite"] = "Preview.png";
     if (group == "/actors") probe["actor"] = "Preview.actor.json";
     for (const auto& [key,value] : changes.items())
@@ -106,7 +118,7 @@ Status checkUpdate(PreviewResources& resources, const Session& owner, const std:
     if (editsAnimation) {
         if (!before.contains("animation_resources") || after.contains("sprite") || after.contains("text"))
             return makeError(ErrorCode::InvalidArgument,"Select an animated object or layer.");
-        for (auto key : {"animation_resources","animations","default_animation"})
+        for (auto key : {"animation_resources","animations","default_animation","channels"})
             if (after.contains(key)) probe[key] = after.at(key);
         auto decoded = resources.decode(group,probe);
         if (!decoded) return std::unexpected(decoded.error());
@@ -161,10 +173,13 @@ Status checkUpdate(PreviewResources& resources, const Session& owner, const std:
 Composition::Composition(const Session& owner, const std::shared_ptr<Document>& doc, const Selection& state)
     : document(doc), path(doc->path), inputs(previewInputs(owner,path)), selection(state)
 {
-    if (!doc->model.supported || classify(path) != Kind::Room) return;
+    if (!doc->model.supported || !visualDocument(classify(path))) return;
     auto parsed = json::Decoder(path).parse(std::as_bytes(std::span(doc->text)));
     if (!parsed || !parsed->is_object()) return;
     root = std::move(*parsed);
+    if (classify(path)==Kind::Interface && selection.selected.empty()) {
+        reserveIdentifiers(owner,reserved);
+    }
     for (const auto& field : doc->model.fields) {
         if (!selection.selected.contains(field.pointer)) continue;
         auto group = field.pointer.substr(0,field.pointer.rfind('/'));
@@ -174,7 +189,9 @@ Composition::Composition(const Session& owner, const std::shared_ptr<Document>& 
 }
 std::string Composition::unique(const std::string& collection, std::string base) const
 {
-    return unused(identifiers(root,collection),base);
+    auto used=identifiers(root,collection);
+    used.insert(reserved.begin(),reserved.end());
+    return unused(used,base);
 }
 
 Result<Keys> Composition::apply(Session& owner, Operation op, Clipboard additions, const Json& changes) const
@@ -182,26 +199,35 @@ Result<Keys> Composition::apply(Session& owner, Operation op, Clipboard addition
     auto doc = document.lock();
     if (!doc || !root.is_object() || doc->conflict || doc->missing || doc->path != path ||
         !owner.documents().contains(path) || owner.documents().at(path) != doc || previewInputs(owner,path) != inputs)
-        return makeError(ErrorCode::InvalidState,"Room or project changed. Refresh and retry.");
+        return makeError(ErrorCode::InvalidState,"Scene or project changed. Refresh and retry.");
     const bool modifying = op == Operation::Update || op == Operation::Erase;
     if (modifying) {
         if (entries.empty() || entries.size() != selection.selected.size())
-            return makeError(ErrorCode::InvalidArgument,"Select room elements first.");
+            return makeError(ErrorCode::InvalidArgument,"Select scene elements first.");
         for (const auto& key : selection.selected) if (selection.locked.contains(key))
             return makeError(ErrorCode::InvalidState,"Unlock selected elements first.");
     } else if (additions.empty()) return makeError(ErrorCode::InvalidArgument,"Nothing to insert.");
     if (op == Operation::Update && (!changes.is_object() || (changes.contains("id") && entries.size() != 1)))
         return makeError(ErrorCode::InvalidArgument,"Invalid property selection.");
     for (const auto& entry : additions) if (!supported(entry.collection))
-        return makeError(ErrorCode::InvalidArgument,"Unsupported room collection.");
+        return makeError(ErrorCode::InvalidArgument,"Unsupported scene collection.");
 
-    PreviewResources resources(owner);
+    const bool ui=classify(path)==Kind::Interface;
+    if (ui) {
+        if (std::ranges::any_of(additions,[](const auto& item){return item.collection=="/actors";}) ||
+            std::ranges::any_of(entries,[](const auto& item){return item.collection=="/actors";}))
+            return makeError(ErrorCode::InvalidArgument,"Interfaces cannot contain actors.");
+        for (auto key : {"depth","light_map_enabled","perspective_scale","zoom_factor","parallax"})
+            if (changes.contains(key)) return makeError(ErrorCode::InvalidArgument,"Unsupported interface property.");
+    }
+    PreviewResources resources(owner,ui);
     Keys result;
     std::map<std::size_t,std::pair<std::size_t,std::string>> patches;
     std::string missing;
     auto sceneIds = identifiers(root,"/objects");
+    if (ui && op==Operation::Paste) reserveIdentifiers(owner,sceneIds);
     auto actorIds = identifiers(root,"/actors");
-    for (const auto& group : roomCollections().first(3)) {
+    for (const auto& group : roomCollections().first(ui ? 2 : 3)) {
         const std::string key = group.pointer, name = key.substr(1);
         auto& used = key == "/actors" ? actorIds : sceneIds;
         auto list = root.find(name);
@@ -222,7 +248,7 @@ Result<Keys> Composition::apply(Session& owner, Operation op, Clipboard addition
         auto store = [&](Json value, bool paste, const Json* original, std::size_t index) -> Status {
             const bool checkId = !original || changes.contains("id");
             if (checkId && (!value.contains("id") || !value.at("id").is_string()))
-                return makeError(ErrorCode::InvalidArgument,"Enter a room element identifier.");
+                return makeError(ErrorCode::InvalidArgument,"Enter a scene element identifier.");
             auto id = checkId ? value.at("id").get<std::string>() : std::string{};
             if (paste) {
                 value["id"] = id = unused(used,id + "_copy");
@@ -271,7 +297,7 @@ Result<Keys> Composition::apply(Session& owner, Operation op, Clipboard addition
                 for (const auto& [field,data] : changes.items()) {
                     static const Keys allowed{"id","name","sprite","actor","animation","facing","visible","interactive",
                         "depth","opacity","tint","blocks_picking","pauseable","light_map_enabled","perspective_scale",
-                        "parallax","zoom_factor","walk_speed","text","default_animation","animation_resources","animations"};
+                        "parallax","zoom_factor","walk_speed","text","default_animation","animation_resources","animations","channels"};
                     if ((data.is_null() && (field == "sprite" || field == "text" || field == "actor")) ||
                         !allowed.contains(field) || (field == "text" && !before.contains("text")) ||
                         (field == "sprite" && !before.contains("sprite")) ||

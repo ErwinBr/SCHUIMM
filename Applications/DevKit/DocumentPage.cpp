@@ -69,8 +69,8 @@ DocumentPage::DocumentPage(wxWindow* parent, Session& owner, std::shared_ptr<Doc
         properties->SetSizer(column);
         tree_->Bind(wxEVT_TREE_ITEM_ACTIVATED, [this](wxTreeEvent&) { modify(Change::Set); });
         source_ = new wxStyledTextCtrl(pages_, wxID_ANY);
-        if (classify(doc->path) == Kind::Room) {
-            visual = new VisualPanel(pages_,owner,doc,prefs.visual,visual::readRoom,[this] {
+        if (visual::visualDocument(classify(doc->path))) {
+            visual = new VisualPanel(pages_,owner,doc,prefs.visual,visual::readScene,[this] {
                 sync();
                 changed_();
             },picked);

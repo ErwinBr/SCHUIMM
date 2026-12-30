@@ -166,7 +166,11 @@ void readArtwork(Element& e, const Json& value, const Index& index)
 }
 }
 
-Scene readRoom(const Session& session, const std::string& path)
+bool visualDocument(Kind kind) { return kind==Kind::Room || kind==Kind::Interface; }
+
+Scene readRoom(const Session& session,const std::string& path) { return readScene(session,path); }
+
+Scene readScene(const Session& session, const std::string& path)
 {
     Scene result;
     const auto& source = session.source(path);
@@ -182,8 +186,26 @@ Scene readRoom(const Session& session, const std::string& path)
             decoder.readInteger(size->at("height"),"height",1,room::maxRoomSize,h))
             result.size = {static_cast<float>(w),static_cast<float>(h)};
     }
-    PreviewResources resources(session);
-    for (const auto& group : roomCollections()) {
+    const bool ui=classify(path)==Kind::Interface;
+    if (ui) {
+        const auto env=environment(session,Json::object());
+        result.size={float(env.screen.width),float(env.screen.height)};
+        result.pixelPerfect=env.snap;
+        auto& plane=result.planes.emplace_back();
+        plane.path=path;
+        if (root->contains("position")) {
+            Vec2 p{};
+            if (decoder.readPoint(root->at("position"),"position",p)) plane.origin=p;
+        }
+        if (root->contains("order")) {
+            const auto& order=root->at("order");
+            if (order.is_number_integer() && (!order.is_number_unsigned() ||
+                order.get<std::uint64_t>()<=std::uint64_t(INT64_MAX))) plane.order=order.get<std::int64_t>();
+        }
+        plane.modal=root->contains("modal") && root->at("modal")==true;
+    }
+    PreviewResources resources(session,ui);
+    for (const auto& group : ui ? roomCollections().first(2) : roomCollections()) {
         const Json::json_pointer key(group.pointer);
         if (!root->contains(key)) continue;
         const auto& list = root->at(key);
@@ -198,8 +220,17 @@ Scene readRoom(const Session& session, const std::string& path)
             value.erase("id");
             e.signature = sourceRevision(value.dump());
             if (e.collection == "/layers" || e.collection == "/objects" || e.collection == "/actors") {
+                if (ui) {
+                    for (auto k : {"depth","depth_line","interaction","parallax","zoom_factor","light_map_enabled","perspective_scale"})
+                        value.erase(k);
+                    e.interactive=!value.contains("interactive") || value.at("interactive")!=false;
+                    e.blocks=value.contains("blocks_picking") && value.at("blocks_picking")==true;
+                }
                 readFeatures(e,value);
                 readArtwork(e,value,session.index());
+                if (ui && e.write && e.form==Form::Marker) {
+                    e.capabilities.scale=e.capabilities.rotate=e.capabilities.flip=true;
+                }
                 for (auto k : {"interaction","speech","depth_line","parallax","zoom_factor","perspective_scale"})
                     value.erase(k);
                 value.erase("hit_area");
@@ -219,6 +250,7 @@ Scene readRoom(const Session& session, const std::string& path)
             else readFeatures(e,value);
         }
     }
+    if (ui) result.projectInterfaces();
     return result;
 }
 const Element* Scene::find(std::string_view key) const
@@ -235,6 +267,7 @@ void Selection::reconcile(const Scene& before, const Scene& after)
     Table oldIds, ids, oldBodies, bodies;
     auto populate = [](const Scene& scene, Table& names, Table& shapes) {
         for (const auto& e : scene.elements) {
+            if (e.contextual()) continue;
             if (!e.id.empty() && !names.emplace(std::pair{e.collection,e.id},&e).second)
                 names[{e.collection,e.id}] = nullptr;
             auto shape = std::pair{e.collection,std::to_string(e.signature)};
@@ -271,7 +304,7 @@ Capabilities Selection::common(const Scene& scene) const
     Capabilities result{true,true,true,true,true};
     std::size_t count = 0;
     for (const auto& e : scene.elements) if (selected.contains(e.pointer)) {
-        if (!e.write || locked.contains(e.pointer)) return {};
+        if (e.contextual() || !e.write || locked.contains(e.pointer)) return {};
         result.move &= e.capabilities.move;
         result.scale &= e.capabilities.scale;
         result.rotate &= e.capabilities.rotate;
@@ -287,7 +320,7 @@ void Selection::pick(const Scene& scene, Vec2 point, bool toggle, bool cycle)
     auto order = scene.order(nullptr,hidden);
     std::vector<std::string> hits;
     for (auto i = order.rbegin(); i != order.rend(); ++i)
-        if (!hidden.contains((*i)->pointer) && !locked.contains((*i)->pointer) && (*i)->contains(point))
+        if (!(*i)->contextual() && !hidden.contains((*i)->pointer) && !locked.contains((*i)->pointer) && (*i)->contains(point))
             hits.push_back((*i)->pointer);
     std::size_t n = 0;
     if (cycle) for (std::size_t i = 0; i < hits.size(); ++i)
@@ -299,7 +332,7 @@ void Selection::marquee(const Scene& scene, Vec2 start, Vec2 end, bool additive)
 {
     if (!additive) selected.clear();
     for (auto* e : scene.order())
-        if (!hidden.contains(e->pointer) && !locked.contains(e->pointer) && e->intersects(start,end))
+        if (!e->contextual() && !hidden.contains(e->pointer) && !locked.contains(e->pointer) && e->intersects(start,end))
             selected.insert(e->pointer);
 }
 
@@ -308,6 +341,7 @@ bool Gesture::begin(const std::shared_ptr<Document>& doc, const Scene& scene, co
     cancel();
     if (!doc || doc->conflict || doc->missing || !doc->model.supported || scene.revision != sourceRevision(doc->text))
         return false;
+    gridOrigin=scene.origin();
     allowed = selection.common(scene);
     if (!allowed.any()) return false;
     for (const auto& e : scene.elements) if (selection.selected.contains(e.pointer)) {
@@ -325,7 +359,7 @@ void Gesture::move(Vec2 delta, int spacing)
 {
     if (!allowed.move || original.empty()) return;
     if (spacing > 0) {
-        const auto anchor = original.begin()->second.position;
+        const auto anchor = gridOrigin+original.begin()->second.position;
         delta = Viewport::snap(anchor + delta,spacing) - anchor;
     }
     for (const auto& [key,p] : original) preview.at(key).position = p.position + delta;
@@ -352,10 +386,10 @@ Status Gesture::commit(Session& session)
         if (!members->empty()) changes.emplace(key,std::move(*members));
     }
     if (changes.empty()) { cancel(); return {}; }
-    // A caller can supply a custom adapter. For rooms, check both its
+    // A caller can supply a custom adapter. For visual scenes, check both its
     // requested placement and encoded members against the actual source.
-    if (classify(path) == Kind::Room) {
-        const auto room = readRoom(session,path);
+    if (visualDocument(classify(path))) {
+        const auto room = readScene(session,path);
         std::size_t verified = 0;
         for (const auto& e : room.elements) {
             auto change = changes.find(e.pointer);

@@ -66,8 +66,9 @@ Camera2D Environment::camera(Vec2 size) const
 }
 void evaluate(Scene& scene,const room::Perspective& perspective,const room::EnvironmentMap* light,const Camera2D* camera)
 {
-    const Extent2D size{int(scene.size.x),int(scene.size.y)};
-    for (auto& e : scene.elements) if (e.features) {
+    const auto extent=scene.planes.empty() ? scene.size : scene.backgroundSize;
+    const Extent2D size{int(extent.x),int(extent.y)};
+    for (auto& e : scene.elements) if (e.features && (scene.planes.empty() || e.plane<0)) {
         const auto& f=*e.features;
         e.perspective=f.perspective ? perspective.scale(e.placement.position) : 1;
         e.light=f.lit && light && !size.isEmpty() ? light->sample(size,e.placement.position) : room::neutralLight;
@@ -132,6 +133,7 @@ std::vector<const Element*> Scene::order(std::string* conflict,const Keys& hidde
     std::vector<const Element*> items,result;
     std::vector<room::SceneEntry> entries;
     for (const auto& e : elements) {
+        if (!planes.empty() && e.plane>=0) continue;
         if ((!e.write && !e.placeholder && e.artwork.empty()) || !e.visible || hidden.contains(e.pointer)) continue;
         auto& entry=entries.emplace_back();
         entry.sequence=items.size();
@@ -156,6 +158,10 @@ std::vector<const Element*> Scene::order(std::string* conflict,const Keys& hidde
     }
     const auto sorted=room::composeScene(entries);
     for (auto i : sorted.order) result.push_back(items[i]);
+    if (!planes.empty()) {
+        auto front=interfaceOrder(hidden);
+        result.insert(result.end(),front.begin(),front.end());
+    }
     if (conflict) {
         conflict->clear();
         if (boundary) boundary->clear();

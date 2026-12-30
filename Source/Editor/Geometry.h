@@ -77,7 +77,7 @@ struct RoomTree {
     std::string afterDelete(const RoomNode&) const;
     std::string reconcile(const RoomNode&,const RoomTree& next,const std::string& owner) const;
 };
-RoomTree roomTree(const json::Json&);
+RoomTree roomTree(const json::Json&,bool ui=false);
 std::string pointKey(const std::string& parent,std::size_t index);
 // An immutable decode tied to a specific project input. Workers own no UI or document.
 struct MapImage {
@@ -95,6 +95,8 @@ public:
     Result<Keys> area(Session&, const std::string&, const Shape&, const std::string& id) const;
     Result<Keys> erase(Session&) const;
     Status geometry(Session&, const std::string&, ShapeKind, const Shape*) const;
+    Status interfaceSpeech(Session&,const std::string& key,const std::string& field,const json::Json&) const;
+    Status interfaceProperty(Session&,const std::string&,const json::Json&) const;
     Status setting(Session&, const std::string&, const json::Json&, const MapImage* verified = nullptr) const;
     Status light(Session&,const std::string& oldName,const std::string& name,const std::string& file,bool clearInitial) const;
 private:

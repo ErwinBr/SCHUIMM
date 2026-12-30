@@ -1,4 +1,5 @@
 #include "Editor/Geometry.h"
+#include "Editor/InterfacePreview.h"
 #include "Editor/Composition.h"
 #include "Editor/Visual.h"
 #include "TestFramework.h"
@@ -1763,4 +1764,226 @@ SCHUIMM_TEST(Editor_MapSamplingAndInheritance)
         CHECK(p.scale({160,90})==.5f);
         CHECK(p.scale({480,270})==1.5f);
     }
+}
+
+SCHUIMM_TEST(Editor_InterfaceComposition)
+{
+    using namespace visual;
+    auto project=createProject({temporary(),"Preview","test",640,360,true,true});
+    REQUIRE(project);
+    Session s(*project);
+    const std::string file="Overlay.interface.json";
+    put(s.absolute(file),R"({"version":1,"id":"overlay","position":[-10.5, 16.25],"visible":false,"order":-15})");
+    REQUIRE(s.refresh());
+    auto doc=*s.open(file);
+    const auto source=doc->text;
+    auto scene=readScene(s,file);
+    CHECK(!doc->modified() && scene.size==Vec2(640,360) && scene.origin()==Vec2(-10.5f,16.25f));
+    auto edit=[&]{return RoomEdit(doc,{});};
+    CHECK(!edit().setting(s,"camera",{{"zoom",2}}));
+    CHECK(!edit().interfaceProperty(s,"order",UINT64_MAX));
+    CHECK(!edit().interfaceProperty(s,"order",1.25));
+    CHECK(!edit().interfaceProperty(s,"size",{1,2}));
+    for (std::int64_t n : {INT64_MIN,INT64_MAX}) {
+        REQUIRE(edit().interfaceProperty(s,"order",n));
+        CHECK(readScene(s,file).planes.front().order==n);
+        REQUIRE(s.undo());
+    }
+    CHECK(doc->text==source);
+    EntryData layer{"/layers",{{"id","panel"},{"position",{0,20}},{"sprite","Lantern.png"}}};
+    EntryData animated{"/objects",{{"id","fan"},{"position",{10,30}},
+        {"animation_resources",{{"main","Keeper.anim.json"}}},
+        {"animations",{{"spin",{{"resource","main"},{"clip","steps"}}}}},{"default_animation","spin"}}};
+    auto animatedLayer=animated;
+    animatedLayer.collection="/layers";
+    animatedLayer.value["id"]="blade";
+    auto sprite=layer;
+    sprite.collection="/objects";
+    sprite.value["id"]="image";
+    EntryData marker{"/objects",{{"id","empty"},{"position",{5,8}}}};
+    auto create=[&](Clipboard values){return Composition(s,doc,{}).apply(s,Operation::Create,std::move(values));};
+    CHECK(!create({{"/actors",{{"id","actor"},{"position",{1,1}}}}}));
+    for (auto key : {"depth","depth_line","perspective_scale","light_map_enabled","zoom_factor","interaction"}) {
+        auto wrong=marker;
+        wrong.value[key]=1;
+        CHECK(!create({wrong}));
+    }
+    REQUIRE(create({layer,animatedLayer,sprite,animated,marker}));
+    auto composed=doc->text;
+    REQUIRE(s.undo());
+    CHECK(doc->text==source);
+    REQUIRE(s.redo());
+    CHECK(doc->text==composed);
+    scene=readScene(s,file);
+    const auto order=scene.order();
+    REQUIRE(order.size()==5);
+    CHECK(order.front()->id=="empty" && order[1]->id=="panel" && order[2]->id=="image");
+    CHECK(order[3]->id=="blade" && order[4]->id=="fan");
+    REQUIRE(order[3]->appearance && order[4]->appearance);
+    CHECK(!order[3]->capabilities.pivot && order[4]->capabilities.flip);
+    const std::string key="/objects/0";
+    Selection sel;
+    sel.selected={key};
+    CHECK(!Composition(s,doc,sel).apply(s,Operation::Update,{},{{"depth",12}}));
+    CHECK(!edit().geometry(s,key,ShapeKind::Depth,nullptr));
+    REQUIRE(edit().interfaceSpeech(s,key,"color","#FF00FF"));
+    CHECK(!edit().interfaceSpeech(s,key,"outline_width",-1));
+    REQUIRE(s.undo());
+    Selection animatedSelection;
+    animatedSelection.selected={"/layers/1"};
+    REQUIRE(Composition(s,doc,animatedSelection).apply(s,Operation::Update,{},{{"channels",{"wave","blink"}}}));
+    REQUIRE(s.undo());
+    auto stale=edit();
+    REQUIRE(edit().interfaceProperty(s,"position",{20.25,-11.5}));
+    CHECK(!stale.interfaceProperty(s,"modal",true));
+    CHECK(roomSource(doc->text)["objects"]==roomSource(composed)["objects"]);
+    scene=readScene(s,file);
+    Gesture drag;
+    REQUIRE(drag.begin(doc,scene,sel));
+    drag.move({-43,5},8);
+    auto local=drag.preview.at(key).position;
+    CHECK(local+scene.origin()==Vec2(-24,16));
+    REQUIRE(drag.commit(s));
+    scene=readScene(s,file);
+    CHECK(scene.origin()==Vec2(20.25f,-11.5f) && scene.find(key)->placement.position==local);
+    Shape hit{ShapeKind::Hit,true,false,{{-1,-1},{3,6}},{}};
+    REQUIRE(edit().geometry(s,key,ShapeKind::Hit,&hit));
+    hit.rectangle=false;
+    hit.points={{0,0},{10,0},{10,10}};
+    REQUIRE(edit().geometry(s,key,ShapeKind::Hit,&hit));
+    auto tree=roomTree(roomSource(doc->text),true);
+    CHECK(tree.find(key+"/hit_area/points/2") && !tree.find("/environment") && !tree.find("/actors"));
+    auto copy=Composition(s,doc,sel).copy();
+    REQUIRE(Composition(s,doc,{}).apply(s,Operation::Paste,copy));
+    REQUIRE(Composition(s,doc,sel).apply(s,Operation::Erase));
+    REQUIRE(s.undo());
+    REQUIRE(s.undo());
+    auto root=roomSource(doc->text);
+    root["objects"][0]["hit_area"]["points"][1]="invalid";
+    root["objects"][0]["future"]={{"data",17}};
+    REQUIRE(s.edit(file,root.dump()));
+    REQUIRE(Composition(s,doc,sel).apply(s,Operation::Update,{},{{"id","new_id"}}));
+    root["objects"][0]["id"]="new_id";
+    CHECK(root==roomSource(doc->text));
+    doc->conflict=true;
+    CHECK(!edit().interfaceProperty(s,"visible",true));
+    doc->conflict=false;
+}
+
+SCHUIMM_TEST(Editor_InterfaceContext)
+{
+    using namespace visual;
+    auto demo=loadProject(path::join(ACTOR_ROOT,"ActorDemo.schuimm-project.json"));
+    REQUIRE(demo);
+    Session s(*demo);
+    REQUIRE(s.refresh());
+    const std::string file="Interface/Saves.interface.json";
+    auto doc=*s.open(file);
+    auto source=doc->text;
+    auto labelData=roomSource(source)["objects"][2];
+    labelData["id"]="preview_label";
+    labelData["text"]["value"]="";
+    REQUIRE(Composition(s,doc,{}).apply(s,Operation::Create,{{"/objects",labelData}}));
+    auto editing=readScene(s,file);
+    REQUIRE(editing.elements.back().form==Form::Text && editing.elements.back().capabilities.move);
+    Selection selected;
+    selected.selected={editing.elements.back().pointer};
+    Composition duplicate(s,doc,selected);
+    REQUIRE(duplicate.apply(s,Operation::Paste,duplicate.copy()));
+    CHECK(roomSource(doc->text)["objects"].back()["id"]=="preview_label_copy");
+    REQUIRE(s.undo());
+    REQUIRE(s.undo());
+    CHECK(doc->text==source);
+    InterfacePreview samples;
+    samples.background="Rooms/Kitchen.room.json";
+    samples.scenes={"Interface/Inventory.interface.json","Interface/Notice.interface.json"};
+    samples.text["saves_row_1"]="A sample\nsecond line";
+    samples.images["saves_thumb_1"]={"Interface/menu-panel.png",{120,80}};
+    samples.items={{"Items/Coins.item.json",{15,32},{}},{"Items/Orb/Orb.item.json",{50,10},"activate"}};
+    auto scene=readScene(s,file);
+    const auto original=scene.elements.size();
+    samples.compose(s,scene);
+    REQUIRE(scene.planes.size()==3 && scene.backgroundSize.x>0);
+    auto* label=scene.find("/objects/2");
+    REQUIRE(label && label->appearance && label->appearance->text);
+    CHECK(label->appearance->text->value==samples.text.at(label->id));
+    CHECK(!label->capabilities.flip && !label->capabilities.pivot);
+    REQUIRE(scene.find("/objects/1"));
+    CHECK(scene.find("/objects/1")->size==Vec2(120,80));
+    auto* sample=scene.find("/objects/1");
+    CHECK(sample->imageSample() && sample->form==Form::Marker);
+    auto& orb=scene.elements.at(original+1);
+    REQUIRE(orb.sampleItem && orb.appearance && orb.appearance->player);
+    advance(orb,0.25);
+    CHECK(!orb.appearance->parts.empty());
+    auto order=scene.order();
+    REQUIRE(!order.empty());
+    CHECK(order.front()->plane==-1 && order.back()->plane==2);
+    Selection selection;
+    selection.marquee(scene,{-10000,-10000},{10000,10000},false);
+    for (const auto& key : selection.selected) CHECK(!scene.find(key)->contextual());
+    auto inputs=previewInputs(s,file);
+    samples.inputs(s,inputs);
+    CHECK(inputs.contains(samples.background) && inputs.contains(samples.items[1].file));
+    samples.items[0].position={42,46};
+    samples.isolated=true;
+    scene=readScene(s,file);
+    samples.compose(s,scene);
+    CHECK(scene.planes.size()==1 && scene.elements.at(original).placement.position==Vec2(42,46));
+    samples.clearSamples();
+    samples.background.clear();
+    scene=readScene(s,file);
+    samples.compose(s,scene);
+    CHECK(scene.elements.size()==original && !scene.find("/objects/1")->sample);
+    CHECK(doc->text==source && !doc->modified() && !s.undo());
+    auto game=*s.open(demo->game);
+    auto config=roomSource(game->text);
+    config["resolution"]={{"width",777},{"height",411}};
+    config["pixel_perfect"]=true;
+    REQUIRE(s.edit(game->path,config.dump()));
+    scene=readScene(s,file);
+    CHECK(scene.size==Vec2(777,411) && scene.pixelPerfect);
+    auto& e=scene.elements.front();
+    e.placement.position={1.25,4.125};
+    e.placement.pivot={0.5,1.25};
+    scene.projectInterfaces();
+    auto textEntry=std::ranges::find(scene.elements,"/objects/2",&Element::pointer);
+    REQUIRE(textEntry!=scene.elements.end() && textEntry->appearance && textEntry->appearance->text);
+    auto& appearance=*textEntry->appearance;
+    appearance.block.emplace();
+    appearance.block->size={13.5f,12.25f};
+    textEntry->placement.position={-7.35f,22.1f};
+    textEntry->placement.scale={2.25f,3};
+    textEntry->offset=alignBlock({},appearance.block->size,appearance.text->horizontal,appearance.text->vertical);
+    scene.projectInterfaces();
+    const auto topLeft=textEntry->projection.apply(textEntry->placement.position+textEntry->offset);
+    CHECK(length(topLeft-Vec2{std::round(topLeft.x),std::round(topLeft.y)})<0.001);
+    auto corner=e.corners().front();
+    CHECK(corner.x==std::round(corner.x) && corner.y==std::round(corner.y));
+}
+
+SCHUIMM_TEST(Editor_InterfacePicking)
+{
+    using namespace visual;
+    Example example;
+    auto& s=example.session;
+    const std::string file="Pick.interface.json";
+    put(s.absolute(file),R"({"version":1,"id":"pick","position":[10,20],"order":7,
+        "objects":[{"id":"hot","position":[12,15],"scale":[2,3],"rotation":90,
+        "hit_area":{"type":"rectangle","position":[0,0],"size":[5,8]}}]})");
+    put(s.absolute("Top.interface.json"),R"({"version":1,"id":"top","modal":true,"order":7,
+        "layers":[{"id":"block","position":[0,0],"sprite":"Test.png","blocks_picking":true}]})");
+    REQUIRE(s.refresh());
+    auto scene=readScene(s,file);
+    auto test=[](const std::string&,int,int){return true;};
+    CHECK(pickInterface(scene,{19,37},{},test).contains("hot"));
+    CHECK(pickInterface(scene,{29,37},{},test)=="No interface hit");
+    InterfacePreview context;
+    context.scenes={"Top.interface.json"};
+    context.compose(s,scene);
+    CHECK(pickInterface(scene,{1,2},{},test).contains("blocked"));
+    CHECK(pickInterface(scene,{19,37},{},test).contains("modal"));
+    CHECK(pickInterface(scene,{1,2},{},[](const std::string&,int,int){return false;}).contains("modal"));
+    scene.planes.front().order=8;
+    CHECK(pickInterface(scene,{19,37},{},test).contains("hot"));
 }

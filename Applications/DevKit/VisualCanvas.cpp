@@ -1,6 +1,7 @@
 // Read the room APIs before Windows headers define the interface macro.
 #include "Editor/Preview.h"
 #include "RoomGraphics/RoomRenderer.h"
+#include "Room/AlphaMask.h"
 #include "VisualPanel.h"
 #include "GraphicsResources/GlyphMetricsCache.h"
 #include "Editor/Inventory.h"
@@ -69,6 +70,7 @@ struct VisualPanel::Artwork {
     struct Asset {
         std::uint64_t fingerprint = 0;
         std::unique_ptr<Texture> texture;
+        std::unique_ptr<room::AlphaMask> alpha;
         std::string error;
     };
     std::map<std::string,Asset> assets;
@@ -104,7 +106,7 @@ struct VisualPanel::Artwork {
         for (const auto& e : scene.elements) {
             if (!e.visible || hidden.contains(e.pointer) || e.placeholder) continue;
             if (!e.artwork.empty()) images.insert(e.artwork);
-            if (!e.appearance) continue;
+            if (!e.appearance || e.imageSample()) continue;
             for (const auto& part : e.appearance->parts)
                 if (part.image) images.insert(part.image->string());
             if (e.appearance->text) sizes.emplace(e.appearance->font,e.appearance->pixels);
@@ -194,7 +196,7 @@ struct VisualPanel::Artwork {
             }
         }
         for (auto& e : scene.elements) {
-            if (!e.appearance || !e.appearance->text || !e.visible || hidden.contains(e.pointer)) continue;
+            if (e.imageSample() || !e.appearance || !e.appearance->text || !e.visible || hidden.contains(e.pointer)) continue;
             auto& a = *e.appearance;
             FontKey key{a.font,a.pixels};
             if (!fonts.contains(key)) continue;
@@ -268,7 +270,10 @@ struct VisualPanel::Artwork {
                 auto& a = i->second;
                 if (data) {
                     auto uploaded = renderer.createTexture(*data);
-                    if (uploaded) a.texture = std::move(*uploaded);
+                    if (uploaded) {
+                        a.texture=std::move(*uploaded);
+                        a.alpha=std::make_unique<room::AlphaMask>(*data);
+                    }
                     else a.error = uploaded.error().message;
                 } else a.error = data.error().message;
                 changed = !a.error.empty();
@@ -432,6 +437,10 @@ std::vector<Problem> VisualPanel::diagnostics() const
     if (!tools_.navIssue.empty() && tools_.navIssue!="No walkable areas.")
         add(tools_.navIssue,walks,Severity::Error);
     for (const auto& e : scene_.elements) {
+        if (e.contextual()) {
+            if (!e.note.empty()) add("Preview "+e.pointer+" "+e.note,{},Severity::Warning);
+            continue;
+        }
         if (e.note.starts_with("Repair ") || e.note.starts_with("Expected ")) add(e.note,e.pointer,Severity::Error);
         else if (e.placeholder) add(e.note,e.pointer + (e.form == Form::Sprite ? "/sprite" : ""),Severity::Warning);
         else if (e.appearance && e.appearance->text) {
@@ -459,6 +468,21 @@ std::vector<Problem> VisualPanel::diagnostics() const
     return out;
 }
 
+std::string VisualPanel::pickAt(Vec2 point) const
+{
+    return pickInterface(scene_,point,selection_.hidden,[this](const std::string& path,int x,int y) {
+        auto it=art_->assets.find(path);
+        return it!=art_->assets.end() && it->second.alpha && it->second.alpha->covers(x,y);
+    });
+}
+void VisualPanel::reloadContext()
+{
+    inputs_.clear();
+    synced_=~owner_.revision();
+    sync(readOnly_);
+    ++generation_;
+    picked_();
+}
 void VisualPanel::sync(bool readOnly)
 {
     readOnly_ = readOnly || doc_->missing || doc_->conflict || !doc_->model.supported;
@@ -466,18 +490,20 @@ void VisualPanel::sync(bool readOnly)
     if (readOnly_ || changed || (!gesture_.preview.empty() && gesture_.documentPath() != doc_->path)) cancel();
     if (changed || synced_ != owner_.revision()) {
         auto inputs = previewInputs(owner_,doc_->path);
+        if (isInterface()) context_.inputs(owner_,inputs);
         synced_ = owner_.revision();
         if (!changed && inputs == inputs_) { refresh(); return; }
         if (!gesture_.preview.empty() || tools_.dragging || tools_.creating) cancel();
         inputs_ = std::move(inputs);
         auto next = read_(owner_,doc_->path);
+        if (isInterface()) context_.compose(owner_,next);
         auto previous=nodes_.find(nodeKey());
         const bool env=primary()=="/environment";
         selection_.reconcile(scene_,next);
         if (env) selection_.selected={"/environment"};
         if (next.size != scene_.size) { fit_ = true; view_.fit(next.size,dip(16)); }
         scene_ = std::move(next);
-        auto projected=roomTree(roomSource(doc_->text));
+        auto projected=roomTree(roomSource(doc_->text),isInterface());
         if (previous && previous->key!=previous->owner) {
             auto target=nodes_.reconcile(*previous,projected,primary());
             detail_=target==primary() ? "" : target;
@@ -553,18 +579,21 @@ Status VisualPanel::draw(Renderer2D& r)
     auto light=previewMap();
     request(t.rgb,t.env.lights.contains(light) ? t.env.lights.at(light) : "",false);
     auto evaluateRoom=[&](Scene& scene) {
-        evaluate(scene,t.scale(scene.size),t.lighting ? t.rgb.data.get() : nullptr,t.cameraView ? &t.camera : nullptr);
+        if (!isInterface() || scene.backgroundSize!=Vec2{})
+            evaluate(scene,t.scale(isInterface() ? scene.backgroundSize : scene.size),t.lighting ? t.rgb.data.get() : nullptr,
+                     t.cameraView || isInterface() ? &t.camera : nullptr);
+        scene.projectInterfaces();
     };
-    evaluateRoom(scene_);
     changed |= art_->reserve(scene_,selection_.hidden,owner_.index());
     changed |= art_->prepare(r,owner_);
     changed |= art_->typeset(r,scene_,owner_,selection_.hidden);
-    for (auto& e : scene_.elements) if (e.form == Form::Marker ||
-        (e.form == Form::Text && e.appearance && e.appearance->block && e.appearance->block->size.x == 0)) {
+    for (auto& e : scene_.elements) if (!e.imageSample() && (e.form == Form::Marker ||
+        (e.form == Form::Text && e.appearance && e.appearance->block && e.appearance->block->size.x == 0))) {
         const float side = dip(16)/view_.zoom;
         e.size = {side/e.placement.scale.x,side/e.placement.scale.y};
         e.offset = e.size * -.5f;
     }
+    evaluateRoom(scene_);
     if (t.busy() || art_->job.valid() || art_->loading.valid() || playing_) { if (!poll_.IsRunning()) poll_.Start(30); }
     else poll_.Stop();
     auto display=view_;
@@ -590,16 +619,17 @@ Status VisualPanel::draw(Renderer2D& r)
         Sprite s;
         s.destination = {0,0,e->size.x,e->size.y};
         s.transform = camera * e->artworkTransform();
-        if (e->form == Form::Marker || (e->appearance && e->appearance->block && e->appearance->block->size.x == 0)) {
+        if (!e->imageSample() && (e->form == Form::Marker || (e->appearance && e->appearance->block && e->appearance->block->size.x == 0))) {
+            if (e->contextual()) continue;
             auto q = e->corners();
             for (auto& v : q) v = camera.apply(v);
             outline(r,q,dip(3),ink(Role::Canvas));
             outline(r,q,dip(1.5f),ink(Role::Focus));
-            auto c = camera.apply(e->placement.position);
+            auto c = camera.apply(e->projection.apply(e->placement.position));
             r.fillRect({c.x-dip(2),c.y-dip(2),dip(4),dip(4)},ink(Role::Focus));
             continue;
         }
-        if (e->appearance && e->appearance->text && e->appearance->block) {
+        if (!e->imageSample() && e->appearance && e->appearance->text && e->appearance->block) {
             const auto& appearance = *e->appearance;
             auto f = art_->fonts.find({appearance.font,appearance.pixels});
             if (f != art_->fonts.end() && f->second.font) {
@@ -609,7 +639,7 @@ Status VisualPanel::draw(Renderer2D& r)
                 continue;
             }
         }
-        if (e->appearance && !e->appearance->parts.empty()) {
+        if (!e->imageSample() && e->appearance && !e->appearance->parts.empty()) {
             bool complete = true;
             for (const auto& part : e->appearance->parts) {
                 auto page = part.image ? art_->assets.find(part.image->string()) : art_->assets.end();
@@ -644,6 +674,11 @@ Status VisualPanel::draw(Renderer2D& r)
             line(r,corners[1],corners[3],dip(2),c);
         }
     }
+    if (isInterface() && overlays_) for (const auto* e : order) if (e->sample) {
+        auto q=e->corners();
+        for (auto& v : q) v=camera.apply(v);
+        outline(r,q,dip(1),ink(Role::Modified));
+    }
     if (settings_.grid && !t.cameraView) {
         const auto step = view_.gridStep(settings_.spacing,dip(10))*view_.zoom;
         for (float x = std::fmod(a.x,step); x < extent.x; x += step)
@@ -661,7 +696,7 @@ Status VisualPanel::draw(Renderer2D& r)
         outline(r,q,dip(3),ink(Role::Canvas));
         outline(r,q,dip(1.5f),c);
         if (selection_.locked.contains(e->pointer) || readOnly_) continue;
-        const auto anchor = camera.apply(e->placement.position);
+        const auto anchor = camera.apply(e->projection.apply(e->placement.position));
         for (auto handle : handles(*e)) {
             const auto v = camera.apply(handle.point);
             const float h = dip(4);
@@ -686,6 +721,12 @@ Status VisualPanel::draw(Renderer2D& r)
         scene_.size == Vec2{} ? "    Repair room size in JSON" : playing_ ? "    Playing preview" : "");
     if (t.mode==RoomTools::Mode::Shape)
         message=t.creating ? "Click to add points. Enter finishes, Esc cancels." : "Drag a point or edge. Double-click an edge to insert a point. Esc exits.";
+    if (isInterface()) {
+        if (!context_.background.empty()) message+=text("   Background: "+context_.background);
+        if (!context_.scenes.empty()) message+=context_.isolated ? wxString("   Other interfaces hidden") :
+            wxString::Format("   +%zu interfaces",context_.scenes.size());
+        if (!context_.text.empty() || !context_.images.empty() || !context_.items.empty()) message+="   Sample content";
+    }
     if (!t.info.empty()) message=text(t.info);
     if (t.cameraView || t.mode==RoomTools::Mode::Camera || t.mode==RoomTools::Mode::Follow) {
         auto p=t.camera.position();
@@ -721,7 +762,7 @@ void VisualPanel::drawTools(Renderer2D& r,const Scene& scene,const Transform2D& 
     const auto selectedNode=nodes_.find(nodeKey());
     const bool geometry=selectedNode && selectedNode->kind==NodeKind::Geometry;
     if (!showingOverlays() && !geometry && nodeKey()!=cameraNode && !nodeKey().starts_with(std::string(mapNode)+"/")) return;
-    if (!t.cameraView && scene.size.x>0 && scene.size.y>0) {
+    if (!isInterface() && !t.cameraView && scene.size.x>0 && scene.size.y>0) {
         const Extent2D size{int(scene.size.x),int(scene.size.y)};
         // A bounded inspection lattice. Artwork itself uses the exact anchor sample.
         auto overlay=[&](const RoomTools::ImageMap& map) {
@@ -788,7 +829,7 @@ void VisualPanel::drawTools(Renderer2D& r,const Scene& scene,const Transform2D& 
         }
     };
     for (const auto& e : scene.elements) {
-        if (!e.features || selection_.hidden.contains(e.pointer)) continue;
+        if (e.contextual() || !e.features || selection_.hidden.contains(e.pointer)) continue;
         const auto& f=*e.features;
         const bool current=!geometry && selection_.selected.contains(e.pointer);
         auto focused=[&](ShapeKind kind) {
@@ -870,6 +911,64 @@ bool VisualPanel::resumeSmoke(const std::function<void()>& activate)
                current->appearance->player == player;
     }
     return false;
+}
+
+bool VisualPanel::interfaceSmoke(bool setup)
+{
+    if (!isInterface() || failed_ || scene_.planes.empty() || doc_->modified()) return false;
+    if (setup) {
+        revealNode({});
+        if (visibility_.size()!=2 || !std::ranges::any_of(current_,[](const auto& c){return c.label=="Move Interface";}))
+            return false;
+        if (doc_->path.ends_with("Dialogue.interface.json")) context_.text["reply_1"]="First line\nSecond line";
+        if (doc_->path.ends_with("VerbBar.interface.json")) context_.background="Rooms/Kitchen.room.json";
+        if (doc_->path.ends_with("Inventory.interface.json") || doc_->path.ends_with("Saves.interface.json")) {
+            context_.background="Rooms/Kitchen.room.json";
+            context_.scenes={"Interface/VerbBar.interface.json"};
+            context_.items={{"Items/Coins.item.json",{10,30},{}},{"Items/Orb/Orb.item.json",{80,30},"glow"}};
+        }
+        if (doc_->path.ends_with("Saves.interface.json")) {
+            context_.text["saves_row_1"]="Preview only\nA second line";
+            context_.images["saves_thumb_1"]={"Interface/menu-panel.png",{80,45}};
+        }
+        reloadContext();
+    }
+    verifyCanvasFrame(*canvas_);
+    if (setup) return !failed_ && !doc_->modified();
+    if (art_->job.valid() || art_->loading.valid() || scene_.planes.size()!=2 || scene_.backgroundSize.x<=0) return false;
+    auto* label=scene_.find("/objects/2");
+    auto* image=scene_.find("/objects/1");
+    auto* orb=scene_.find("@item/Items/Orb/Orb.item.json");
+    const bool ready=label && label->appearance && label->appearance->block && !label->appearance->block->glyphs.empty() &&
+           image && image->sample && image->size==Vec2(80,45) && orb && orb->appearance && !orb->appearance->parts.empty() &&
+           !doc_->text.contains("Preview only") && !doc_->modified();
+    if (!ready) return false;
+
+    const auto source=doc_->text;
+    const auto initial=scene_.origin();
+    const auto local=label->placement.position;
+    auto move=std::ranges::find(current_,wxString("Move Interface"),&Command::label);
+    if (move==current_.end() || !move->enabled) return false;
+    const auto run=move->run;
+    const auto middle=wxPoint(canvas_->GetClientSize().x/2,canvas_->GetClientSize().y/2);
+    wxMouseEvent press(wxEVT_LEFT_DOWN),drag(wxEVT_MOTION),release(wxEVT_LEFT_UP);
+    press.SetPosition(middle);
+    drag.SetPosition(middle+wxPoint(22,16));
+    release.SetPosition(drag.GetPosition());
+    run();
+    down(press);
+    motion(drag);
+    if (scene_.origin()==initial || doc_->modified()) return false;
+    cancel();
+    if (scene_.origin()!=initial || doc_->text!=source) return false;
+    run();
+    down(press);
+    up(release);
+    const auto* after=scene_.find("/objects/2");
+    if (!after || after->placement.position!=local || initial==scene_.origin() ||
+        !doc_->modified() || !owner_.undo() || doc_->text!=source) return false;
+    sync(false);
+    return !doc_->modified();
 }
 
 bool VisualPanel::appearanceReady(bool rig)

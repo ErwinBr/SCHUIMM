@@ -47,6 +47,11 @@ struct Features;
 struct Appearance;
 enum class Form { None, Sprite, Animated, Actor, Text, Marker };
 struct Element {
+    int plane=0; // 0 is the edited scene, positive indices are other interfaces, -1 is the room backdrop.
+    bool sampleItem=false, sample=false, interactive=true, blocks=false;
+    Vec2 sampleSize{},samplePixels{},authoredSize{};
+    bool imageSample() const { return sampleSize.x>0; }
+    bool contextual() const { return plane!=0 || sampleItem; }
     Form form = Form::None;
     std::shared_ptr<Appearance> appearance;
     Vec2 offset{};
@@ -74,13 +79,27 @@ struct Element {
 struct Collection { const char* pointer; const char* title; std::size_t limit; };
 std::span<const Collection> roomCollections();
 using Keys = std::set<std::string>;
+struct InterfacePlane {
+    std::string path;
+    Vec2 origin{};
+    std::int64_t order=0;
+    bool modal=false;
+};
 struct Scene {
     Vec2 size{};
     std::uint64_t revision = 0;
     std::vector<Element> elements;
+    std::vector<InterfacePlane> planes{};
+    bool pixelPerfect=false;
+    Vec2 backgroundSize{};
+    Vec2 origin() const { return planes.empty() ? Vec2{} : planes.front().origin; }
+    void projectInterfaces();
+    std::vector<const Element*> interfaceOrder(const Keys& hidden) const;
     const Element* find(std::string_view pointer) const;
     std::vector<const Element*> order(std::string* conflict = nullptr, const Keys& hidden = {}, std::string* boundary = nullptr) const;
 };
+bool visualDocument(Kind kind);
+Scene readScene(const Session&,const std::string&);
 Scene readRoom(const Session& session, const std::string& path);
 
 // Keys are only valid within one snapshot. Reconcile before using them in
@@ -105,6 +124,7 @@ private:
     std::weak_ptr<Document> owner;
     std::string path;
     std::uint64_t revision = 0;
+    Vec2 gridOrigin{};
     std::map<std::string, Placement> original;
 public:
     bool begin(const std::shared_ptr<Document>& document, const Scene& scene, const Selection& selection);
