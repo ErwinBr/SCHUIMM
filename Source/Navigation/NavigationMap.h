@@ -60,6 +60,10 @@ public:
     // more than maxNavigationNodes corner nodes (InvalidArgument otherwise).
     [[nodiscard]] static Result<std::shared_ptr<const NavigationMap>> create(std::vector<std::vector<Vec2>> polygons);
 
+    // Authoring preflight. Check the same polygon and generated corner limits
+    // without building the visibility graph.
+    [[nodiscard]] static Status validate(std::vector<std::vector<Vec2>> polygons);
+
     NavigationMap(const NavigationMap&) = delete;
     NavigationMap& operator=(const NavigationMap&) = delete;
 
@@ -93,7 +97,7 @@ private:
     };
 
     explicit NavigationMap(std::vector<std::vector<Vec2>> polygons);
-    [[nodiscard]] Status build();
+    [[nodiscard]] Status buildCorners();
     [[nodiscard]] bool strictlyInsideOther(Vec2 point, std::size_t except, std::size_t exceptToo) const noexcept;
     [[nodiscard]] std::vector<Vec2> simplify(std::vector<Vec2> waypoints) const;
 

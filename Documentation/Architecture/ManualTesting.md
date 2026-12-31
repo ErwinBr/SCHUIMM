@@ -824,4 +824,8 @@ and `RoomGraphics_DrawsProjectionRotationTintAndOpacity` cover projection and ap
 
 Use the [desktop verification checklist](../DevKit/Testing.md) for the native workspace,
 project lifecycle, build cancellation, diagnostic navigation, isolated save and reload,
-and embedded preview. Record the graphics driver used.
+embedded preview and [interface authoring](../DevKit/Testing.md#interface-authoring-checks). Record the graphics driver used.
+
+### Milestone 7 visual authoring
+
+Run the [DevKit definition checks](../DevKit/Testing.md#definition-checks) alongside room, geometry, environment and interface tests. Compare actor placements and item cursor behaviour with the running game.

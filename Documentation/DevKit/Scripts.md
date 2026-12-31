@@ -100,3 +100,9 @@ Later preserves it for **Review Recovery Copies**, even when the script is open.
 New checkpoints are separate. Changes since the last checkpoint can still be lost.
 See [resource operations and recovery](Resources.md) for missing files, deferred
 copies and the limits of filesystem transactions.
+
+## Navigate from Design
+
+Choose **Open Script** to open an associated file. **Behaviour** locates the top-level declaration for a room, interface, named object, actor or item. Select the resource itself for its own behaviour, or a named room or interface object for its object declaration. Creating a declaration always requires an explicit request.
+
+If the resource has no script, choose an existing script or enter a new project-relative `.sch` path in an existing folder. An existing file at a new path is protected. If the behaviour is missing, supply your own first function name. The editor appends a parsed declaration with a return statement. No gameplay events are chosen for you. Cancel to leave the source alone. Undo groups the reference and script edit or file creation. Save All persists the changed buffers. Script strings and identifiers affected by asset or animation renames remain for you to review with Find in Files.

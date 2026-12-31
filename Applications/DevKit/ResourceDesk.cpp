@@ -1,9 +1,13 @@
+#include "Resource/Image/ImageEncoder.h"
 #include "ResourceDesk.h"
+#include "Properties.h"
+#include <wx/choicdlg.h>
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
 #include "Core/Common/Identifier.h"
 
 #include <wx/artprov.h>
+#include <wx/propgrid/propgrid.h>
 #include <wx/dnd.h>
 #include <wx/imaglist.h>
 #include <wx/listctrl.h>
@@ -19,7 +23,7 @@ using namespace schuimm;
 using namespace schuimm::editor;
 namespace {
 enum Action {
-    SaveAll = wxID_HIGHEST + 100, CloseOthers, CloseAll, Jump, OpenResource, NewTyped, RegisterExisting, RefreshIndex, NewFolder, NewResource, Import, ImportFolder,
+    SaveAll = wxID_HIGHEST + 100, CloseOthers, CloseAll, Jump, OpenResource, ElementProperties, TransformSelection, NewTyped, RegisterExisting, RefreshIndex, NewFolder, NewResource, Import, ImportFolder,
     Rename, MoveResource, Duplicate, Delete, Register, Unregister, External, PhysicalView, ProjectView, Reveal, Resolve, Repair, Recover,
     FindNext, FindPrevious, ReplaceEvery, FindFiles, IndentBlock, UnindentBlock, Complete, Signature, Related
 };
@@ -142,8 +146,76 @@ void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCt
     output_ = output;
     output_->SetFont(font(*output, Style::Code));
     inspector_ = inspector;
+    auto* host = inspector_->GetParent();
+    fields_ = new wxPropertyGrid(host,wxID_ANY,wxDefaultPosition,wxDefaultSize,
+        wxPG_SPLITTER_AUTO_CENTER | wxPG_TOOLTIPS | wxPG_BOLD_MODIFIED | wxBORDER_NONE);
+    fields_->SetName("Room element properties");
+    // wxPropertyGrid defaults to small controls on macOS.
+    fields_->SetWindowVariant(inspector_->GetWindowVariant());
+    fields_->SetFont(inspector_->GetFont());
+    fields_->Hide();
+    host->GetSizer()->Add(fields_,1,wxEXPAND);
+    fields_->Bind(wxEVT_PG_CHANGED,[this](wxPropertyGridEvent& e) {
+        auto* page = active();
+        if (changingField_ || !session_ || !page || !page->designing() || !commitField_ ||
+            inspected_.lock() != page->doc || inspectedNode_!=page->visual->nodeKey() || inspectedKeys_ != page->visual->selected() ||
+            page->visual->revision() != inspectedRevision_ || build_->locked()) return;
+        // Never destroy an editor while the native grid is dispatching its event.
+        changingField_ = true;
+        auto commit = commitField_;
+        commit(utf8(e.GetPropertyName()),e.GetValue());
+        changingField_ = false;
+        commitField_ = {};
+        CallAfter([this] { if (session_) inspect(); });
+    });
+    book_->Bind(wxEVT_NOTEBOOK_PAGE_CHANGED,[this](wxBookCtrlEvent& e) {
+        // Closing a tab can activate another preview during a command.
+        if (session_) {
+            for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
+                auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
+                if (page && page->visual && page != active()) page->visual->suspend();
+            }
+            if (auto* page = active(); page && page->designing()) {
+                if (!busy_) page->visual->sync(build_->locked());
+                page->visual->resume();
+                if (!busy_ && !updating_) visualSelection();
+            }
+        }
+        e.Skip();
+    });
     problems_ = problems;
     problems_->Bind(wxEVT_LEFT_DCLICK, [this](wxMouseEvent&) { showProblem(); });
+}
+
+void ResourceDesk::showFields(VisualPanel* visual)
+{
+    if (!fields_ || changingField_) return;
+    const bool same = visual && inspectedNode_==visual->nodeKey() && inspected_.lock() == active()->doc && inspectedKeys_ == visual->selected() &&
+                      fields_->IsShown();
+    if (same && commitField_ && inspectedRevision_==visual->revision() && writable_==visual->canModifyEntries()) return;
+    if (!visual && !fields_->IsShown()) return;
+    // Keep collapsed sections and keyboard navigation when one value changes.
+    const auto state = same ? fields_->SaveEditableState() : wxString{};
+    fields_->Freeze();
+    commitField_ = {};
+    fields_->Clear();
+    inspected_.reset();
+    if (visual) {
+        inspected_ = active()->doc;
+        inspectedKeys_ = visual->selected();
+        inspectedNode_=visual->nodeKey();
+        inspectedRevision_ = visual->revision();
+        writable_ = visual->canModifyEntries();
+        commitField_ = visual->inspect(*fields_);
+        fields_->Enable(writable_);
+    }
+    const bool show = bool(commitField_);
+    inspector_->Show(!show);
+    fields_->Show(show);
+    inspector_->GetParent()->Layout();
+    if (show && same) fields_->RestoreEditableState(state);
+    else if (show) fields_->Scroll(0,0);
+    fields_->Thaw();
 }
 
 void ResourceDesk::showProblem()
@@ -168,6 +240,8 @@ bool ResourceDesk::jumpTo(const Problem& target)
         wxMessageBox("The source changed. Refresh the results before navigating.", "Source Changed", wxOK, this);
         return false;
     }
+    if (page->designing() && target.hasTrustedLocation() && !target.line &&
+        page->visual->navigateGeometry(target.pointer)) return true;
     page->navigate(target);
     return true;
 }
@@ -203,26 +277,60 @@ DocumentPage* ResourceDesk::show(const std::string& name)
         auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
         if (page && page->doc == *doc) { book_->SetSelection(i); return page; }
     }
-    auto* page = new DocumentPage(book_, *session_, *doc, prefs_.source, [this] {
+    auto* page = new DocumentPage(book_, *session_, *doc, prefs_, [this] {
         idle_ = 2;
         if (auto* current = active()) {
             resourcePending_ |= !current->script();
             label(current);
         }
-    });
+    }, [this] { visualSelection(); });
     book_->AddPage(page, text(path::fileName(name)), true);
     page->editor()->SetReadOnly(build_->locked());
+    if (page->visual) {
+        page->visual->clipboard = roomClipboard_;
+        page->visual->openAsset=[this](const auto& file){openAsset(file);};
+        page->visual->behaviour=[this](const auto& object){behaviour(object);};
+        page->visual->sync(build_->locked());
+        idle_ = 1; // Publish initial Design diagnostics outside the explorer event.
+    }
     label(page);
     if (page->script()) update();
     return page;
 }
 
+void ResourceDesk::revealEdits()
+{
+    // A reference repair can bring previously closed resources into the session.
+    std::set<std::string> missing;
+    for (auto& [file,doc] : session_->documents()) if (doc->modified()) missing.insert(file);
+    if (missing.empty()) return;
+    auto* previous=active();
+    for (std::size_t i=0;i<book_->GetPageCount();++i)
+        if (auto* page=dynamic_cast<DocumentPage*>(book_->GetPage(i))) missing.erase(page->doc->path);
+    for (const auto& file : missing) show(file);
+    if (previous && !missing.empty()) book_->SetSelection(static_cast<std::size_t>(book_->FindPage(previous)));
+}
+
 void ResourceDesk::update()
 {
     if (!session_) return;
+    revealEdits();
     build_->observeInputs();
     wxString errors;
     displayed_ = session_->problems();
+    for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
+        auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
+        if (!page || !page->visual) continue;
+        page->editor()->SetReadOnly(build_->locked());
+        page->sync();
+        for (auto& issue : page->visual->diagnostics()) {
+            const bool reported = !issue.pointer.empty() && std::ranges::any_of(session_->problems(),[&](const auto& prior) {
+                return prior.path == issue.path && prior.origin == Origin::Resource &&
+                       (prior.pointer == issue.pointer || prior.pointer.starts_with(issue.pointer + "/"));
+            });
+            if (!reported) displayed_.push_back(std::move(issue));
+        }
+    }
     for (const auto& problem : displayed_) {
         auto line = text(problem.message);
         line.Replace("\n", " ");
@@ -242,7 +350,7 @@ void ResourceDesk::update()
     problems_->ChangeValue(errors);
     for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
         if (auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i))) {
-            page->sync();
+            if (!page->visual) page->sync();
             page->editor()->SetReadOnly(build_->locked());
             label(page);
         }
@@ -283,6 +391,7 @@ bool ResourceDesk::saveAffected(const std::string& path, bool includeUsers)
 
 bool ResourceDesk::closePages(bool all, bool except, bool simulateCancel)
 {
+    revealEdits();
     std::vector<DocumentPage*> pages;
     session_->validate();
     for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
@@ -314,10 +423,12 @@ bool ResourceDesk::release()
     hints_.clear();
     watched_.clear();
     selected_ = {};
+    visualOwner_.reset();
     displayed_.clear();
     idle_ = 0;
     resourcePending_ = false;
     build_.reset();
+    showFields(nullptr);
     session_.reset();
     updateTree();
     return true;
@@ -326,6 +437,7 @@ bool ResourceDesk::release()
 void ResourceDesk::attach(std::unique_ptr<Session> session)
 {
     session_ = std::move(session);
+    roomClipboard_ = makeRoomClipboard();
     auto bin = fs::executableDirectory();
     auto base = fs::userDataDirectory();
     auto tools = bin ? HostTools::beside(*bin) : HostTools{};
@@ -584,7 +696,11 @@ bool ResourceDesk::resourceAvailable(int id) const
     const auto it = session_->index().find(name);
     if (it == session_->index().end()) return false;
     const auto& file = it->second;
-    if (id == OpenResource) return file.kind != Kind::Folder && editable(name);
+    if (id == ElementProperties) return roomChild();
+    if (id == TransformSelection)
+        return roomChild() && active() && active()->designing() && visualOwner_.lock() == active()->doc &&
+               active()->visual->canEdit();
+    if (id == OpenResource) return editable(name) || file.kind==Kind::Image || file.kind==Kind::Audio || file.kind==Kind::Font;
     if (id == PhysicalView) return !inFiles();
     if (id == ProjectView) return inFiles() && ((file.reachable && file.kind <= Kind::Script) || declarations_.contains(name));
     // A named declaration is a property of a game, never a file operation on that game.
@@ -607,6 +723,13 @@ void ResourceDesk::updateResourceMenu(wxUpdateUIEvent& event)
 
 void ResourceDesk::contextMenu(wxMenu& menu) const
 {
+    if (roomChild()) {
+        menu.Append(OpenResource,"Open Design");
+        menu.Append(ElementProperties,"Show in Properties");
+        if (resourceAvailable(TransformSelection)) menu.Append(TransformSelection,"Transform...");
+        menu.Append(PhysicalView,"Show Owning File");
+        return;
+    }
     if (resourceAvailable(NewTyped)) {
         const char* names[] = {"Game", "Room", "Actor", "Inventory Item", "Interface", "Spritesheet",
                                "Sprite Animation", "Rig", "Animation Clip", "Script", "Cursor", "Audio", "Font"};
@@ -625,11 +748,87 @@ void ResourceDesk::contextMenu(wxMenu& menu) const
     });
 }
 
+void ResourceDesk::openAsset(const std::string& file)
+{
+    if (!session_->index().contains(file)) {
+        wxMessageBox(text("Missing resource "+file),"Open Asset");
+        return;
+    }
+    if (editable(file)) { show(file); return; }
+    const auto kind=classify(file);
+    if (kind!=Kind::Image && kind!=Kind::Font && kind!=Kind::Audio) {
+        select(file);
+        operation(External);
+        return;
+    }
+    if (auto* page=show(session_->project().game)) {
+        page->design();
+        page->visual->inspectMedia(file);
+        inspect();
+    }
+}
+
+void ResourceDesk::behaviour(const std::string& object)
+{
+    if (!active()) return;
+    auto doc=active()->doc;
+    visual::DefinitionEdit edit(*session_,doc);
+    const auto kind=classify(doc->path);
+    auto file=visual::stringAt(edit.root,"script");
+    const bool link=file.empty();
+    if (link) {
+        if (build_->locked()) return;
+        wxArrayString choices;
+        choices.Add("Link an existing script");
+        choices.Add("Create a new script");
+        int choice=wxGetSingleChoiceIndex("No associated script.","Behaviour",choices,this);
+        if (choice<0) return;
+        if (!choice) {
+            auto picked=pickResource(this,session_->choices(Kind::Script),"Associate Script");
+            if (!picked) return;
+            file=*picked;
+        } else {
+            file=utf8(wxGetTextFromUser("New project-relative .sch path","Create Script",text(doc->model.id+".sch"),this));
+            if (file.empty()) return;
+            if (session_->index().contains(file)) { wxMessageBox("That file already exists."); return; }
+        }
+    }
+    const auto exists=session_->index().contains(file);
+    auto find=[&]{return visual::behaviourIndex(inspectScript(file,session_->source(file)),kind,object);};
+    auto index=find();
+    if (!index) {
+        if (build_->locked()) { if (exists) show(file); return; }
+        auto prompt=text((exists ? "Add " : "Create "+file+" with ")+visual::behaviourName(kind,object)+"? Enter the first function name.");
+        auto name=utf8(wxGetTextFromUser(prompt,"Missing Behaviour",{},this));
+        if (name.empty()) { if (exists) show(file); return; }
+        if (!report(edit.script(*session_,file,object,name))) return;
+        index=find();
+    } else if (link) {
+        edit.root["script"]=file;
+        if (!report(edit.commit(*session_))) return;
+    }
+    update();
+    if (auto* page=show(file); page && index) page->selectSymbol(*index);
+}
+
 void ResourceDesk::openEntry()
 {
     const auto name = selection();
     if (name.empty()) return;
-    if (!editable(name)) { operation(External); return; }
+    if (!editable(name)) { openAsset(name); return; }
+    if (classify(name)==Kind::Game && !selected_.property.empty()) {
+        auto key=selected_.property;
+        if (auto* page=show(name)) {
+            page->design();
+            page->visual->select(key);
+            visualSelection();
+        }
+        return;
+    }
+    if (roomChild()) {
+        if (auto* page = show(name)) page->design();
+        return;
+    }
     const auto pointer = selected_.property;
     if (auto* page = show(name); page && !pointer.empty()) page->navigate({name, {}, pointer});
 }
@@ -658,6 +857,12 @@ void ResourceDesk::operation(int id)
         return;
     }
     if (id == OpenResource) { openEntry(); return; }
+    if (id == ElementProperties) {
+        const auto pointer = selected_.property;
+        if (auto* page = show(name)) page->focusProperty(pointer);
+        return;
+    }
+    if (id == TransformSelection) { active()->visual->edit(); return; }
     if (id == RegisterExisting) {
         auto choices = session_->choices(selected_.group);
         std::erase_if(choices, [&](const auto& path) { return session_->index().at(path).registered; });
@@ -729,7 +934,11 @@ void ResourceDesk::operation(int id)
             }
         }
         auto contents = initialSource(kind, identifier);
-        if (kind != Kind::Script) {
+        if (kind==Kind::Actor || kind==Kind::Item || kind==Kind::Interface || kind==Kind::Room) {
+            auto initial=createDefinition(this,*session_,kind,file,identifier);
+            if (!initial) return;
+            contents=*initial;
+        } else if (kind != Kind::Script) {
             wxTextEntryDialog dialog(this, "Initial properties. Incomplete resources can be repaired later.",
                                      "New Resource", text(contents), wxOK | wxCANCEL | wxTE_MULTILINE);
             dialog.SetSize(FromDIP(wxSize(480, 340)));
@@ -777,6 +986,16 @@ void ResourceDesk::operation(int id)
 
 bool ResourceDesk::command(int id)
 {
+    if (session_ && active() && active()->visual && (id == wxID_SAVE || id == SaveAll ||
+        id == wxID_UNDO || id == wxID_REDO || (id >= BuildGame && id <= ClearOutput))) {
+        auto* visual = active()->visual;
+        // History belongs to the unfinished shape until it is saved or cancelled.
+        if (visual->drawing() && (id == wxID_UNDO || id == wxID_REDO)) {
+            if (id == wxID_UNDO) visual->undoPoint();
+            return true;
+        }
+        visual->interrupt();
+    }
     if (id >= OpenResource && id <= Recover && !resourceAvailable(id)) return true;
     if (!session_ || busy_) return false;
     if (id >= BuildGame && id <= ClearOutput) {
@@ -790,6 +1009,12 @@ bool ResourceDesk::command(int id)
     auto* page = active();
     if (id == wxID_CLOSE && !page) return false;
     if (id == wxID_COPY || id == wxID_CUT || id == wxID_PASTE || id == wxID_SELECTALL) {
+        if (page && page->designing() && !page->visual->specialised() && (page->visual->ownsFocus() ||
+            (wxWindow::FindFocus() == project_.tree && roomChild() && visualOwner_.lock() == page->doc)) &&
+            (id == wxID_COPY || id == wxID_PASTE)) {
+            page->visual->transfer(id == wxID_PASTE);
+            return true;
+        }
         if (!page || wxWindow::FindFocus() != page->editor()) return false;
         session_->endTyping();
         if (id == wxID_COPY) page->editor()->Copy();
@@ -1178,3 +1403,260 @@ void ResourceDesk::findFiles()
     }
 }
 } // namespace kit
+
+bool kit::ResourceDesk::designSmoke(int& stage, bool failure, bool& done)
+{
+    const std::string room = "Rooms/Start.room.json", other = "Rooms/Other.room.json";
+    const auto image = session_->absolute("Design.png");
+    auto write = [&](bool replace) {
+        auto sprite = Image::create({16,16});
+        if (!sprite) return false;
+        auto data = sprite->pixels();
+        for (std::size_t i = 0; i < data.size(); i+=4) {
+            data[i] = replace ? 221 : 17;
+            data[i+1] = replace ? 23 : 185;
+            data[i+2] = replace ? 85 : 71;
+            data[i+3] = 255;
+        }
+        auto png = encodePng(*sprite);
+        return png && fs::writeFileAtomically(image,*png) && session_->refresh();
+    };
+    if (!stage) {
+        if (!write(false) || !session_->open(room) || !session_->edit(room,R"({
+            "version":1,"id":"start","size":{"width":128,"height":96},
+            "layers":[{"id":"back","sprite":"Design.png","position":[8,8]}],
+            "objects":[{"id":"box","sprite":"Design.png","position":[38,38]}]})") ||
+            !session_->save(room)) return false;
+        update();
+        const Target box{room,"/objects/0"};
+        const Target environment{room,"/environment"};
+        if (!project_.rows.contains(environment)) return false;
+        if (!failure) {
+            project_.tree->SelectItem(project_.rows.at(environment));
+            if (!active() || !active()->designing() || !fields_->GetPropertyByName("mapType") ||
+                fields_->GetPropertyByLabel("New Linear Scale Map")) return false;
+            for (auto key : {visual::lightingNode,visual::perspectiveNode,visual::cameraNode}) {
+                Target target{room,key};
+                if (!project_.rows.contains(target)) return false;
+                choose(project_,project_.rows.at(target));
+                if (active()->visual->nodeKey()!=key) return false;
+                if (key==visual::lightingNode && (!fields_->GetPropertyByName("temporary") ||
+                    !fields_->GetPropertyByName("light_map"))) return false;
+            }
+            if (!fields_->GetPropertyByName("preview0") || fields_->GetPropertyByName("temporary") ||
+                !fields_->ChangePropertyValue("preview0",wxVariant(wxString("30"))) || active()->doc->modified()) return false;
+            const auto doc=active()->doc;
+            const auto scale=visual::roomSource(R"({"type":"linear","points":[{"y":0,"scale":0.5},{"y":96,"scale":1}]})");
+            if (!visual::RoomEdit(doc,visual::Selection{}).setting(*session_,"scale_map",scale)) return false;
+            update();
+            const Target mapTarget{room,visual::mapNode};
+            const Target guide{room,visual::pointKey(visual::mapNode,1)};
+            if (!project_.rows.contains(mapTarget)) return false;
+            project_.tree->Expand(project_.rows.at(mapTarget));
+            if (!project_.rows.contains(guide)) return false;
+            choose(project_,project_.rows.at(guide));
+            if (!fields_->GetPropertyByName("/points/1/scale") ||
+                !fields_->ChangePropertyValue("/points/1/scale",wxVariant(wxString("75"))) ||
+                visual::roomSource(doc->text).at("scale_map").at("points").at(1).at("scale")!=0.75 ||
+                active()->visual->nodeKey()!=guide.property || !session_->undo() || !session_->undo() ||
+                doc->modified()) return false;
+            update();
+            if (project_.rows.contains(mapTarget) || !project_.rows.contains({room,visual::perspectiveNode})) return false;
+        }
+        if (!project_.rows.contains(box)) return false;
+        project_.tree->SelectItem(project_.rows.at(box));
+        auto* page = active();
+        if (!page || !page->designing() || !roomChild() || !inspector_->GetValue().Contains("box")) return false;
+        page->showSource(false);
+        if (page->designing()) return false;
+        page->showSource(true);
+        if (!page->editor()->GetText().Contains("Design.png")) return false;
+        page->design();
+        if (failure) {
+            done = true;
+            return page->visual->unavailable() && !page->visual->diagnostics().empty() && fs::remove(image);
+        }
+        visualSelection();
+        if (fields_->GetFont().GetPointSize() != inspector_->GetFont().GetPointSize() ||
+            !fields_->GetPropertyByName("space_Appearance") || !fields_->GetPropertyByName("space_Environment") ||
+            !fields_->IsShown() || !fields_->GetPropertyByName("depth_line/shape") ||
+            !fields_->GetPropertyByName("hit_area/shape") || !fields_->GetPropertyByName("speech/shape") ||
+            !fields_->GetPropertyByName("x") || !fields_->GetPropertyByName("tint") ||
+            !fields_->GetPropertyValueAsString("interactive").Contains("Default (True)") ||
+            !fields_->ChangePropertyValue("x",wxVariant(wxString("43"))) || !page->doc->modified() ||
+            !session_->undo() || page->doc->modified()) return false;
+        update();
+        page->visual->select(box.property);
+        visualSelection();
+        if (!fields_->ChangePropertyValue("tint",wxVariant(wxString("#7A93CB"))) ||
+            !page->doc->text.contains("#7A93CB") || !session_->undo() || page->doc->modified()) return false;
+        update();
+        page->visual->select(box.property);
+        visualSelection();
+        auto* tree = project_.tree;
+        tree->EnsureVisible(project_.rows.at(box));
+        wxRect bounds;
+        if (!tree->GetBoundingRect(project_.rows.at(box),bounds,true)) return false;
+        auto at = flags_->ScreenToClient(tree->ClientToScreen(wxPoint(0,bounds.y+bounds.height/2)));
+        at.x = flags_->GetClientSize().x*3/4;
+        flagRows(nullptr,at,true);
+        if (fields_->IsEnabled() || page->visual->flag(box.property,true) != 1) return false;
+        flagRows(nullptr,at,true);
+        if (!fields_->IsEnabled() || page->visual->flag(box.property,true) != 0) return false;
+        ++stage;
+        return true;
+    }
+    auto* page = active();
+    const auto before = stage;
+    if (stage == 1) {
+        auto* tree = project_.tree;
+        const auto corner = tree->ClientToScreen(wxPoint(tree->GetClientSize().x,0));
+        if (flags_->GetSize().x <= 0 || flags_->ClientToScreen(wxPoint(flags_->GetSize().x,0)) != corner)
+            return false;
+    }
+    if (!page || !page->designing() || !page->visual->smoke(stage)) return false;
+    if (before == stage) return true;
+    if (stage == 2) {
+        const auto edited = page->doc->text;
+        if (!session_->undo() || page->doc->modified() || !session_->redo() || edited != page->doc->text ||
+            !session_->save(room) || !session_->duplicate(room,other,"other")) return false;
+        update();
+        return show(other) != nullptr;
+    }
+    if (stage == 3) {
+        if (!write(true)) return false;
+        update();
+        return true;
+    }
+    const auto saved = session_->source(room);
+    if (!closePages(true)) return false;
+    auto* reopened = show(room);
+    done = true;
+    return reopened && reopened->designing() && reopened->doc->text == saved && closePages(true) &&
+           fs::remove(session_->absolute(other)) && fs::remove(image);
+}
+
+bool kit::ResourceDesk::compositionSmoke(int& stage)
+{
+    if (stage == 0 || stage == 2) {
+        auto* page = show(stage == 0 ? "Rooms/Kitchen.room.json" : "Rooms/Hall.room.json");
+        if (!page || !page->visual) return false;
+        page->design();
+        ++stage;
+    } else if (stage == 4) {
+        // Kitchen has been inactive for at least one test timer interval.
+        for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
+            auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
+            if (!page || page->doc->path != "Rooms/Kitchen.room.json") continue;
+            if (!page->visual || page == active() ||
+                !page->visual->resumeSmoke([this,i] { book_->SetSelection(i); })) return false;
+            ++stage;
+            return true;
+        }
+        return false;
+    } else if (stage>=5 && stage<14) {
+        static constexpr const char* names[]={"MainMenu","VerbBar","VerbCoin","PauseMenu","Notice",
+                                               "Preview","Dialogue","Inventory","Saves"};
+        const auto path=std::string("Interface/")+names[stage-5]+".interface.json";
+        auto* page=show(path);
+        if (!page || !page->designing() || page->doc->modified()) return false;
+        visualSelection();
+        const Target first{path,"/objects/0"};
+        if (!project_.rows.contains(first) || project_.rows.contains({path,"/environment"}) ||
+            project_.rows.contains({path,"/actors"}) || !fields_->GetPropertyByName("sceneX") ||
+            !fields_->GetPropertyByName("order")) return false;
+        if (stage==5) {
+            const auto before=page->doc->text;
+            if (!fields_->ChangePropertyValue("order",wxVariant(wxString("-9223372036854775808"))) ||
+                !page->doc->text.contains("-9223372036854775808") || !session_->undo()) return false;
+            update();
+            choose(project_,project_.rows.at(first));
+            if (!fields_->GetPropertyByName("value") || fields_->GetPropertyByName("depth") ||
+                fields_->GetPropertyByName("flip_x") || !fields_->ChangePropertyValue("x",wxVariant(wxString("-2.5"))) ||
+                !page->doc->modified() || !session_->undo() || !session_->redo() || !session_->undo()) return false;
+            update();
+            choose(project_,project_.rows.at({path,"/objects/1/hit_area"}));
+            if (!fields_->GetPropertyByName("hit_area/p1/0") ||
+                !fields_->ChangePropertyValue("hit_area/p1/0",wxVariant(wxString("145"))) ||
+                !page->doc->modified() || !session_->undo() || page->doc->text!=before) return false;
+            update();
+            page->showSource(false);
+            if (page->designing()) return false;
+            page->showSource(true);
+            if (!page->editor()->GetText().Contains("menu_new_game")) return false;
+            page->design();
+        }
+        if (page->doc->path.ends_with("VerbBar.interface.json")) {
+            const auto before=page->doc->text;
+            const auto objects=visual::roomSource(before).at("objects");
+            const auto lamp=std::ranges::find_if(objects,[](const auto& o) { return o.at("id")=="status_lamp"; });
+            const Target target{page->doc->path,"/objects/"+std::to_string(lamp-objects.begin())};
+            if (lamp==objects.end() || !project_.rows.contains(target)) return false;
+            auto change=[&](const char* name,const wxVariant& value,const std::string& member,const schuimm::json::Json& expected) {
+                choose(project_,project_.rows.at(target));
+                visualSelection();
+                if (!fields_->GetPropertyByName(name) || !fields_->ChangePropertyValue(name,value)) return false;
+                const auto source=visual::roomSource(page->doc->text);
+                const schuimm::json::Json::json_pointer at(target.property+member);
+                const bool stored=source.contains(at) && source.at(at)==expected;
+                if (!stored || !session_->undo() || page->doc->text!=before) return false;
+                update();
+                return true;
+            };
+            if (!change("channels",wxVariant(wxString("face arm")),"/channels",{"face","arm"}) ||
+                !change("finish/pulse",wxVariant(2L),"/animations/pulse/on_finish","release")) return false;
+        }
+        if (!page->visual->interfaceSmoke(true)) return false;
+        ++stage;
+    } else if (stage>=15 && stage<=18) {
+        static constexpr const char* names[]={"Actors/Strider/strider.actor.json","Actors/Puppet/puppet.actor.json",
+                                             "Items/Coins.item.json","Items/Orb/Orb.item.json"};
+        auto* page=show(names[stage-15]);
+        if (!page || !page->designing() || page->doc->modified()) return false;
+        if (!page->visual->mediaReady(stage)) return true;
+        visualSelection();
+        if (!fields_->GetPropertyByName("name") || !fields_->ChangePropertyValue("name",wxVariant(wxString("Changed name"))) ||
+            !page->doc->modified() || !session_->undo() || page->doc->modified()) return false;
+        update();
+        if (stage<17) {
+            const Target animation{page->doc->path,"/animations/idle"};
+            if (!project_.rows.contains(animation)) return false;
+            choose(project_,project_.rows.at(animation));
+            if (!fields_->GetPropertyByName("face/west")) return false;
+        }
+        ++stage;
+    } else if (stage==19 || stage==28) {
+        auto* page=show(session_->project().game);
+        if (!page || !page->visual) return false;
+        page->design();
+        page->visual->select(stage==19?"/fonts/0/id":"/audio/3/id");
+        visualSelection();
+        if (stage==19) {
+            if (!fields_->GetPropertyByName("size")) return false;
+            ++stage;
+        } else if (page->visual->mediaReady(stage)) ++stage;
+    } else if (stage>=20) {
+        auto* page=active();
+        if (!page || !page->designing() || page->doc->modified()) return false;
+        if (!page->visual->mediaReady(stage)) return true;
+        if (stage==20) page->visual->select("/cursors/0/id");
+        if (stage==21) page->visual->select("/cursors/2/id");
+        if (stage==22) page->visual->inspectMedia("Items/coins.png");
+        if (stage==23) page->visual->select("/audio/0/id");
+        if (stage==20 || stage==21 || stage==23) visualSelection();
+        if (stage==31) {
+            for (std::size_t i=0;i<book_->GetPageCount();++i) {
+                auto* tab=dynamic_cast<DocumentPage*>(book_->GetPage(i));
+                if (!tab || !tab->visual || !tab->visual->specialised()) continue;
+                for (const auto& issue : tab->visual->diagnostics())
+                    if (issue.pointer=="/navigation/walkable_areas") return false;
+            }
+        }
+        ++stage;
+    } else if (stage==14) {
+        if (active() && active()->visual && active()->visual->interfaceSmoke(false)) ++stage;
+    } else if (active() && active()->visual && active()->visual->appearanceReady(stage == 3)) {
+        ++stage;
+    }
+    return true;
+}

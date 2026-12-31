@@ -1,6 +1,7 @@
 include(FetchContent)
 set(wxBUILD_SHARED OFF CACHE BOOL "DevKit wx option")
 set(wxBUILD_INSTALL OFF CACHE BOOL "DevKit wx option")
+set(wxUSE_PROPGRID ON CACHE BOOL "DevKit room properties")
 set(wxUSE_STC ON CACHE BOOL "DevKit source editors")
 set(wxUSE_OPENGL ON CACHE BOOL "DevKit wx option")
 set(wxUSE_GLCANVAS_EGL OFF CACHE BOOL "DevKit wx option")
@@ -28,8 +29,8 @@ add_library(devkit_controls STATIC Design.cpp)
 target_link_libraries(devkit_controls PUBLIC wx::core wx::base)
 schuimm_configure_target(devkit_controls)
 
-add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp SourceView.cpp Explorers.cpp Declarations.cpp ResourceDesk.cpp BuildDesk.cpp ExportDialog.cpp)
-target_link_libraries(DevKit PRIVATE devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL wx::aui wx::stc wx::gl wx::core wx::base)
+add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp RecordingPreview.cpp DefinitionTools.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp Composition.cpp RoomTools.cpp VisualCanvas.cpp VisualPanel.cpp SourceView.cpp Explorers.cpp Declarations.cpp ResourceDesk.cpp BuildDesk.cpp ExportDialog.cpp)
+target_link_libraries(DevKit PRIVATE Schuimm::AudioMiniaudio devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL Schuimm::RoomGraphics Schuimm::ResourceJson wx::propgrid wx::aui wx::stc wx::gl wx::core wx::base)
 if(APPLE)
     target_sources(DevKit PRIVATE Mac.mm)
     set_target_properties(DevKit PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER org.schuimm.devkit
@@ -59,7 +60,9 @@ add_dependencies(DevKit DevKitTools)
 if(SCHUIMM_BUILD_TESTS)
     add_test(NAME DevKit-actor COMMAND DevKit --test-actor
         "${PROJECT_SOURCE_DIR}/Applications/ActorDemo/ActorDemo.schuimm-project.json")
-    set_tests_properties(DevKit-actor PROPERTIES LABELS "integration;devkit" RUN_SERIAL TRUE TIMEOUT 60)
+    add_test(NAME DevKit-composition COMMAND DevKit --test-composition
+        "${PROJECT_SOURCE_DIR}/Applications/ActorDemo/ActorDemo.schuimm-project.json")
+    set_tests_properties(DevKit-actor DevKit-composition PROPERTIES LABELS "integration;devkit" RUN_SERIAL TRUE TIMEOUT 60)
     add_test(NAME DevKit-bundle COMMAND "${CMAKE_COMMAND}"
         "-DAPP=$<TARGET_FILE:DevKit>" "-DROOT=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${PROJECT_SOURCE_DIR}/Tests/Editor/Bundle.cmake")
@@ -67,7 +70,7 @@ if(SCHUIMM_BUILD_TESTS)
     add_test(NAME DevKit-play-actor COMMAND DevKit --test-play-actor
         "${PROJECT_SOURCE_DIR}/Applications/ActorDemo/ActorDemo.schuimm-project.json")
     set_tests_properties(DevKit-bundle DevKit-build DevKit-play-actor PROPERTIES LABELS "integration;devkit" RUN_SERIAL TRUE TIMEOUT 120)
-    set(devkit_modes workspace documents scripts preview failure backend format native context activation device loss appearance)
+    set(devkit_modes design design-failure workspace documents scripts preview failure backend format native context activation device loss appearance)
     if(APPLE)
         list(APPEND devkit_modes dark)
     endif()

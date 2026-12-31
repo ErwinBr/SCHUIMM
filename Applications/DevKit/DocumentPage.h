@@ -1,5 +1,6 @@
 #pragma once
 #include "Properties.h"
+#include "VisualPanel.h"
 #include "Editor/Preferences.h"
 #include <wx/stc/stc.h>
 #include <wx/treectrl.h>
@@ -10,7 +11,11 @@ class DocumentPage final : public wxPanel {
 public:
     DocumentPage(wxWindow* parent, schuimm::editor::Session& owner,
                  std::shared_ptr<schuimm::editor::Document> document,
-                 const schuimm::editor::SourcePreferences& prefs, std::function<void()> changed);
+                 schuimm::editor::Preferences& prefs, std::function<void()> changed, std::function<void()> picked);
+    VisualPanel* visual = nullptr;
+    void design();
+    bool designing() const { return visual && pages_->GetSelection() == 0; }
+    void focusProperty(const std::string& pointer);
     std::shared_ptr<schuimm::editor::Document> doc;
     void sync();
     void navigate(const schuimm::editor::Problem& problem);
@@ -42,7 +47,7 @@ private:
     wxSimplebook* pages_;
     wxStaticText* state_;
     bool syncing_ = false;
-    std::string rendered_;
+    std::string rendered_, pendingProperty_;
     wxString term_;
 };
 } // namespace kit

@@ -31,3 +31,15 @@ can bind a realised drawable directly. If binding fails, the device abandons GL
 names and still destroys the C++ owners as described in [Graphics](../Architecture/Graphics.md).
 Cocoa explicitly clears the preview's current context and drawable before wx releases
 it. A different current context remains untouched on the abandonment path.
+
+## Design canvases
+
+Each [Design page](VisualAuthoring.md) requests a drawable-sized presentation target. After resize settles the canvas releases its texture cache and replaces the device if the target size changed. The context stays private to the tab. Painting and picking use the same presentation transform during resizing.
+
+A tab schedules up to one image decoder and one font loader concurrently. It checks the asset chain and indexed fingerprint, reads up to 128 MiB per PNG and budgets 256 MiB of decoded RGBA textures per tab. Selection changes reuse textures. Only the UI thread uploads results still referenced with the same fingerprint. Project refresh invalidates replaced images. Closing signals cancellation and joins outstanding work. A decode already inside libpng may finish first. Workers never hold a window, session or GPU handle. The canvas releases cached textures before the device and destroys the context before the drawable.
+
+The canvas samples the rendering surface for both frame setup and pointer checks. On GTK the surface queries the X drawable directly, even when another tab owns the current GL context. Size and DPI notifications invalidate the previous mapping immediately. A changed mapping or device replacement cancels an active drag before fitting the view again.
+
+The image budget includes cached animation pages. Each frame reserves space for artwork visible in both the room and the editor. Hidden artwork and previous animation pages can stay cached while capacity remains. Visible elements sharing one page count it once. Rig nodes and sprite frames share page textures. Up to 16 font and size pairs per room use separate glyph atlases. Font sizes use the same visible-first policy. Budget exclusions are recalculated each frame, so hiding elements can restore textures and fonts without a file change. Glyph atlases and the rendering device are additional to the image budget. An inactive room releases its device, textures and fonts when the context can be activated. It retains the CPU scene and can finish an outstanding decode. Reactivating the tab resets the elapsed-time baseline and may require reloading artwork. The animation player keeps its position.
+
+Engine resource parsing and pose evaluation use the indexed project and open buffers on the UI thread. Large dependency graphs can increase the cost of opening or changing a room. Playback reuses the loaded definitions. The timer measures elapsed time and skips manipulation intervals. Rendering uses the current frame rectangle, pivot, actor facing or rig pose. Text uses the same glyph metrics, alignment and paint helpers as the game.

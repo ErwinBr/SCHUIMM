@@ -3,6 +3,7 @@
 #include "Graphics/OpenGL/OpenGLGraphicsDevice.h"
 #include <wx/glcanvas.h>
 #include <cmath>
+#include <wx/timer.h>
 
 #ifdef __WXGTK__
 #include <gdk/gdkx.h>
@@ -52,8 +53,12 @@ public:
         // GTK can report the pending allocation before the X drawable has
         // resized. Use the actual pixel dimensions for both GL and readback.
         XWindowAttributes drawable{};
-        auto* display = glXGetCurrentDisplay();
-        if (!display || !XGetWindowAttributes(display,canvas_.GetXWindow(),&drawable)) return {};
+        // Pointer input can arrive while a different tab owns the GL context.
+        auto* display = gdk_display_get_default();
+        if (!display || !canvas_.GetXWindow()) return {};
+        gdk_x11_display_error_trap_push(display);
+        const auto ok = XGetWindowAttributes(GDK_DISPLAY_XDISPLAY(display),canvas_.GetXWindow(),&drawable);
+        if (gdk_x11_display_error_trap_pop(display) || !ok) return {};
         return {drawable.width,drawable.height};
 #else
         const auto size = canvas_.GetClientSize();
@@ -99,17 +104,56 @@ public:
             wxPaintDC dc(this);
             render();
         });
-        Bind(wxEVT_SIZE, [this](wxSizeEvent& event) { event.Skip(); Refresh(false); });
+        Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
+            event.Skip();
+            invalidate();
+            if (options_.releaseArtwork && device_) resize_.StartOnce(140);
+            Refresh(false);
+        });
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Refresh(false); }, resize_.GetId());
         Bind(wxEVT_SHOW, [this](wxShowEvent& event) { event.Skip(); if (event.IsShown()) Refresh(false); });
-        Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) { event.Skip(); Refresh(false); });
+        Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) { event.Skip(); invalidate(); Refresh(false); });
+    }
+
+    std::optional<Vec2> point(wxPoint position)
+    {
+        if (!mapping_ || !device_ || mapping_->framebuffer.isEmpty() || mapping_->client.isEmpty() ||
+            *mapping_ != currentMapping()) {
+            invalidate();
+            Refresh(false);
+            return {};
+        }
+        return mapping_->project({float(position.x),float(position.y)});
     }
 
     bool ready() const { return ready_; }
-    ~Canvas() override { release(); }
+    void suspend()
+    {
+        if (!device_ || !options_.releaseArtwork || !surface_->makeCurrent()) return;
+        invalidate();
+        release();
+    }
+    ~Canvas() override { mapping_.reset(); release(); }
 
 private:
+    std::optional<CanvasMapping> mapping_;
+    CanvasMapping currentMapping() const
+    {
+        const auto size = GetClientSize();
+        const auto& settings = device_->presentation();
+        return {{size.x,size.y},surface_->framebufferSize(),settings.virtualResolution,
+                GetContentScaleFactor(),settings.integerScaling};
+    }
+    void invalidate()
+    {
+        if (!mapping_) return;
+        mapping_.reset();
+        options_.mappingChanged(mapping_);
+    }
+
     void release()
     {
+        if (options_.releaseArtwork) options_.releaseArtwork();
         device_.reset();
 #ifdef __WXOSX__
         if (context_ && context_->GetWXGLContext()) detachPreviewContext(context_->GetWXGLContext());
@@ -132,7 +176,7 @@ private:
 #endif
         attrs.EndList();
         // Each preview has a private context. Its destruction also frees abandoned names.
-        context_ = std::make_unique<wxGLContext>(this, nullptr, &attrs);
+        if (!context_) context_ = std::make_unique<wxGLContext>(this, nullptr, &attrs);
         if (!context_->IsOK() || options_.fault == PreviewFault::Context)
             return makeError(ErrorCode::GraphicsFailure, "Cannot create an OpenGL 3.3 core context.");
         unavailable_ = options_.fault == PreviewFault::Activation;
@@ -141,11 +185,22 @@ private:
             return makeError(ErrorCode::GraphicsFailure, "Cannot activate the preview context.");
         if (options_.fault == PreviewFault::Device)
             return makeError(ErrorCode::GraphicsFailure, "Cannot initialise SCHUIMM graphics device.");
-        auto device = createOpenGLGraphicsDevice(std::move(surface), {}, logger_);
+        surface_ = surface.get();
+        GraphicsDeviceSettings settings;
+        if (options_.releaseArtwork) settings.presentation.virtualResolution = resolution();
+        auto device = createOpenGLGraphicsDevice(std::move(surface), settings, logger_);
         if (!device) return makeError(ErrorCode::GraphicsFailure,
             "SCHUIMM graphics device initialisation failed. " + device.error().message);
         device_ = std::move(*device);
         return {};
+    }
+
+    Extent2D resolution() const
+    {
+        const auto size = surface_->framebufferSize();
+        const double ratio = std::max(1.0, std::max(size.width,size.height)/4096.0);
+        return {std::max(1,static_cast<int>(std::round(size.width / ratio))),
+                std::max(1,static_cast<int>(std::round(size.height / ratio)))};
     }
 
     void fail(const std::string& reason)
@@ -160,18 +215,37 @@ public:
     {
         if (failed_ || !IsShownOnScreen() || GetClientSize().x <= 0 || GetClientSize().y <= 0) return;
         wxLogNull quiet;
+        if (device_ && options_.releaseArtwork && !resize_.IsRunning()) {
+            if (!surface_->makeCurrent()) return fail("Cannot activate Design canvas.");
+            if (resolution() != device_->presentation().virtualResolution) {
+                invalidate();
+                options_.releaseArtwork();
+                device_.reset();
+            }
+        }
         if (!device_) {
             if (auto result = initialise(); !result) return fail(result.error().message);
         }
         unavailable_ = reported_ && options_.fault == PreviewFault::Loss;
         if (auto started = device_->beginFrame(); !started) return fail(started.error().message);
+        if (options_.mappingChanged) {
+            const auto next = currentMapping();
+            if (mapping_ != next) {
+                mapping_ = next;
+                options_.mappingChanged(mapping_);
+            }
+        }
         const auto backdrop = colour(Role::Canvas);
         device_->setBorderColor({backdrop.Red()/255.f, backdrop.Green()/255.f, backdrop.Blue()/255.f, 1});
-        if (options_.verifyPixels) device_->requestFrameCapture();
+        if (options_.verifyPixels || options_.capture) device_->requestFrameCapture();
         auto result = draw_(device_->renderer());
         device_->endFrame();
         if (!result) return fail(result.error().message);
-        if (options_.verifyPixels) {
+        if (options_.capture) {
+            auto frame = device_->takeCapturedFrame();
+            if (!frame || frame->isEmpty()) return fail("No Design pixels.");
+            options_.capture(*frame);
+        } else if (options_.verifyPixels) {
             auto frame = device_->takeCapturedFrame();
             if (!frame || frame->isEmpty()) return fail("No preview pixels.");
             const auto pixels = frame->pixels();
@@ -204,6 +278,8 @@ public:
     }
 
 private:
+    wxTimer resize_{this};
+    Surface* surface_ = nullptr; // Borrowed from device_.
     Draw draw_;
     CanvasOptions options_;
     Logger logger_;
@@ -214,6 +290,17 @@ private:
     bool failed_ = false, reported_ = false;
 };
 } // namespace
+
+void suspendCanvas(wxWindow& view)
+{
+    if (auto* canvas = dynamic_cast<Canvas*>(&view)) canvas->suspend();
+}
+
+std::optional<Vec2> canvasPoint(wxWindow& view, wxPoint point)
+{
+    if (auto* canvas = dynamic_cast<Canvas*>(&view)) return canvas->point(point);
+    return {};
+}
 
 void verifyCanvasFrame(wxWindow& view)
 {

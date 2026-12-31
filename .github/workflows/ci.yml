@@ -214,12 +214,14 @@ jobs:
           pactl set-default-sink ci_null
           pactl info
 
+      # RenderingTests repeatedly opens and closes its last X client. Keep
+      # the server available between contexts, as in the DevKit workflow.
       - name: Integration tests (Xvfb, Mesa llvmpipe)
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: >
           .github/scripts/run-tests.sh ${{ matrix.compiler.preset }}-${{ matrix.config }} integration
-          xvfb-run -a -s "-screen 0 1280x1024x24"
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"
 
       - name: Audio tests (PulseAudio null sink)
         run: .github/scripts/run-tests.sh ${{ matrix.compiler.preset }}-${{ matrix.config }} audio

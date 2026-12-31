@@ -9,3 +9,6 @@ The UI links `devkit_controls`. Its public surface is [Design.h](../../Applicati
 * `createCanvas` is the [rendering boundary](EmbeddedRendering.md). A specialised editor should supply a draw callback and handle diagnostics. Keep device setup out of editor panels.
 
 Menus, toolbar actions, overview buttons and accelerators share command IDs and the frame's dispatcher. Use native stock IDs where available. Keep menu state in sync with pane visibility and workspace ownership. Expose a command only when there is an operation to execute. The gallery is a development tool. It never writes game resources.
+
+* `compactButton(parent, title, help)` supplies a native exact-fit button with a descriptive tooltip and accessible name. Inspect Fit in the Component Gallery.
+* [VisualPanel](VisualAuthoring.md#implementation-boundaries) hosts a shared embedded canvas, wrapping toolbars, a status line and a numeric selection dialog. Supply a document reader and callbacks for model changes and selection.

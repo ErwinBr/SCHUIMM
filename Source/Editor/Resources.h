@@ -150,6 +150,9 @@ public:
     Status replaceAll(const std::string& path, std::string_view term, std::string_view replacement);
     void endTyping() { typed_ = 0; }
     Status edit(const std::string& path, std::string text, bool typing = false);
+    // Publish related buffer edits together, optionally creating a new script.
+    Status editTogether(const std::map<std::string,std::string>& changes,
+                        const std::string& scriptPath={},const std::string& scriptText={});
     Status property(const std::string& path, std::size_t field, Change action,
                     const std::string& json = {}, const std::string& key = {});
     Status save(const std::string& path);
@@ -174,7 +177,12 @@ public:
 
 private:
     struct Step { std::string from, to; std::uint64_t digest = 0; };
+    struct BufferEdit {
+        std::weak_ptr<Document> target;
+        std::string before,after;
+    };
     struct Command {
+        std::vector<BufferEdit> buffers{};
         std::string label, before, after, from, to;
         std::optional<std::weak_ptr<Document>> document;
         std::map<std::string, std::vector<std::pair<std::string, std::uint64_t>>> directories;
@@ -209,6 +217,7 @@ private:
     std::string slot();
     Status commit(Command command);
     Status apply(Command& command, bool forward);
+    Status applyBuffers(Command&,bool);
     Status travel(bool forward);
     void record(Command command);
     void savedScript(const std::string& path, std::uint64_t before, std::uint64_t after);

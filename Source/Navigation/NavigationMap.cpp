@@ -52,24 +52,19 @@ bool overlaps(double aMin, double aMax, double bMin, double bMax) noexcept
 
 Result<std::shared_ptr<const NavigationMap>> NavigationMap::create(std::vector<std::vector<Vec2>> polygons)
 {
-    if (polygons.size() > maxNavigationPolygons) {
-        return makeError(ErrorCode::InvalidArgument, concat("at most ", maxNavigationPolygons, " walkable areas, found ",
-                                                            polygons.size()));
-    }
-    std::size_t vertices = 0;
-    for (std::size_t i = 0; i < polygons.size(); ++i) {
-        if (const auto defect = findPolygonDefect(polygons[i])) {
-            return makeError(ErrorCode::InvalidArgument,
-                             concat("walkable area ", i, ": ", describe(*defect, polygons[i].size())));
-        }
-        vertices += polygons[i].size();
-    }
-    if (vertices > maxNavigationVertices) {
-        return makeError(ErrorCode::InvalidArgument, concat("at most ", maxNavigationVertices,
-                                                            " walkable-area points in a room, found ", vertices));
-    }
     std::shared_ptr<NavigationMap> map(new NavigationMap(std::move(polygons)));
-    if (auto status = map->build(); !status) return std::unexpected(status.error());
+    if (auto status=map->buildCorners(); !status) return std::unexpected(status.error());
+    map->adjacency_.resize(map->nodes_.size());
+    for (std::size_t i = 0; i < map->nodes_.size(); ++i) {
+        for (std::size_t j = i + 1; j < map->nodes_.size(); ++j) {
+            if (map->nodes_[i].component != map->nodes_[j].component) continue;
+            if (!map->isSegmentWalkable(map->nodes_[i].point, map->nodes_[j].point)) continue;
+            map->edges_.push_back(Edge{i, j});
+            map->adjacency_[i].push_back(j);
+            map->adjacency_[j].push_back(i);
+        }
+    }
+    for (auto& neighbours : map->adjacency_) std::sort(neighbours.begin(), neighbours.end());
     return std::shared_ptr<const NavigationMap>(std::move(map));
 }
 
@@ -78,8 +73,29 @@ NavigationMap::NavigationMap(std::vector<std::vector<Vec2>> polygons)
 {
 }
 
-Status NavigationMap::build()
+Status NavigationMap::validate(std::vector<std::vector<Vec2>> polygons)
 {
+    return NavigationMap(std::move(polygons)).buildCorners();
+}
+
+Status NavigationMap::buildCorners()
+{
+    if (polygons_.size() > maxNavigationPolygons) {
+        return makeError(ErrorCode::InvalidArgument, concat("at most ", maxNavigationPolygons, " walkable areas, found ",
+                                                            polygons_.size()));
+    }
+    std::size_t vertices = 0;
+    for (std::size_t i = 0; i < polygons_.size(); ++i) {
+        if (const auto defect = findPolygonDefect(polygons_[i])) {
+            return makeError(ErrorCode::InvalidArgument,
+                             concat("walkable area ", i, ": ", describe(*defect, polygons_[i].size())));
+        }
+        vertices += polygons_[i].size();
+    }
+    if (vertices > maxNavigationVertices) {
+        return makeError(ErrorCode::InvalidArgument, concat("at most ", maxNavigationVertices,
+                                                            " walkable-area points in a room, found ", vertices));
+    }
     const auto tooComplex = [] {
         return makeError(ErrorCode::InvalidArgument,
                          concat("the walkable areas produce more than ", maxNavigationNodes,
@@ -161,17 +177,6 @@ Status NavigationMap::build()
     }
     if (nodes_.size() > maxNavigationNodes) return tooComplex();
 
-    adjacency_.resize(nodes_.size());
-    for (std::size_t i = 0; i < nodes_.size(); ++i) {
-        for (std::size_t j = i + 1; j < nodes_.size(); ++j) {
-            if (nodes_[i].component != nodes_[j].component) continue;
-            if (!isSegmentWalkable(nodes_[i].point, nodes_[j].point)) continue;
-            edges_.push_back(Edge{i, j});
-            adjacency_[i].push_back(j);
-            adjacency_[j].push_back(i);
-        }
-    }
-    for (auto& neighbours : adjacency_) std::sort(neighbours.begin(), neighbours.end());
     return {};
 }
 

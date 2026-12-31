@@ -2,6 +2,16 @@
 #import <Cocoa/Cocoa.h>
 
 namespace kit {
+void matchButtonBezel(wxWindow& toggle, wxButton& reference)
+{
+    auto* button = static_cast<NSButton*>(toggle.GetHandle());
+    auto* sample = static_cast<NSButton*>(reference.GetHandle());
+    // Retain the native on/off behaviour and let AppKit tint the selected icon.
+    button.bezelStyle = sample.bezelStyle;
+    [button.image setTemplate:YES];
+    toggle.InvalidateBestSize();
+}
+
 void activatePlaytest(int pid)
 {
     // Do not steal focus if the designer switched to another app while building.
@@ -35,6 +45,12 @@ void detachPreviewContext(void* handle)
     NSOpenGLContext* context = static_cast<NSOpenGLContext*>(handle);
     if ([NSOpenGLContext currentContext] == context) [NSOpenGLContext clearCurrentContext];
     [context clearDrawable];
+}
+
+bool preciseScrolling()
+{
+    NSEvent* event = NSApp.currentEvent;
+    return event && event.type == NSEventTypeScrollWheel && event.hasPreciseScrollingDeltas;
 }
 
 bool supportsAppearance()

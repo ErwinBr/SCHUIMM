@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 
@@ -81,11 +82,17 @@ public:
         for (int i = 0; i < 4; ++i) {
             auto& panel = panes_[i];
             if (i == 0) panel = desk_ = new ResourceDesk(this, book_, prefs_);
-            else panel = panels_[i] = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+            else if (i == 1) {
+                panel = new wxPanel(this);
+                panel->SetSizer(new wxBoxSizer(wxVERTICAL));
+                panels_[i] = new wxTextCtrl(panel,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,
+                                            wxTE_READONLY | wxTE_MULTILINE | wxBORDER_NONE);
+                panel->GetSizer()->Add(panels_[i],1,wxEXPAND);
+            } else panel = panels_[i] = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
                                                      wxTE_READONLY | wxTE_MULTILINE | wxBORDER_NONE | (i == 3 ? wxTE_DONTWRAP : 0));
             auto info = wxAuiPaneInfo().Name(names[i]).Caption(names[i]).CloseButton().MinSize(FromDIP(wxSize(110, 75)));
             if (i == 0) info.Left().Caption("Explorers").MinSize(FromDIP(wxSize(175, 215))).BestSize(FromDIP(wxSize(258, 480)));
-            else if (i == 1) info.Right().BestSize(FromDIP(wxSize(220, 360)));
+            else if (i == 1) info.Right().BestSize(FromDIP(wxSize(300, 360)));
             else info.Bottom().Position(i-2).BestSize(FromDIP(wxSize(380, 150)));
             manager_.AddPane(panel, info);
         }
@@ -467,6 +474,29 @@ private:
             if (done) finish(closeProject());
             return;
         }
+        if (mode_ == "--test-composition") {
+            if (++ticks_ == 1 && (wxTheApp->argc < 3 || !open(editor::loadProject(utf8(wxTheApp->argv[2])))))
+                return finish(false);
+            if (ticks_ > 110 || !desk_->compositionSmoke(stage_)) {
+                std::fprintf(stderr,"Room preview failed at stage %d\\n",stage_);
+                return finish(false);
+            }
+            if (stage_ == 32) finish(closeProject());
+            return;
+        }
+        if (mode_ == "--test-design" || mode_ == "--test-design-failure") {
+            if (++ticks_ == 1 && !createTestProject()) return finish(false);
+            bool done = false;
+            if (ticks_ > 100 || !desk_->designSmoke(stage_, mode_ == "--test-design-failure", done)) {
+                std::fprintf(stderr, "Design workflow failed at stage %d\n", stage_);
+                exitCode_ = 1;
+                timer_.Stop();
+                Destroy();
+                return;
+            }
+            if (done) finish(closeProject());
+            return;
+        }
         if (++ticks_ > 100) {
             std::fprintf(stderr, "No preview paint at step %d (shown=%d, size=%dx%d)\n", stage_,
                          canvas_ && canvas_->IsShownOnScreen(), canvas_ ? canvas_->GetSize().x : 0,
@@ -706,6 +736,10 @@ class App final : public wxApp {
 public:
     bool OnInit() override
     {
+#ifdef __WXGTK__
+        // wxGTK keeps the "C" locale, which drops labels with non-ASCII characters.
+        std::setlocale(LC_CTYPE, "");
+#endif
         SetAppName("SCHUIMM DevKit");
         const wxString mode = argc > 1 && wxString(argv[1]).StartsWith("--test-") ? wxString(argv[1]) : wxString();
         auto file = mode.empty() ? configFile() : std::string();

@@ -4,6 +4,8 @@
 #include "Editor/Resources.h"
 
 namespace kit {
+std::optional<std::string> createDefinition(wxWindow*,const schuimm::editor::Session&,
+    schuimm::editor::Kind,const std::string&,const std::string&);
 bool pickerSmoke(wxWindow* parent);
 // Returns a JSON value, including quotes for strings. Cancel has no effect.
 std::optional<std::string> editValue(wxWindow* parent, const schuimm::editor::Session& session,

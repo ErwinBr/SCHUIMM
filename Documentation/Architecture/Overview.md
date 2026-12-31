@@ -285,6 +285,10 @@ that could overflow), never through locks (see [Audio.md](Audio.md#threading-mod
 
 The [DevKit](../DevKit/Architecture.md) is a separate wxWidgets application. Its headless
 Editor Core reuses the resource and filesystem libraries. The [embedded preview](../DevKit/EmbeddedRendering.md)
-hosts the engine renderer inside a wx-owned surface. The [build controller](../DevKit/Playtesting.md)
+hosts the engine renderer inside a wx-owned surface. [Visual authoring](../DevKit/VisualAuthoring.md) uses that boundary to edit rooms and interfaces directly in their shared resource documents and compose temporary previews. The [build controller](../DevKit/Playtesting.md)
 launches the bundled host compiler and development player as separate processes.
 Both tools and the game runtime build independently of wxWidgets.
+
+### Visual resource authoring
+
+[Milestone 7](../DevKit/VisualAuthoring.md) uses the same documents for rooms, interfaces, reusable actors, inventory items and game media declarations. The player consumes ordinary saved assets. Preview state remains in the DevKit. Animation Studio is planned for Milestone 8.

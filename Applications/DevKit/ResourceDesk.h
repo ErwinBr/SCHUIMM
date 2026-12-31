@@ -16,11 +16,14 @@ bool playtestIsFrontmost(int pid);
 class ResourceDesk final : public wxPanel {
 public:
     ResourceDesk(wxWindow* parent, wxNotebook* book, schuimm::editor::Preferences& prefs);
+    ~ResourceDesk() override;
     static void menus(wxMenuBar* bar, wxMenu* file);
     enum BuildCommand { BuildGame = wxID_HIGHEST + 200, Rebuild, CancelBuild, RunGame, StopGame,
                         ReleaseSettings, ExportGame, OpenExport, Clean, OpenData, FollowOutput, ClearOutput };
     void connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCtrl* output);
     bool available(int id) const;
+    bool compositionSmoke(int& stage);
+    bool designSmoke(int& stage, bool failure, bool& done);
     bool buildSmoke(int& stage, bool actor, bool compileOnly, bool& done);
     bool command(int id);
     bool release();
@@ -37,6 +40,12 @@ private:
     void update();
     void updateTree();
     void inspect();
+    bool roomChild() const;
+    void visualSelection();
+    void markSelection();
+    std::weak_ptr<schuimm::editor::Document> visualOwner_;
+    std::map<std::string,std::uint64_t> roomRevisions_;
+    std::map<std::string,visual::RoomTree> roomTrees_;
     void select(const std::string& path, const std::string& pointer = {});
     std::string selection() const;
     std::string destination() const;
@@ -65,6 +74,14 @@ private:
     wxNotebook* book_;
     void findFiles();
     void related();
+    wxPropertyGrid* fields_ = nullptr;
+    VisualPanel::ChangeField commitField_;
+    std::weak_ptr<schuimm::editor::Document> inspected_;
+    schuimm::editor::visual::Keys inspectedKeys_;
+    std::string inspectedNode_;
+    std::uint64_t inspectedRevision_ = 0;
+    bool changingField_ = false, writable_ = false;
+    void showFields(VisualPanel* visual);
     wxTextCtrl *inspector_ = nullptr, *problems_ = nullptr;
     using Kind = schuimm::editor::Kind;
     struct Target {
@@ -72,7 +89,11 @@ private:
         Kind group = Kind::Other;
         auto operator<=>(const Target&) const = default;
     };
+    void expandPoints(const Target&);
     struct Row;
+    wxPanel* flags_ = nullptr;
+    void flagRows(wxDC* dc, wxPoint point = {}, bool click = false);
+    std::set<Target> marked_;
     struct Explorer {
         wxSearchCtrl* filter = nullptr;
         wxTreeCtrl* tree = nullptr;
@@ -87,6 +108,7 @@ private:
     std::map<Target, std::string> media_;
     std::map<std::string, Target> declarations_;
     void createExplorers();
+    void treeSelection(wxTreeEvent& event);
     wxWindow* createSection(Explorer& side);
     void rebuild(Explorer& side);
     void choose(Explorer& side, wxTreeItemId item);
@@ -94,7 +116,10 @@ private:
     Target counterpart(const Explorer& side) const;
     void revealIn(Explorer& side);
     bool inFiles() const { return source_ == &files_; }
+    void revealEdits();
     void openEntry();
+    void openAsset(const std::string&);
+    void behaviour(const std::string&);
     void newDeclaration(Kind group, const std::string& file = {});
     Kind dropGroup(const std::string& file) const;
     void dropResource(const std::string& file, Kind group);
@@ -116,6 +141,8 @@ private:
     std::vector<schuimm::editor::Relocation> hints_;
     std::vector<std::string> watched_;
     std::string dragged_;
+    std::uint64_t dragRevision_ = 0;
+    std::shared_ptr<RoomClipboard> roomClipboard_;
     std::vector<std::string> dirty_;
     bool verifyPending_ = false;
     int idle_ = 0, pending_ = 0, ticks_ = 0;
