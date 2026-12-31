@@ -938,7 +938,7 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
         if (key == "id" && wxMessageBox("Rename this element? Check script references separately.",
             "Rename room element",wxYES_NO | wxNO_DEFAULT,this) != wxYES) return;
         auto changes = Json::object();
-        changes[key] = std::move(value);
+        changes[key] = value;
         const auto& targets = transaction.copy();
         const auto& original = targets.front().value;
         if (key=="channels" && value.is_string()) {

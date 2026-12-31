@@ -2216,6 +2216,43 @@ SCHUIMM_TEST(Editor_DefinitionMedia)
     REQUIRE(s.index().contains("Audio/Voices/hero_hello.wav"));
 }
 
+SCHUIMM_TEST(Editor_CloseGroupedHistory)
+{
+    using namespace visual;
+    for (bool redo : {false,true}) {
+        Example ex;
+        auto& s=ex.session;
+        auto room=*s.open(start);
+        auto game=*s.open(s.project().game);
+        auto other=roomSource(R"({"version":1,"id":"hud"})");
+        REQUIRE(s.create("Hud.interface.json",other.dump(),false));
+        auto hud=*s.open("Hud.interface.json");
+        auto text=[](const auto& doc,const char* tail) { return doc->text+tail; };
+        const auto initial=game->text;
+        REQUIRE(s.edit(hud->path,text(hud," ")));
+        REQUIRE(s.edit(game->path,text(game," ")));
+        const auto edited=game->text;
+        REQUIRE(s.editTogether({{game->path,text(game,"\n")},{room->path,text(room,"\n")}}));
+        const auto grouped=game->text;
+        REQUIRE(s.edit(game->path,text(game," ")));
+        if (redo) {
+            REQUIRE(s.undo() && s.undo() && game->text==edited);
+            REQUIRE(s.close(room->path));
+            // Everything after the dropped group depended on it.
+            CHECK(s.historyLabel(true).empty());
+            REQUIRE(s.undo() && game->text==initial);
+            REQUIRE(s.redo() && game->text==edited);
+        } else {
+            REQUIRE(s.close(room->path,true));
+            REQUIRE(s.undo() && game->text==grouped);
+            // The older game edit is gone. Other documents keep their history.
+            CHECK(s.historyLabel(false)=="Edit "+hud->path);
+            REQUIRE(s.undo() && !hud->modified());
+            REQUIRE(s.redo() && s.redo());
+        }
+    }
+}
+
 SCHUIMM_TEST(Editor_DefinitionScripts)
 {
     using namespace visual;

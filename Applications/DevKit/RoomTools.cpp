@@ -98,7 +98,7 @@ void VisualPanel::resetRoom()
             t.snapshot["navigation"]["walkable_areas"].empty()) t.navIssue="No walkable areas.";
         t.testPath();
     }
-    if (t.mode==Mode::Shape) {
+    if (t.mode==Mode::Shape && !t.creating) {
         t.info.clear();
         const auto* e=scene_.find(primary());
         if (!e || !e->features) t.mode=Mode::Artwork;
@@ -223,9 +223,37 @@ void VisualPanel::saveShape()
     if (shape.kind==ShapeKind::Walk || shape.kind==ShapeKind::Region) {
         const auto* existing=scene_.find(key);
         std::string id=existing ? existing->id : "";
-        if (create || id.empty()) id=utf8(wxGetTextFromUser("Identifier","Area",text(id),this));
-        if (id.empty()) { switchMode(Mode::Artwork); return; }
-        auto result=edit.area(owner_,key,shape,id);
+        const bool ask=create || id.empty();
+        if (ask) {
+            const std::string prefix=shape.kind==ShapeKind::Walk ? "walk_area_" : "region_";
+            int n=1;
+            do id=prefix+std::to_string(n++);
+            while (std::ranges::contains(scene_.elements,id,&Element::id));
+        }
+        Result<Keys> result;
+        for (;;) {
+            if (ask) {
+                const auto name=utf8(wxGetTextFromUser("Identifier (letters, digits and underscores)","Area",text(id),this));
+                if (name.empty()) {
+                    if (!create) { switchMode(Mode::Artwork); return; }
+                    // Dismissing the prompt returns to the unsaved drawing.
+                    t.mode=Mode::Shape;
+                    t.owner=key;
+                    t.shape=shape;
+                    t.creating=true;
+                    t.info.clear();
+                    ++generation_;
+                    canvas_->SetFocus();
+                    refresh();
+                    picked_();
+                    return;
+                }
+                id=name;
+            }
+            result=edit.area(owner_,key,shape,id);
+            if (result || !ask) break;
+            error(this,result.error().message);
+        }
         if (result) {
             select({});
             publish(result,false);
@@ -249,6 +277,16 @@ void VisualPanel::saveShape()
     canvas_->SetFocus();
     refresh();
     picked_();
+}
+void VisualPanel::undoPoint()
+{
+    auto& t=tools_;
+    if (!t.creating) return;
+    if (t.dragging || t.shape.points.empty()) cancel();
+    else if (t.shape.rectangle) t.shape.points.clear();
+    else t.shape.points.pop_back();
+    t.info.clear();
+    refresh();
 }
 void VisualPanel::roomAction(Action action)
 {
@@ -331,11 +369,7 @@ VisualPanel::Commands VisualPanel::commands(const std::string& group,bool toolba
         if (t.mode==Mode::Shape && t.creating) {
             if (!t.shape.rectangle) {
                 add("Finish",[this]{saveShape();},write && t.shape.points.size()>=(t.shape.closed()?3u:2u));
-                add("Undo Last Point",[this] {
-                    if (!tools_.shape.points.empty()) tools_.shape.points.pop_back();
-                    tools_.info.clear();
-                    canvas_->SetFocus();
-                },!t.shape.points.empty());
+                add("Undo Last Point",[this] { undoPoint(); canvas_->SetFocus(); },!t.shape.points.empty());
             }
             add("Cancel",done);
             return out;
@@ -576,7 +610,13 @@ bool VisualPanel::geometryMotion(wxMouseEvent& event)
     auto cursor=canvasPoint(*canvas_,event.GetPosition());
     if (!cursor) { if (t.dragging) cancel(); return true; }
     t.cursor=view_.document(*cursor);
-    auto p=settings_.snap!=event.ShiftDown() ? Viewport::snap(t.cursor,settings_.spacing) : t.cursor;
+    const bool snap=settings_.snap!=event.ShiftDown();
+    auto p=snap ? Viewport::snap(t.cursor,settings_.spacing) : t.cursor;
+    // Snap the moved anchor. The grabbed point can lie anywhere between grid lines.
+    auto moved=[&](Vec2 anchor) {
+        anchor+=t.cursor-t.start;
+        return snap ? Viewport::snap(anchor,settings_.spacing) : anchor;
+    };
     if (t.mode==Mode::Sample) {
         t.info=xy(t.cursor)+"   Perspective "+number(t.scale(scene_.size).scale(t.cursor));
         if (t.rgb.data && scene_.size.x>0 && scene_.size.y>0) {
@@ -592,7 +632,8 @@ bool VisualPanel::geometryMotion(wxMouseEvent& event)
         if (t.dragging) {
             if (t.vertex<0) {
                 s=t.original;
-                s.move(inv->applyVector(p-t.start));
+                const auto anchor=map.apply(s.points.front());
+                s.move(inv->applyVector(moved(anchor)-anchor));
             } else if (s.rectangle) s.resize(t.vertex,inv->apply(p));
             else s.points.at(std::size_t(t.vertex))=inv->apply(p);
             t.info=xy(inv->apply(p));
@@ -601,7 +642,7 @@ bool VisualPanel::geometryMotion(wxMouseEvent& event)
             t.hot=nearVertex(s,map,t.cursor,dip(7)/view_.zoom);
             canvas_->SetCursor(wxCursor(t.hot>=0 ? wxCURSOR_HAND : wxCURSOR_CROSS));
         }
-    } else if (t.dragging && t.mode==Mode::Camera) t.camera.setPosition(t.cameraStart+(p-t.start));
+    } else if (t.dragging && t.mode==Mode::Camera) t.camera.setPosition(moved(t.cameraStart));
     else if (t.dragging && t.mode==Mode::Follow) t.follow=t.cursor;
     canvas_->Refresh(false);
     return true;

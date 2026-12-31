@@ -4,7 +4,9 @@
 #include <wx/numdlg.h>
 #include <wx/modalhook.h>
 #include <wx/sizer.h>
+#include <wx/textdlg.h>
 #include <algorithm>
+#include <cmath>
 #include <numbers>
 
 namespace kit {
@@ -520,6 +522,13 @@ void VisualPanel::cancel()
     if (canvas_ && canvas_->HasCapture()) canvas_->ReleaseMouse();
     if (canvas_) canvas_->Refresh(false);
 }
+void VisualPanel::interrupt()
+{
+    const bool drawing=tools_.creating && !tools_.dragging;
+    if (drawing) tools_.creating=false;
+    cancel();
+    tools_.creating=drawing;
+}
 void VisualPanel::finish()
 {
     if (readOnly_ || failed_) { cancel(); return; }
@@ -597,7 +606,7 @@ void VisualPanel::bindInput()
 {
     if (failed_) return;
     canvas_->Bind(wxEVT_CONTEXT_MENU,[this](wxContextMenuEvent& event) {
-        cancel();
+        interrupt();
         if (!specialised() && !tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && event.GetPosition() != wxDefaultPosition) {
             if (auto p = canvasPoint(*canvas_,canvas_->ScreenToClient(event.GetPosition()))) {
                 folder_.clear();
@@ -612,7 +621,8 @@ void VisualPanel::bindInput()
             }
         }
         wxMenu popup;
-        menu(popup,nodeKey());
+        if (drawing()) for (const auto& c : commands({},true)) c.append(popup);
+        else menu(popup,nodeKey());
         PopupMenu(&popup);
     });
     canvas_->Bind(wxEVT_LEAVE_WINDOW,[this](wxMouseEvent& event) {
@@ -635,8 +645,27 @@ void VisualPanel::bindInput()
         if (drag_ != Tool::Idle || tools_.dragging || tools_.cameraView) return;
         const auto cursor = canvasPoint(*canvas_,e.GetPosition());
         if (!cursor) return;
+        // macOS sends many small events per swipe, some of them without movement.
+        if (!e.GetWheelRotation() || e.GetWheelDelta()<=0) return;
+        const float steps = float(e.GetWheelRotation())/float(e.GetWheelDelta());
+        const bool horizontal = e.GetWheelAxis()==wxMOUSE_WHEEL_HORIZONTAL;
+        bool touch = false;
+#ifdef __WXOSX__
+        touch = preciseScrolling() && !e.CmdDown();
+#endif
         fit_ = false;
-        view_.magnify(e.GetWheelRotation() > 0 ? 1.15f : 1/1.15f,*cursor);
+        if (horizontal || touch) {
+            const float distance = steps*dip(touch ? 10 : 40);
+            view_.pan(horizontal ? Vec2{-distance,0} : Vec2{0,distance});
+        } else view_.magnify(std::pow(1.15f,steps),*cursor);
+        refresh();
+    });
+    canvas_->Bind(wxEVT_MAGNIFY,[this](wxMouseEvent& e) {
+        if (drag_ != Tool::Idle || tools_.dragging || tools_.cameraView) return;
+        const auto cursor = canvasPoint(*canvas_,e.GetPosition());
+        if (!cursor) return;
+        fit_ = false;
+        view_.magnify(std::max(.1f,1+e.GetMagnification()),*cursor);
         refresh();
     });
 }
@@ -839,7 +868,7 @@ void VisualPanel::up(wxMouseEvent& event)
         picked_();
         refresh();
     }
-    if (drag_ == Tool::Pan || drag_ == Tool::Marquee || pointer_ == start_) cancel();
+    if (drag_ == Tool::Pan || drag_ == Tool::Marquee || pointer_ == start_) interrupt();
     else finish();
     hover(event.GetPosition());
 }
@@ -1065,6 +1094,70 @@ bool kit::VisualPanel::smoke(int& stage)
                 picked_();
                 if (doc_->text!=source) return failure(__LINE__);
             }
+            // An unfinished drawing survives every interruption. Undo removes its points.
+            beginShape(ShapeKind::Walk,false,true);
+            for (auto point : {Vec2{20,20},Vec2{60,20},Vec2{60,60}}) {
+                auto press=event(wxEVT_LEFT_DOWN,point);
+                down(press);
+            }
+            auto grab=event(wxEVT_MIDDLE_DOWN,{20,20}), letGo=event(wxEVT_MIDDLE_UP,{30,30});
+            down(grab);
+            up(letGo);
+            view_=view;
+            interrupt();
+            sync(true);
+            sync(false);
+            wxSizeEvent size(canvas_->GetClientSize(),canvas_->GetId());
+            size.SetEventObject(canvas_);
+            canvas_->GetEventHandler()->ProcessEvent(size);
+            verifyCanvasFrame(*canvas_);
+            if (!drawing() || tools_.shape.points.size()!=3) return failure(__LINE__);
+            undoPoint();
+            if (!drawing() || tools_.shape.points.size()!=2 || doc_->text!=source) return failure(__LINE__);
+            tools_.shape.points={{20,20},{60,20},{60,60}};
+            struct Names final : wxModalDialogHook {
+                std::vector<wxString> replies;
+                std::vector<wxString> offered;
+                int Enter(wxDialog* dialog) override
+                {
+                    auto* entry=dynamic_cast<wxTextEntryDialog*>(dialog);
+                    if (!entry) return wxID_OK;
+                    offered.push_back(entry->GetValue());
+                    if (replies.empty()) return wxID_CANCEL;
+                    entry->SetValue(replies.front());
+                    replies.erase(replies.begin());
+                    return wxID_OK;
+                }
+            } names;
+            names.Register();
+            names.replies={"main floor"};
+            saveShape();
+            if (names.offered.size()!=2 || names.offered.front()!="walk_area_1" || !drawing() ||
+                tools_.shape.points.size()!=3 || doc_->text!=source) return failure(__LINE__);
+            names.replies={"main floor","main_floor"};
+            saveShape();
+            names.Unregister();
+            if (drawing() || !doc_->text.contains("main_floor")) return failure(__LINE__);
+            // Dragging from between grid lines keeps an aligned area on the grid.
+            {
+                const auto spacing=settings_.spacing;
+                settings_.spacing=10;
+                settings_.snap=true;
+                auto a=event(wxEVT_LEFT_DOWN,{53,33}), b=event(wxEVT_MOTION,{65,51}), c=event(wxEVT_LEFT_UP,{65,51});
+                down(a);
+                if (!tools_.dragging || tools_.vertex>=0) return failure(__LINE__);
+                motion(b);
+                up(c);
+                settings_.spacing=spacing;
+                settings_.snap=false;
+                const auto* area=scene_.find(primary());
+                if (!area || !area->features || length(area->features->hit.points.front()-Vec2{30,40})>.001)
+                    return failure(__LINE__);
+            }
+            if (!owner_.undo() || !owner_.undo() || doc_->text!=source) return failure(__LINE__);
+            sync(false);
+            select("/objects/0");
+            picked_();
             settings_.snap=snap;
             view_=view;
             auto* camera=dynamic_cast<wxToggleButton*>(FindWindowByLabel("Camera view",this));
@@ -1153,9 +1246,18 @@ bool kit::VisualPanel::smoke(int& stage)
         view_.fit(scene_.size,dip(16));
         const auto zoom = view_.zoom;
         auto wheel = event(wxEVT_MOUSEWHEEL,{46,46});
-        wheel.m_wheelRotation = 120;
+        wheel.m_wheelDelta = 120;
         canvas_->GetEventHandler()->ProcessEvent(wheel);
-        if (view_.zoom <= zoom || doc_->modified()) return failure(__LINE__);
+        if (view_.zoom != zoom) return failure(__LINE__);
+        wheel.m_wheelRotation = 12;
+        for (int i=0;i<10;++i) canvas_->GetEventHandler()->ProcessEvent(wheel);
+        if (std::abs(view_.zoom/zoom-1.15f)>.001f || doc_->modified()) return failure(__LINE__);
+        wheel.m_wheelAxis = wxMOUSE_WHEEL_HORIZONTAL;
+        const auto panned = view_;
+        canvas_->GetEventHandler()->ProcessEvent(wheel);
+        if (view_.zoom != panned.zoom || view_.center.x <= panned.center.x || view_.center.y != panned.center.y)
+            return failure(__LINE__);
+        view_.fit(scene_.size,dip(16));
         auto press = event(wxEVT_LEFT_DOWN,{46,46});
         auto move = event(wxEVT_MOTION,{54,54});
         auto release = event(wxEVT_LEFT_UP,{54,54});

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 
@@ -735,6 +736,10 @@ class App final : public wxApp {
 public:
     bool OnInit() override
     {
+#ifdef __WXGTK__
+        // wxGTK keeps the "C" locale, which drops labels with non-ASCII characters.
+        std::setlocale(LC_CTYPE, "");
+#endif
         SetAppName("SCHUIMM DevKit");
         const wxString mode = argc > 1 && wxString(argv[1]).StartsWith("--test-") ? wxString(argv[1]) : wxString();
         auto file = mode.empty() ? configFile() : std::string();

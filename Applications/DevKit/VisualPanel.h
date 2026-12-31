@@ -29,6 +29,10 @@ public:
     ~VisualPanel() override;
     void sync(bool readOnly);
     void cancel();
+    // Stop a pointer gesture without discarding a shape being drawn.
+    void interrupt();
+    bool drawing() const { return tools_.creating; }
+    void undoPoint();
     void suspend();
     void resume();
     bool resumeSmoke(const std::function<void()>& activate);

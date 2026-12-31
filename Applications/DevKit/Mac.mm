@@ -47,6 +47,12 @@ void detachPreviewContext(void* handle)
     [context clearDrawable];
 }
 
+bool preciseScrolling()
+{
+    NSEvent* event = NSApp.currentEvent;
+    return event && event.type == NSEventTypeScrollWheel && event.hasPreciseScrollingDeltas;
+}
+
 bool supportsAppearance()
 {
     if (@available(macOS 10.14, *)) return true;

@@ -49,13 +49,22 @@ Result<std::shared_ptr<Document>> Session::open(const std::string& path)
 void Session::invalidate(const std::string& path)
 {
     if (committing_) return;
-    for (auto i = history_.size(); i-- > 0;) {
-        if ((history_[i].document && history_[i].document->lock() == docs_.at(path)) ||
-            std::ranges::any_of(history_[i].buffers,[&](const auto& b){return b.target.lock()==docs_.at(path);})) {
-            history_.erase(history_.begin() + i);
-            if (i < cursor_) --cursor_;
-        }
-    }
+    using Affected = std::vector<std::shared_ptr<Document>>;
+    // Dropping a grouped command also strands its other documents' commands
+    // beyond it, because their text can no longer be reached.
+    auto drop = [&](std::size_t i, Affected& affected) {
+        const auto& c = history_[i];
+        auto hit = [&](const auto& target) { return std::ranges::contains(affected,target.lock()); };
+        if (!(c.document && hit(*c.document)) &&
+            !std::ranges::any_of(c.buffers,[&](const auto& b){return hit(b.target);})) return false;
+        for (const auto& b : c.buffers)
+            if (auto doc = b.target.lock()) affected.push_back(std::move(doc));
+        history_.erase(history_.begin() + static_cast<std::ptrdiff_t>(i));
+        return true;
+    };
+    Affected redone{docs_.at(path)}, undone{docs_.at(path)};
+    for (auto i = cursor_; i < history_.size();) if (!drop(i,redone)) ++i;
+    for (auto i = cursor_; i-- > 0;) if (drop(i,undone)) --cursor_;
     typed_ = 0;
 }
 

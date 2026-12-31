@@ -987,8 +987,15 @@ void ResourceDesk::operation(int id)
 bool ResourceDesk::command(int id)
 {
     if (session_ && active() && active()->visual && (id == wxID_SAVE || id == SaveAll ||
-        id == wxID_UNDO || id == wxID_REDO || (id >= BuildGame && id <= ClearOutput)))
-        active()->visual->cancel();
+        id == wxID_UNDO || id == wxID_REDO || (id >= BuildGame && id <= ClearOutput))) {
+        auto* visual = active()->visual;
+        // History belongs to the unfinished shape until it is saved or cancelled.
+        if (visual->drawing() && (id == wxID_UNDO || id == wxID_REDO)) {
+            if (id == wxID_UNDO) visual->undoPoint();
+            return true;
+        }
+        visual->interrupt();
+    }
     if (id >= OpenResource && id <= Recover && !resourceAvailable(id)) return true;
     if (!session_ || busy_) return false;
     if (id >= BuildGame && id <= ClearOutput) {
@@ -1578,6 +1585,26 @@ bool kit::ResourceDesk::compositionSmoke(int& stage)
             page->showSource(true);
             if (!page->editor()->GetText().Contains("menu_new_game")) return false;
             page->design();
+        }
+        if (page->doc->path.ends_with("VerbBar.interface.json")) {
+            const auto before=page->doc->text;
+            const auto objects=visual::roomSource(before).at("objects");
+            const auto lamp=std::ranges::find_if(objects,[](const auto& o) { return o.at("id")=="status_lamp"; });
+            const Target target{page->doc->path,"/objects/"+std::to_string(lamp-objects.begin())};
+            if (lamp==objects.end() || !project_.rows.contains(target)) return false;
+            auto change=[&](const char* name,const wxVariant& value,const std::string& member,const schuimm::json::Json& expected) {
+                choose(project_,project_.rows.at(target));
+                visualSelection();
+                if (!fields_->GetPropertyByName(name) || !fields_->ChangePropertyValue(name,value)) return false;
+                const auto source=visual::roomSource(page->doc->text);
+                const schuimm::json::Json::json_pointer at(target.property+member);
+                const bool stored=source.contains(at) && source.at(at)==expected;
+                if (!stored || !session_->undo() || page->doc->text!=before) return false;
+                update();
+                return true;
+            };
+            if (!change("channels",wxVariant(wxString("face arm")),"/channels",{"face","arm"}) ||
+                !change("finish/pulse",wxVariant(2L),"/animations/pulse/on_finish","release")) return false;
         }
         if (!page->visual->interfaceSmoke(true)) return false;
         ++stage;

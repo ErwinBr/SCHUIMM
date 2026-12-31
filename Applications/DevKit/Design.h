@@ -26,4 +26,8 @@ void property(wxFlexGridSizer* grid, wxWindow* control, const wxString& name);
 void populateGallery(wxDialog& dialog);
 void applyAppearance(const std::string& appearance);
 bool supportsAppearance();
+#ifdef __WXOSX__
+// The event being handled comes from a trackpad or another touch surface.
+bool preciseScrolling();
+#endif
 } // namespace kit

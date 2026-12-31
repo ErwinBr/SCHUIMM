@@ -332,7 +332,7 @@ VisualPanel::VisualPanel(wxWindow* parent, Session& owner, std::shared_ptr<Docum
     status_ = new wxStaticText(this,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxST_ELLIPSIZE_END);
     CanvasOptions options;
     options.mappingChanged = [this](const std::optional<CanvasMapping>& mapping) {
-        if (drag_ != Tool::Idle || tools_.dragging || tools_.creating) cancel();
+        if (drag_ != Tool::Idle || tools_.dragging || tools_.creating) interrupt();
         if (!mapping) return;
         view_.extent = {float(mapping->target.width),float(mapping->target.height)};
         if (fit_) view_.fit(scene_.size,dip(16));
@@ -545,7 +545,8 @@ void VisualPanel::sync(bool readOnly)
 {
     readOnly_ = readOnly || doc_->missing || doc_->conflict || !doc_->model.supported;
     const bool changed = scene_.revision != sourceRevision(doc_->text);
-    if (readOnly_ || changed || (!gesture_.preview.empty() && gesture_.documentPath() != doc_->path)) cancel();
+    if (changed || (!gesture_.preview.empty() && gesture_.documentPath() != doc_->path)) cancel();
+    else if (readOnly_) interrupt();
     if (changed || synced_ != owner_.revision()) {
         // An array index can identify a different declaration after a source edit.
         if (classify(doc_->path)==Kind::Game && !subject_.node.empty()) {
@@ -574,7 +575,7 @@ void VisualPanel::sync(bool readOnly)
             refresh();
             return;
         }
-        if (!gesture_.preview.empty() || tools_.dragging || tools_.creating) cancel();
+        if (!gesture_.preview.empty() || tools_.dragging || tools_.creating) interrupt();
         inputs_ = std::move(inputs);
         auto next = specialised() ? subject_.read(owner_,doc_->path) : read_(owner_,doc_->path);
         if (specialised()) {
