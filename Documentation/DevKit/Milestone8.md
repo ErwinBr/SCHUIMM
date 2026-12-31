@@ -1,0 +1,78 @@
+# Milestone 8 roadmap: Animation Studio
+
+Milestone 8 adds visual authoring of spritesheets, frame animations, rigs and keyframe clips to the [DevKit](Architecture.md). It is an authoring milestone. The runtime keeps its formats and playback, apart from the individual grid pivots of Part I.
+
+| Part | Scope | Status |
+| --- | --- | --- |
+| I | Animation Foundations and Spritesheet Editor | Complete ([guide](Spritesheets.md)) |
+| II | Traditional Sprite Animation Editor | Planned |
+| III | Rig Editor | Planned |
+| IV | Keyframe Animation Editor | Planned |
+| V | Integration and Advanced Workflows | Planned |
+
+## Part I — Animation Foundations and Spritesheet Editor
+
+- Shared animation authoring foundations.
+- Visual spritesheet editing.
+- Multiple texture pages.
+- Grid-based and manually defined sprites.
+- Sprite rectangles, names and pivots.
+- Individual grid sprite pivot overrides.
+
+## Part II — Traditional Sprite Animation Editor
+
+- Reusable timeline infrastructure.
+- Visual exposure and frame sequence editing.
+- FPS and frame holds.
+- Playback, scrubbing and preview ranges.
+- Onion skinning.
+- Animation event authoring.
+
+## Part III — Rig Editor
+
+- Hierarchical node authoring.
+- Rest pose editing.
+- Artwork assignment and visual transforms.
+- Reparenting that preserves local transforms only.
+- Integrated hierarchy and draw-order management.
+- No separate draw-order view.
+
+## Part IV — Keyframe Animation Editor
+
+- Compatible preview rig selection.
+- Property tracks and keyframes.
+- Continuous and discrete property editing.
+- Runtime interpolation modes.
+- Explicit keyframing and optional Auto Key.
+- Temporary pose editing.
+- Onion skinning and animation events.
+- No automatic closing-pose or loop generation.
+
+## Part V — Integration and Advanced Workflows
+
+- Combined clip previews.
+- Cross-resource reference management.
+- Complete actor and animation editor integration.
+- End-to-end authoring, build, playtest and export verification.
+- Final documentation and regression testing.
+
+## Agreed decisions
+
+- Grid sprites have individual pivots without conversion to manual sprites.
+- Rig reparenting preserves local transforms only.
+- Hierarchy and draw order share one workspace.
+- Designers author looping. The editor adds no closing pose.
+
+## Outside Milestone 8
+
+- Automatic atlas generation or packing.
+- Automatic image splitting and trimming.
+- Automatic sprite detection from transparency.
+- Painting tools.
+- Mesh deformation, inverse kinematics and node constraints.
+- Animation state machines, blending and crossfading.
+- Bezier curves.
+- External format importers.
+- Audio waveform tracks.
+- Designer-facing runtime seeking.
+- Visual cutscene sequencing.

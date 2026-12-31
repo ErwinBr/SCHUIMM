@@ -343,7 +343,7 @@ height at least 1) and its pivot (a point).
 
 - A **spritesheet** is its `pages` (name, image, size: the image header's width and height,
   sorted by name) and its `sprites` (name, page index, resolved sprite, sorted by name). Grids
-  are already expanded into named sprites.
+  are already expanded into named sprites with their resolved pivots.
 - A **rig** is its `nodes` in declaration order (name; optional parent as a node index; optional
   resolved rest sprite; the rest pose: position, rotation, scale, opacity, tint as three factors,
   visible, flip_x, flip_y, draw_order), then the sorted paths of the spritesheets and images it

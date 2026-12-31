@@ -24,6 +24,7 @@ public:
     bool available(int id) const;
     bool compositionSmoke(int& stage);
     bool designSmoke(int& stage, bool failure, bool& done);
+    bool sheetSmoke(int& stage, bool& done);
     bool buildSmoke(int& stage, bool actor, bool compileOnly, bool& done);
     bool command(int id);
     bool release();
@@ -75,13 +76,13 @@ private:
     void findFiles();
     void related();
     wxPropertyGrid* fields_ = nullptr;
-    VisualPanel::ChangeField commitField_;
+    DesignView::ChangeField commitField_;
     std::weak_ptr<schuimm::editor::Document> inspected_;
     schuimm::editor::visual::Keys inspectedKeys_;
     std::string inspectedNode_;
     std::uint64_t inspectedRevision_ = 0;
     bool changingField_ = false, writable_ = false;
-    void showFields(VisualPanel* visual);
+    void showFields(DesignView* visual);
     wxTextCtrl *inspector_ = nullptr, *problems_ = nullptr;
     using Kind = schuimm::editor::Kind;
     struct Target {
@@ -115,6 +116,7 @@ private:
     void highlight(Explorer& side, bool reveal);
     Target counterpart(const Explorer& side) const;
     void revealIn(Explorer& side);
+    bool inProject(const std::string& path) const; // Has a row in Project Explorer.
     bool inFiles() const { return source_ == &files_; }
     void revealEdits();
     void openEntry();

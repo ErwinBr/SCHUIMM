@@ -24,7 +24,7 @@ engine class rather than to what a game sees, the class is named.
 
 * [Visual authoring](../DevKit/VisualAuthoring.md) edits room geometry in the ordinary canvas. Camera view is for inspection. Use the preview fields there for numeric camera movement. Placement-specific hit areas are editable. Actor speech, approach directions and perspective participation come from the reusable actor resource.
 * Navigation tests calculate a path without simulating walking or dispatching scripts. Use playtesting for gameplay picking and speech. Map overlays use a 48 by 48 sample grid. Appearance evaluation uses the original map. Missing or invalid maps use a neutral preview until repaired. Images are selected from assets and painted externally.
-* Definition previews use existing clips and rigs. They show movement animations in place and local speech anchors. Use playtesting for path traversal, gameplay picking, speech placement against screen edges and scripts. Repair malformed definitions in Properties or JSON. Visual sprite, rig and clip authoring is planned for Milestone 8.
+* Definition previews use existing clips and rigs. They show movement animations in place and local speech anchors. Use playtesting for path traversal, gameplay picking, speech placement against screen edges and scripts. Repair malformed definitions in Properties or JSON. Spritesheets have a [visual editor](../DevKit/Spritesheets.md#limitations). Rig and clip editors follow in later parts of [Milestone 8](../DevKit/Milestone8.md).
 * Audio inspection reads up to 32 MiB for WAV and 128 MiB of compressed Vorbis data. Playback needs a usable output device. Texture and font limits apply separately to each tab. Closing unused tabs reduces memory pressure.
 * Interface previews use an explicit inclusion order for equal stacking values and a room's initial camera. Scripts, transitions and inventory logic require playtesting. Each tab can show one sample per item resource. Object samples use the object ID and can disappear on rename or reappear on ID reuse. Clear samples before repurposing IDs. The artwork budget applies per tab. Inventory resource, reusable actor and media authoring remain later stages. Animation timelines belong to Milestone 8.
 
@@ -284,7 +284,8 @@ See [Actors.md](Actors.md) and [Animation.md](Animation.md).
   timeline frames. Animation time is rounded to the nearest flick (1/705 600 000 s) once per
   update: exact for every common update rate, at most half a flick per update otherwise (at
   most about 2.55 ms per hour at 1000 irregular updates a second).
-* [Spritesheets](Sprites.md) are authored by hand or by an external tool: the engine does not
+* [Spritesheets](Sprites.md) use artwork as supplied: neither the engine nor the DevKit does
+  automatic work on it. They do not
   pack atlases, split oversized pages or trim artwork. A page larger than the GPU's maximum
   texture size loads (only its header is read) but fails when its texture is created, with the
   page's path in the error. Every page is a separate texture; sprites on different pages still

@@ -12,6 +12,7 @@
 #include "Adventure/GameRecords.h"
 #include "Adventure/GameSession.h"
 #include "Adventure/RuntimeManifest.h"
+#include "Animation/AnimationRecords.h"
 #include "Animation/KeyframeClipBinary.h"
 #include "Core/Common/StringBuilder.h"
 #include "Core/Image/Image.h"
@@ -292,6 +293,63 @@ SCHUIMM_TEST(CompiledAssets_SpriteSheetEditInvalidatesTheClipsUsingIt)
     CHECK(moved.converted == expected);
     CHECK_EQ(moved.report.reused, demoResourceCount - expected.size());
     CHECK(*fs::readFile(scratch.output("talk")) != *talkBefore);
+}
+
+// An individual grid pivot reaches every compiled user of the sprite, and only those: the sheet, a
+// rig's rest sprite, a keyframe clip's sprite and a traditional animation's frame.
+SCHUIMM_TEST(CompiledAssets_GridPivotEditReachesEveryConsumer)
+{
+    const Scratch scratch("compiled-pivots");
+    const std::string cook = scratch.asset("Actors/Cook/cook.anim.json");
+    edit(cook, R"("spritesheets": {)", R"("spritesheets": { "p": "Actors/Puppet/puppet.sprites.json",)");
+    edit(cook, R"("clips": {)", R"("clips": { "stride": { "fps": 2, "loop": true, "frames": [
+        { "sheet": "p", "sprite": "legs_stand" }, { "sheet": "p", "sprite": "legs_stride_a" } ] },)");
+    REQUIRE(build(scratch.assets, scratch.cache).status.has_value());
+
+    const auto pivots = [&](Vec2 stand, Vec2 stride) {
+        const auto sheet = animation::decodeSpriteSheetRecord(
+            fileBytes(path::join(scratch.cache, "Output/Actors/Puppet/puppet.spritesb")), "sheet");
+        const auto rig = animation::decodeRigRecord(
+            fileBytes(path::join(scratch.cache, "Output/Actors/Puppet/puppet.rigb")), "rig");
+        const auto anim = animation::decodeAnimationRecord(
+            fileBytes(path::join(scratch.cache, "Output/Actors/Cook/cook.animb")), "anim");
+        const auto walk = animation::decodeKeyframeClipBinary(fileBytes(scratch.published("walk")), "walk");
+        REQUIRE(sheet.has_value() && rig.has_value() && anim.has_value() && walk.has_value());
+        CHECK(sheet->find("legs_stand")->sprite.pivot == stand);
+        CHECK(sheet->find("legs_stride_a")->sprite.pivot == stride);
+        const auto node = rig->findNode("legs");
+        REQUIRE(node.has_value());
+        CHECK(rig->nodes[*node].restSprite == sheet->find("legs_stand")->sprite);
+        const auto clip = std::find_if(anim->clips.begin(), anim->clips.end(),
+                                              [](const animation::AnimationClip& c) { return c.name == "stride"; });
+        REQUIRE(clip != anim->clips.end() && clip->frames.size() == 2);
+        CHECK(clip->frames[0].sprite == sheet->find("legs_stand")->sprite);
+        CHECK(clip->frames[1].sprite == sheet->find("legs_stride_a")->sprite);
+        CHECK(std::find(walk->sprites.begin(), walk->sprites.end(), sheet->find("legs_stride_a")->sprite) != walk->sprites.end());
+    };
+    pivots({9, 16}, {9, 16});
+
+    const std::string sheet = scratch.asset(puppetSheet);
+    edit(sheet, R"("pivot": [9, 16],)", R"("pivot": [9, 16], "pivots": { "legs_stride_a": [-3, 21.5] },)");
+    const BuildOutcome changed = build(scratch.assets, scratch.cache);
+    REQUIRE(changed.status.has_value());
+    CHECK(changed.converted.contains(puppetSheet));
+    CHECK(changed.converted.contains(puppetRig));
+    CHECK(changed.converted.contains("Actors/Cook/cook.anim.json"));
+    CHECK(changed.converted.contains("Actors/Puppet/walk.clip.json"));
+    CHECK(!changed.converted.contains("Actors/Cook/cook.sprites.json"));
+    pivots({9, 16}, {-3, 21.5f});
+
+    // An unchanged build reuses everything; another override value is noticed again.
+    CHECK(build(scratch.assets, scratch.cache).converted.empty());
+    edit(sheet, "[-3, 21.5]", "[-3, 22]");
+    CHECK(build(scratch.assets, scratch.cache).converted.contains(puppetRig));
+    pivots({9, 16}, {-3, 22});
+
+    // An override of an unknown cell fails the build and keeps the published output.
+    edit(sheet, R"("legs_stride_a": [)", R"("torso": [)");
+    CHECK(!build(scratch.assets, scratch.cache).status.has_value());
+    pivots({9, 16}, {-3, 22});
 }
 
 // Rigs are not clip dependencies: a rig edit converts only the rig and reuses every clip, but

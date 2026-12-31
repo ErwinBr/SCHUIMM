@@ -829,3 +829,7 @@ embedded preview and [interface authoring](../DevKit/Testing.md#interface-author
 ### Milestone 7 visual authoring
 
 Run the [DevKit definition checks](../DevKit/Testing.md#definition-checks) alongside room, geometry, environment and interface tests. Compare actor placements and item cursor behaviour with the running game.
+
+### Milestone 8 spritesheet editor
+
+Run the [spritesheet checks](../DevKit/Testing.md#spritesheet-checks) on a copy of ActorDemo.

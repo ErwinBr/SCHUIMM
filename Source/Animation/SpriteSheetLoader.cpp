@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -96,7 +98,8 @@ private:
     Status readGrid(const Json& value, const std::string& path)
     {
         SCHUIMM_JSON_TRY(readJsonObject(value, path));
-        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"page", "origin", "cell_size", "columns", "rows", "spacing", "pivot", "names"}));
+        SCHUIMM_JSON_TRY(onlyKnown(value, path, {"page", "origin", "cell_size", "columns", "rows", "spacing", "pivot",
+                                                "pivots", "names"}));
         const Json* field = nullptr;
         SCHUIMM_JSON_TRY(required(value, path, "page", field));
         std::size_t page = 0;
@@ -141,6 +144,10 @@ private:
             return fail(namesPath, concat("expected ", cells, " names (", columns, " columns x ", rows,
                                           " rows; null for an unused cell), found ", field->size()));
         }
+        std::map<std::string, Vec2, std::less<>> pivots;
+        if (const Json* own = optional(value, "pivots")) {
+            SCHUIMM_JSON_TRY(readCellPivots(*own, member(path, "pivots"), *field, pivots));
+        }
         for (int row = 0; row < rows; ++row) {
             for (int column = 0; column < columns; ++column) {
                 const std::size_t index = static_cast<std::size_t>(row) * static_cast<std::size_t>(columns) +
@@ -150,8 +157,36 @@ private:
                 const std::string namePath = element(namesPath, index);
                 const RectI source{originX + column * (cellWidth + spacingX), originY + row * (cellHeight + spacingY),
                                    cellWidth, cellHeight};
-                SCHUIMM_JSON_TRY(addSprite(name, namePath, page, source, pivot));
+                // addSprite reports a name that is not a string.
+                const auto own = name.is_string() ? pivots.find(name.get_ref<const std::string&>()) : pivots.end();
+                SCHUIMM_JSON_TRY(addSprite(name, namePath, page, source, own == pivots.end() ? pivot : own->second));
             }
+        }
+        return {};
+    }
+
+    // The pivots of individual cells, by sprite name. Every key names a cell of this grid: a name
+    // of another grid, of a manual sprite or of nothing is an error.
+    Status readCellPivots(const Json& value, const std::string& path, const Json& names,
+                          std::map<std::string, Vec2, std::less<>>& out) const
+    {
+        SCHUIMM_JSON_TRY(readJsonObject(value, path));
+        std::set<std::string_view> cells;
+        for (const Json& name : names) {
+            if (name.is_string()) cells.insert(name.get_ref<const std::string&>());
+        }
+        for (const auto& item : value.items()) {
+            const std::string pivotPath = member(path, item.key());
+            if (!json::isValidIdentifier(item.key())) {
+                return fail(pivotPath, concat("invalid sprite name '", item.key(),
+                                              "' (letters, digits and '_' only, not starting with a digit)"));
+            }
+            if (!cells.contains(item.key())) {
+                return fail(pivotPath, concat("no cell of this grid is named '", item.key(), "'"));
+            }
+            Vec2 pivot{};
+            SCHUIMM_JSON_TRY(readPoint(item.value(), pivotPath, pivot));
+            out.emplace(item.key(), pivot);
         }
         return {};
     }

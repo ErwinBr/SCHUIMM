@@ -310,13 +310,6 @@ void VisualPanel::roomAction(Action action)
         if (result) { select(*result->begin()); picked_(); }
     }
 }
-void VisualPanel::Command::append(wxMenu& menu) const
-{
-    auto* item=menu.Append(wxID_ANY,label);
-    item->Enable(enabled);
-    menu.Bind(wxEVT_MENU,[invoke=run](wxCommandEvent&) { invoke(); },item->GetId());
-}
-
 void VisualPanel::pointCommands(Commands& out,const Shape& shape,const wxString& section)
 {
     if (shape.inherited || shape.rectangle || shape.points.size()<2 ||
@@ -355,7 +348,7 @@ void VisualPanel::pointCommands(Commands& out,const Shape& shape,const wxString&
         out.push_back({"Delete Point",[modify]{modify(true);},allowed && count>(shape.closed()?3:2),section,false});
 }
 
-VisualPanel::Commands VisualPanel::commands(const std::string& group,bool toolbar)
+Commands VisualPanel::commands(const std::string& group,bool toolbar)
 {
     Commands out;
     auto& t=tools_;

@@ -56,7 +56,11 @@ Shape shapeOf(const json::Json&, ShapeKind);
 std::string memberName(ShapeKind);
 // Explorer keys are editor-only. Point rows are materialised on expansion.
 enum class NodeKind { Environment, Camera, Perspective, Lighting, Linear, Texture, Light,
-                      Collection, Element, Geometry, Point, ScalePoint };
+                      Collection, Element, Geometry, Point, ScalePoint,
+                      SheetPage, SheetGrid, SheetCell, SheetSprite };
+inline constexpr auto sheetPages="/pages";
+inline constexpr auto sheetGrids="/grids";
+inline constexpr auto sheetSprites="/sprites";
 inline constexpr auto cameraNode="/environment/camera";
 inline constexpr auto perspectiveNode="/environment/perspective";
 inline constexpr auto lightingNode="/environment/lighting";

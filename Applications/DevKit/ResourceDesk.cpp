@@ -1,5 +1,7 @@
 #include "Resource/Image/ImageEncoder.h"
 #include "ResourceDesk.h"
+#include "SheetDialogs.h"
+#include "VisualPanel.h"
 #include "Properties.h"
 #include <wx/choicdlg.h>
 #include "Platform/FileSystem/FileSystem.h"
@@ -22,6 +24,8 @@ namespace kit {
 using namespace schuimm;
 using namespace schuimm::editor;
 namespace {
+// Smoke tests only: the canvas of a room, an interface or a definition.
+VisualPanel* scenePanel(DocumentPage* page) { return static_cast<VisualPanel*>(page->visual); }
 enum Action {
     SaveAll = wxID_HIGHEST + 100, CloseOthers, CloseAll, Jump, OpenResource, ElementProperties, TransformSelection, NewTyped, RegisterExisting, RefreshIndex, NewFolder, NewResource, Import, ImportFolder,
     Rename, MoveResource, Duplicate, Delete, Register, Unregister, External, PhysicalView, ProjectView, Reveal, Resolve, Repair, Recover,
@@ -187,7 +191,7 @@ void ResourceDesk::connect(wxTextCtrl* inspector, wxTextCtrl* problems, wxTextCt
     problems_->Bind(wxEVT_LEFT_DCLICK, [this](wxMouseEvent&) { showProblem(); });
 }
 
-void ResourceDesk::showFields(VisualPanel* visual)
+void ResourceDesk::showFields(DesignView* visual)
 {
     if (!fields_ || changingField_) return;
     const bool same = visual && inspectedNode_==visual->nodeKey() && inspected_.lock() == active()->doc && inspectedKeys_ == visual->selected() &&
@@ -702,7 +706,7 @@ bool ResourceDesk::resourceAvailable(int id) const
                active()->visual->canEdit();
     if (id == OpenResource) return editable(name) || file.kind==Kind::Image || file.kind==Kind::Audio || file.kind==Kind::Font;
     if (id == PhysicalView) return !inFiles();
-    if (id == ProjectView) return inFiles() && ((file.reachable && file.kind <= Kind::Script) || declarations_.contains(name));
+    if (id == ProjectView) return inFiles() && (inProject(name) || declarations_.contains(name));
     // A named declaration is a property of a game, never a file operation on that game.
     if (!selected_.property.empty()) return false;
     switch (id) {
@@ -936,6 +940,10 @@ void ResourceDesk::operation(int id)
         auto contents = initialSource(kind, identifier);
         if (kind==Kind::Actor || kind==Kind::Item || kind==Kind::Interface || kind==Kind::Room) {
             auto initial=createDefinition(this,*session_,kind,file,identifier);
+            if (!initial) return;
+            contents=*initial;
+        } else if (kind == Kind::Sheet) {
+            auto initial=createSheet(this,*session_);
             if (!initial) return;
             contents=*initial;
         } else if (kind != Kind::Script) {
@@ -1514,7 +1522,7 @@ bool kit::ResourceDesk::designSmoke(int& stage, bool failure, bool& done)
         if (flags_->GetSize().x <= 0 || flags_->ClientToScreen(wxPoint(flags_->GetSize().x,0)) != corner)
             return false;
     }
-    if (!page || !page->designing() || !page->visual->smoke(stage)) return false;
+    if (!page || !page->designing() || !scenePanel(page)->smoke(stage)) return false;
     if (before == stage) return true;
     if (stage == 2) {
         const auto edited = page->doc->text;
@@ -1549,7 +1557,7 @@ bool kit::ResourceDesk::compositionSmoke(int& stage)
             auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
             if (!page || page->doc->path != "Rooms/Kitchen.room.json") continue;
             if (!page->visual || page == active() ||
-                !page->visual->resumeSmoke([this,i] { book_->SetSelection(i); })) return false;
+                !scenePanel(page)->resumeSmoke([this,i] { book_->SetSelection(i); })) return false;
             ++stage;
             return true;
         }
@@ -1606,14 +1614,14 @@ bool kit::ResourceDesk::compositionSmoke(int& stage)
             if (!change("channels",wxVariant(wxString("face arm")),"/channels",{"face","arm"}) ||
                 !change("finish/pulse",wxVariant(2L),"/animations/pulse/on_finish","release")) return false;
         }
-        if (!page->visual->interfaceSmoke(true)) return false;
+        if (!scenePanel(page)->interfaceSmoke(true)) return false;
         ++stage;
     } else if (stage>=15 && stage<=18) {
         static constexpr const char* names[]={"Actors/Strider/strider.actor.json","Actors/Puppet/puppet.actor.json",
                                              "Items/Coins.item.json","Items/Orb/Orb.item.json"};
         auto* page=show(names[stage-15]);
         if (!page || !page->designing() || page->doc->modified()) return false;
-        if (!page->visual->mediaReady(stage)) return true;
+        if (!scenePanel(page)->mediaReady(stage)) return true;
         visualSelection();
         if (!fields_->GetPropertyByName("name") || !fields_->ChangePropertyValue("name",wxVariant(wxString("Changed name"))) ||
             !page->doc->modified() || !session_->undo() || page->doc->modified()) return false;
@@ -1634,11 +1642,11 @@ bool kit::ResourceDesk::compositionSmoke(int& stage)
         if (stage==19) {
             if (!fields_->GetPropertyByName("size")) return false;
             ++stage;
-        } else if (page->visual->mediaReady(stage)) ++stage;
+        } else if (scenePanel(page)->mediaReady(stage)) ++stage;
     } else if (stage>=20) {
         auto* page=active();
         if (!page || !page->designing() || page->doc->modified()) return false;
-        if (!page->visual->mediaReady(stage)) return true;
+        if (!scenePanel(page)->mediaReady(stage)) return true;
         if (stage==20) page->visual->select("/cursors/0/id");
         if (stage==21) page->visual->select("/cursors/2/id");
         if (stage==22) page->visual->inspectMedia("Items/coins.png");
@@ -1654,8 +1662,8 @@ bool kit::ResourceDesk::compositionSmoke(int& stage)
         }
         ++stage;
     } else if (stage==14) {
-        if (active() && active()->visual && active()->visual->interfaceSmoke(false)) ++stage;
-    } else if (active() && active()->visual && active()->visual->appearanceReady(stage == 3)) {
+        if (active() && active()->visual && scenePanel(active())->interfaceSmoke(false)) ++stage;
+    } else if (active() && active()->visual && scenePanel(active())->appearanceReady(stage == 3)) {
         ++stage;
     }
     return true;

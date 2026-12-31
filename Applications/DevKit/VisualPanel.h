@@ -1,4 +1,5 @@
 #pragma once
+#include "DesignView.h"
 #include "RoomTools.h"
 #include "Editor/Definitions.h"
 #include "RecordingPreview.h"
@@ -6,17 +7,18 @@
 #include "Canvas.h"
 #include <chrono>
 #include "Design.h"
+#include "ToolRow.h"
 #include "Editor/Visual.h"
 #include "Editor/Preferences.h"
 
 #include <wx/tglbtn.h>
 class wxPropertyGrid;
 namespace kit {
-struct RoomClipboard;
+struct Artwork;
 std::shared_ptr<RoomClipboard> makeRoomClipboard();
 // The controller supplies an authored projection. The canvas owns navigation,
 // input, transient transforms and overlays, never an independent document.
-class VisualPanel final : public wxPanel {
+class VisualPanel final : public DesignView {
 public:
     using Scene = schuimm::editor::visual::Scene;
     using Document = schuimm::editor::Document;
@@ -27,47 +29,42 @@ public:
                 schuimm::editor::VisualPreferences& settings, Adapter read,
                 std::function<void()> changed, std::function<void()> picked);
     ~VisualPanel() override;
-    void sync(bool readOnly);
-    void cancel();
-    // Stop a pointer gesture without discarding a shape being drawn.
-    void interrupt();
-    bool drawing() const { return tools_.creating; }
-    void undoPoint();
-    void suspend();
-    void resume();
+    void sync(bool readOnly) override;
+    void cancel() override;
+    void interrupt() override;
+    bool drawing() const override { return tools_.creating; }
+    void undoPoint() override;
+    void suspend() override;
+    void resume() override;
     bool resumeSmoke(const std::function<void()>& activate);
-    void select(const std::string& key, bool toggle = false);
-    std::string primary() const;
-    std::string nodeKey() const;
-    bool treeKey(int key,bool command);
-    const auto& selected() const { return selection_.selected; }
-    wxString properties() const;
-    bool canModifyEntries() const;
-    bool navigateGeometry(const std::string& pointer);
-    bool specialised() const { return visual::definition(schuimm::editor::classify(doc_->path)); }
-    void inspectMedia(const std::string&);
-    std::function<void(const std::string&)> openAsset;
-    std::function<void(const std::string&)> behaviour;
-    bool canEdit() const { return !specialised() && nodeKey()==primary() && !tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && !readOnly_ && !failed_ && selection_.common(scene_).numeric(); }
-    int flag(const std::string& key, bool lock) const;
-    void toggleFlag(const std::string& key, bool lock);
-    using ChangeField = std::function<void(const std::string&,const wxVariant&)>;
-    ChangeField inspect(wxPropertyGrid& grid);
-    auto revision() const { return generation_; }
-    void edit();
-    bool ownsFocus() const { return wxWindow::FindFocus() == canvas_; }
-    void transfer(bool paste) { if (!specialised()) perform(paste ? Action::Paste : Action::Copy); }
-    std::shared_ptr<RoomClipboard> clipboard;
-    void menu(wxMenu& target, std::string group = {});
-    bool drop(const std::string& path, wxPoint screen, std::uint64_t revision);
+    void select(const std::string& key, bool toggle = false) override;
+    std::string primary() const override;
+    std::string nodeKey() const override;
+    bool treeKey(int key,bool command) override;
+    const visual::Keys& selected() const override { return selection_.selected; }
+    wxString properties() const override;
+    bool canModifyEntries() const override;
+    bool navigateGeometry(const std::string& pointer) override;
+    bool specialised() const override { return visual::definition(schuimm::editor::classify(doc_->path)); }
+    void inspectMedia(const std::string&) override;
+    bool canEdit() const override { return !specialised() && nodeKey()==primary() && !tools_.cameraView && tools_.mode==RoomTools::Mode::Artwork && !readOnly_ && !failed_ && selection_.common(scene_).numeric(); }
+    int flag(const std::string& key, bool lock) const override;
+    void toggleFlag(const std::string& key, bool lock) override;
+    ChangeField inspect(wxPropertyGrid& grid) override;
+    std::uint64_t revision() const override { return generation_; }
+    void edit() override;
+    bool ownsFocus() const override { return wxWindow::FindFocus() == canvas_; }
+    void transfer(bool paste) override { if (!specialised()) perform(paste ? Action::Paste : Action::Copy); }
+    void menu(wxMenu& target, std::string group = {}) override;
+    bool drop(const std::string& path, wxPoint screen, std::uint64_t revision) override;
     void addElement(std::string group, schuimm::editor::visual::Form form,
                     std::string source = {}, std::optional<Vec2> point = {});
-    std::vector<schuimm::editor::Problem> diagnostics() const;
+    std::vector<schuimm::editor::Problem> diagnostics() const override;
     bool appearanceReady(bool rig);
     bool interfaceSmoke(bool setup);
     bool mediaReady(int stage);
     bool smoke(int& stage);
-    bool unavailable() const { return failed_; }
+    bool unavailable() const override { return failed_; }
 private:
     std::string declarationID_;
     RoomTools tools_;
@@ -81,15 +78,6 @@ private:
 
     void resetRoom();
     void setScale(const visual::RoomEdit&,const schuimm::json::Json&);
-    struct Command {
-        wxString label;
-        std::function<void()> run;
-        bool enabled;
-        wxString section;
-        bool toolbar;
-        void append(wxMenu&) const;
-    };
-    using Commands = std::vector<Command>;
     Commands commands(const std::string& group, bool toolbar);
     void environmentCommands(Commands&,bool toolbar);
     void pointCommands(Commands&,const visual::Shape&,const wxString& section);
@@ -98,10 +86,7 @@ private:
     wxBoxSizer* firstRow_ = nullptr;
     wxButton* moreView_ = nullptr;
     wxBoxSizer* secondRow_ = nullptr;
-    wxBoxSizer* actions_ = nullptr;
-    wxButton* more_ = nullptr;
-    std::vector<wxButton*> slots_;
-    Commands current_;
+    std::unique_ptr<ActionRow> actions_;
     visual::DefinitionView subject_;
     std::unique_ptr<RecordingPreview> audio_;
     std::string audioFile_,pixelInfo_;
@@ -123,7 +108,6 @@ private:
     Vec2 sceneStart_{};
     bool movingScene_=false,testingPick_=false;
     std::string pickAt(Vec2) const;
-    std::size_t visible_ = 0;
     std::vector<std::pair<wxToggleButton*,bool*>> visibility_,effects_;
     std::string folder_;
     bool showingOverlays() const { return overlays_ || tools_.mode!=RoomTools::Mode::Artwork; }
@@ -138,7 +122,6 @@ private:
     void applySetting(schuimm::Status,std::string target={});
     ChangeField geometryFields(wxPropertyGrid&,const visual::Shape* shape=nullptr);
     ChangeField environmentFields(wxPropertyGrid&,const visual::RoomNode&);
-    struct Artwork;
     std::shared_ptr<Artwork> art_;
     Session& owner_;
     std::shared_ptr<Document> doc_;

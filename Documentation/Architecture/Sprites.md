@@ -70,6 +70,7 @@ downstream distinguishes them.
             "rows": 2,
             "spacing": [0, 0],
             "pivot": [32, 128],
+            "pivots": { "run_02": [30, 126] },
             "names": [
                 "walk_01", "walk_02", "walk_03", "walk_04",
                 "run_01", "run_02", null, null
@@ -135,7 +136,8 @@ A grid cuts a regular area of a page into equal cells:
 | `cell_size` | `[width, height]`, **required** | integers from 1 |
 | `columns`, `rows` | integer, **required** | from 1; at most 16 384 cells per grid |
 | `spacing` | `[x, y]` | integers from 0, default `[0, 0]`: the gap between neighbouring cells |
-| `pivot` | `[x, y]` | default `[0, 0]`; every cell's pivot, relative to the cell |
+| `pivot` | `[x, y]` | default `[0, 0]`; the pivot of every cell without its own, relative to the cell |
+| `pivots` | object | optional; individual pivots `[x, y]` by the sprite name of a cell of this grid |
 | `names` | array, **required** | exactly `columns × rows` entries: a sprite name, or `null` for an unused cell |
 
 Cells are numbered **row-major**: left to right along the first row, then the next row down. The
@@ -145,6 +147,12 @@ cell in column `c` and row `r` (both from 0) is entry `r × columns + c` of `nam
 x = origin.x + c × (cell_size.width + spacing.x)
 y = origin.y + r × (cell_size.height + spacing.y)
 ```
+
+`pivots` is sparse: list only the cells that differ from the grid's `pivot`. An individual pivot
+replaces the shared one completely. It is relative to the cell and follows the same rules as any
+other pivot, so it may lie outside the cell. A key that does not name a cell of the same grid is
+an error, which catches a renamed or unused cell. As with every optional property, `null` means
+that `pivots` is absent.
 
 Every cell must lie inside the page. A grid's cells become ordinary sprites when the sheet is
 loaded; nothing about grids remains at run time.
@@ -190,6 +198,7 @@ Actors/Hero/hero.sprites.json: grids[0].names: expected 8 names (4 columns x 2 r
 Actors/Hero/hero.sprites.json: grids[1].names[0]: duplicate sprite 'walk_01' (first defined by grids[0].names[0])
 Actors/Hero/hero.sprites.json: grids[0]: the grid's cells reach [257, 64], outside page 'front' (256x128)
 Actors/Hero/hero.sprites.json: sprites.hand.page: unknown page 'side'
+Actors/Hero/hero.sprites.json: grids[0].pivots.jump_01: no cell of this grid is named 'jump_01'
 ```
 
 How the checks work:
@@ -232,11 +241,14 @@ header, so:
 Loaded sheets are immutable and shared through `shared_ptr`. Tests decode them with
 `decodeSpriteSheet` and a fake image-size function.
 
+Sheets are edited visually in the [DevKit](../DevKit/Spritesheets.md).
+
 ## Tests
 
 `Tests/Animation/SpriteSheetTests.cpp` covers:
 - single-page and multi-page sheets;
 - grid geometry (origin, spacing, row-major order, unused cells);
+- individual grid pivots, their fallback and their validation;
 - mixed and packed sheets;
 - shared page images;
 - every validation rule, including overflow and the count limits;

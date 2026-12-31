@@ -1,4 +1,5 @@
 #include "ResourceDesk.h"
+#include "Editor/Sheets.h"
 #include "Platform/FileSystem/Path.h"
 
 #include <wx/artprov.h>
@@ -271,7 +272,7 @@ void ResourceDesk::flagRows(wxDC* dc, wxPoint point, bool click)
             group != visual::regions && group != visual::walks) continue;
         if (key == group && !tree->ItemHasChildren(item)) continue;
         if (key!=group && key.find('/',group.size()+1)!=std::string::npos) continue;
-        VisualPanel* visual = nullptr;
+        DesignView* visual = nullptr;
         for (std::size_t i = 0; i < book_->GetPageCount(); ++i) {
             auto* page = dynamic_cast<DocumentPage*>(book_->GetPage(i));
             if (page && page->doc->path == row->target.path) { visual = page->visual; break; }
@@ -427,10 +428,11 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
         }
         wxMenu menu;
         contextMenu(menu);
-        if (&side == &project_ && visual::visualDocument(classify(selected_.path))) {
+        if (&side == &project_ && (visual::visualDocument(classify(selected_.path)) || classify(selected_.path)==Kind::Sheet)) {
             menu.AppendSeparator();
             if (selected_.property.empty()) {
-                auto* command = menu.Append(wxID_ANY,classify(selected_.path)==Kind::Interface ? "Interface Actions..." : "Add Room Element...");
+                auto* command = menu.Append(wxID_ANY,classify(selected_.path)==Kind::Sheet ? "Spritesheet Actions..." :
+                    classify(selected_.path)==Kind::Interface ? "Interface Actions..." : "Add Room Element...");
                 menu.Bind(wxEVT_MENU,[this,name=selected_.path](wxCommandEvent&) {
                     if (auto* current = show(name); current && current->visual) {
                         current->design();
@@ -541,10 +543,20 @@ void ResourceDesk::highlight(Explorer& side, bool reveal)
     updating_ = wasUpdating;
 }
 
+bool ResourceDesk::inProject(const std::string& path) const
+{
+    const auto it=session_->index().find(path);
+    if (it==session_->index().end() || it->second.kind>Kind::Script) return false;
+    const auto kind=it->second.kind;
+    // A spritesheet is made before the animations that use it, so it is always listed. A new actor
+    // or item is listed while it is open.
+    return it->second.reachable || kind==Kind::Sheet ||
+        ((kind==Kind::Actor || kind==Kind::Item) && session_->documents().contains(path));
+}
 bool ResourceDesk::roomChild() const
 {
     const auto kind=classify(selected_.path);
-    return !selected_.property.empty() && (visual::visualDocument(kind) || kind==Kind::Actor || kind==Kind::Item);
+    return !selected_.property.empty() && kind!=Kind::Game && visual::hasChildren(kind);
 }
 
 void ResourceDesk::markSelection()
@@ -624,9 +636,7 @@ void ResourceDesk::revealIn(Explorer& side)
 
 void ResourceDesk::select(const std::string& name, const std::string& pointer)
 {
-    const auto it = session_->index().find(name);
-    source_ = it != session_->index().end() && it->second.reachable && it->second.kind <= Kind::Script
-        ? &project_ : &files_;
+    source_ = inProject(name) ? &project_ : &files_;
     visualOwner_.reset();
     selected_ = {name, pointer};
     updateTree();
@@ -668,9 +678,7 @@ void ResourceDesk::updateTree()
         }
     }
     if (session_ && !inFiles() && selected_.property.empty() && !selected_.path.empty()) {
-        auto it = session_->index().find(selected_.path);
-        if (it != session_->index().end() && !it->second.reachable &&
-            !(visual::definition(it->second.kind) && session_->documents().contains(selected_.path))) source_ = &files_;
+        if (session_->index().contains(selected_.path) && !inProject(selected_.path)) source_ = &files_;
     }
     rebuild(project_);
     rebuild(files_);
@@ -735,12 +743,11 @@ void ResourceDesk::rebuild(Explorer& side)
             }
         }
         const auto kind = entry.kind;
-        const bool editingDefinition=(kind==Kind::Actor || kind==Kind::Item) && session_->documents().contains(name);
-        if (!physical && ((!entry.reachable && !editingDefinition) || kind > Kind::Script)) continue;
+        if (!physical && !inProject(name)) continue;
         const auto label = physical ? path::fileName(name) : logicalName(name, kind, model);
         if (physical && kind != Kind::Folder && (label == ".DS_Store" || label == "Thumbs.db" || label == "desktop.ini"))
             continue;
-        if (!physical && (visual::visualDocument(kind) || kind==Kind::Actor || kind==Kind::Item)) {
+        if (!physical && kind!=Kind::Game && visual::hasChildren(kind)) {
             roomRevisions_[name] = sourceRevision(session_->source(name));
             const bool match = filter.empty() || text(label + " " + name).Lower().Contains(filter);
             wxTreeItemId resource;
@@ -753,7 +760,9 @@ void ResourceDesk::rebuild(Explorer& side)
                 continue;
             }
             auto& nodes=roomTrees_[name];
-            if (previousTrees.contains(name) && previousRevisions.at(name)==roomRevisions_.at(name))
+            // The state of a sheet's rows also depends on its images.
+            if (kind==Kind::Sheet) nodes=visual::sheetTree(visual::readSheet(*session_,name));
+            else if (previousTrees.contains(name) && previousRevisions.at(name)==roomRevisions_.at(name))
                 nodes=std::move(previousTrees.at(name));
             else if (visual::definition(kind)) nodes=visual::definitionTree(visual::roomSource(session_->source(name)),kind);
             else nodes=visual::roomTree(visual::roomSource(session_->source(name)),kind==Kind::Interface);
@@ -772,7 +781,7 @@ void ResourceDesk::rebuild(Explorer& side)
                 ensureRoom();
                 auto parent=node.parent.empty() ? resource : side.rows.at({name,node.parent});
                 const Target target{name,node.key};
-                const auto item=add(parent,target,node.label+(node.malformed ? " (invalid coordinates)" : ""),node.kind==visual::NodeKind::Collection ? 0 : 1,
+                const auto item=add(parent,target,node.label+(!node.malformed ? "" : kind==Kind::Sheet ? " (needs repair)" : " (invalid coordinates)"),node.kind==visual::NodeKind::Collection ? 0 : 1,
                                     name+" / "+node.label);
                 if (nodes.points.contains(node.key) && !nodes.points.at(node.key).empty()) {
                     tree->SetItemHasChildren(item);
@@ -813,7 +822,7 @@ void ResourceDesk::inspect()
 {
     if (!inspector_ || !session_) return;
     auto* current = active();
-    showFields(current && current->designing() && (current->visual->specialised() || (roomChild() && visualOwner_.lock()==current->doc) ||
+    showFields(current && current->designing() && (current->visual->specialised() || (current->visual->describesResource() && selected_.property.empty()) || (roomChild() && visualOwner_.lock()==current->doc) ||
                (classify(selected_.path)==Kind::Interface && selected_.property.empty())) &&
                current->doc->path == selected_.path ? current->visual : nullptr);
     const auto name = selection();

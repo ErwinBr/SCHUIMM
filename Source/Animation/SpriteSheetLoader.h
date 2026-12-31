@@ -5,7 +5,8 @@
 //   { "version": 1,
 //     "pages": { "front": "Actors/Hero/hero_1.png", "back": "Actors/Hero/hero_2.png" },
 //     "grids": [ { "page": "front", "origin": [0, 0], "cell_size": [64, 128], "columns": 4, "rows": 2,
-//                  "spacing": [0, 0], "pivot": [32, 128], "names": ["walk_1", "walk_2", null, ...] } ],
+//                  "spacing": [0, 0], "pivot": [32, 128], "names": ["walk_1", "walk_2", null, ...],
+//                  "pivots": { "walk_2": [30, 128] } } ],
 //     "sprites": { "head": { "page": "back", "source": [0, 0, 20, 24], "pivot": [10, 30] } } }
 //
 //   * pages: required object, 1 to maxSpriteSheetPages pages; names are identifiers, values PNG
@@ -15,7 +16,8 @@
 //     origin + (c * (cell width + spacing x), r * (cell height + spacing y)). `names` has exactly
 //     columns * rows entries, each a sprite name or null for an unused cell. spacing defaults to
 //     [0, 0], pivot (shared by every cell, relative to the cell) to [0, 0]. Every cell lies inside
-//     its page.
+//     its page. `pivots` optionally gives individual cells their own pivot, by the name of a cell
+//     of the same grid; every other cell uses `pivot`.
 //   * sprites: optional object of manually defined sprites: page and source [x, y, width, height]
 //     required, inside the page; pivot optional, default [0, 0].
 //   * At least one sprite and at most maxSpritesPerSheet; names unique across every grid and

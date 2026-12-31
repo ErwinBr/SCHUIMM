@@ -12,7 +12,7 @@ public:
     DocumentPage(wxWindow* parent, schuimm::editor::Session& owner,
                  std::shared_ptr<schuimm::editor::Document> document,
                  schuimm::editor::Preferences& prefs, std::function<void()> changed, std::function<void()> picked);
-    VisualPanel* visual = nullptr;
+    DesignView* visual = nullptr;
     void design();
     bool designing() const { return visual && pages_->GetSelection() == 0; }
     void focusProperty(const std::string& pointer);

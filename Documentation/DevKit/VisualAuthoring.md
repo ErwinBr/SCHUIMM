@@ -1,6 +1,6 @@
 # Visual authoring in the DevKit
 
-Design supports [rooms](#compose-a-room), [interfaces](#compose-an-interface), [actors and items](#configure-actors-and-inventory-items) and [media](#inspect-media). Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
+Design supports [rooms](#compose-a-room), [interfaces](#compose-an-interface), [actors and items](#configure-actors-and-inventory-items) [media](#inspect-media) and [spritesheets](Spritesheets.md). Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
 
 ## Compose a room
 
@@ -275,6 +275,6 @@ All five parts cover the shared workspace, rooms, interfaces, reusable definitio
 - Explicit script navigation and optional declaration creation.
 - Final integration, documentation and verification.
 
-### Milestone 8 — Animation Studio (planned)
+### Milestone 8 — Animation Studio
 
-The next milestone covers reusable spritesheets with multiple texture pages, grid and manual sprite definitions, rectangles and pivots. Traditional animation timelines will use FPS-based frame sequences with per-frame holds. Rig construction includes hierarchical nodes and rest poses. Keyframe clips include property tracks, independent X and Y scale tracks, rotation and easing. Animation events, playback, scrubbing and integrated resource validation are also planned. Detailed scope will be agreed separately. Milestone 7 uses existing animation resources.
+See the [Milestone 8 roadmap](Milestone8.md).

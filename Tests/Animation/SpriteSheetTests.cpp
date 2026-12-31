@@ -191,6 +191,60 @@ SCHUIMM_TEST(SpriteSheet_GridDefaultsAndUnusedCells)
     CHECK(spriteOf(*sheet, "b3").sprite.pivot == (Vec2{0, 0}));
 }
 
+SCHUIMM_TEST(SpriteSheet_GridCellsMayHaveTheirOwnPivot)
+{
+    constexpr std::string_view cells = R"("origin": [0, 0], "cell_size": [64, 128], "columns": 4, "rows": 1,
+        "names": ["walk_01", "walk_02", null, "walk_04"])";
+    const auto shared = decode(gridWith(concat(R"("pivot": [32, 128], )", cells)));
+    const auto empty = decode(gridWith(concat(R"("pivot": [32, 128], "pivots": {}, )", cells)));
+    REQUIRE(shared.has_value() && empty.has_value());
+    CHECK(*shared == *empty);
+
+    const auto sheet = decode(gridWith(concat(
+        R"("pivot": [32, 128], "pivots": { "walk_02": [30.5, 128], "walk_04": [-12, 400] }, )", cells)));
+    REQUIRE(sheet.has_value());
+    CHECK(spriteOf(*sheet, "walk_01").sprite.pivot == (Vec2{32, 128}));
+    CHECK(spriteOf(*sheet, "walk_02").sprite.pivot == (Vec2{30.5f, 128}));
+    // Outside the cell on both axes: not clamped.
+    CHECK(spriteOf(*sheet, "walk_04").sprite.pivot == (Vec2{-12, 400}));
+    CHECK(spriteOf(*sheet, "walk_04").sprite.source == (RectI{192, 0, 64, 128}));
+
+    // Without a shared pivot the other cells keep [0, 0].
+    const auto bare = decode(gridWith(concat(R"("pivots": { "walk_02": [1, 2] }, )", cells)));
+    REQUIRE(bare.has_value());
+    CHECK(spriteOf(*bare, "walk_01").sprite.pivot == (Vec2{0, 0}));
+    CHECK(spriteOf(*bare, "walk_02").sprite.pivot == (Vec2{1, 2}));
+}
+
+SCHUIMM_TEST(SpriteSheet_RejectsBadGridPivots)
+{
+    const auto grid = [](std::string_view pivots) {
+        return gridWith(concat(R"("origin": [0, 0], "cell_size": [8, 8], "columns": 2, "rows": 1,
+            "names": ["one", null], "pivots": )", pivots));
+    };
+    CHECK_INVALID(grid("[]"), "grids[0].pivots:");
+    CHECK_INVALID(grid(R"({ "one": [1] })"), "grids[0].pivots.one:");
+    CHECK_INVALID(grid(R"({ "one": null })"), "grids[0].pivots.one:");
+    CHECK_INVALID(grid(R"({ "one": ["x", 0] })"), "grids[0].pivots.one[0]:");
+    CHECK_INVALID(grid(R"({ "one": [0, 2000000] })"), "grids[0].pivots.one[1]:");
+    CHECK_INVALID(grid(R"({ "one": [1e999, 0] })"), "Hero.sprites.json");
+    CHECK_INVALID(grid(R"({ "1one": [0, 0] })"), "invalid sprite name '1one'");
+    CHECK_INVALID(grid(R"({ "two": [0, 0] })"), "no cell of this grid is named 'two'");
+    CHECK_INVALID(grid(R"({ "one": [0, 0], "one": [1, 1] })"), "one");
+
+    // A sprite of another grid, or a manual sprite, is not a cell of this grid.
+    const auto other = [](std::string_view name) {
+        return sheetWith(concat(R"("grids": [
+            { "page": "a", "origin": [0, 0], "cell_size": [8, 8], "columns": 1, "rows": 1, "names": ["one"] },
+            { "page": "b", "origin": [0, 0], "cell_size": [8, 8], "columns": 1, "rows": 1, "names": ["two"],
+              "pivots": { ")", name, R"(": [0, 0] } } ],
+            "sprites": { "head": { "page": "b", "source": [8, 0, 8, 8] } })"));
+    };
+    CHECK(decode(other("two")).has_value());
+    CHECK_INVALID(other("one"), "grids[1].pivots.one: no cell of this grid is named 'one'");
+    CHECK_INVALID(other("head"), "grids[1].pivots.head: no cell of this grid is named 'head'");
+}
+
 SCHUIMM_TEST(SpriteSheet_MixedGridsAndManualSpritesAcrossPages)
 {
     // Two grids on page a (a walk row and a smaller row below it), one on page b, and manual

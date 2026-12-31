@@ -291,4 +291,4 @@ Both tools and the game runtime build independently of wxWidgets.
 
 ### Visual resource authoring
 
-[Milestone 7](../DevKit/VisualAuthoring.md) uses the same documents for rooms, interfaces, reusable actors, inventory items and game media declarations. The player consumes ordinary saved assets. Preview state remains in the DevKit. Animation Studio is planned for Milestone 8.
+[Milestone 7](../DevKit/VisualAuthoring.md) uses the same documents for rooms, interfaces, reusable actors, inventory items and game media declarations. The player consumes ordinary saved assets. Preview state remains in the DevKit. [Milestone 8](../DevKit/Milestone8.md) adds animation authoring, starting with the [spritesheet editor](../DevKit/Spritesheets.md).

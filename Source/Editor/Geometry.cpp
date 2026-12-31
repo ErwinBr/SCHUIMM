@@ -135,9 +135,14 @@ Shape shapeOf(const Json& value, ShapeKind kind)
 bool RoomNode::deletable() const
 {
     return kind==NodeKind::Element || kind==NodeKind::Geometry || kind==NodeKind::Light ||
-           kind==NodeKind::Linear || kind==NodeKind::Texture || kind==NodeKind::Point || kind==NodeKind::ScalePoint;
+           kind==NodeKind::Linear || kind==NodeKind::Texture || kind==NodeKind::Point || kind==NodeKind::ScalePoint ||
+           kind==NodeKind::SheetPage || kind==NodeKind::SheetGrid || kind==NodeKind::SheetCell || kind==NodeKind::SheetSprite;
 }
-bool RoomNode::renameable() const { return kind==NodeKind::Light || kind==NodeKind::Element; }
+bool RoomNode::renameable() const
+{
+    return kind==NodeKind::Light || kind==NodeKind::Element || kind==NodeKind::SheetPage || kind==NodeKind::SheetCell ||
+           kind==NodeKind::SheetSprite;
+}
 std::string pointKey(const std::string& parent,std::size_t index)
 {
     return parent+"/points/"+std::to_string(index);

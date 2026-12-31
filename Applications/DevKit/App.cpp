@@ -497,6 +497,19 @@ private:
             if (done) finish(closeProject());
             return;
         }
+        if (mode_ == "--test-sheet") {
+            if (++ticks_ == 1 && !createTestProject()) return finish(false);
+            bool done = false;
+            if (ticks_ > 100 || !desk_->sheetSmoke(stage_,done)) {
+                std::fprintf(stderr,"Spritesheet workflow failed at stage %d\n",stage_);
+                exitCode_ = 1;
+                timer_.Stop();
+                Destroy();
+                return;
+            }
+            if (done) finish(closeProject());
+            return;
+        }
         if (++ticks_ > 100) {
             std::fprintf(stderr, "No preview paint at step %d (shown=%d, size=%dx%d)\n", stage_,
                          canvas_ && canvas_->IsShownOnScreen(), canvas_ ? canvas_->GetSize().x : 0,

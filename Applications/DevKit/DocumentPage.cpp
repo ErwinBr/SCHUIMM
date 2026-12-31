@@ -1,4 +1,5 @@
 #include "DocumentPage.h"
+#include "SheetPanel.h"
 #include <wx/numdlg.h>
 #include <wx/splitter.h>
 #include <algorithm>
@@ -69,11 +70,12 @@ DocumentPage::DocumentPage(wxWindow* parent, Session& owner, std::shared_ptr<Doc
         properties->SetSizer(column);
         tree_->Bind(wxEVT_TREE_ITEM_ACTIVATED, [this](wxTreeEvent&) { modify(Change::Set); });
         source_ = new wxStyledTextCtrl(pages_, wxID_ANY);
-        if (visual::visualDocument(classify(doc->path)) || visual::definition(classify(doc->path))) {
-            visual = new VisualPanel(pages_,owner,doc,prefs.visual,visual::readScene,[this] {
-                sync();
-                changed_();
-            },picked);
+        const auto kind = classify(doc->path);
+        auto edited = [this] { sync(); changed_(); };
+        if (kind == Kind::Sheet) visual = new SheetPanel(pages_,owner,doc,edited,picked);
+        else if (visual::visualDocument(kind) || visual::definition(kind))
+            visual = new VisualPanel(pages_,owner,doc,prefs.visual,visual::readScene,edited,picked);
+        if (visual) {
             pages_->AddPage(visual,"Design");
             mode_->Insert("Design",0);
         }

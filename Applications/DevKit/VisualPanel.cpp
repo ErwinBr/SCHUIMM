@@ -14,22 +14,6 @@ using namespace schuimm;
 using namespace schuimm::editor;
 using namespace schuimm::editor::visual;
 
-namespace {
-template<class Base>
-class CompactToggle final : public Base {
-public:
-    CompactToggle(wxWindow* parent, const auto& label)
-        : Base(parent,wxID_ANY,label,wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT)
-    {
-#ifdef __WXGTK3__
-        // wxGTK only applies its exact-fit padding rule to ordinary buttons.
-        this->GTKApplyCssStyle("* { padding:0 }");
-        this->InvalidateBestSize();
-#endif
-    }
-};
-}
-
 void VisualPanel::controls()
 {
     auto* bar = firstRow_ = new wxBoxSizer(wxHORIZONTAL);
@@ -59,24 +43,7 @@ void VisualPanel::controls()
             fit_=false;
         }
     });
-    // Match the native push button metrics, including the current theme and DPI.
-    auto matchButton = [fitButton](wxToggleButton* control, bool bitmap) {
-#ifdef __APPLE__
-        // wxWidgets resets the bezel when it installs a new bitmap.
-        matchButtonBezel(*control,*fitButton);
-#endif
-        const int height = fitButton->GetBestSize().y;
-        const int width = bitmap ? std::max(height,control->FromDIP(30)) : wxDefaultCoord;
-        control->SetMinSize({width,height});
-    };
-    auto addToggle = [this,matchButton](wxSizer* parent, wxToggleButton* control, bool bitmap) {
-        control->Bind(wxEVT_DPI_CHANGED,[control,matchButton,bitmap](wxDPIChangedEvent& e) {
-            e.Skip();
-            control->CallAfter([control,matchButton,bitmap] {
-                matchButton(control,bitmap);
-                control->GetParent()->Layout();
-            });
-        });
+    auto place = [this](wxSizer* parent, wxToggleButton* control) {
         parent->Add(control,0,wxALIGN_CENTER_VERTICAL | wxRIGHT | wxBOTTOM,FromDIP(gap/2));
     };
     constexpr const char* labels[]{"Move","Marquee","Pan","Scale","Rotate"};
@@ -87,18 +54,8 @@ void VisualPanel::controls()
         "M3 14H10V21H3Z M12 12L21 3 M14 3H21V10 M3 10V3H9 M14 21H21V15",
         "M5 8A9 9 0 1 1 4 16 M4 2V9H11 M11 12H13"};
     auto toolButton = [&](wxSizer* parent,const char* label,const char* path) {
-        auto* control = new CompactToggle<wxBitmapToggleButton>(this,wxNullBitmap);
-        control->SetName(label);
-        control->SetToolTip(label);
-        onAppearance(*control,[control,path,matchButton] {
-            auto stroke = utf8(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT).GetAsString(wxC2S_HTML_SYNTAX));
-            auto svg = std::string(R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path fill="none" stroke=")") +
-                stroke + R"(" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d=")" + path + R"("/></svg>)";
-            constexpr int toolIcon = 16;
-            control->SetBitmap(wxBitmapBundle::FromSVG(svg.c_str(),wxSize(toolIcon,toolIcon)));
-            matchButton(control,true);
-        });
-        addToggle(parent,control,true);
+        auto* control = iconToggle(this,label,path,*fitButton);
+        place(parent,control);
         return control;
     };
     for (auto i : {0u,3u,4u,1u,2u}) {
@@ -121,8 +78,7 @@ void VisualPanel::controls()
             view_.magnify(factor,view_.extent*.5f);
         });
     auto toggle = [&](const char* label, bool& state) {
-        auto* control = new CompactToggle<wxToggleButton>(this,text(label));
-        onAppearance(*control,[control,matchButton] { matchButton(control,false); });
+        auto* control = textToggle(this,text(label),*fitButton);
         control->SetValue(state);
         control->Bind(wxEVT_TOGGLEBUTTON,[this,control,&state](wxCommandEvent&) {
             if (tools_.dragging || drag_!=Tool::Idle) cancel();
@@ -130,7 +86,7 @@ void VisualPanel::controls()
             if (&state==&tools_.cameraView && state) switchMode(RoomTools::Mode::Artwork);
             refresh();
         });
-        addToggle(bar,control,false);
+        place(bar,control);
         return control;
     };
     bar->AddSpacer(FromDIP(gap));
@@ -147,25 +103,11 @@ void VisualPanel::controls()
     else if (!isInterface()) toggle("Camera view",tools_.cameraView);
     else button("Interface","Select the interface and its preview controls",[this]{revealNode({});});
     // Extremely narrow editor panes still need keyboard access to every control.
-    auto overflow=[](wxMenu& popup,wxWindow* control) {
-        auto* check=dynamic_cast<wxToggleButton*>(control);
-        auto label=control->GetLabel();
-        if (label.empty()) label=control->GetName();
-        auto* item=check ? popup.AppendCheckItem(wxID_ANY,label) : popup.Append(wxID_ANY,label);
-        if (check) item->Check(check->GetValue());
-        item->Enable(control->IsEnabled());
-        popup.Bind(wxEVT_MENU,[check,control](wxCommandEvent&) {
-            wxCommandEvent click(check ? wxEVT_TOGGLEBUTTON : wxEVT_BUTTON,control->GetId());
-            if (check) check->SetValue(!check->GetValue());
-            click.SetEventObject(control);
-            control->GetEventHandler()->ProcessEvent(click);
-        },item->GetId());
-    };
     moreView_=compactButton(this,"...","More view controls");
-    moreView_->Bind(wxEVT_BUTTON,[this,overflow](wxCommandEvent&) {
+    moreView_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
         wxMenu popup;
         for (auto* item : firstRow_->GetChildren())
-            if (item->IsWindow() && !item->IsShown()) overflow(popup,item->GetWindow());
+            if (item->IsWindow() && !item->IsShown()) overflowItem(popup,item->GetWindow());
         if (popup.GetMenuItemCount()) moreView_->PopupMenu(&popup);
     });
     add(moreView_);
@@ -190,24 +132,15 @@ void VisualPanel::controls()
     if (!specialised() && !isInterface()) show("Show Scale Map","M2 20H22L22 3Z M15 20V10 M9 20V15",tools_.showScale);
     if (!specialised() && !isInterface()) show("Show Light Map","M17 12A5 5 0 1 1 7 12A5 5 0 1 1 17 12 M12 1V4 M12 20V23 M1 12H4 M20 12H23 M4 4L6 6 M18 18L20 20 M4 20L6 18 M18 6L20 4",tools_.showLight);
     bar->AddSpacer(FromDIP(gap));
-    actions_=new wxBoxSizer(wxHORIZONTAL);
-    bar->Add(actions_,1,wxEXPAND);
-    more_=compactButton(this,"...","More actions for this selection");
-    more_->Bind(wxEVT_BUTTON,[this,overflow](wxCommandEvent&) {
-        wxMenu popup;
-        for (auto& item : visibility_) if (!item.first->IsShown()) overflow(popup,item.first);
+    actions_=std::make_unique<ActionRow>(this,[this]{refresh();},[this](wxMenu& popup) {
+        for (auto& item : visibility_) if (!item.first->IsShown()) overflowItem(popup,item.first);
         if (nodeKey()=="/environment" && tools_.mode==RoomTools::Mode::Artwork)
-            for (auto& item : effects_) if (!item.first->IsShown()) overflow(popup,item.first);
-        if (popup.GetMenuItemCount() && visible_<current_.size()) popup.AppendSeparator();
-        for (auto i=visible_;i<current_.size();++i) current_[i].append(popup);
-        if (popup.GetMenuItemCount()) { more_->PopupMenu(&popup); refresh(); }
+            for (auto& item : effects_) if (!item.first->IsShown()) overflowItem(popup,item.first);
     });
-    add(more_);
     // The effect switches are native independent toggles in the Environment context.
     for (auto [title,state] : {std::pair{"Perspective Effect",&tools_.perspective},
                                std::pair{"Lighting Effect",&tools_.lighting}}) {
-        auto* effect=new CompactToggle<wxToggleButton>(this,text(title));
-        onAppearance(*effect,[effect,matchButton]{matchButton(effect,false);});
+        auto* effect=textToggle(this,text(title),*fitButton);
         effect->SetToolTip(title);
         effect->Bind(wxEVT_TOGGLEBUTTON,[this,state,effect](wxCommandEvent&) {
             *state=effect->GetValue();
@@ -215,10 +148,11 @@ void VisualPanel::controls()
             refresh();
             picked_();
         });
-        actions_->Add(effect,0,wxALIGN_CENTER_VERTICAL|wxLEFT,FromDIP(gap/2));
+        bar->Add(effect,0,wxALIGN_CENTER_VERTICAL|wxLEFT,FromDIP(gap/2));
         effect->Hide();
         effects_.emplace_back(effect,state);
     }
+    bar->Add(actions_->sizer(),1,wxEXPAND);
     GetSizer()->Add(bar,0,wxEXPAND);
     Bind(wxEVT_SIZE,[this](wxSizeEvent& event) { event.Skip(); fitActions(); });
 }
@@ -232,23 +166,12 @@ void VisualPanel::playback()
 
 void VisualPanel::fitActions()
 {
-    if (!more_ || !actions_ || GetClientSize().x<=0) return;
+    if (!actions_ || GetClientSize().x<=0) return;
     const auto padding=FromDIP(gap/2);
-    const int reserve=more_->GetBestSize().x+padding;
-    int available=GetClientSize().x;
+    const int reserve=actions_->reserve();
+    fitRow(*this,*firstRow_,*moreView_);
     bool clipped=false;
-    for (auto* item : firstRow_->GetChildren()) {
-        if (item->GetWindow()==moreView_) break;
-        if (!item->IsWindow()) { available-=item->CalcMin().x; continue; }
-        const int width=item->GetWindow()->GetEffectiveMinSize().x+padding;
-        clipped|=available<width+reserve;
-        item->Show(!clipped);
-        available-=width;
-    }
-    moreView_->Show(clipped);
-    firstRow_->Layout();
-    available=GetClientSize().x-overlayButton_->GetEffectiveMinSize().x-padding-FromDIP(gap);
-    clipped=false;
+    int available=GetClientSize().x-overlayButton_->GetEffectiveMinSize().x-padding-FromDIP(gap);
     for (auto [control,state] : visibility_) {
         const int width=control->GetEffectiveMinSize().x+padding;
         clipped|=available<width+reserve;
@@ -262,19 +185,7 @@ void VisualPanel::fitActions()
         control->Show(show);
         if (show) available-=width;
     }
-    visible_=0;
-    for (std::size_t i=0;i<slots_.size();++i) {
-        auto* b=slots_[i];
-        const int space=i && i<current_.size() && current_[i-1].section!=current_[i].section ? FromDIP(gap) : padding;
-        actions_->GetItem(b)->SetBorder(space);
-        const int width=b->GetBestSize().x+space;
-        const bool fits=i<current_.size() && available>=width+(i+1<current_.size() ? reserve : 0);
-        b->Show(fits);
-        available-=width;
-        if (fits) ++visible_;
-        else available=0;
-    }
-    more_->Show(clipped || visible_<current_.size() ||
+    actions_->fit(available,clipped ||
         (nodeKey()=="/environment" && tools_.mode==RoomTools::Mode::Artwork && !effects_.back().first->IsShown()));
     // Relayout only the two tool rows. A synthetic canvas resize invalidates pointer mapping.
     secondRow_->Layout();
@@ -283,32 +194,12 @@ void VisualPanel::fitActions()
 void VisualPanel::updateActions()
 {
     for (auto [control,state] : effects_) control->SetValue(*state);
-    auto next=commands(nodeKey(),true);
-    std::erase_if(next,[](const Command& c) { return !c.toolbar; });
-    const bool relayout=!std::ranges::equal(current_,next,{},&Command::label,&Command::label);
-    current_=std::move(next);
-    for (std::size_t i=0;i<current_.size();++i) {
-        auto& c=current_[i];
-        if (i==slots_.size()) {
-            auto* b=compactButton(this,c.label,c.label);
-            slots_.push_back(b);
-            actions_->Add(b,0,wxALIGN_CENTER_VERTICAL|wxLEFT);
-            b->Bind(wxEVT_BUTTON,[this,i](wxCommandEvent&) {
-                if (i>=current_.size() || !current_[i].enabled) return;
-                auto invoke=current_[i].run;
-                invoke();
-                refresh();
-            });
-        }
-        auto* b=slots_[i];
-        if (b->GetLabel()!=c.label) { b->SetName(c.label); b->SetLabel(c.label); b->InvalidateBestSize(); }
-        const bool changed=b->Enable(c.enabled);
-        if (relayout || changed) b->SetToolTip(c.enabled ? c.label : wxString(
-            readOnly_ ? "Document is read-only" : tools_.cameraView ? "Leave Camera view first" :
+    const bool relayout=actions_->show(commands(nodeKey(),true),[this](const Command& c) {
+        return wxString(readOnly_ ? "Document is read-only" : tools_.cameraView ? "Leave Camera view first" :
             selection_.locked.contains(primary()) ? "Unlock the element first" :
             selection_.hidden.contains(primary()) ? "Show the element in Project Explorer first" :
-            c.label=="Finish" ? "Add more points to finish" : "Unavailable for this selection"));
-    }
+            c.label=="Finish" ? "Add more points to finish" : "Unavailable for this selection");
+    });
     if (relayout) fitActions();
 }
 
@@ -645,19 +536,8 @@ void VisualPanel::bindInput()
         if (drag_ != Tool::Idle || tools_.dragging || tools_.cameraView) return;
         const auto cursor = canvasPoint(*canvas_,e.GetPosition());
         if (!cursor) return;
-        // macOS sends many small events per swipe, some of them without movement.
-        if (!e.GetWheelRotation() || e.GetWheelDelta()<=0) return;
-        const float steps = float(e.GetWheelRotation())/float(e.GetWheelDelta());
-        const bool horizontal = e.GetWheelAxis()==wxMOUSE_WHEEL_HORIZONTAL;
-        bool touch = false;
-#ifdef __WXOSX__
-        touch = preciseScrolling() && !e.CmdDown();
-#endif
+        if (!wheelNavigation(e,view_,*cursor,dip(1))) return;
         fit_ = false;
-        if (horizontal || touch) {
-            const float distance = steps*dip(touch ? 10 : 40);
-            view_.pan(horizontal ? Vec2{-distance,0} : Vec2{0,distance});
-        } else view_.magnify(std::pow(1.15f,steps),*cursor);
         refresh();
     });
     canvas_->Bind(wxEVT_MAGNIFY,[this](wxMouseEvent& e) {
@@ -940,7 +820,7 @@ bool kit::VisualPanel::smoke(int& stage)
             } else if (control==overlayButton_ || !moreView_->IsShown() ||
                        control->GetEffectiveMinSize().y!=height) return failure(__LINE__);
         }
-        if (visible_<current_.size() && !more_->IsShown()) return failure(__LINE__);
+        if (!actions_->reachable()) return failure(__LINE__);
         for (auto* control : {buttons_[1],buttons_[2],buttons_[0]}) {
             wxCommandEvent click(wxEVT_TOGGLEBUTTON,control->GetId());
             click.SetEventObject(control);
@@ -966,15 +846,15 @@ bool kit::VisualPanel::smoke(int& stage)
                 return failure(__LINE__);
         }
         auto action=[this](const wxString& title) {
-            auto found=std::ranges::find(current_,title,&Command::label);
-            if (found==current_.end() || !found->enabled) {
+            auto found=std::ranges::find(actions_->commands(),title,&Command::label);
+            if (found==actions_->commands().end() || !found->enabled) {
                 std::fprintf(stderr,"Unavailable action %s. Available actions:",utf8(title).c_str());
-                for (const auto& option : current_)
+                for (const auto& option : actions_->commands())
                     std::fprintf(stderr," %s%s",utf8(option.label).c_str(),option.enabled ? "" : " (disabled)");
                 std::fprintf(stderr,"\n");
                 return false;
             }
-            auto* button=slots_.at(std::size_t(found-current_.begin()));
+            auto* button=actions_->button(std::size_t(found-actions_->commands().begin()));
             wxCommandEvent click(wxEVT_BUTTON,button->GetId());
             click.SetEventObject(button);
             button->GetEventHandler()->ProcessEvent(click);
@@ -983,11 +863,11 @@ bool kit::VisualPanel::smoke(int& stage)
         if (!RoomEdit(doc_,selection_).light(owner_,"","day","Design.png",true)) return failure(__LINE__);
         sync(false);
         revealNode(lightingNode);
-        if (current_.size()!=1 || current_.front().label!="Add Light Map...") return failure(__LINE__);
+        if (actions_->commands().size()!=1 || actions_->commands().front().label!="Add Light Map...") return failure(__LINE__);
         const auto beforePreview=doc_->text;
         const auto dayNode=std::string(lightingNode)+"/day";
         revealNode(dayNode);
-        if (previewMap()!="day" || tools_.previewLight || current_.size()!=2) return failure(__LINE__);
+        if (previewMap()!="day" || tools_.previewLight || actions_->commands().size()!=2) return failure(__LINE__);
         revealNode(cameraNode);
         if (!previewMap().empty()) return failure(__LINE__);
         revealNode(dayNode);
@@ -1003,7 +883,7 @@ bool kit::VisualPanel::smoke(int& stage)
         if (!treeKey(WXK_DELETE,false) || sourceMap!=doc_->text || !owner_.undo()) return failure(__LINE__);
         sync(false);
         revealNode(walks);
-        if (primary()!=walks || !selected().empty() || current_.size()!=2 ||
+        if (primary()!=walks || !selected().empty() || actions_->commands().size()!=2 ||
             !action("Test Navigation") || !action("Strict") || !tools_.nearest ||
             !action("Nearest Reachable") || !action("Done") || !action("Draw Walkable Area") ||
             !tools_.creating || !action("Cancel") || primary()!=walks || doc_->modified()) return failure(__LINE__);
@@ -1015,9 +895,9 @@ bool kit::VisualPanel::smoke(int& stage)
             const auto saved = item.capabilities;
             item.capabilities = {.move=true,.rotate=true};
             refresh();
-            if (std::ranges::any_of(current_,[](const auto& c){return c.label.StartsWith("Flip") && c.enabled;}) || buttons_[3]->IsEnabled() || !buttons_[4]->IsEnabled()) return failure(__LINE__);
+            if (std::ranges::any_of(actions_->commands(),[](const auto& c){return c.label.StartsWith("Flip") && c.enabled;}) || buttons_[3]->IsEnabled() || !buttons_[4]->IsEnabled()) return failure(__LINE__);
             select("/layers/0",true);
-            if (!canEdit() || std::ranges::any_of(current_,[](const auto& c){return c.label.StartsWith("Flip") && c.enabled;}) || buttons_[4]->IsEnabled()) return failure(__LINE__);
+            if (!canEdit() || std::ranges::any_of(actions_->commands(),[](const auto& c){return c.label.StartsWith("Flip") && c.enabled;}) || buttons_[4]->IsEnabled()) return failure(__LINE__);
             item.capabilities = {};
             select("/objects/0");
             if (canEdit() || !canModifyEntries()) return failure(__LINE__);

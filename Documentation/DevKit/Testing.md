@@ -24,6 +24,7 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1024x24 -
 | BareGame | Generates a fresh project, edits resolution through the property API, saves, runs `schuimmc --compiled-assets … --archive …` and launches the archive with a five-frame limit and audio disabled through the existing game player. No icon or branding step. |
 | DevKit-actor | Opens ActorDemo, checks that categories, folders and images stay selected through idle processing and refresh, exercises font preview, audio, static and animated cursors, category commands, cross-tree drop coordinates, invalid inputs, cancellation and undo and visits each JSON family in source and structured modes and each script in the source editor without publishing changes. |
 | DevKit-scripts | Opens a bare project script via the explorer, follows a resource link, checks outline, completion, history, folding, indentation, appearance, UTF-8 search and synthetic warning navigation, cancels closing and saves. |
+| DevKit-sheet | Edits a spritesheet with several pages through real pointer and key events: selection, rectangles, grids, pivots, dialogs, references, undo, mode switches, missing artwork, saving, reopening and a build. |
 | DevKit-documents | Checks ID and filename labels, independent filters, cross-navigation, folder and registration menus, mismatched and cancelled drops, confirmed room registration, shared tabs and visibility after registration. Edits a temporary project, checks shared undo and exact selection of a nested decoder error, moves a room and tests an external conflict. Simulates picker input and cancellation of a close with unsaved edits. |
 | DevKit-workspace | Starts wx, checks panes, restores saved and corrupt layouts, creates, closes and reopens a temporary project and exits. |
 | DevKit-failure and backend | Inject failure before any GL operations. Verify the message and create, close and reopen a project. |
@@ -204,3 +205,16 @@ Editor_DefinitionActors, Editor_DefinitionMedia and Editor_DefinitionScripts exe
 For a manual pass, use a copy of ActorDemo. Compare both Striders while turning, overlap Puppet's gesture and face channels, then inspect a decorative actor. Edit and undo a polygon, a facing override and speech positioning. Drag Coins' hotspot and compare the Orb's frame pivots as a cursor. Inspect both static and busy cursors, a font, voice, effect and music. Switch tabs during playback. Replace a PNG externally, check RGBA, then restore it. Check narrow toolbars, keyboard navigation, light and dark appearance and scaled displays.
 
 Create traditional and rigged actors using existing artwork. Create a script with a designer-chosen function name, then undo and redo. Save All, reopen and build. Play and export. Confirm preview-only text, playback settings and cursor selections leave the sources and exported game unchanged.
+
+## Spritesheet checks
+
+The `Sheets_*` cases in EditorTests cover the projection of broken sheets, every edit, naming, references by alias, conflicts, incremental repair and undo. One case builds an edited copy of ActorDemo and compares the compiled sheet and rig with the pivots that the editor shows. SpriteSheetTests cover the `pivots` property. A compiled asset test covers its effect on every consumer. DevKit-sheet needs a supported display.
+
+For a manual pass, use a copy of ActorDemo and the [guide](Spritesheets.md).
+
+1. Create a sheet with two images. Add a grid, name its cells, leave one unused and draw a manual sprite beside the grid.
+2. Set the default pivot of the grid and an individual pivot for two cells. Change the default and check that the two stay. Reset one. Compare the marker in Isolate at several zoom levels and display scales.
+3. Rename and remove a sprite that Puppet uses. Check the grouped undo and the tabs that open.
+4. Replace an image with a smaller one, repair the entries one by one, then undo everything.
+5. Narrow the window, use the overflow menus and check light and dark appearance.
+6. Save All, reopen, playtest and export. Check that the feet of the figure stay on their place.
