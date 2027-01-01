@@ -28,7 +28,7 @@ ReferenceReader::Alias ReferenceReader::alias(const Json& owner,const char* grou
     if (it==table.end() || !it->is_string()) return Alias::Unknown;
     return targets(*it) ? Alias::Target : Alias::Other;
 }
-bool ReferenceReader::targets(const Json& asset) const { return asset.is_string() && asset.get_ref<const std::string&>()==target_; }
+bool ReferenceReader::targets(const Json& asset) const { return asset.is_string() && values::assetPath(asset.get<std::string>())==target_; }
 void ReferenceReader::use(const std::string& pointer,const std::string& name)
 {
     known(pointer);
@@ -68,19 +68,22 @@ ReferenceReport findReferences(const Session& owner,const std::string& target,co
     // JSON may escape the slashes of a path, so a text is searched for the filename only.
     const auto slash=target.rfind('/');
     const auto file=slash==target.npos ? target : target.substr(slash+1);
+    // Some tools escape every letter outside ASCII, so such a name may be there unseen.
+    const bool plain=std::ranges::all_of(file,[](char c) { return static_cast<unsigned char>(c)<0x80; });
+    const auto mentions=[&](const std::string& text) { return text.contains(file) || (!plain && text.contains("\\u")); };
     for (const auto& [path,kind] : resources) {
         if (std::ranges::find(kinds,kind)==kinds.end()) continue;
         const auto& text=owner.source(path);
         const auto entry=owner.index().find(path);
         const auto doc=owner.documents().find(path);
         if (doc!=owner.documents().end() && (doc->second->missing || doc->second->conflict) &&
-            (text.contains(file) || (entry!=owner.index().end() && entry->second.disk.contains(file)))) {
+            (mentions(text) || (entry!=owner.index().end() && mentions(entry->second.disk)))) {
             out.conflicts.push_back(path);
             continue;
         }
         const auto root=roomSource(text);
         if (!root.is_object()) {
-            if (text.contains(file) || (text.empty() && entry!=owner.index().end() && !entry->second.issue.empty()))
+            if (mentions(text) || (text.empty() && entry!=owner.index().end() && !entry->second.issue.empty()))
                 out.unreadable.push_back({path,{}});
             continue;
         }

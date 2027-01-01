@@ -667,6 +667,32 @@ bool AnimationPanel::smokeExposures()
     if (!drop(faceSheet,canvas_->ClientToScreen(wxPoint(20,20)),owner_.revision()) || answers.source!=text(faceSheet) ||
         now()!="walk_1:2 Body.png:1 walk_2:2 smile:1" || !undo()) return failure(__LINE__);
 
+    // A change from elsewhere during a drag ends the drag. Letting go then edits nothing.
+    for (bool locked : {false,true}) {
+        choose(keysOf({0}));
+        const auto kept=doc_->text;
+        lane(wxEVT_LEFT_DOWN,lane_->centre(2));
+        lane(wxEVT_MOTION,lane_->centre(0)-wxPoint(4,0));
+        if (!lane_->dragging()) return failure(__LINE__);
+        if (!locked && !owner_.edit(doc_->path,kept+"\n")) return failure(__LINE__);
+        sync(locked); // A build locks every document.
+        if (lane_->dragging()) return failure(__LINE__);
+        lane(wxEVT_MOTION,lane_->centre(0)-wxPoint(4,0));
+        lane(wxEVT_LEFT_UP,lane_->centre(0)-wxPoint(4,0));
+        if (doc_->text!=(locked ? kept : kept+"\n")) return failure(__LINE__);
+        if (!locked) { if (!undo()) return failure(__LINE__); continue; }
+        // Nothing edits a locked document: no drag, key, drop or command.
+        click(0);
+        drag(lane_->edge(0),lane_->edge(0)+wxPoint(3*step,0));
+        press(WXK_DELETE);
+        press(WXK_RIGHT,false,true);
+        transfer(true);
+        drop("Art/Face.png",lane_->ClientToScreen(lane_->centre(0)),owner_.revision());
+        for (const char* title : {"Add Artwork...","Replace Artwork...","Duplicate","Remove","Add Event..."}) if (run(title)) return failure(__LINE__);
+        if (doc_->text!=kept) return failure(__LINE__);
+        sync(false);
+    }
+
     if (!smokeTimeline()) return false;
     // The rectangle and pivot of an image of its own.
     choose(keysOf({0}));
@@ -851,8 +877,23 @@ bool ResourceDesk::animationSmoke(int& stage, bool& done)
             answers.answer=wxID_CANCEL;
             if (!row("/clips/stride") || !page->visual->treeKey(WXK_DELETE,false) || answers.title!="Clips in Use" || page->doc->text!=text)
                 return fail(__LINE__);
+            // With the room in conflict, it tells so at once instead of asking for a replacement.
+            const auto room=session_->source(startRoom);
+            const auto absolute=session_->absolute(startRoom);
+            const auto disk=fs::readFile(absolute);
+            const std::string other="{}";
+            if (!disk || !fs::writeFileAtomically(absolute,std::as_bytes(std::span(other))) || !session_->refresh() ||
+                !session_->documents().at(startRoom)->conflict) return fail(__LINE__);
+            refresh();
+            page=show(file);
             answers.answer=wxID_OK;
-            if (!page->visual->treeKey(WXK_DELETE,false) || played()!="idle" || read(file)["clips"].contains("stride") || !session_->undo())
+            if (!row("/clips/stride") || !page->visual->treeKey(WXK_DELETE,false) || answers.title!="Animation" ||
+                !answers.message.Contains(startRoom) || page->doc->text!=text || session_->source(startRoom)!=room) return fail(__LINE__);
+            if (!fs::writeFileAtomically(absolute,*disk) || !session_->refresh()) return fail(__LINE__);
+            if (session_->documents().at(startRoom)->conflict && !session_->resolve(startRoom,true)) return fail(__LINE__);
+            refresh();
+            page=show(file);
+            if (!row("/clips/stride") || !page->visual->treeKey(WXK_DELETE,false) || played()!="idle" || read(file)["clips"].contains("stride") || !session_->undo())
                 return fail(__LINE__);
         }
         refresh();

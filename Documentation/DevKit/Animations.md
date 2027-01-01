@@ -159,4 +159,8 @@ An animation refers to each [spritesheet](Spritesheets.md) by a short name of it
 
 ## Names that are in use
 
-A rename or replacement and all its references are one undo step. Changed files open as modified tabs. Scripts that contain the name as text are listed and never changed. The editor refuses a change when a file that may use the clip is missing or in conflict, and asks first when such a file is broken.
+A rename or replacement and all its references are one undo step. Changed files open as modified tabs. Scripts that contain the name as text are listed and never changed. The editor refuses a change when a file that may use the clip is missing or in conflict, and asks first when such a file is broken. Undo and redo change all of these files or none.
+
+A path counts however it is written: `./Actors/Hero/hero.anim.json` and `Actors/Hero/hero.anim.json` are the same file.
+
+The name of a spritesheet belongs to the animation itself. **Rename...** and **Remove...** refuse when a clip with a wrong structure may use the name, and tell where. Repair that place in JSON first.

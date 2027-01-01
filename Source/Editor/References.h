@@ -39,7 +39,7 @@ public:
     Alias alias(const char* group,const json::Json& name) const { return alias(root,group,name); }
     // The same for a part of the resource with aliases of its own, such as a room object.
     Alias alias(const json::Json& owner,const char* group,const json::Json& name) const;
-    bool targets(const json::Json& asset) const; // A path written in the reference itself.
+    bool targets(const json::Json& asset) const; // A path, however it is written.
 
     // A well-formed reference, whether or not it uses one of the names.
     void known(const std::string& pointer) { seen_.insert(pointer); }

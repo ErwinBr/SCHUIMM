@@ -14,6 +14,11 @@ const json::Decoder& reader()
     static const json::Decoder decoder("Value");
     return decoder;
 }
+std::string assetPath(const std::string& written)
+{
+    const auto path=AssetPath::parse(written);
+    return path ? path->string() : written;
+}
 std::string reason(const Error& error)
 {
     constexpr std::string_view prefix="Value: ";

@@ -185,7 +185,7 @@ std::vector<SheetIssue> issuesOf(const Json& root,const std::map<std::string,Ext
             general("pages:count","A spritesheet has at most "+std::to_string(animation::maxSpriteSheetPages)+" pages.");
         for (const auto& [name,value] : pages->items()) {
             const auto key=visual::key(sheetPages,name);
-            const auto image=value.is_string() ? value.get<std::string>() : "";
+            const auto image=value.is_string() ? assetPath(value.get<std::string>()) : "";
             const auto found=images.find(image);
             if (!json::isValidIdentifier(name))
                 out.push_back({key,"page:"+name,"Invalid page name '"+name+"'. Use letters, digits and '_', not starting with a digit."});
@@ -455,7 +455,7 @@ Sheet readSheet(const Session& owner,const std::string& path)
     auto defect=[&](const std::string& key){auto it=defects.find(key); return it==defects.end() ? std::string{} : it->second;};
     if (const Json* pages=member(root,"pages"); pages && pages->is_object())
         for (const auto& [name,value] : pages->items()) {
-            SheetPage page{key(sheetPages,name),name,value.is_string() ? value.get<std::string>() : "",{},{}};
+            SheetPage page{key(sheetPages,name),name,value.is_string() ? assetPath(value.get<std::string>()) : "",{},{}};
             if (auto found=images.find(page.image); found!=images.end()) page.size=found->second;
             page.defect=defect(page.key);
             out.pages.push_back(std::move(page));
@@ -637,7 +637,7 @@ std::optional<Extent2D> SheetEdit::sizeOf(const std::string& page) const
 {
     const Json* pages=member(root,"pages");
     if (!pages || !pages->is_object()) return {};
-    auto it=images.find(stringAt(*pages,page));
+    auto it=images.find(assetPath(stringAt(*pages,page)));
     if (it==images.end() || it->second.isEmpty()) return {};
     return it->second;
 }

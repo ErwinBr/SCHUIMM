@@ -649,6 +649,27 @@ SCHUIMM_TEST(Sheets_MissingOpenDocumentsBlockARename)
     CHECK_EQ(spriteUses(t.s(),sheetPath,{"hand"}).scripts.size(),std::size_t{1});
 }
 
+// The runtime accepts "./Art//a.png" for "Art/a.png", in the sheet and in what refers to it.
+SCHUIMM_TEST(Sheets_PathsWrittenDifferentlyAreTheSameFile)
+{
+    auto root=roomSource(typical);
+    for (auto& page : root["pages"]) page="./"+page.get<std::string>();
+    Sheets t(root.dump(2));
+    REQUIRE(t.runtime().has_value());
+    for (const auto& page : t.view().pages) CHECK(!page.size.isEmpty() && page.defect.empty());
+    put(t.disk(animPath),R"({"version":1,"spritesheets":{"h":"Actors//Hero/./hero.sprites.json"},"clips":{"w":{"fps":9,"loop":true,"frames":[{"sheet":"h","sprite":"head"}]}}})");
+    REQUIRE(t.s().refresh());
+    CHECK_EQ(spriteUses(t.s(),sheetPath,{"head"}).uses.size(),std::size_t{1});
+    auto edit=t.edit();
+    REQUIRE(edit.renameSprite("/sprites/head","skull"));
+    REQUIRE(edit.commit(t.s()));
+    CHECK(roomSource(t.s().source(animPath))["clips"]["w"]["frames"][0]["sprite"]=="skull" && t.runtime().has_value());
+    // The sizes of the pages are known to an edit.
+    auto outside=t.edit();
+    REQUIRE(outside.setComponent("/sprites/skull","source",0,900));
+    CHECK(!outside.commit(t.s()));
+}
+
 SCHUIMM_TEST(Sheets_MalformedResourcesAreReported)
 {
     Sheets t(typical);

@@ -559,6 +559,329 @@ SCHUIMM_TEST(Animations_UsedClipsNeedAReplacement)
     CHECK(t.doc->text==typical);
 }
 
+// The runtime also accepts paths such as "./Actors/Hero/hero.anim.json". They mean the same file.
+SCHUIMM_TEST(Animations_PathsWrittenDifferentlyAreTheSameFile)
+{
+    auto files=users();
+    for (auto& [file,text] : files) {
+        const std::string plain="\"Actors/Hero/hero.anim.json\"";
+        if (const auto at=text.find(plain); at!=text.npos) text.replace(at,plain.size(),"\"./Actors//Hero/../Hero/hero.anim.json\"");
+        if (const auto at=text.rfind(plain); at!=text.npos) text.replace(at,plain.size(),"\"./Actors/Hero/hero.anim.json\"");
+    }
+    Hero t(typical,files);
+    const auto game=withCursor(t);
+    auto root=roomSource(t.s().source(game));
+    root["cursors"][0]["animation"]="Actors/./Hero/hero.anim.json";
+    REQUIRE(t.s().edit(game,root.dump(2)));
+    CHECK_EQ(clipUses(t.s(),animPath,{"walk"}).uses.size(),std::size_t{7});
+    CHECK_EQ(t.apply([](auto& e){return e.renameClip("walk","stroll");}),std::string{});
+    CHECK_EQ(clipUses(t.s(),animPath,{"stroll"}).uses.size(),std::size_t{7});
+    CHECK(t.s().source("Actors/Hero/hero.actor.json").contains("./Actors//Hero/../Hero/hero.anim.json"));
+    REQUIRE(t.s().undo());
+
+    // The animation itself may name its spritesheets and images like that.
+    auto own=t.json();
+    own["spritesheets"]["body"]="./Actors/Hero/body.sprites.json";
+    own["clips"]["idle"]["frames"][0]["image"]="Art//prop.png";
+    t.set(own.dump(2));
+    REQUIRE(t.runtime().has_value());
+    const auto view=t.view();
+    CHECK(view.issues.empty() && view.clip("walk")->exposures[0].drawing.has_value() && view.clip("idle")->exposures[0].drawing.has_value());
+    // No second name for a spritesheet that has one.
+    CHECK_EQ(t.apply([](auto& e){return done(e.insert("walk",0,{{bodySheet,"walk_2",{},{},{}}}));}),std::string{});
+    CHECK_EQ(t.view().aliases.size(),std::size_t{2});
+    CHECK_EQ(t.apply([](auto& e){return e.setComponent("idle",0,2,10);}),std::string{});
+    CHECK(t.json()["spritesheets"]["body"]=="./Actors/Hero/body.sprites.json" && t.frames("idle")[0]["image"]=="Art//prop.png");
+}
+
+// Valid JSON with the clip where the format has no reference. Each refuses a rename and a removal,
+// and names the place. A clip that the part does not spell is free to change.
+SCHUIMM_TEST(Animations_MalformedUsersAreReported)
+{
+    Hero t;
+    const std::string a="Actors/Hero/hero.actor.json",r="Rooms/hall.room.json",i="Interfaces/hud.interface.json",o="Items/orb.item.json";
+    const std::string head=R"({"version":1,"animation_resources":{"r":"Actors/Hero/hero.anim.json","x":"Actors/Hero/other.anim.json"},)";
+    const std::string art=R"("animation_resources":{"r":"Actors/Hero/hero.anim.json","x":"Actors/Hero/other.anim.json"},"animations":)";
+    const std::string go=R"({"resource":"r","clip":"walk"})";
+    struct Case { std::string file,text,pointer; };
+    const std::vector<Case> hidden{
+        {a,head+R"("animations":[{"any":)"+go+"}]}","/animations"},
+        {a,head+R"("animations":{"a/b":[)"+go+"]}}","/animations/a~1b"},
+        {a,head+R"("animations":{"w":{"south":["r","walk"]}}})","/animations/w/south"},
+        {a,head+R"("animations":{"w":{"up":{"resource":"r","clip":["walk"]}}}})","/animations/w/up"},
+        {a,head+R"("animations":{"w":{"any":{"clip":"walk"}}}})","/animations/w/any"},
+        {a,head+R"("animations":{"w":{"any":{"resource":"gone","clip":"walk"}}}})","/animations/w/any"},
+        {a,head+R"("animations":{"w":{"any":{"resource":5,"clip":"walk"}}}})","/animations/w/any"},
+        {a,head+R"("animation":{"w":{"any":)"+go+"}}}","/animation/w/any"},
+        {a,head+R"("rig":"Actors/Hero/hero.rig.json","animations":{"w":{"any":)"+go+"}}}","/animations/w/any"},
+        {a,R"({"version":1,"animation_resources":"Actors/Hero/hero.anim.json","animations":{"w":{"any":)"+go+"}}}","/animations/w/any"},
+        {r,R"({"version":1,"objects":{"o":{)"+art+R"({"go":)"+go+"}}}}","/objects"},
+        {r,R"({"version":1,"objects":[{)"+art+"["+go+"]}]}","/objects/0/animations"},
+        {r,R"({"version":1,"layers":[{},{)"+art+R"({"go":"walk"}}]})","/layers/1/animations/go"},
+        {r,R"({"version":1,"layers":[[{)"+art+R"({"go":)"+go+"}}]]}","/layers/0"},
+        {r,R"({"version":1,"background":{)"+art+R"({"go":)"+go+"}}}","/background/animations/go"},
+        {i,R"({"version":1,"objects":[{)"+art+R"({"go":{"resource":"R","clip":"walk"}}}]})","/objects/0/animations/go"},
+        {o,head+R"("animations":{"go":[)"+go+"]}}","/animations/go"},
+        {t.project->game,R"({"version":1,"cursors":{"a":{"animation":"Actors/Hero/hero.anim.json","clip":"walk"}}})","/cursors"},
+        {t.project->game,R"({"version":1,"cursors":[{"id":"Actors/Hero/hero.anim.json","clip":"walk"}]})","/cursors/0"},
+        {t.project->game,R"({"version":1,"cursors":[{"animation":["Actors/Hero/hero.anim.json"],"clip":"walk"}]})","/cursors/0"}};
+    for (const auto& c : hidden) {
+        const bool listed=t.s().index().contains(c.file);
+        const auto old=listed ? t.s().source(c.file) : std::string{};
+        t.put(c.file,c.text);
+        REQUIRE(t.s().refresh());
+        const auto uses=clipUses(t.s(),animPath,{"walk"});
+        CHECK_EQ(c.file+c.pointer+" "+std::to_string(uses.unreadable.size()),c.file+c.pointer+" 1");
+        REQUIRE(uses.unreadable.size()==1);
+        CHECK_EQ(uses.unreadable[0].path+uses.unreadable[0].pointer,c.file+c.pointer);
+        CHECK(uses.uses.empty() && uses.conflicts.empty());
+        for (bool rename : {true,false}) {
+            const auto failure=t.apply([&](auto& e){return rename ? e.renameClip("walk","stroll") : e.removeClip("walk");},{true,{{"walk","idle"}},false});
+            CHECK(failure.contains(c.file) && failure.contains(c.pointer));
+        }
+        CHECK(t.doc->text==typical);
+        CHECK(clipUses(t.s(),animPath,{"idle"}).unreadable.empty());
+        // Accepted, the animation changes and the malformed resource stays as it is.
+        CHECK_EQ(t.apply([](auto& e){return e.renameClip("walk","stroll");},{false,{},true}),std::string{});
+        CHECK(t.s().source(c.file)==c.text);
+        REQUIRE(t.s().undo());
+        if (listed) t.put(c.file,old); else REQUIRE(fs::remove(t.disk(c.file)));
+        REQUIRE(t.s().refresh());
+    }
+    // The same word, but certainly not this clip.
+    for (const auto& c : std::vector<Case>{
+        {a,head+R"("name":"walk","default_animation":"walk","animations":{"walk":{"any":{"resource":"x","clip":"walk"},"on_finish":"walk"}}})",""},
+        {a,R"({"version":1,"rig":"Actors/Hero/hero.rig.json","animations":{"walk":{"any":{"clip":"Actors/Hero/walk.clip.json"}}}})",""},
+        {r,R"({"version":1,"objects":[{"id":"walk",)"+art+R"({"walk":{"resource":"x","clip":"walk"},"go":{"resource":"r","clip":5}}}]})",""},
+        {t.project->game,R"({"version":1,"cursors":[{"id":"walk","animation":"Actors/Hero/other.anim.json","clip":"walk"}]})",""}}) {
+        const bool listed=t.s().index().contains(c.file);
+        const auto old=listed ? t.s().source(c.file) : std::string{};
+        t.put(c.file,c.text);
+        REQUIRE(t.s().refresh());
+        const auto uses=clipUses(t.s(),animPath,{"walk"});
+        CHECK(uses.uses.empty() && uses.unreadable.empty() && uses.conflicts.empty());
+        if (listed) t.put(c.file,old); else REQUIRE(fs::remove(t.disk(c.file)));
+        REQUIRE(t.s().refresh());
+    }
+}
+
+// A missing or conflicting user of a clip blocks the change, whatever its kind and whatever the
+// designer accepts.
+SCHUIMM_TEST(Animations_MissingAndConflictingUsersBlock)
+{
+    Hero t(typical,users());
+    const auto game=withCursor(t);
+    REQUIRE(t.s().saveAll());
+    const NameResolution most{true,{{"walk","idle"}},true};
+    const auto blocked=[&](const std::string& file) {
+        for (bool rename : {true,false}) {
+            const auto failure=t.apply([&](auto& e){return rename ? e.renameClip("walk","stroll") : e.removeClip("walk");},most);
+            CHECK(failure.contains(file));
+        }
+        CHECK(t.doc->text==typical);
+    };
+    for (const auto& file : {std::string("Actors/Hero/hero.actor.json"),std::string("Rooms/hall.room.json"),
+                                   std::string("Interfaces/hud.interface.json"),std::string("Items/orb.item.json"),game}) {
+        REQUIRE(t.s().open(file));
+        const auto text=t.s().source(file);
+        if (file!=game) { // The project cannot be read without its game.
+            REQUIRE(fs::remove(t.disk(file)));
+            REQUIRE(t.s().refresh());
+            REQUIRE(t.s().documents().at(file)->missing);
+            CHECK(clipUses(t.s(),animPath,{"walk"}).conflicts==Names_{file});
+            blocked(file);
+            t.put(file,text);
+            REQUIRE(t.s().refresh());
+        }
+        // Another program removed the reference from the file, but not from the open document.
+        REQUIRE(t.s().edit(file,text+" "));
+        t.put(file,R"({"version":1,"id":"other"})");
+        REQUIRE(t.s().refresh());
+        REQUIRE(t.s().documents().at(file)->conflict);
+        blocked(file);
+        // The other way round.
+        REQUIRE(t.s().resolve(file,false));
+        REQUIRE(t.s().edit(file,R"({"version":1,"id":"mine"})"));
+        t.put(file,text);
+        REQUIRE(t.s().refresh());
+        REQUIRE(t.s().documents().at(file)->conflict);
+        blocked(file);
+        REQUIRE(t.s().resolve(file,false));
+        CHECK(t.s().source(file)==text);
+    }
+    CHECK_EQ(t.apply([](auto& e){return e.renameClip("walk","stroll");}),std::string{});
+    CHECK_EQ(clipUses(t.s(),animPath,{"stroll"}).uses.size(),std::size_t{7});
+}
+
+// Some tools write every letter outside ASCII as an escape. Such a file cannot be read either.
+SCHUIMM_TEST(Animations_EscapedPathsInBrokenUsers)
+{
+    Hero t;
+    const std::string path="Actors/H\xC3\xA9ro.anim.json",room="Rooms/hall.room.json";
+    t.put(path,typical);
+    t.put(room,R"({"version":1,"objects":[{"animation_resources":{"r":"Actors/H\u00e9ro.anim.json"},"animations":{"go":{"resource":"r","clip":"walk"}}}]})");
+    REQUIRE(t.s().refresh());
+    CHECK_EQ(clipUses(t.s(),path,{"walk"}).uses.size(),std::size_t{1});
+    t.put(room,R"({"version":1,"objects":[{"animation_resources":{"r":"Actors/H\u00e9ro.anim.json"},)");
+    REQUIRE(t.s().refresh());
+    CHECK_EQ(clipUses(t.s(),path,{"walk"}).unreadable.size(),std::size_t{1});
+    t.put(room,R"({"version":1,"objects":[)");
+    REQUIRE(t.s().refresh());
+    CHECK(clipUses(t.s(),path,{"walk"}).unreadable.empty());
+}
+
+// Undo and redo of a rename change every document or none.
+SCHUIMM_TEST(Animations_GroupedUndoIsAllOrNothing)
+{
+    Hero t(typical,users());
+    const std::string room="Rooms/hall.room.json";
+    // Only the name changes in the text of the others, whatever their layout.
+    const std::string styled="{ \"version\":1,\"id\":\"hall\", \"size\":{\"width\":64,\"height\":32},\n\n\t\"odd\" : [1,  2],\n\"layers\":[ { \"id\":\"sky\", "
+        "\"animation_resources\":{\"r\":\"Actors/Hero/hero.anim.json\"},\"default_animation\":\"go\",\"animations\":{\"go\":{\"clip\":  \"walk\",\"resource\":\"r\"}}}]}";
+    t.put(room,styled);
+    REQUIRE(t.s().refresh());
+    CHECK_EQ(t.apply([](auto& e){return e.renameClip("walk","stroll");}),std::string{});
+    auto expected=styled;
+    expected.replace(expected.find("\"walk\""),6,"\"stroll\"");
+    CHECK_EQ(t.s().source(room),expected);
+
+    std::map<std::string,std::string> now;
+    auto keep=[&] { now.clear(); for (const auto& [file,doc] : t.s().documents()) now[file]=doc->text; };
+    auto same=[&] { for (const auto& [file,text] : now) CHECK(t.s().source(file)==text); };
+    const auto refused=[&](bool forward) {
+        keep();
+        CHECK(!(forward ? t.s().redo() : t.s().undo()));
+        same();
+    };
+    const auto uses=[&](const char* clip) { return clipUses(t.s(),animPath,{clip}).uses.size(); };
+    // One of them changed on disk, or its file is gone.
+    t.put(room,styled+"\n");
+    REQUIRE(t.s().refresh());
+    REQUIRE(t.s().documents().at(room)->conflict);
+    refused(false);
+    REQUIRE(fs::remove(t.disk(room)));
+    REQUIRE(t.s().refresh());
+    REQUIRE(t.s().documents().at(room)->missing);
+    refused(false);
+    t.put(room,styled);
+    REQUIRE(t.s().refresh()); // As it was, so nothing is left to resolve.
+    REQUIRE(t.s().undo());
+    CHECK(t.doc->text==typical && t.s().source(room)==styled && uses("walk")==5);
+    REQUIRE(t.s().redo());
+    CHECK(t.s().source(room)==expected && uses("stroll")==5 && !uses("walk"));
+    REQUIRE(t.s().undo());
+    // A document without changes takes over what is on disk. The old redo no longer fits it.
+    t.put(room,styled+"\n");
+    REQUIRE(t.s().refresh());
+    CHECK(!t.s().documents().at(room)->conflict && t.s().source(room)==styled+"\n");
+    refused(true);
+    CHECK(t.doc->text==typical && uses("walk")==5);
+}
+
+// Several renames and removals in one change end up where the clips are in the end.
+SCHUIMM_TEST(Animations_NamesAreFollowedThroughOneChange)
+{
+    Hero t(typical,users());
+    const auto actorClip=[&](const char* animation,const char* facing) {
+        return roomSource(t.s().source("Actors/Hero/hero.actor.json"))["animations"][animation][facing]["clip"].get<std::string>();
+    };
+    // Swapped.
+    CHECK_EQ(t.apply([](auto& e)->Status {
+        for (auto [from,to] : {std::pair{"walk","tmp"},{"idle","walk"},{"tmp","idle"}}) if (auto done=e.renameClip(from,to); !done) return done;
+        return {};
+    }),std::string{});
+    CHECK(actorClip("walk","south")=="idle" && actorClip("idle","any")=="walk" && actorClip("walk","east")=="walk");
+    REQUIRE(t.s().undo());
+    // Renamed and then removed: still a removal of a clip in use.
+    auto edit=t.edit();
+    REQUIRE(edit.renameClip("walk","stroll") && edit.removeClip("stroll"));
+    CHECK(edit.removed()==Names_{"walk"});
+    CHECK(!edit.commit(t.s()));
+    CHECK(!edit.commit(t.s(),{true,{},false}));
+    REQUIRE(edit.commit(t.s(),{true,{{"walk","idle"}},false}));
+    CHECK(actorClip("walk","south")=="idle");
+    REQUIRE(t.s().undo());
+    // A new clip under the old name does not take the references.
+    CHECK_EQ(t.apply([](auto& e)->Status {
+        if (auto done=e.renameClip("walk","stroll"); !done) return done;
+        if (auto done=e.duplicateClip("idle","walk"); !done) return done;
+        return e.renameClip("walk","rest");
+    }),std::string{});
+    CHECK(actorClip("walk","south")=="stroll");
+}
+
+// A spritesheet name that a malformed clip may use is not changed behind its back.
+SCHUIMM_TEST(Animations_SpritesheetNamesInMalformedClips)
+{
+    const std::string ref=R"({"sheet":"body","sprite":"walk_1"})";
+    for (const auto& [clip,place] : std::vector<std::pair<std::string,std::string>>{
+        {R"({"fps":9,"loop":true,"frames":{"0":)"+ref+"}}","/clips/odd/frames"},{"["+ref+"]","/clips/odd"},
+        {R"({"fps":9,"loop":true,"frames":[)"+("["+ref+"]")+"]}","/clips/odd/frames/0"},
+        {R"({"fps":9,"loop":true,"frames":[{"sheet":["body"],"sprite":"walk_1"}]})","/clips/odd/frames/0"},
+        {R"({"fps":9,"loop":true,"frame":[)"+ref+"]}","/clips/odd/frame"}}) {
+        Hero t;
+        auto root=t.json();
+        root["clips"]["odd"]=roomSource("{\"v\":"+clip+"}")["v"];
+        t.set(root.dump(2));
+        const auto text=t.doc->text;
+        for (const auto& failure : {t.apply([](auto& e){return e.renameAlias("body","torso");}),t.apply([](auto& e){return e.removeAlias("body","face");})}) {
+            if (!failure.contains(place)) CHECK_EQ(place,failure);
+        }
+        CHECK(t.doc->text==text);
+        // The other name is not in it.
+        CHECK_EQ(t.apply([](auto& e){return e.renameAlias("face","head");}),std::string{});
+    }
+}
+
+// Any two problems can be repaired in either order, each in its own change.
+SCHUIMM_TEST(Animations_TwoProblemsInEitherOrder)
+{
+    using Change=std::function<Status(AnimationEdit&)>;
+    struct Defect { std::string pointer; Json value; Change repair; };
+    const auto part=[](std::size_t i,int n)->Change { return [=](AnimationEdit& e) { return e.setComponent("idle",0,i,n); }; };
+    const std::vector<Defect> defects{
+        {"/spritesheets/body","Actors/Hero/gone.sprites.json",[](auto& e){return e.setAlias("body",bodySheet);}},
+        {"/spritesheets/face",5,[](auto& e){return e.setAlias("face",faceSheet);}},
+        {"/clips/walk/fps",0,[](auto& e){return e.setFps("walk",24);}},
+        {"/clips/walk/loop","yes",[](auto& e){return e.setLoop("walk",true);}},
+        {"/clips/walk/frames/0/hold",0,[](auto& e){return e.setHold("walk",{0},2);}},
+        {"/clips/walk/frames/1/hold","3",[](auto& e){return e.setHold("walk",{1},3);}},
+        {"/clips/walk/frames/2/sprite","frown",[](auto& e){return e.replaceArtwork("walk",{2},{faceSheet,"smile",{},{},{}});}},
+        {"/clips/walk/frames/3/sheet","legs",[](auto& e){return e.replaceArtwork("walk",{3},{bodySheet,"walk_1",{},{},{}});}},
+        {"/clips/walk/events/0/frame",-4,[](auto& e){return done(e.setEventFrame("walk",{0},1));}},
+        {"/clips/walk/events/1/frame",400,[](auto& e){return done(e.setEventFrame("walk",{1},1));}},
+        {"/clips/walk/events/2/event","not ok",[](auto& e){return e.renameEvents("walk",{2},"dust");}},
+        {"/clips/idle/frames/0/source/0",900,part(0,0)},
+        {"/clips/idle/frames/0/source/1","y",part(1,0)},
+        {"/clips/idle/frames/0/source/2",0,part(2,20)},
+        {"/clips/idle/frames/0/source/3",nullptr,part(3,16)},
+        {"/clips/idle/frames/0/pivot/0","left",[](auto& e){return e.setPivot("idle",{0},10.f,{});}},
+        {"/clips/idle/frames/0/pivot/1",Json::object(),[](auto& e){return e.setPivot("idle",{0},{},16.f);}},
+        {"/clips/idle/frames/1/image","Art/gone.png",[](auto& e){return e.setImage("idle",{1},"Art/prop.png");}}};
+    Hero t;
+    int tried=0;
+    for (const auto& first : defects) for (const auto& second : defects) {
+        if (first.pointer==second.pointer) continue;
+        auto root=roomSource(typical);
+        root["clips"]["walk"]["events"][0]["frame"]=1; // Within the clip, whatever happens to the holds.
+        root[Json::json_pointer(first.pointer)]=first.value;
+        root[Json::json_pointer(second.pointer)]=second.value;
+        t.set(root.dump(1));
+        const auto before=t.view().issues.size();
+        CHECK(before>=1);
+        const auto names=first.pointer+" then "+second.pointer+": ";
+        for (const auto* defect : {&first,&second}) {
+            if (const auto failure=t.apply(defect->repair); !failure.empty()) CHECK_EQ(names+failure,std::string{});
+            // The other value stays as it was written.
+            if (defect==&first) CHECK(t.json()[Json::json_pointer(second.pointer)]==second.value);
+        }
+        if (!t.view().issues.empty()) CHECK_EQ(names+t.view().issues.front().message,std::string{});
+        CHECK(t.runtime().has_value());
+        ++tried;
+    }
+    CHECK_EQ(tried,int(defects.size()*(defects.size()-1)));
+}
+
 SCHUIMM_TEST(Animations_StaleEditsAreRefused)
 {
     Hero t;

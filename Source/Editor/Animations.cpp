@@ -18,7 +18,7 @@ std::string count(std::size_t n) { return std::to_string(n); }
 
 const Entry* imageEntry(const Session& owner,const std::string& path)
 {
-    const auto it=owner.index().find(path);
+    const auto it=owner.index().find(assetPath(path));
     return it==owner.index().end() || it->second.kind!=Kind::Image ? nullptr : &it->second;
 }
 Extent2D imageSize(const Session& owner,const std::string& path)
@@ -89,7 +89,7 @@ struct Projector {
         if (!table) return;
         if (!table->is_object()) { add("","","spritesheets","spritesheets: expected an object."); return; }
         for (const auto& [name,value] : table->items()) {
-            AnimationAlias alias{at(animationAliases,name),name,value.is_string() ? value.get<std::string>() : "",{},0};
+            AnimationAlias alias{at(animationAliases,name),name,value.is_string() ? assetPath(value.get<std::string>()) : "",{},0};
             auto issue=[&](const std::string& id,const std::string& message) {
                 add(alias.key,alias.key,id,message);
                 if (alias.defect.empty()) alias.defect=message;
@@ -148,7 +148,7 @@ struct Projector {
         Extent2D size;
         if (!image) issue("image=","image: missing required property");
         else {
-            if (image->is_string()) e.image=image->get<std::string>();
+            if (image->is_string()) e.image=assetPath(image->get<std::string>());
             if (auto status=reader().readAssetPath(*image,"image",asset); !status) issue("image="+image->dump(),reason(status.error()));
             else if (size=imageSize(owner,e.image); size.isEmpty())
                 issue("image="+image->dump(),(imageEntry(owner,e.image) ? "Unreadable image " : "Missing image ")+e.image+".");
@@ -391,6 +391,36 @@ void eachFrame(Json& root,const std::function<void(Json&)>& visit)
 {
     if (!member(root,"clips") || !root["clips"].is_object()) return;
     for (auto& clip : root["clips"]) if (member(clip,"frames") && clip["frames"].is_array()) for (auto& frame : clip["frames"]) visit(frame);
+}
+// The first part with an unexpected structure that may refer to this spritesheet name. Changing the
+// name would leave that reference behind, unseen.
+std::string hiddenUse(const Json& root,const std::string& name)
+{
+    const Json* clips=member(root,"clips");
+    if (!clips) return {};
+    const std::function<bool(const Json&)> spells=[&](const Json& part)->bool {
+        if (part.is_string()) return part.get_ref<const std::string&>()==name;
+        return part.is_structured() && std::ranges::any_of(part,[&](const auto& entry) { return spells(entry); });
+    };
+    const std::function<bool(const Json&)> refers=[&](const Json& part)->bool {
+        if (const auto* sheet=member(part,"sheet"); sheet && spells(*sheet)) return true;
+        return part.is_structured() && std::ranges::any_of(part,[&](const auto& entry) { return refers(entry); });
+    };
+    if (!clips->is_object()) return refers(*clips) ? animationClips : std::string{};
+    for (const auto& [clip,value] : clips->items()) {
+        const auto key=at(animationClips,clip);
+        if (!value.is_object()) { if (refers(value)) return key; continue; }
+        for (const auto& [field,part] : value.items()) {
+            if (field!="frames" || !part.is_array()) { if (refers(part)) return at(key,field); continue; }
+            for (std::size_t i=0;i<part.size();++i)
+                if (!usesAlias(part[i],name) && refers(part[i])) return at(at(key,"frames"),i);
+        }
+    }
+    return {};
+}
+std::unexpected<Error> hidden(const std::string& place,const std::string& name)
+{
+    return reject("Exposures in "+place+" may use '"+name+"', but cannot be read. Repair them in JSON first.");
 }
 } // namespace
 
@@ -678,7 +708,7 @@ Status AnimationEdit::renameClip(const std::string& name,const std::string& next
         (*value)["clips"][next]=std::move(clip);
     }
     for (auto& [old,now] : moved) if (now==name) { now=next; return {}; }
-    if (before["clips"].contains(name)) moved[name]=next;
+    if (before["clips"].contains(name)) moved.emplace(name,next); // A new clip under an old name has no references.
     return {};
 }
 Status AnimationEdit::duplicateClip(const std::string& name,const std::string& next)
@@ -698,6 +728,7 @@ Status AnimationEdit::removeClip(const std::string& name)
 {
     if (!member(root,"clips") || !root["clips"].is_object() || !root["clips"].contains(name)) return reject("Select a clip.");
     root["clips"].erase(name);
+    std::erase_if(moved,[&](const auto& entry) { return entry.second==name; }); // Its old name is what disappears.
     return {};
 }
 Status AnimationEdit::setFps(const std::string& name,int fps)
@@ -870,8 +901,9 @@ Result<std::string> AnimationEdit::alias(const std::string& sheet,const std::str
     const Json* table=member(root,"spritesheets");
     if (table && !table->is_object()) return reject("Repair the spritesheets in JSON first.");
     if (table) {
-        if (!preferred.empty() && table->contains(preferred) && table->at(preferred)==sheet) return preferred;
-        for (const auto& [name,value] : table->items()) if (value==sheet) return name;
+        const auto names=[&](const Json& value) { return value.is_string() && assetPath(value.get<std::string>())==sheet; };
+        if (!preferred.empty() && table->contains(preferred) && names(table->at(preferred))) return preferred;
+        for (const auto& [name,value] : table->items()) if (names(value)) return name;
     }
     const auto base=json::isValidIdentifier(preferred) ? preferred : aliasFrom(sheet);
     const auto name=freeName(base,[&](const auto& n){return table && table->contains(n);});
@@ -896,6 +928,7 @@ Status AnimationEdit::renameAlias(const std::string& name,const std::string& nex
     if (name==next) return {};
     if (!json::isValidIdentifier(next)) return reject(std::string("Choose a spritesheet name. ")+identifierHint);
     if (table->contains(next)) return reject("This animation already has a spritesheet named '"+next+"'.");
+    if (const auto place=hiddenUse(root,name); !place.empty()) return hidden(place,name);
     for (Json* value : {&root,&expected}) {
         if (!member(*value,"spritesheets") || !(*value)["spritesheets"].is_object() || !(*value)["spritesheets"].contains(name)) continue;
         // A reference to the new name had no spritesheet. It would silently get this one.
@@ -922,6 +955,7 @@ Status AnimationEdit::removeAlias(const std::string& name,const std::string& rep
     const Json* table=member(root,"spritesheets");
     if (!table || !table->is_object() || !table->contains(name)) return reject("Select a spritesheet of this animation.");
     if (!replacement.empty() && (replacement==name || !table->contains(replacement))) return reject("Choose another spritesheet of this animation.");
+    if (const auto place=hiddenUse(root,name); !place.empty()) return hidden(place,name);
     std::size_t uses=0;
     eachFrame(root,[&](Json& frame) {
         if (!usesAlias(frame,name)) return;
@@ -1176,7 +1210,7 @@ Result<ExposureClipboard> copyExposures(const Session& s,const std::string& path
             item.alias=stringAt(item.entry,"sheet");
             const Json* sheet=table ? member(*table,item.alias.c_str()) : nullptr;
             if (!sheet || !sheet->is_string()) return reject("Repair the spritesheet of exposure "+std::to_string(i+1)+" before copying it.");
-            item.sheet=sheet->get<std::string>();
+            item.sheet=assetPath(sheet->get<std::string>());
         }
         out.items.push_back(std::move(item));
     }

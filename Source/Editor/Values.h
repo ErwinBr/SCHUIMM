@@ -19,6 +19,9 @@ std::unexpected<Error> reject(std::string why);
 // The value of a member, null when it is absent or null.
 const json::Json* member(const json::Json& object,const char* key);
 const json::Decoder& reader();
+// The file that an authored path names, as the project index writes it: "./Art//a.png" is
+// "Art/a.png". Text that is not a path of the project stays as it is.
+std::string assetPath(const std::string& written);
 // The reason of a reader's error, without the name of the source.
 std::string reason(const Error&);
 inline constexpr auto identifierHint="Use letters, digits and '_', not starting with a digit.";

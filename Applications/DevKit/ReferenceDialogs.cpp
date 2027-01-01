@@ -93,12 +93,13 @@ bool resolveRemoval(wxWindow* parent, const NameWords& words, const std::vector<
 bool settleReferences(wxWindow* parent, const NameWords& words, const std::vector<std::string>& lost, const NameUses& uses,
                       std::vector<std::string> remaining, NameResolution& how)
 {
+    // A missing or conflicting document refuses the edit, whatever the answers would be.
+    if (!uses.conflicts.empty()) { how.remove=true; return true; }
     if (!lost.empty()) {
         if (!resolveRemoval(parent,words,lost,uses,std::move(remaining),how)) return false;
     } else if (!uses.scripts.empty() && wxMessageBox("Rename the "+wxString(words.one)+"?"+scriptWarning(uses),words.title,
                                                      wxYES_NO | wxICON_QUESTION,parent)!=wxYES) return false;
-    // A conflict refuses the edit, whatever the answer would be.
-    if (uses.unreadable.empty() || !uses.conflicts.empty()) return true;
+    if (uses.unreadable.empty()) return true;
     wxString files;
     for (const auto& entry : uses.unreadable) files+="\n"+text(entry.path)+(entry.pointer.empty() ? wxString() : "   "+text(entry.pointer));
     how.ignoreUnreadable=wxMessageBox(wxString::Format("These resources may use the %s, but contain errors that hide what they use:",words.many)+files+
