@@ -11,6 +11,7 @@
 #include "TestFramework.h"
 
 #include <chrono>
+#include <random>
 
 using namespace schuimm;
 using namespace schuimm::editor;
@@ -420,6 +421,14 @@ SCHUIMM_TEST(Animations_RepairInAnyOrder)
         [](auto& e){return e.remove("a",{0});},
         [](auto& e){return done(e.move("a",{5},0));},
         [](auto& e){return done(e.insert("a",3,{{faceSheet,"smile",{},{},{}}}));},
+        [](auto& e){return done(e.setEventFrame("a",{0},2));},
+        [](auto& e){return done(e.setEventFrame("a",{1},2));},
+        [](auto& e){return e.renameEvents("a",{1},"later");},    // Its frame is still wrong.
+        [](auto& e){return e.renameEvents("a",{2},"ok");},
+        [](auto& e){return done(e.moveEvents("a",{2},1));},      // Its name is still wrong.
+        [](auto& e){return done(e.addEvent("a",1,"new"));},
+        [](auto& e){return e.removeEvents("a",{0});},
+        [](auto& e){e.eventsFollow=true; return done(e.move("a",{5},0));},
         [](auto& e){return e.renameClip("a","b");},
         [](auto& e){return e.renameAlias("body","torso");}};
     for (std::size_t i=0;i<repairs.size();++i) {
@@ -740,7 +749,9 @@ SCHUIMM_TEST(Animations_PreviewAgreesWithTheRuntime)
         Hero hero;
         AnimationEdit edit(*hero.session,hero.doc,hero.store);
         REQUIRE(edit.setFps("walk",fps) && edit.setLoop("walk",loop));
-        // An event on frame 7 is valid in both cases. Exposures come from two texture pages.
+        // Two events on frame 0, one on the last frame and one on a boundary. Once also on the end.
+        REQUIRE(edit.addEvent("walk",2,"step") && (loop || edit.addEvent("walk",8,"done")));
+        // Exposures come from two texture pages.
         REQUIRE(edit.commit(*hero.session));
         const auto view=readAnimation(*hero.session,animPath,*hero.store);
         const auto* clip=view.clip("walk");
@@ -750,27 +761,280 @@ SCHUIMM_TEST(Animations_PreviewAgreesWithTheRuntime)
         animation::AnimationPlayer game;
         game.play(*animation::AnimationClipRef::find(std::make_shared<animation::AnimationResource>(std::move(*decoded)),"walk"));
         PreviewPlayback preview;
-        preview.reset({clip->length,*clip->fps,*clip->loop});
+        preview.reset({clip->length,*clip->fps,*clip->loop,playedEvents(*clip)});
+        std::vector<animation::ClipEvent> happened;
         preview.play();
         const double steps[]{1./60,1./144,.0123,0,.25,.0007,1./13,.031};
         const std::uint32_t speeds[]{playbackSpeedOne,playbackSpeedOne/3,playbackSpeedOne*4,1049};
         std::set<int> seen;
+        std::size_t events=0;
         for (int i=0;i<4000;++i) {
             if (i%97==0) { game.setSpeed(speeds[i/97%4]); preview.setSpeed(speeds[i/97%4]); }
             if (i%211==200) { game.pause(); preview.pause(); }
             if (i%211==210) { game.resume(); preview.play(); }
             if (i==1500) { game.restart(); preview.restart(); }
             const auto flicks=animation::animationFlicks(steps[i%8]);
-            game.advance(flicks);
-            preview.advance(flicks);
+            const auto stretch=game.advance(flicks);
+            happened.clear();
+            const auto all=animation::forEachCrossedEvent(game.clip(),stretch,animation::maxEventsPerAdvance,[&](const auto& e) { happened.push_back(e); });
+            const auto passed=preview.advance(flicks);
+            REQUIRE(passed.visited==all.visited && passed.dropped==all.dropped);
+            // The newest ones, in the same order.
+            const auto kept=std::min(happened.size(),PreviewPlayback::maxPassed);
+            REQUIRE(preview.passed().size()>=kept && preview.passed().size()<=PreviewPlayback::maxPassed);
+            for (std::size_t n=0;n<kept;++n) REQUIRE(preview.passed()[preview.passed().size()-1-n].event==happened[happened.size()-1-n]);
+            events+=happened.size();
             REQUIRE(preview.position()==game.position() && preview.playing()==(game.status()==animation::PlaybackStatus::Playing));
             const auto* shown=clip->at(preview.frame());
             REQUIRE(std::size_t(shown->index)==game.frameIndex() && shown->drawing && *shown->drawing==game.currentSprite());
             seen.insert(shown->index);
             if (game.status()==animation::PlaybackStatus::Finished) { game.restart(); preview.play(); }
         }
-        CHECK(seen.size()==4);
+        CHECK(seen.size()==4 && events>10);
     }
+}
+
+namespace {
+// "step@0 dust@0", in the order of the game.
+std::string timeline(const ClipView& clip)
+{
+    std::string out;
+    for (const auto& e : playedEvents(clip)) out+=(out.empty() ? "" : " ")+e.name+"@"+std::to_string(e.frame);
+    return out;
+}
+std::string eventClip(int length,bool loop,const Json& events)
+{
+    Json root{{"version",1},{"clips",{{"c",{{"fps",10},{"loop",loop},{"frames",Json::array()},{"events",events}}}}}};
+    for (int i=0;i<length;++i) root["clips"]["c"]["frames"].push_back({{"image","Art/prop.png"},{"pivot",{i,0}}});
+    return root.dump(2);
+}
+Json eventAt(int frame,const char* name) { return {{"frame",frame},{"event",name}}; }
+} // namespace
+
+SCHUIMM_TEST(Animations_EventOperations)
+{
+    Hero t(eventClip(6,false,Json::array({eventAt(3,"step"),eventAt(0,"step"),eventAt(0,"dust")})));
+    const auto original=t.doc->text;
+    auto now=[&]{return timeline(*t.view().clip("c"));};
+    Indices where;
+    auto keep=[&](Result<Indices> result)->Status { if (!result) return done(result); where=*result; return {}; };
+    CHECK_EQ(now(),std::string("step@0 dust@0 step@3"));
+    CHECK(eventNames(t.view())==(Names_{"step","dust"}));
+    // A new event comes behind those on its frame. Names may repeat.
+    CHECK_EQ(t.apply([&](auto& e){return keep(e.addEvent("c",0,"step"));}),std::string{});
+    CHECK(now()=="step@0 dust@0 step@0 step@3" && where==Indices{3});
+    CHECK_EQ(t.apply([&](auto& e){return keep(e.orderEvent("c",3,-1));}),std::string{});
+    CHECK(now()=="step@0 step@0 dust@0 step@3" && where==Indices{2});
+    CHECK(!t.apply([&](auto& e){return keep(e.orderEvent("c",1,-1));}).empty());
+    CHECK(!t.apply([&](auto& e){return keep(e.orderEvent("c",0,1));}).empty());
+    // Moved ones also come behind, in their own order, whatever their place in the file is.
+    CHECK_EQ(t.apply([&](auto& e){return keep(e.moveEvents("c",{1,3},3));}),std::string{});
+    CHECK_EQ(now(),std::string("step@0 step@3 step@3 dust@3"));
+    for (int i : where) CHECK(t.view().clip("c")->events[std::size_t(i)].frame==3u);
+    CHECK(where.size()==2);
+    while (t.doc->text!=original) REQUIRE(t.s().undo());
+    CHECK_EQ(t.apply([&](auto& e){return keep(e.setEventFrame("c",{1},3));}),std::string{});
+    CHECK(now()=="dust@0 step@3 step@3" && where==Indices{1});
+    REQUIRE(t.s().undo());
+    CHECK(!t.apply([&](auto& e){return keep(e.moveEvents("c",{0,1},-1));}).empty());
+    CHECK(!t.apply([&](auto& e){return keep(e.moveEvents("c",{0},4));}).empty());
+    // Copies keep their distances. The end of this clip may have events.
+    CHECK_EQ(t.apply([&](auto& e){return keep(e.duplicateEvents("c",{0,2},3));}),std::string{});
+    CHECK(now()=="step@0 dust@0 step@3 dust@3 step@6" && where==(Indices{3,4}));
+    CHECK(!t.apply([&](auto& e){return keep(e.duplicateEvents("c",{0,2},4));}).empty());
+    CHECK_EQ(t.apply([](auto& e){return e.renameEvents("c",{0,1},"foot");}),std::string{});
+    CHECK_EQ(now(),std::string("foot@0 dust@0 foot@3 dust@3 step@6"));
+    CHECK_EQ(t.apply([](auto& e){return e.removeEvents("c",{0,1,2,3,4});}),std::string{});
+    CHECK(!t.json()["clips"]["c"].contains("events"));
+    // Limits. Nothing needs a script.
+    CHECK_EQ(t.apply([](auto& e){return done(e.addEvent("c",6,std::string(64,'x')));}),std::string{});
+    for (const std::string& name : {std::string(65,'x'),std::string("two words"),std::string(),std::string("1st")})
+        CHECK(!t.apply([&](auto& e){return done(e.addEvent("c",0,name));}).empty());
+    CHECK(!t.apply([](auto& e){return done(e.addEvent("c",7,"x"));}).empty());
+    CHECK_EQ(t.apply([](auto& e){ for (int i=0;i<1023;++i) if (auto added=e.addEvent("c",std::uint64_t(i%7),"x"); !added) return done(added); return Status{}; }),std::string{});
+    REQUIRE(t.runtime() && t.runtime()->clips[0].events.size()==1024);
+    CHECK(!t.apply([](auto& e){return done(e.addEvent("c",0,"x"));}).empty());
+    Hero loop(eventClip(6,true,Json::array()));
+    CHECK(loop.apply([](auto& e){return done(e.addEvent("c",6,"x"));}).contains("frame 0"));
+    CHECK_EQ(loop.apply([](auto& e){return done(e.addEvent("c",5,"x"));}),std::string{});
+}
+
+SCHUIMM_TEST(Animations_EventsStayOrFollow)
+{
+    // Holds of 2, 3, 1 and 2, and an event on the end.
+    auto file=roomSource(eventClip(4,false,Json::array({eventAt(8,"end"),eventAt(5,"c"),eventAt(4,"late"),eventAt(2,"b"),eventAt(0,"a")})));
+    for (const auto& [i,hold] : {std::pair{0,2},std::pair{1,3},std::pair{3,2}}) file["clips"]["c"]["frames"][std::size_t(i)]["hold"]=hold;
+    Hero t(file.dump(2));
+    const auto original=t.doc->text;
+    using Change=std::function<Status(AnimationEdit&)>;
+    auto run=[&](bool follow,const Change& change,std::optional<EventFix> fix={}) {
+        auto edit=t.edit();
+        edit.eventsFollow=follow;
+        if (auto made=change(edit); !made) return made.error().message;
+        if (!edit.displaced().empty() && fix) REQUIRE(edit.settleEvents(*fix));
+        if (auto published=edit.commit(t.s()); !published) return std::string("refused: ")+published.error().message;
+        const auto out=timeline(*t.view().clip("c"));
+        // One undo step, with its events.
+        REQUIRE(t.view().issues.empty() && t.s().undo());
+        CHECK(t.doc->text==original);
+        return out;
+    };
+    const Artwork2D prop{{},{},"Art/prop.png",{},{}};
+    const Change insert=[&](auto& e){return done(e.insert("c",1,{prop},3));},longer=[](auto& e){return e.setHold("c",{0},4);},
+        shorter=[](auto& e){return e.setHold("c",{1},1);},gone=[](auto& e){return e.remove("c",{1});},last=[](auto& e){return e.remove("c",{3});},
+        swap=[](auto& e){return done(e.move("c",{1},4));},split=[](auto& e){return done(e.split("c",3));},copy=[](auto& e){return done(e.duplicate("c",{1}));},
+        loop=[](auto& e){return e.setLoop("c",true);};
+    const std::string same="a@0 b@2 late@4 c@5 end@8";
+    for (const auto& change : {insert,longer,swap,split,copy}) CHECK_EQ(run(false,change),same);
+    CHECK_EQ(run(true,insert),std::string("a@0 b@5 late@7 c@8 end@11"));
+    CHECK_EQ(run(true,longer),std::string("a@0 b@4 late@6 c@7 end@10"));
+    CHECK_EQ(run(true,swap),std::string("a@0 c@2 b@5 late@7 end@8"));
+    CHECK_EQ(run(true,split),same);
+    CHECK_EQ(run(true,copy),std::string("a@0 b@2 late@4 c@8 end@11"));
+    // Without its frame an event needs a decision.
+    for (const bool follow : {false,true}) for (const auto& change : {shorter,gone}) CHECK(run(follow,change).starts_with("refused"));
+    CHECK(t.doc->text==original);
+    CHECK_EQ(run(false,shorter,EventFix::Move),std::string("a@0 b@2 late@4 c@5 end@6"));
+    CHECK_EQ(run(false,gone,EventFix::Move),std::string("a@0 b@2 late@4 c@5 end@5"));
+    CHECK_EQ(run(false,gone,EventFix::Remove),std::string("a@0 b@2 late@4 c@5"));
+    CHECK_EQ(run(true,shorter,EventFix::Move),std::string("a@0 b@2 late@2 c@3 end@6"));
+    CHECK_EQ(run(true,shorter,EventFix::Remove),std::string("a@0 b@2 c@3 end@6"));
+    // Before the events of the exposure that comes in its place.
+    CHECK_EQ(run(true,gone,EventFix::Move),std::string("a@0 b@2 late@2 c@2 end@5"));
+    CHECK_EQ(run(true,gone,EventFix::Remove),std::string("a@0 c@2 end@5"));
+    CHECK_EQ(run(true,last),std::string("a@0 b@2 late@4 c@5 end@6"));
+    CHECK(run(false,loop).contains("frame 0"));
+    CHECK_EQ(run(false,loop,EventFix::Move),std::string("a@0 b@2 late@4 c@5 end@7"));
+    CHECK_EQ(run(false,loop,EventFix::Remove),std::string("a@0 b@2 late@4 c@5"));
+}
+
+// Every old timeline frame is known by its exposure (its pivot) and place in it. An event that follows
+// must be on the same one after any edit, and otherwise be reported.
+SCHUIMM_TEST(Animations_EventsFollowTheirFrames)
+{
+    std::mt19937 random(7);
+    auto below=[&](std::size_t n) { return int(random()%n); };
+    const auto frames=[](const ClipView& clip) {
+        std::vector<std::pair<int,int>> out;
+        std::map<int,int> next; // A split exposure goes on counting.
+        for (const auto& e : clip.exposures) for (std::uint32_t i=0;i<e.hold;++i) out.emplace_back(int(e.pivot.x),next[int(e.pivot.x)]++);
+        return out;
+    };
+    int lost=0,moved=0;
+    for (int round=0;round<150;++round) {
+        auto file=roomSource(eventClip(5,round%2,Json::array()));
+        int length=0;
+        for (auto& frame : file["clips"]["c"]["frames"]) { const int hold=1+below(4); frame["hold"]=hold; length+=hold; }
+        for (int i=0;i<8;++i) file["clips"]["c"]["events"].push_back(eventAt(below(std::size_t(length)+(round%2 ? 0 : 1)),("e"+std::to_string(i)).c_str()));
+        Hero t(file.dump());
+        const auto original=t.doc->text;
+        for (const bool follow : {true,false}) {
+            const auto before=*t.view().clip("c");
+            const auto was=frames(before);
+            auto edit=t.edit();
+            edit.eventsFollow=follow;
+            Indices chosen{below(5),below(5)};
+            const int kind=below(5);
+            const auto at=std::uint32_t(below(was.size()));
+            if (kind==0) REQUIRE(edit.remove("c",chosen));
+            else if (kind==1) REQUIRE(edit.move("c",chosen,below(6)));
+            else if (kind==2) REQUIRE(edit.setHold("c",chosen,1+below(4)));
+            else if (kind==3) { Artwork2D art{{},{},"Art/prop.png",{},{99,0}}; REQUIRE(edit.insert("c",below(6),{art},2)); }
+            else if (!edit.split("c",at)) continue;
+            std::map<std::string,std::uint32_t> without;
+            for (const auto& e : edit.displaced()) without[e.name]=e.to;
+            lost+=int(without.size());
+            REQUIRE(without.empty() || !edit.commit(t.s()));
+            REQUIRE(edit.settleEvents(EventFix::Move) && edit.commit(t.s()));
+            const auto view=t.view();
+            const auto& after=*view.clip("c");
+            const auto is=frames(after);
+            REQUIRE(view.issues.empty() && after.events.size()==before.events.size());
+            for (const auto& old : before.events) {
+                const auto now=std::ranges::find(after.events,old.name,&ClipMark::name);
+                REQUIRE(now!=after.events.end());
+                if (without.contains(old.name)) { CHECK(now->frame==without.at(old.name)); continue; }
+                if (!follow) { CHECK(now->frame==old.frame); continue; }
+                moved+=now->frame!=old.frame;
+                if (*old.frame==before.length) CHECK(*now->frame==after.length);
+                else CHECK(*now->frame<after.length && is[*now->frame]==was[*old.frame]);
+            }
+            // Lost only when their frame is.
+            if (follow) for (const auto& old : before.events) if (without.contains(old.name) && *old.frame<before.length) CHECK(!std::ranges::contains(is,was[*old.frame]));
+            if (t.doc->text!=original) REQUIRE(t.s().undo());
+            REQUIRE(t.doc->text==original);
+        }
+    }
+    CHECK(lost>50 && moved>50);
+}
+
+SCHUIMM_TEST(Animations_PreviewEvents)
+{
+    constexpr auto second=animation::flicksPerSecond;
+    const std::vector<animation::ClipEvent> events{{0,"a"},{0,"b"},{2,"c"},{3,"d"},{4,"end"}};
+    PreviewPlayback p;
+    auto names=[&] { std::string out; for (const auto& e : p.passed()) out+=e.event.name+std::to_string(e.event.frame)+" "; return out; };
+    auto run=[&](std::uint64_t flicks) { const auto n=p.passed().size(); p.advance(flicks); std::string out; for (std::size_t i=n;i<p.passed().size();++i) out+=p.passed()[i].event.name; return out; };
+    p.reset({4,1,false,events});
+    // Nothing but playing passes events.
+    p.seek(3); p.seek(0); p.startHere(); p.endHere(); p.setRange({}); p.seek(2); p.advance(second); p.stop();
+    CHECK(p.passed().empty());
+    p.play();
+    CHECK(p.passed().empty());
+    CHECK_EQ(run(0),std::string()); // No time, no events, as in the game.
+    CHECK_EQ(run(1),std::string("ab"));
+    CHECK_EQ(run(2*second-2),std::string());
+    CHECK_EQ(run(1),std::string("c")); // Exactly on the boundary, and only once.
+    CHECK_EQ(run(second/2),std::string());
+    p.pause();
+    CHECK_EQ(run(5*second),std::string());
+    p.play();
+    CHECK_EQ(run(5*second),std::string("dend"));
+    CHECK(!p.playing() && names()=="a0 b0 c2 d3 end4 ");
+    // From the middle: the frame under the playhead was reached already.
+    p.seek(2);
+    CHECK(p.passed().empty());
+    p.play();
+    CHECK_EQ(run(second),std::string("d"));
+    // Repeating a clip that plays once: its end, then its start, however large the step is.
+    for (const int parts : {1,2,3,8}) {
+        p.setLoop(true);
+        p.restart();
+        for (int i=0;i<8*parts;++i) p.advance(second/std::uint64_t(parts));
+        CHECK_EQ(names(),std::string("c2 d3 end4 a0 b0 c2 d3 end4 a0 b0 ").substr(6));
+    }
+    p.restart();
+    const auto all=p.advance(8*second);
+    CHECK(all.visited==12 && !all.dropped);
+    // A part: what lies outside it never happens, and its end is excluded.
+    p.setRange(PreviewPlayback::Range{2,3});
+    p.restart();
+    for (int i=0;i<12;++i) p.advance(second/3);
+    CHECK_EQ(names(),std::string("c2 c2 c2 c2 c2 "));
+    p.setRange(PreviewPlayback::Range{3,4}); // Up to the end of the clip, which belongs to it.
+    p.restart();
+    for (int i=0;i<2;++i) p.advance(second);
+    CHECK_EQ(names(),std::string("d3 end4 d3 end4 d3 "));
+    // A loop has no end of its own. Shown once, it stops there.
+    p.reset({4,1,true,{events.begin(),events.end()-1}});
+    p.setLoop(false);
+    p.play();
+    CHECK(p.advance(9*second).visited==4 && !p.playing());
+    // Bounded, whatever happens in one step.
+    std::vector<animation::ClipEvent> many(1024,{0,"x"});
+    p.reset({1,240,true,many});
+    p.setSpeed(animation::maxPlaybackSpeedUnits);
+    p.play();
+    const auto burst=p.advance(second);
+    CHECK(burst.visited==animation::maxEventsPerAdvance && burst.dropped>100000 && p.passed().size()==PreviewPlayback::maxPassed);
+    // Edits keep the place. Changed events start a new list.
+    p.reset({4,1,false,events});
+    p.setSpeed(animation::playbackSpeedOne);
+    p.play();
+    p.advance(second+second/2);
+    p.update({4,1,false,{{1,"early"},{2,"c"}}});
+    CHECK(p.playing() && p.passed().empty() && p.frame()==1);
+    CHECK_EQ(run(second),std::string("c"));
 }
 
 SCHUIMM_TEST(Animations_PreviewRange)

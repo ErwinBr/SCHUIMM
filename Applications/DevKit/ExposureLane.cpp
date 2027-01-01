@@ -13,16 +13,20 @@ namespace {
 constexpr int laneHeight=78, grab=5, longest=int(schuimm::animation::maxClipLength);
 }
 
-ExposureLane::ExposureLane(wxWindow* parent, const schuimm::editor::Session& owner, Actions actions, Edits edits)
-    : TimelineView(parent,laneHeight,std::move(actions)), owner_(owner), edits_(std::move(edits))
+ExposureLane::ExposureLane(wxWindow* parent, const schuimm::editor::Session& owner, Actions actions, Edits edits, EventStrip::Edits events)
+    : TimelineView(parent,laneHeight,std::move(actions),std::move(events)), owner_(owner), edits_(std::move(edits))
 {
     SetName("Exposures");
     fitPictures();
     Bind(wxEVT_SIZE,[this](wxSizeEvent& e) { e.Skip(); fitPictures(); });
-    Bind(wxEVT_LEFT_DCLICK,[this](wxMouseEvent& e) { if (hit(e.GetPosition())>=0) edits_.open(); });
+    Bind(wxEVT_LEFT_DCLICK,[this](wxMouseEvent& e) {
+        if (hit(e.GetPosition())>=0) edits_.open();
+        else e.Skip();
+    });
     Bind(wxEVT_CONTEXT_MENU,[this](wxContextMenuEvent& e) {
         cancel();
-        const int at=e.GetPosition()==wxDefaultPosition ? -1 : hit(ScreenToClient(e.GetPosition()));
+        const auto point=e.GetPosition()==wxDefaultPosition ? wxDefaultPosition : ScreenToClient(e.GetPosition());
+        const int at=eventMenu(point) ? -1 : hit(point);
         if (at>=0 && !selected_.contains(at)) edits_.pick({at},clip_->exposures[std::size_t(at)].start);
         edits_.menu();
     });
@@ -41,6 +45,7 @@ void ExposureLane::show(const ClipView* clip, Indices selected, std::uint64_t fr
 {
     // A scrub goes on in a document that cannot be edited.
     if (clip!=clip_ || (drag_!=Drag::None && !writable)) cancel();
+    if (!clip) showEvents(nullptr,{},{},false); // They belong to the old clip.
     clip_=clip;
     selected_=std::move(selected);
     writable_=writable;

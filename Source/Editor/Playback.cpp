@@ -11,6 +11,7 @@ void PreviewPlayback::reset(const Timing& timing)
     still_=0;
     loop_.reset();
     range_.reset();
+    passed_.clear();
     timing_=timing;
     rebuild();
 }
@@ -19,6 +20,7 @@ void PreviewPlayback::update(const Timing& timing)
     if (timing==timing_) return;
     // The place is read with the old timing, but must lie within the new clip.
     const auto now=frame();
+    if (timing.events!=timing_.events) passed_.clear();
     timing_=timing;
     if (timing_.length<=now) { player_.stop(); still_=timing_.length ? timing_.length-1 : 0; }
     setRange(range_);
@@ -39,6 +41,18 @@ void PreviewPlayback::place(PlaybackStatus status,std::uint64_t position,std::ui
     state.startPending=startPending;
     player_.restoreState(clip_,state);
 }
+// In frames of the range. The end of a clip that plays once may have events. They happen when the
+// preview gets there. When it repeats, that is the moment before its first frame comes again, which is
+// how the runtime's traversal orders an event at the very end.
+std::vector<animation::ClipEvent> PreviewPlayback::eventsInRange() const
+{
+    const auto [start,end]=range();
+    const bool ending=end==timing_.length && !timing_.loop;
+    std::vector<animation::ClipEvent> out;
+    for (const auto& event : timing_.events)
+        if (event.frame>=start && (event.frame<end || (ending && event.frame==end))) out.push_back({std::uint32_t(event.frame-start),event.name});
+    return out;
+}
 void PreviewPlayback::rebuild()
 {
     const auto before=player_.state();
@@ -52,6 +66,7 @@ void PreviewPlayback::rebuild()
         clip.fps=std::uint32_t(timing_.fps);
         clip.loop=loop();
         clip.length=std::uint32_t(end-start);
+        clip.events=eventsInRange();
         clip_=*animation::AnimationClipRef::find(std::move(resource),"preview");
     }
     offset_=range().start;
@@ -88,17 +103,32 @@ void PreviewPlayback::pause() { player_.pause(); }
 void PreviewPlayback::stop()
 {
     player_.stop();
+    passed_.clear();
     still_=range().start;
 }
-void PreviewPlayback::restart() { player_.restart(); }
+void PreviewPlayback::restart()
+{
+    passed_.clear();
+    player_.restart();
+}
 void PreviewPlayback::seek(std::uint64_t frame)
 {
+    passed_.clear();
     still_=timing_.length ? std::min(frame,timing_.length-1) : 0;
     const auto [start,end]=range();
     if (!clip_.isValid() || still_<start || still_>=end) place(PlaybackStatus::Stopped,0,0,false);
     else place(PlaybackStatus::Paused,(still_-start)*timelineUnitsPerFrame,0,still_==start);
 }
-void PreviewPlayback::advance(std::uint64_t flicks) { player_.advance(flicks); }
+animation::EventTraversal PreviewPlayback::advance(std::uint64_t flicks)
+{
+    if (!playing()) return {};
+    for (auto& entry : passed_) entry.ago+=flicks;
+    const auto stretch=player_.advance(flicks);
+    return animation::forEachCrossedEvent(clip_,stretch,animation::maxEventsPerAdvance,[this](const animation::ClipEvent& event) {
+        if (passed_.size()==maxPassed) passed_.pop_front();
+        passed_.push_back({{std::uint32_t(event.frame+offset_),event.name},0});
+    });
+}
 void PreviewPlayback::setLoop(bool loop)
 {
     loop_=loop;

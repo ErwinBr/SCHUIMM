@@ -36,7 +36,7 @@ Agreed terms and behaviour for Part II:
 - The timeline, playback controls and event lane are shared with Part IV. Exposures and keyframes remain separate models.
 - Playback uses the runtime's clock, player and event traversal. Speed, range and looping of the preview never change the resource.
 - Onion skins show neighbouring exposures, not neighbouring timeline frames.
-- Events keep their timeline frame when exposures change. Rippling is optional. An event that would fall outside the clip needs an explicit decision.
+- Events keep their timeline frame when exposures change. Rippling is optional. An event that would lose its frame needs an explicit decision.
 - The editor reports events in the preview and never runs their scripts or sounds.
 - Clip names are protected and renamed like sprite names, in actors, rooms, interfaces, inventory items and cursors.
 

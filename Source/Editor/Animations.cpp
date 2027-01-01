@@ -4,6 +4,7 @@
 #include "Resource/ResourceName.h"
 #include <algorithm>
 #include <charconv>
+#include <numeric>
 
 namespace schuimm::editor::visual {
 using json::Json;
@@ -521,15 +522,41 @@ const ClipView* Animation::owner(std::string_view key) const
     }
     return clip(name);
 }
+namespace {
+template<class T> const T* entryOf(const ClipView* clip,const std::vector<T>* list,std::string_view key,std::string_view group)
+{
+    if (!clip || !key.substr(clip->key.size()).starts_with(group)) return nullptr;
+    key.remove_prefix(clip->key.size()+group.size());
+    std::size_t index=0;
+    const auto parsed=std::from_chars(key.data(),key.data()+key.size(),index);
+    return parsed.ec==std::errc{} && parsed.ptr==key.data()+key.size() && index<list->size() ? &(*list)[index] : nullptr;
+}
+} // namespace
 const Exposure* Animation::exposure(std::string_view key) const
 {
     const auto* c=owner(key);
-    constexpr std::string_view group="/frames/";
-    if (!c || !key.substr(c->key.size()).starts_with(group)) return nullptr;
-    key.remove_prefix(c->key.size()+group.size());
-    std::size_t index=0;
-    const auto parsed=std::from_chars(key.data(),key.data()+key.size(),index);
-    return parsed.ec==std::errc{} && parsed.ptr==key.data()+key.size() && index<c->exposures.size() ? &c->exposures[index] : nullptr;
+    return entryOf(c,c ? &c->exposures : nullptr,key,"/frames/");
+}
+const ClipMark* Animation::event(std::string_view key) const
+{
+    const auto* c=owner(key);
+    return entryOf(c,c ? &c->events : nullptr,key,"/events/");
+}
+std::vector<std::string> eventNames(const Animation& view)
+{
+    std::map<std::string,int> uses;
+    for (const auto& clip : view.clips) for (const auto& event : clip.events) if (json::isValidIdentifier(event.name)) ++uses[event.name];
+    std::vector<std::string> out;
+    for (const auto& entry : uses) out.push_back(entry.first);
+    std::ranges::stable_sort(out,std::greater{},[&](const auto& name) { return uses.at(name); });
+    return out;
+}
+std::vector<animation::ClipEvent> playedEvents(const ClipView& clip)
+{
+    std::vector<animation::ClipEvent> out;
+    for (const auto& event : clip.events) if (event.frame && event.defect.empty()) out.push_back({*event.frame,event.name});
+    std::ranges::stable_sort(out,{},&animation::ClipEvent::frame);
+    return out;
 }
 std::string clipKey(const std::string& name) { return at(animationClips,name); }
 RoomTree animationTree(const Animation& view)
@@ -686,7 +713,155 @@ Status AnimationEdit::setLoop(const std::string& name,bool loop)
 {
     auto clip=clipAt(name);
     if (!clip) return std::unexpected(clip.error());
+    const auto old=rules(name);
+    if (!old) return std::unexpected(old.error());
     (**clip)["loop"]=loop;
+    const EventRules now{old->length,loop};
+    events::each(**clip,[&](int i,std::uint32_t frame,const std::string& event) {
+        if (old->allows(frame) && !now.allows(frame))
+            displaced_.push_back({name,event,i,frame,std::uint32_t(now.last()),false,false,"is on the end of the clip. The end of a clip that loops is the same moment as frame 0"});
+    });
+    return {};
+}
+namespace {
+std::vector<std::uint64_t> holdsOf(const Json& list)
+{
+    std::vector<std::uint64_t> out;
+    for (const auto& entry : list) out.push_back(std::uint64_t(entry.is_object() ? integer(member(entry,"hold"),1,maxHold).value_or(1) : 1));
+    return out;
+}
+std::vector<int> numbered(std::size_t count)
+{
+    std::vector<int> out(count);
+    std::iota(out.begin(),out.end(),0);
+    return out;
+}
+std::vector<int> without(std::vector<int> order,const Indices& chosen)
+{
+    std::erase_if(order,[&](int i) { return chosen.contains(i); });
+    return order;
+}
+} // namespace
+Result<EventRules> AnimationEdit::rules(const std::string& name)
+{
+    auto clip=clipAt(name);
+    if (!clip) return std::unexpected(clip.error());
+    const Json* list=member(**clip,"frames");
+    const auto holds=list && list->is_array() ? holdsOf(*list) : std::vector<std::uint64_t>{};
+    const Json* loop=member(**clip,"loop");
+    return EventRules{std::accumulate(holds.begin(),holds.end(),std::uint64_t{0}),loop && loop->is_boolean() && loop->get<bool>()};
+}
+// The one place where events meet a changed exposure sequence. An exposure may have become two: the
+// parts follow one another and divide its frames.
+void AnimationEdit::rearranged(const std::string& name,const std::vector<std::uint64_t>& holds,const std::vector<int>& from)
+{
+    Json& clip=root["clips"][name];
+    const auto now=*rules(name);
+    EventRules old{0,now.loop};
+    std::vector<std::uint64_t> starts;
+    for (const auto hold : holds) { starts.push_back(old.length); old.length+=hold; }
+    struct Part { std::uint64_t start=0,hold=0; };
+    std::vector<std::vector<Part>> parts(holds.size());
+    const auto after=holdsOf(clip["frames"]);
+    std::uint64_t start=0;
+    for (std::size_t i=0;i<after.size();++i) {
+        if (from[i]>=0) parts[std::size_t(from[i])].push_back({start,after[i]});
+        start+=after[i];
+    }
+    std::map<int,std::uint32_t> frames;
+    events::each(clip,[&](int index,std::uint32_t frame,const std::string& event) {
+        if (!old.allows(frame) || !old.length) return; // That was wrong already, or there was no exposure.
+        auto lose=[&](std::uint64_t to,const char* reason,bool ahead=false) {
+            displaced_.push_back({name,event,index,frame,std::uint32_t(to),ahead,to==now.length,reason});
+        };
+        if (!eventsFollow) {
+            if (!now.allows(frame)) lose(now.last(),"would be past the end of the clip");
+            return;
+        }
+        constexpr auto gone="loses its frame";
+        if (frame==old.length) {
+            if (!now.length) lose(0,gone);
+            else if (now.length<=animation::maxClipLength) frames[index]=std::uint32_t(now.length);
+            return;
+        }
+        const auto on=std::size_t(std::ranges::upper_bound(starts,std::uint64_t{frame})-starts.begin())-1;
+        auto offset=frame-starts[on];
+        for (const auto& part : parts[on]) {
+            if (offset<part.hold) {
+                if (const auto to=part.start+offset;to<=animation::maxClipLength) frames[index]=std::uint32_t(to);
+                return;
+            }
+            offset-=part.hold;
+        }
+        // Shortened: its last frame. Removed: where the next exposure begins now, or the last frame.
+        if (!parts[on].empty()) { lose(parts[on].back().start+parts[on].back().hold-1,gone); return; }
+        for (auto i=on+1;i<parts.size();++i) if (!parts[i].empty()) { lose(parts[i].front().start,gone,true); return; }
+        lose(now.length ? now.length-1 : 0,gone);
+    });
+    std::erase_if(frames,[&](const auto& entry) { return integer(&clip["events"][std::size_t(entry.first)]["frame"],0,maxHold)==int(entry.second); });
+    // Lost events wait on their old frame until they are settled.
+    for (const auto& [index,frame] : frames) clip["events"][std::size_t(index)]["frame"]=frame;
+}
+Result<Indices> AnimationEdit::addEvent(const std::string& name,std::uint64_t frame,const std::string& event)
+{
+    const auto known=rules(name);
+    return known ? events::add(**clipAt(name),*known,frame,event) : std::unexpected(known.error());
+}
+Status AnimationEdit::renameEvents(const std::string& name,const Indices& chosen,const std::string& event)
+{
+    auto clip=clipAt(name);
+    if (!clip) return std::unexpected(clip.error());
+    if (auto done=events::rename(**clip,chosen,event); !done) return done;
+    // A frame that is wrong may stay wrong under the new name.
+    for (int i : chosen) {
+        const Json::json_pointer place(at(clipKey(name)+"/events",std::size_t(i)));
+        if (expected.contains(place) && expected[place].is_object()) expected[place]["event"]=event;
+    }
+    return {};
+}
+Result<Indices> AnimationEdit::setEventFrame(const std::string& name,const Indices& chosen,std::uint64_t frame)
+{
+    const auto known=rules(name);
+    return known ? events::setFrame(**clipAt(name),*known,chosen,frame) : std::unexpected(known.error());
+}
+Result<Indices> AnimationEdit::moveEvents(const std::string& name,const Indices& chosen,std::int64_t by)
+{
+    const auto known=rules(name);
+    return known ? events::move(**clipAt(name),*known,chosen,by) : std::unexpected(known.error());
+}
+Result<Indices> AnimationEdit::duplicateEvents(const std::string& name,const Indices& chosen,std::uint64_t frame)
+{
+    const auto known=rules(name);
+    return known ? events::duplicate(**clipAt(name),*known,chosen,frame) : std::unexpected(known.error());
+}
+Result<Indices> AnimationEdit::orderEvent(const std::string& name,int event,int step)
+{
+    auto clip=clipAt(name);
+    return clip ? events::order(**clip,event,step) : std::unexpected(clip.error());
+}
+Status AnimationEdit::removeEvents(const std::string& name,const Indices& chosen)
+{
+    auto clip=clipAt(name);
+    return clip ? events::remove(**clip,chosen) : Status(std::unexpected(clip.error()));
+}
+Status AnimationEdit::settleEvents(EventFix fix)
+{
+    std::map<std::string,std::map<int,DisplacedEvent>> lost;
+    for (const auto& event : displaced_) lost[event.clip][event.index]=event;
+    for (auto& [name,entries] : lost) {
+        auto clip=clipAt(name);
+        if (!clip) return std::unexpected(clip.error());
+        Indices chosen;
+        for (const auto& entry : entries) chosen.insert(entry.first);
+        if (fix==EventFix::Remove) {
+            if (auto done=events::remove(**clip,chosen); !done) return done;
+            continue;
+        }
+        std::map<int,events::Destination> places;
+        for (const auto& [i,event] : entries) places[i]={event.to,event.before};
+        if (auto done=events::place(**clip,places); !done) return std::unexpected(done.error());
+    }
+    displaced_.clear();
     return {};
 }
 
@@ -799,6 +974,18 @@ Status writeHold(Json& entry,int hold)
     return {};
 }
 } // namespace
+Result<Indices> AnimationEdit::insertNew(const std::string& clip,int at,std::vector<Json> items)
+{
+    auto list=exposures(clip);
+    if (!list) return std::unexpected(list.error());
+    const auto holds=holdsOf(**list);
+    auto placed=insertAt(**list,at,std::move(items));
+    if (!placed) return placed;
+    auto from=numbered(holds.size());
+    from.insert(from.begin()+at,placed->size(),-1);
+    rearranged(clip,holds,from);
+    return placed;
+}
 Result<Indices> AnimationEdit::insert(const std::string& clip,int at,const std::vector<Artwork2D>& artwork,int hold)
 {
     auto list=exposures(clip);
@@ -811,7 +998,7 @@ Result<Indices> AnimationEdit::insert(const std::string& clip,int at,const std::
         if (auto done=writeHold(entry,hold); !done) return std::unexpected(done.error());
         items.push_back(std::move(entry));
     }
-    return insertAt(**exposures(clip),at,std::move(items));
+    return insertNew(clip,at,std::move(items));
 }
 Result<Indices> AnimationEdit::paste(const std::string& clip,int at,const ExposureClipboard& copied)
 {
@@ -825,9 +1012,7 @@ Result<Indices> AnimationEdit::paste(const std::string& clip,int at,const Exposu
         }
         items.push_back(std::move(entry));
     }
-    auto list=exposures(clip);
-    if (!list) return std::unexpected(list.error());
-    return insertAt(**list,at,std::move(items));
+    return insertNew(clip,at,std::move(items));
 }
 Status AnimationEdit::replaceArtwork(const std::string& clip,const Indices& chosen,const Artwork2D& art)
 {
@@ -846,11 +1031,17 @@ Result<Indices> AnimationEdit::move(const std::string& clip,const Indices& chose
     if (chosen.empty() || to<0 || std::size_t(to)>(*list)->size()) return reject("Select exposures and a place in this clip.");
     std::vector<Json> items;
     for (int i : chosen) items.push_back((**list)[std::size_t(i)]);
+    const auto holds=holdsOf(**list);
     for (auto i=chosen.rbegin();i!=chosen.rend();++i) {
         (*list)->erase(std::size_t(*i));
         if (*i<to) --to;
     }
-    return insertAt(**list,to,std::move(items));
+    auto placed=insertAt(**list,to,std::move(items));
+    if (!placed) return placed;
+    auto from=without(numbered(holds.size()),chosen);
+    from.insert(from.begin()+to,chosen.begin(),chosen.end());
+    rearranged(clip,holds,from);
+    return placed;
 }
 Result<Indices> AnimationEdit::duplicate(const std::string& clip,const Indices& chosen)
 {
@@ -859,14 +1050,16 @@ Result<Indices> AnimationEdit::duplicate(const std::string& clip,const Indices& 
     if (chosen.empty()) return reject("Select exposures first.");
     std::vector<Json> items;
     for (int i : chosen) items.push_back((**list)[std::size_t(i)]);
-    return insertAt(**list,*chosen.rbegin()+1,std::move(items));
+    return insertNew(clip,*chosen.rbegin()+1,std::move(items));
 }
 Status AnimationEdit::remove(const std::string& clip,const Indices& chosen)
 {
     auto list=exposures(clip,chosen);
     if (!list) return std::unexpected(list.error());
     if (chosen.empty()) return reject("Select exposures first.");
+    const auto holds=holdsOf(**list);
     for (auto i=chosen.rbegin();i!=chosen.rend();++i) (*list)->erase(std::size_t(*i));
+    rearranged(clip,holds,without(numbered(holds.size()),chosen));
     return {};
 }
 Status AnimationEdit::setHold(const std::string& clip,const Indices& chosen,int hold)
@@ -874,7 +1067,9 @@ Status AnimationEdit::setHold(const std::string& clip,const Indices& chosen,int 
     auto list=exposures(clip,chosen);
     if (!list) return std::unexpected(list.error());
     if (chosen.empty()) return reject("Select exposures first.");
+    const auto holds=holdsOf(**list);
     for (int i : chosen) if (auto done=writeHold((**list)[std::size_t(i)],hold); !done) return done;
+    rearranged(clip,holds,numbered(holds.size()));
     return {};
 }
 Result<Indices> AnimationEdit::split(const std::string& clip,std::uint32_t frame)
@@ -1009,6 +1204,10 @@ Status AnimationEdit::commit(Session& s,const NameResolution& how) const
     if (revision!=s.revision() || doc->path!=path || !s.documents().contains(path) || s.documents().at(path)!=doc ||
         !doc->model.supported || doc->missing || doc->conflict || !root.is_object() || roomSource(doc->text)!=before)
         return reject("The animation changed. Refresh and retry.");
+    if (!displaced_.empty()) {
+        const auto& event=displaced_.front();
+        return reject("The event '"+event.name+"' at frame "+std::to_string(event.from)+" "+event.reason+". Move or remove it first.");
+    }
     Trace was,is;
     (void)Projector{s,*store,was}.read(expected);
     const auto view=Projector{s,*store,is}.read(root);

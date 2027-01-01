@@ -15,7 +15,7 @@ public:
         std::function<void(int exposure, int hold)> hold;
         std::function<void()> menu, open;
     };
-    ExposureLane(wxWindow* parent, const schuimm::editor::Session& owner, Actions actions, Edits edits);
+    ExposureLane(wxWindow* parent, const schuimm::editor::Session& owner, Actions actions, Edits edits, EventStrip::Edits events);
     // The clip belongs to the caller and stays valid until the next call.
     void show(const schuimm::editor::visual::ClipView* clip, Indices selected, std::uint64_t frame, bool writable);
     void revealExposures(const Indices& exposures);

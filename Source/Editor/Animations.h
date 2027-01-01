@@ -1,5 +1,6 @@
 #pragma once
 #include "Animation/AnimationResource.h"
+#include "Editor/ClipEvents.h"
 #include "Editor/Sheets.h"
 
 namespace schuimm::editor::visual {
@@ -35,12 +36,6 @@ struct Exposure {
     bool standalone() const { return !image.empty(); }
     std::string title() const;
 };
-struct ClipMark { // An animation event.
-    std::string key;
-    int index=0;
-    std::optional<std::uint32_t> frame;
-    std::string name, defect;
-};
 struct ClipView {
     std::string key, name;
     std::optional<int> fps;
@@ -51,6 +46,7 @@ struct ClipView {
     std::string defect;
     // The exposure shown at a timeline frame: the last one from `length` on. Null without exposures.
     const Exposure* at(std::uint64_t frame) const;
+    EventRules rules() const { return {length,loop==true}; }
 };
 // Onion skinning: the neighbours of an exposure, drawn through it. Never part of a resource.
 inline constexpr int maxOnionSkins=5; // On each side.
@@ -83,10 +79,15 @@ struct Animation {
     const ClipView* clip(std::string_view name) const;
     const ClipView* owner(std::string_view key) const;     // The clip of a clip, exposure or event key.
     const Exposure* exposure(std::string_view key) const;
+    const ClipMark* event(std::string_view key) const;
 };
 inline constexpr auto animationClips="/clips";
 inline constexpr auto animationAliases="/spritesheets";
 std::string clipKey(const std::string& name);
+// The names of events, those used most often first.
+std::vector<std::string> eventNames(const Animation&);
+// Events as the runtime reads them, sorted by frame. Without those that it would refuse.
+std::vector<animation::ClipEvent> playedEvents(const ClipView&);
 // Explorer rows: the clips, then the spritesheets by alias.
 RoomTree animationTree(const Animation&);
 // An unused alias for a spritesheet, made from its file name.
@@ -120,8 +121,18 @@ struct ArtworkChoice {
 std::vector<ArtworkChoice> artworkChoices(const Session&,SheetStore&,const std::string& sheet);
 // A whole image, with its pivot at a fraction of its size.
 Artwork2D wholeImage(const Session&,const std::string& image,Vec2 pivotFraction);
-using Indices=std::set<int>;
 std::string freeName(const std::string& base,const std::function<bool(const std::string&)>& taken);
+
+// An event that an edit leaves without a place of its own.
+struct DisplacedEvent {
+    std::string clip, name;
+    int index=0;
+    std::uint32_t from=0, to=0; // `to`: the nearest frame that is left.
+    bool before=false;          // Whether it happens before the events that are on `to`.
+    bool atEnd=false;           // Whether `to` is the end of the clip.
+    std::string reason;
+};
+enum class EventFix { Move, Remove };
 
 // One authored change of an animation resource, built on a snapshot and published at once (see
 // SheetEdit). Commit accepts a document that is unfinished or broken elsewhere, but never one with
@@ -129,6 +140,10 @@ std::string freeName(const std::string& base,const std::function<bool(const std:
 class AnimationEdit {
 public:
     json::Json root;
+    // Events keep their timeline frame when exposures change. With this they move along with the
+    // exposure that they are on, and an event on the end of the clip stays on the end. Inserted
+    // exposures, also copies, bring no events.
+    bool eventsFollow=false;
     AnimationEdit(const Session&,std::shared_ptr<Document>,std::shared_ptr<SheetStore> = {});
 
     Status addClip(const std::string& name,int fps,bool loop);
@@ -156,6 +171,19 @@ public:
     Status setHold(const std::string& clip,const Indices&,int hold);
     Result<Indices> split(const std::string& clip,std::uint32_t frame); // Returns both halves.
 
+    // Events. See ClipEvents.h.
+    Result<Indices> addEvent(const std::string& clip,std::uint64_t frame,const std::string& name);
+    Status renameEvents(const std::string& clip,const Indices&,const std::string& name);
+    Result<Indices> setEventFrame(const std::string& clip,const Indices&,std::uint64_t frame);
+    Result<Indices> moveEvents(const std::string& clip,const Indices&,std::int64_t by);
+    Result<Indices> duplicateEvents(const std::string& clip,const Indices&,std::uint64_t frame);
+    Result<Indices> orderEvent(const std::string& clip,int event,int step);
+    Status removeEvents(const std::string& clip,const Indices&);
+    // Events whose frame disappeared through a change of exposures or `loop`. Commit refuses the
+    // edit until settleEvents decides about them.
+    const std::vector<DisplacedEvent>& displaced() const { return displaced_; }
+    Status settleEvents(EventFix);
+
     // Standalone images. The pivot and rectangle of a sprite belong to its spritesheet.
     Status setImage(const std::string& clip,const Indices&,const std::string& image); // Keeps rectangle and pivot.
     Status setSource(const std::string& clip,int exposure,std::optional<RectI>);      // Empty: the whole image.
@@ -175,6 +203,11 @@ private:
     json::Json before;   // The document's own value.
     json::Json expected; // `before` with the edit's structural changes: what may stay broken.
     std::map<std::string,std::string> moved; // Renamed clips.
+    std::vector<DisplacedEvent> displaced_;
+    Result<Indices> insertNew(const std::string& clip,int at,std::vector<json::Json> items);
+    // Events follow or keep their frame. `from` has the old index of every exposure, -1 for new ones.
+    void rearranged(const std::string& clip,const std::vector<std::uint64_t>& holds,const std::vector<int>& from);
+    Result<EventRules> rules(const std::string& clip);
     Result<json::Json*> clipAt(const std::string& name);
     Result<json::Json*> exposures(const std::string& clip,const Indices& = {}); // Checks the indices.
     Result<json::Json*> standalone(const std::string& clip,int exposure);

@@ -10,16 +10,17 @@ namespace kit {
 using namespace schuimm::editor::visual;
 namespace animation = schuimm::animation;
 namespace {
-constexpr int rulerHeight=22, usualFrame=44, widestFrame=240, edgeZone=16;
+constexpr int rulerHeight=22, eventsHeight=22, usualFrame=44, widestFrame=240, edgeZone=16;
 }
 
-TimelineView::TimelineView(wxWindow* parent, int laneHeight, Actions actions)
-    : wxWindow(parent,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxWANTS_CHARS | wxBORDER_NONE), actions_(std::move(actions))
+TimelineView::TimelineView(wxWindow* parent, int laneHeight, Actions actions, EventStrip::Edits edits)
+    : wxWindow(parent,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxWANTS_CHARS | wxBORDER_NONE), actions_(std::move(actions)),
+      strip_(*this,scale_,std::move(edits))
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
     scale_.pixels=FromDIP(usualFrame);
     bar_=new wxScrollBar(this,wxID_ANY);
-    SetMinSize({-1,FromDIP(rulerHeight+laneHeight)+bar_->GetBestSize().y});
+    SetMinSize({-1,FromDIP(rulerHeight+eventsHeight+laneHeight)+bar_->GetBestSize().y});
     Bind(wxEVT_PAINT,[this](wxPaintEvent&) { paint(); });
     Bind(wxEVT_SIZE,[this](wxSizeEvent& e) { e.Skip(); fitScroll(); Refresh(false); });
     Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& e) {
@@ -31,23 +32,37 @@ TimelineView::TimelineView(wxWindow* parent, int laneHeight, Actions actions)
             gesture_=Gesture::Scrub;
             CaptureMouse();
             motion(last_);
+        } else if (events().Contains(last_)) {
+            if (strip_.press(e)) {
+                gesture_=Gesture::Event;
+                CaptureMouse();
+            }
         } else if (press(e)) {
             gesture_=Gesture::Lane;
             CaptureMouse();
         }
         if (dragging()) edge_.Start(30);
     });
+    Bind(wxEVT_LEFT_DCLICK,[this](wxMouseEvent& e) {
+        if (events().Contains(e.GetPosition())) strip_.doubleClick(e.GetPosition());
+        else e.Skip();
+    });
     Bind(wxEVT_MOTION,[this](wxMouseEvent& e) {
         if (dragging()) motion(e.GetPosition());
+        else if (events().Contains(e.GetPosition())) {
+            SetCursor(wxNullCursor);
+            if (const auto tip=strip_.tip(e.GetPosition()); tip!=GetToolTipText()) SetToolTip(tip);
+        }
         else hover(e.GetPosition());
     });
     Bind(wxEVT_LEFT_UP,[this](wxMouseEvent& e) {
         if (!dragging()) return;
         motion(e.GetPosition());
         if (!dragging()) return; // The gesture lost its clip.
-        const bool lane=gesture_==Gesture::Lane;
+        const auto gesture=gesture_;
         end();
-        if (lane) release();
+        if (gesture==Gesture::Lane) release();
+        else if (gesture==Gesture::Event) strip_.release();
     });
     Bind(wxEVT_MOUSEWHEEL,&TimelineView::wheel,this);
     Bind(wxEVT_MAGNIFY,[this](wxMouseEvent& e) { zoomAt(std::max(.1,1.+double(e.GetMagnification())),e.GetPosition().x); });
@@ -74,10 +89,11 @@ TimelineView::TimelineView(wxWindow* parent, int laneHeight, Actions actions)
     onAppearance(*this,[this] { Refresh(false); });
 }
 wxRect TimelineView::ruler() const { return {0,0,GetClientSize().x,FromDIP(rulerHeight)}; }
+wxRect TimelineView::events() const { return {0,FromDIP(rulerHeight),GetClientSize().x,FromDIP(eventsHeight)}; }
 wxRect TimelineView::lane() const
 {
     const auto size=GetClientSize();
-    const int top=FromDIP(rulerHeight);
+    const int top=FromDIP(rulerHeight)+FromDIP(eventsHeight);
     return {0,top,size.x,std::max(0,size.y-top-bar_->GetBestSize().y)};
 }
 void TimelineView::fitScroll()
@@ -154,6 +170,21 @@ void TimelineView::mark(const std::optional<Range>& range)
     range_=range;
     Refresh(false);
 }
+void TimelineView::showEvents(const EventStrip::Marks* events, EventStrip::Indices selected, EventRules rules, bool writable)
+{
+    if (strip_.show(events,std::move(selected),rules,writable) && gesture_==Gesture::Event) cancel();
+    Refresh(false);
+}
+void TimelineView::flash(std::vector<animation::ClipEvent> passed)
+{
+    if (strip_.flash(std::move(passed))) Refresh(false);
+}
+bool TimelineView::eventMenu(wxPoint point)
+{
+    if (!events().Contains(point)) return false;
+    strip_.pickAt(point);
+    return true;
+}
 bool TimelineView::navigate(const wxKeyEvent& event)
 {
     if (event.CmdDown() || event.AltDown() || event.RawControlDown()) return false;
@@ -171,12 +202,16 @@ void TimelineView::motion(wxPoint point)
 {
     last_=point;
     if (gesture_==Gesture::Lane) { drag(point); return; }
+    if (gesture_==Gesture::Event) {
+        if (const auto message=strip_.drag(point); !message.empty()) { say(message); Refresh(false); }
+        return;
+    }
     if (!length_) { cancel(); return; }
     if (const auto to=frameAt(point.x); to!=frame_) actions_.seek(to);
 }
 void TimelineView::scrollOn()
 {
-    if (!dragging() || (gesture_==Gesture::Lane && !scrolls())) return;
+    if (!dragging() || (gesture_==Gesture::Lane && !scrolls()) || (gesture_==Gesture::Event && !strip_.moving())) return;
     const int width=lane().width,zone=FromDIP(edgeZone);
     const int beyond=last_.x<zone ? last_.x-zone : last_.x>width-zone ? last_.x-width+zone : 0;
     const double before=scale_.left;
@@ -195,9 +230,10 @@ void TimelineView::end()
 void TimelineView::cancel()
 {
     if (!dragging()) return;
-    const bool lane=gesture_==Gesture::Lane;
+    const auto gesture=gesture_;
     end();
-    if (lane) dropped();
+    if (gesture==Gesture::Lane) dropped();
+    else if (gesture==Gesture::Event) strip_.drop();
 }
 void TimelineView::wheel(wxMouseEvent& event)
 {
@@ -217,6 +253,7 @@ void TimelineView::paint()
     dc.Clear();
     dc.SetFont(font(*this,Style::Body).Smaller());
     paintLane(dc,lane());
+    strip_.paint(dc,events());
     paintRuler(dc);
     const int now=int(std::lround(std::clamp(scale_.x(double(frame_)),-10.,lane().width+10.)));
     if (length_) {

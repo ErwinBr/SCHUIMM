@@ -1,6 +1,6 @@
 # Sprite animation editor
 
-A sprite animation (`.anim.json`) has one or more clips, such as `idle` and `walk`. A clip shows drawings one after another. Open an animation from Project Explorer to edit it in Design. The editor is part of [Milestone 8](Milestone8.md): clips, spritesheets and exposures can be edited here now. There is no playback yet. Events are still edited in [Properties or JSON](Resources.md#edit-and-save).
+A sprite animation (`.anim.json`) has one or more clips, such as `idle` and `walk`. A clip shows drawings one after another. Open an animation from Project Explorer to edit it in Design. The editor is part of [Milestone 8](Milestone8.md): clips, spritesheets, exposures and events are edited here, and a preview plays them.
 
 | Word | Meaning |
 | --- | --- |
@@ -8,6 +8,7 @@ A sprite animation (`.anim.json`) has one or more clips, such as `idle` and `wal
 | Exposure | One drawing of a clip, shown for a number of timeline frames: its hold. |
 | Timeline frame | The unit of time in a clip. The first one is frame 0. |
 | FPS | How many timeline frames are played each second. |
+| Event | A named moment on a timeline frame, such as `footstep`. Scripts can react to it. |
 
 ## Create an animation
 
@@ -27,7 +28,7 @@ Each clip is a row under its animation in Project Explorer. Select the row, or u
 | Duplicate (Cmd/Ctrl-D) | Copies the clip with its exposures and events under a new name. |
 | Remove Clip... (Delete) | Asks for a replacement when something still uses the clip. |
 
-A new FPS changes how long the clip takes, not the exposures, holds or frame numbers of events. A clip with an event on its very last moment cannot loop: the end of a looping clip is its frame 0.
+A new FPS changes how long the clip takes, not the exposures, holds or frame numbers of events. A clip that plays once may have an event on its end, after the last frame. When you let such a clip loop, DevKit asks what to do with that event, because the end of a looping clip is its frame 0.
 
 ## Timeline
 
@@ -61,7 +62,7 @@ The preview plays the clip on the canvas with the same timing as the game. It co
 
 In a narrow window some of these are in the **...** menu. The blue bar in the ruler shows the part that plays. When it repeats, playback goes from its last frame directly to its first. If you start outside this part, playback begins at its first frame. The part consists of frame numbers. It does not move along when you insert exposures before it. Another clip starts with its own **Loop** setting and without a part.
 
-If a preview that does not repeat reaches the end, it stays on the last frame. Playing again starts from the beginning. The preview pauses when you hide the document, edit an image or click an exposure. A clip without a usable FPS or without exposures cannot play.
+If a preview that does not repeat reaches the end, it stays on the last frame. Playing again starts from the beginning. The preview pauses when you hide the document, edit an image, add an event or click an exposure or event. A clip without a usable FPS or without exposures cannot play.
 
 ## Onion skin
 
@@ -98,7 +99,7 @@ You can also drop a file from either explorer. A PNG becomes an exposure with it
 | Copy and paste | Cmd/Ctrl-C and Cmd/Ctrl-V, also between clips and animations of the project. Pasted sprites come from the same spritesheet file, also when the other animation uses that name for something else. |
 | Remove | **Remove** (Delete). |
 
-Each action, also a whole drag, is one undo step. Escape cancels a drag. An edit that would leave an event behind the end of the clip is refused. Move or remove that event first.
+Each action, also a whole drag, is one undo step. Escape cancels a drag. An edit may take away the frame of an event. See [Events and exposures](#events-and-exposures).
 
 ### Images without a spritesheet
 
@@ -111,6 +112,41 @@ Select one exposure that shows a PNG directly and choose **Edit Image**, or doub
 The pivot is measured from the top left of the rectangle, so it moves along with the rectangle.
 
 The rectangle and pivot of a sprite belong to its spritesheet and are only shown here. **Edit Sprite**, or a double-click on the block, opens it in the [spritesheet editor](Spritesheets.md). A change there is seen by everything that uses the sprite.
+
+## Events
+
+The strip under the ruler shows the events of the clip as flags, each on its timeline frame. The name of an event is free. A script reacts to it with a function of that name, but the function may come later. Names may repeat, and a frame may have several events.
+
+| Action | How |
+| --- | --- |
+| Add | Double-click an empty place in the strip, or choose **Add Event...** to add one at the playhead. The dialog suggests names that this animation uses already. |
+| Select | Click a flag. Shift-click selects a range, Cmd/Ctrl-click adds or removes a flag, and Cmd/Ctrl-A selects all. Left, Right, Home and End go along the events. |
+| Move | Drag the flag, press Alt-Left or Alt-Right, or enter **Timeline frame** in Properties. |
+| Rename | Double-click the flag, press F2, or use Properties. This works for several events at once. |
+| Copy to another frame | Move the playhead there and choose **Duplicate at Playhead** (Cmd/Ctrl-D). Several events keep their distances. |
+| Remove | **Remove** (Delete) |
+
+Events on one frame share a flag and happen one after another. Click again to select the next one. The flag then shows for example `dust (2 of 3)`. **Happens Earlier** and **Happens Later** change the order. An event that you move to an occupied frame happens last there.
+
+A clip that plays once may have events on its end, one frame after the last one. Drag a flag to the end or double-click behind the last exposure. An event that cannot be used has a red flag. Without a valid frame it is shown at the end of the clip. Properties tells what is wrong.
+
+### Events and exposures
+
+Events normally keep their timeline frame when you insert, remove, reorder or hold exposures differently. Turn on **Events Follow** above the canvas to move them along with the exposure that they are on. It is off when you open a document, and the line under the timeline tells when it is on.
+
+With **Events Follow**:
+
+* An event stays on the same frame within its exposure, also when the exposure moves or is split.
+* An event on the end of a clip stays on the end.
+* New, pasted and duplicated exposures come without events.
+
+Sometimes the frame of an event disappears: the clip becomes shorter than the event, or with **Events Follow** its exposure is removed or held shorter. DevKit then lists these events and the nearest frames that are left. Choose **Move Events**, **Delete Events** or **Cancel**. The exposures and events change together, in one undo step.
+
+### Events in the preview
+
+While the preview plays, the flag of each event that is passed lights up and its name appears in the line under the timeline. Events happen in the same order as in the game, also on frame 0, at each repeat and at the end of a clip that plays once. The preview never runs scripts and plays no sounds.
+
+Only playing passes events. Moving the playhead or selecting something does not. If you start playing on the frame of an event, that frame was reached already and its events are not reported. The first frame of the clip, or of the part that plays, is the exception.
 
 ## Spritesheets
 

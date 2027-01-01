@@ -29,7 +29,7 @@ add_library(devkit_controls STATIC Design.cpp)
 target_link_libraries(devkit_controls PUBLIC wx::core wx::base)
 schuimm_configure_target(devkit_controls)
 
-add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp RecordingPreview.cpp DefinitionTools.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp Composition.cpp RoomTools.cpp Artwork.cpp ToolRow.cpp Fields.cpp ReferenceDialogs.cpp SheetDialogs.cpp SheetPanel.cpp SheetSmoke.cpp Thumbnails.cpp TimelineView.cpp ExposureLane.cpp ArtworkDialog.cpp AnimationDialogs.cpp AnimationPanel.cpp AnimationSmoke.cpp VisualCanvas.cpp VisualPanel.cpp SourceView.cpp Explorers.cpp Declarations.cpp ResourceDesk.cpp BuildDesk.cpp ExportDialog.cpp)
+add_executable(DevKit WIN32 MACOSX_BUNDLE App.cpp RecordingPreview.cpp DefinitionTools.cpp Canvas.cpp Landscape.cpp Dialogs.cpp Properties.cpp DocumentPage.cpp Composition.cpp RoomTools.cpp Artwork.cpp ToolRow.cpp Fields.cpp ReferenceDialogs.cpp SheetDialogs.cpp SheetPanel.cpp SheetSmoke.cpp Thumbnails.cpp TimelineView.cpp EventStrip.cpp ExposureLane.cpp ArtworkDialog.cpp AnimationDialogs.cpp AnimationPanel.cpp AnimationSmoke.cpp VisualCanvas.cpp VisualPanel.cpp SourceView.cpp Explorers.cpp Declarations.cpp ResourceDesk.cpp BuildDesk.cpp ExportDialog.cpp)
 target_link_libraries(DevKit PRIVATE Schuimm::AudioMiniaudio devkit_controls Schuimm::Editor Schuimm::GraphicsOpenGL Schuimm::RoomGraphics Schuimm::ResourceJson wx::propgrid wx::aui wx::stc wx::gl wx::core wx::base)
 if(APPLE)
     target_sources(DevKit PRIVATE Mac.mm)

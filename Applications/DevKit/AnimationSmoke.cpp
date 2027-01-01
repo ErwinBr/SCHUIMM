@@ -4,6 +4,7 @@
 #include "ResourceDesk.h"
 #include "SmokeTools.h"
 #include <wx/choice.h>
+#include <wx/combobox.h>
 #include <wx/propgrid/propgrid.h>
 #include <wx/vlbox.h>
 
@@ -20,7 +21,7 @@ struct Answers final : wxModalDialogHook {
     int answer=wxID_OK, seen=0;
     wxString title, message, name, fps;
     std::vector<int> rows; // To select in the artwork dialog.
-    wxString source, hold;
+    wxString source, hold, suggested;
     std::size_t listed=0;
     bool usable=true; // Whether the dialog could be confirmed.
     Answers() { Register(); }
@@ -36,6 +37,14 @@ struct Answers final : wxModalDialogHook {
             for (auto* child : dialog->GetChildren()) if (auto* field=dynamic_cast<wxTextCtrl*>(child)) fields.push_back(field);
             if (!name.empty()) fields.at(0)->SetValue(name);
             if (!fps.empty()) fields.at(1)->SetValue(fps);
+            usable=dialog->FindWindow(wxID_OK)->IsEnabled();
+            return usable ? answer : wxID_CANCEL;
+        }
+        if (title=="Add Event" || title=="Rename Event") {
+            for (auto* child : dialog->GetChildren()) {
+                if (auto* field=dynamic_cast<wxComboBox*>(child)) { suggested=field->GetValue(); field->SetValue(name); }
+                else if (auto* number=dynamic_cast<wxTextCtrl*>(child); number && !fps.empty()) number->SetValue(fps);
+            }
             usable=dialog->FindWindow(wxID_OK)->IsEnabled();
             return usable ? answer : wxID_CANCEL;
         }
@@ -362,7 +371,162 @@ bool AnimationPanel::smokePlayback()
     onion_={};
     playback_.reset(timing());
     refresh();
-    return (camera_.center==before && doc_->text==text) || failure(__LINE__);
+    return ((camera_.center==before && doc_->text==text) || failure(__LINE__)) && smokeEvents();
+}
+
+// The event strip, on the same clip. Every step is undone at the end.
+bool AnimationPanel::smokeEvents()
+{
+    auto failure=[&](int at) {
+        std::fprintf(stderr,"Events failed at line %d, frame %llu, %s, %s\n%s\n",at,static_cast<unsigned long long>(frame()),
+                     utf8(status_->GetLabel()).c_str(),primary().c_str(),doc_->text.c_str());
+        return false;
+    };
+    auto run=[&](const wxString& title) {
+        for (const auto& command : commands()) if (command.label==title) { if (command.enabled) command.run(); return command.enabled; }
+        return false;
+    };
+    auto undo=[&] {
+        if (!owner_.undo()) return false;
+        sync(false);
+        return true;
+    };
+    auto now=[&] {
+        std::string out;
+        for (const auto& e : playedEvents(*clip())) out+=(out.empty() ? "" : " ")+e.name+"@"+std::to_string(e.frame);
+        return out;
+    };
+    auto picked=[&](Indices wanted) { return marked()==wanted && chosen().empty(); };
+    auto at=[&](double frame) { return wxPoint(int(std::lround(lane_->scale().x(frame))),lane_->events().y+lane_->events().height/2); };
+    auto mouse=[&](wxEventType type,wxPoint point,bool shift=false,bool command=false) {
+        wxMouseEvent e(type);
+        e.SetPosition(point);
+        e.SetShiftDown(shift);
+        e.SetControlDown(command);
+        e.SetEventObject(lane_);
+        lane_->GetEventHandler()->ProcessEvent(e);
+    };
+    auto click=[&](double frame,bool shift=false,bool command=false) {
+        mouse(wxEVT_LEFT_DOWN,at(frame),shift,command);
+        mouse(wxEVT_LEFT_UP,at(frame),shift,command);
+    };
+    auto drag=[&](double from,double to) {
+        mouse(wxEVT_LEFT_DOWN,at(from));
+        mouse(wxEVT_MOTION,at(to));
+        mouse(wxEVT_LEFT_UP,at(to));
+    };
+    auto press=[&](int code,bool shift=false,bool alt=false,bool command=false) {
+        wxKeyEvent e(wxEVT_KEY_DOWN);
+        e.m_keyCode=code;
+        e.SetShiftDown(shift);
+        e.SetAltDown(alt);
+        e.SetControlDown(command);
+        key(e);
+    };
+    Answers answers;
+    const auto text=doc_->text;
+    const bool looped=*clip()->loop;
+    if (!clip()->events.empty() || clip()->length!=5 || !looped) return failure(__LINE__);
+    // At the playhead with the button, and where the designer double-clicks. Names are suggested.
+    seek(0);
+    answers.name="two words";
+    if (!run("Add Event...") || answers.usable || doc_->text!=text) return failure(__LINE__);
+    answers.name="step";
+    if (!run("Add Event...") || now()!="step@0" || !picked({0})) return failure(__LINE__);
+    answers.fps="5"; // The end of a loop.
+    if (!run("Add Event...") || answers.usable) return failure(__LINE__);
+    answers.fps="";
+    answers.name="dust";
+    mouse(wxEVT_LEFT_DCLICK,at(2.5));
+    if (answers.suggested!="step" || now()!="step@0 dust@2" || !picked({1}) || frame()!=2) return failure(__LINE__);
+    // Clicks select one, more and all. The playhead comes along and no event is reported.
+    click(0);
+    if (!picked({0}) || frame()!=0 || primary()!=clipKey(clip_)+"/events/0") return failure(__LINE__);
+    click(2,false,true);
+    if (!picked({0,1})) return failure(__LINE__);
+    click(3.5);
+    if (!marked().empty() || primary()!=clipKey(clip_) || frame()!=3) return failure(__LINE__);
+    // A drag is one change, within the clip. Escape leaves everything as it was.
+    const auto before=doc_->text;
+    mouse(wxEVT_LEFT_DOWN,at(2));
+    mouse(wxEVT_MOTION,at(4));
+    if (!lane_->dragging() || !status_->GetLabel().Contains("Frame 4")) return failure(__LINE__);
+    cancel();
+    mouse(wxEVT_LEFT_UP,at(4));
+    if (lane_->dragging() || doc_->text!=before) return failure(__LINE__);
+    drag(2,0);
+    if (now()!="step@0 dust@0" || !picked({1})) return failure(__LINE__);
+    // Events on one frame: clicking again goes to the next one, and their order can change.
+    click(0);
+    if (!picked({0})) return failure(__LINE__);
+    click(0);
+    if (!picked({1}) || run("Happens Later") || !run("Happens Earlier") || now()!="dust@0 step@0" || !picked({0})) return failure(__LINE__);
+    if (!undo() || !undo() || now()!="step@0 dust@2") return failure(__LINE__);
+    drag(2,9);
+    if (now()!="step@0 dust@4" || !undo()) return failure(__LINE__);
+    // The keyboard: along the events, a frame aside, a copy at the playhead, and away.
+    click(0);
+    press(WXK_RIGHT);
+    if (!picked({1}) || frame()!=2) return failure(__LINE__);
+    press(WXK_RIGHT,false,true);
+    if (now()!="step@0 dust@3" || frame()!=3) return failure(__LINE__);
+    seek(4);
+    press('D',false,false,true);
+    if (now()!="step@0 dust@3 dust@4" || !picked({2})) return failure(__LINE__);
+    answers.name="land";
+    press(WXK_F2);
+    if (now()!="step@0 dust@3 land@4" || answers.suggested!="dust") return failure(__LINE__);
+    press(WXK_HOME,true);
+    if (!picked({0,1,2})) return failure(__LINE__);
+    // The preview reports events, in their order, and the repeat starts again. Time is given.
+    playback_.seek(0);
+    choose({clipKey(clip_)});
+    playback_.play();
+    playbackChanged();
+    const double rate=*clip()->fps;
+    advance(1/rate);
+    if (!status_->GetLabel().StartsWith("Passed step at 0")) return failure(__LINE__);
+    advance(3.1/rate);
+    advance(1/rate);
+    if (!status_->GetLabel().StartsWith("Passed dust at 3, land at 4, step at 0") || playback_.passed().size()!=4) return failure(__LINE__);
+    lane_->Refresh();
+    lane_->Update(); // Paints passed events.
+    seek(3);
+    if (!playback_.passed().empty() || status_->GetLabel().Contains("Passed")) return failure(__LINE__);
+    // Events stay on their frames, or follow. Lost ones need an answer.
+    const auto three=doc_->text;
+    setHold({0},3);
+    if (now()!="step@0 dust@3 land@4" || !undo()) return failure(__LINE__);
+    follow_=true;
+    refresh();
+    setHold({0},3);
+    if (now()!="step@0 dust@4 land@5" || !status_->GetLabel().Contains("Events follow") || !undo() || doc_->text!=three) return failure(__LINE__);
+    follow_=false;
+    for (const auto& [answer,result] : {std::pair{int(wxID_CANCEL),"step@0 dust@3 land@4"},std::pair{int(wxID_YES),"step@0 dust@2 land@2"},std::pair{int(wxID_NO),"step@0"}}) {
+        answers.answer=answer;
+        choose(keysOf({2}));
+        removeExposures();
+        if (answers.title!="Events" || !answers.message.Contains("land at frame 4 would move to frame 2") || now()!=result) return failure(__LINE__);
+        if (answer!=wxID_CANCEL && !undo()) return failure(__LINE__);
+        if (doc_->text!=three) return failure(__LINE__);
+    }
+    // The end of a clip that plays once, and back to a loop.
+    answers.answer=wxID_OK;
+    apply([&](AnimationEdit& edit) { return edit.setLoop(clip_,false); },Keys{clipKey(clip_)});
+    drag(4,9);
+    if (now()!="step@0 dust@3 land@5" || frame()!=4) return failure(__LINE__);
+    lane_->Refresh();
+    lane_->Update();
+    apply([&](AnimationEdit& edit) { return edit.setLoop(clip_,true); });
+    if (answers.title!="Events" || now()!="step@0 dust@3 land@4") return failure(__LINE__);
+    press(WXK_END);
+    press(WXK_DELETE);
+    if (now()!="step@0 dust@3" || primary()!=clipKey(clip_)) return failure(__LINE__);
+    for (int i=0;i<40 && doc_->text!=text;++i) if (!undo()) return failure(__LINE__);
+    choose(keysOf({0}));
+    playback_.reset(timing());
+    refresh();
+    return doc_->text==text || failure(__LINE__);
 }
 
 // Exposures of a clip of its own, with every step undone at the end.
@@ -647,6 +811,20 @@ bool ResourceDesk::animationSmoke(int& stage, bool& done)
                 fields_->GetPropertyByName("px") || panel->primary()!="/clips/walk/frames/0" || !session_->undo()) return fail(__LINE__);
             refresh();
             if (page->doc->text!=text || panel->primary()!="/clips/walk/frames/0") return fail(__LINE__);
+            // Events as well, also one whose frame is wrong.
+            if (!pick("/clips/walk/events/0") || !set("frame",wxVariant("1")) || read(file)["clips"]["walk"]["events"][0]["frame"]!=1 ||
+                !set("event",wxVariant("land")) || read(file)["clips"]["walk"]["events"][0]["event"]!="land" || !session_->undo() || !session_->undo())
+                return fail(__LINE__);
+            refresh();
+            if (page->doc->text!=text || panel->primary()!="/clips/walk/events/0") return fail(__LINE__);
+            auto wrong=read(file);
+            wrong["clips"]["walk"]["events"][0]["frame"]="two";
+            if (!session_->edit(file,wrong.dump(2))) return fail(__LINE__);
+            refresh();
+            if (!pick("/clips/walk/events/0") || fields_->GetPropertyValueAsString("frame")!="two" || !fields_->GetPropertyByName("problem") ||
+                !set("frame",wxVariant("2")) || read(file)["clips"]["walk"]["events"][0]["frame"]!=2 || !session_->undo() || !session_->undo()) return fail(__LINE__);
+            refresh();
+            if (page->doc->text!=text || !panel->navigateGeometry("/clips/walk/frames/0")) return fail(__LINE__);
             // Edit Sprite opens the spritesheet and changes nothing.
             const auto commands=panel->commands();
             const auto edit=std::ranges::find(commands,wxString("Edit Sprite"),&Command::label);

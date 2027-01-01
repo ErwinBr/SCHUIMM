@@ -54,6 +54,7 @@ public:
     bool smokeExposures();
     bool smokeTimeline();
     bool smokePlayback();
+    bool smokeEvents();
 private:
     using Indices = visual::Indices;
     enum class Drag { None, Pan, Move, Resize, Pivot };
@@ -63,6 +64,7 @@ private:
     void refresh();
     void showStatus();
     void showLane();
+    void flash();
     void bindInput();
     void down(wxMouseEvent& event);
     void motion(wxMouseEvent& event);
@@ -85,9 +87,11 @@ private:
     void pause();
     void advance(double seconds); // While playing.
     void onionMenu();
-    bool known(const std::string& key) const { return tree_.find(key) || view_.exposure(key); }
+    bool known(const std::string& key) const { return tree_.find(key) || view_.exposure(key) || view_.event(key); }
     Indices chosen() const; // The selected exposures of the shown clip.
     Keys keysOf(const Indices& exposures) const;
+    Indices marked() const; // The selected events of the shown clip.
+    Keys eventKeys(const Indices& events) const;
     const visual::Exposure* single() const; // The only selected exposure.
     // The exposure whose own image is shown for editing, if that view is on and possible.
     const visual::Exposure* edited() const;
@@ -104,7 +108,8 @@ private:
     // `next` is read after the change was made.
     bool apply(const Change& change, const std::optional<Keys>& next = {});
     // An operation on the selected clip that returns where its exposures are afterwards.
-    bool arrange(const std::function<schuimm::Result<Indices>(visual::AnimationEdit&,const std::string&)>& change);
+    bool arrange(const std::function<schuimm::Result<Indices>(visual::AnimationEdit&,const std::string&)>& change,
+                 bool events = false); // Whether those are events instead.
     int insertion() const; // Behind the selection, or the end of the clip.
     void addArtwork(const std::string& start = {}, int at = -1);
     bool insert(const std::vector<visual::Artwork2D>& artwork, int at, int hold);
@@ -114,8 +119,17 @@ private:
     void moveBy(int step);
     void nudge(Vec2 step);
     void openSprite();
+    void addEvent(std::uint64_t frame);
+    void renameEvents();
+    void duplicateEvents();
+    void removeEvents();
+    void orderEvent(int step);
+    void nudgeEvents(int by);
+    bool eventKey(const wxKeyEvent& event); // For selected events.
     using Fixed = std::function<void(const char*,const wxString&,const wxString&)>;
     void inspectExposures(Inspector& form, const Fixed& fixed, const Indices& picked) const;
+    void inspectEvents(Inspector& form, const Fixed& fixed, const Indices& picked) const;
+    bool changeEvents(const std::string& name, const schuimm::json::Json& value);
     bool changeExposures(const std::string& name, const schuimm::json::Json& value);
     void change(const std::string& key, const std::string& name, const schuimm::json::Json& value);
     void addClip();
@@ -139,7 +153,7 @@ private:
     std::map<std::string,std::uint64_t> inputs_;
     std::uint64_t shown_ = 0, synced_ = 0, generation_ = 0;
     visual::Viewport camera_;
-    bool fit_ = true, origin_ = true, editing_ = false, readOnly_ = false, failed_ = false, suspended_ = false;
+    bool fit_ = true, origin_ = true, editing_ = false, readOnly_ = false, follow_ = false, failed_ = false, suspended_ = false;
     std::string failure_;
     std::string framed_;      // The image that the view was fitted to, while one is edited.
     visual::PreviewPlayback playback_;
@@ -166,7 +180,7 @@ private:
     wxBoxSizer *bar_ = nullptr, *second_ = nullptr;
     wxChoice* choice_ = nullptr; // The clip on the canvas.
     wxButton* moreView_ = nullptr;
-    wxToggleButton *originButton_ = nullptr, *editButton_ = nullptr, *onionButton_ = nullptr;
+    wxToggleButton *originButton_ = nullptr, *editButton_ = nullptr, *onionButton_ = nullptr, *followButton_ = nullptr;
     std::unique_ptr<ActionRow> actions_;
     wxTimer poll_{this};
     std::string drawn_; // The last image that reached the canvas. For the smoke test.

@@ -74,11 +74,26 @@ AnimationPanel::AnimationPanel(wxWindow* parent, Session& owner, std::shared_ptr
         if (one && one->standalone()) editImage(true);
         else openSprite();
     };
+    EventStrip::Edits events;
+    events.pick=[this](Indices marks,std::uint64_t frame) {
+        const auto* current=clip();
+        if (!current) return;
+        seek(frame);
+        choose(marks.empty() ? Keys{current->key} : eventKeys(marks));
+    };
+    events.move=[this](const Indices& marks,std::int64_t by,std::uint64_t to) {
+        // An event whose own frame cannot be used gets one this way.
+        arrange([&](AnimationEdit& edit,const std::string& name) {
+            return marks.size()==1 ? edit.setEventFrame(name,marks,to) : edit.moveEvents(name,marks,by);
+        },true);
+    };
+    events.add=[this](std::uint64_t frame) { addEvent(frame); };
+    events.open=[this] { renameEvents(); };
     actions.key=[this](wxKeyEvent& event) { key(event); };
     actions.say=[this](const wxString& message) { if (message.empty()) showStatus(); else status_->SetLabelText(message); };
     // The buttons come first in the keyboard order.
     timelineBar_=new TimelineBar(timeline,"Exposure",playback_,[this] { playbackChanged(); });
-    lane_=new ExposureLane(timeline,owner_,std::move(actions),std::move(edits));
+    lane_=new ExposureLane(timeline,owner_,std::move(actions),std::move(edits),std::move(events));
     timelineBar_->attach(*lane_);
     auto* rows=new wxBoxSizer(wxVERTICAL);
     rows->Add(timelineBar_,0,wxEXPAND);
@@ -93,7 +108,7 @@ AnimationPanel::AnimationPanel(wxWindow* parent, Session& owner, std::shared_ptr
         e.SetSashPosition(std::max(split_->GetMinimumPaneSize(),std::min(e.GetSashPosition(),most)));
     });
     split_->SetSashGravity(1);
-    split_->SplitHorizontally(canvas_,timeline,-height);
+    split_->SplitHorizontally(canvas_,timeline,-height-split_->GetSashSize());
     GetSizer()->Add(split_,1,wxEXPAND);
     GetSizer()->Add(status_,0,wxALL | wxEXPAND,FromDIP(gap));
     bindInput();
@@ -183,6 +198,10 @@ void AnimationPanel::controls()
     onionButton_->Bind(wxEVT_TOGGLEBUTTON,[this](wxCommandEvent&) { onion_.on=onionButton_->GetValue(); refresh(); });
     place(bar_,onionButton_);
     button("Onion Settings...","Choose how many exposures the onion skin shows, and how strongly",[this] { onionMenu(); });
+    followButton_=textToggle(this,"Events Follow",*reference);
+    followButton_->SetToolTip("When you insert, remove, move or hold exposures differently, move events along with the exposure that they are on");
+    followButton_->Bind(wxEVT_TOGGLEBUTTON,[this](wxCommandEvent&) { follow_=followButton_->GetValue(); refresh(); });
+    place(bar_,followButton_);
     moreView_=compactButton(this,"...","More view controls");
     moreView_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
         wxMenu popup;
@@ -273,9 +292,15 @@ void AnimationPanel::follow()
 void AnimationPanel::showSelection()
 {
     follow();
+    const auto* current=clip();
+    if (const auto events=marked(); !events.empty() && current->length) {
+        const auto at=[&](int i) { return std::min<std::uint64_t>(current->events[std::size_t(i)].frame.value_or(current->length),current->length-1); };
+        if (!playback_.playing() && std::ranges::none_of(events,[&](int i) { return at(i)==frame(); })) playback_.seek(at(*events.begin()));
+        if (lane_) showLane();
+        return;
+    }
     const auto wanted=chosen();
     if (wanted.empty()) return;
-    const auto* current=clip();
     if (!playback_.playing() && !wanted.contains(current->at(frame())->index)) playback_.seek(current->exposures[std::size_t(*wanted.begin())].start);
     if (lane_) { showLane(); lane_->revealExposures(wanted); }
 }
@@ -289,7 +314,7 @@ void AnimationPanel::seek(std::uint64_t to)
 PreviewPlayback::Timing AnimationPanel::timing() const
 {
     const auto* current=clip();
-    return current ? PreviewPlayback::Timing{current->length,current->fps.value_or(0),current->loop.value_or(false)} : PreviewPlayback::Timing{};
+    return current ? PreviewPlayback::Timing{current->length,current->fps.value_or(0),current->loop.value_or(false),playedEvents(*current)} : PreviewPlayback::Timing{};
 }
 void AnimationPanel::playbackChanged()
 {
@@ -312,9 +337,11 @@ void AnimationPanel::advance(double seconds)
 {
     const auto before=frame();
     // The game limits one step in the same way, for example after a dialog.
-    playback_.advance(animation::animationFlicks(std::min(seconds,.25)));
-    if (!playback_.playing()) { pause(); refresh(); }
-    else if (frame()!=before) { showLane(); canvas_->Refresh(false); }
+    const auto passed=playback_.advance(animation::animationFlicks(std::min(seconds,.25)));
+    if (!playback_.playing()) { pause(); refresh(); return; }
+    if (frame()!=before) { showLane(); canvas_->Refresh(false); }
+    else flash();
+    if (passed.visited) showStatus();
 }
 Indices AnimationPanel::chosen() const
 {
@@ -326,6 +353,18 @@ Keys AnimationPanel::keysOf(const Indices& exposures) const
 {
     Keys out;
     for (int i : exposures) out.insert(clipKey(clip_)+"/frames/"+std::to_string(i));
+    return out;
+}
+Indices AnimationPanel::marked() const
+{
+    Indices out;
+    for (const auto& key : selected_) if (const auto* event=view_.event(key)) out.insert(event->index);
+    return out;
+}
+Keys AnimationPanel::eventKeys(const Indices& events) const
+{
+    Keys out;
+    for (int i : events) out.insert(clipKey(clip_)+"/events/"+std::to_string(i));
     return out;
 }
 const Exposure* AnimationPanel::single() const { return selected_.size()==1 ? view_.exposure(primary()) : nullptr; }
@@ -348,8 +387,17 @@ void AnimationPanel::showLane()
 {
     const auto* current=clip();
     lane_->show(current,chosen(),frame(),canModifyEntries());
+    lane_->showEvents(current ? &current->events : nullptr,marked(),current ? current->rules() : EventRules{},canModifyEntries());
+    flash();
     lane_->mark(playback_.limited() ? std::optional(playback_.range()) : std::nullopt);
     timelineBar_->show();
+}
+// Long enough to see, also when the preview has just ended on an event.
+void AnimationPanel::flash()
+{
+    std::vector<animation::ClipEvent> recent;
+    for (const auto& passed : playback_.passed()) if (passed.ago<animation::flicksPerSecond/4) recent.push_back(passed.event);
+    lane_->flash(std::move(recent));
 }
 void AnimationPanel::select(const std::string& key, bool)
 {
@@ -371,6 +419,8 @@ bool AnimationPanel::navigateGeometry(const std::string& pointer)
     // Problems of an exposure lead to that exposure.
     if (const auto at=pointer.find("/frames/"); at!=pointer.npos)
         if (const auto* exposure=view_.exposure(pointer.substr(0,pointer.find('/',at+8)))) { choose({exposure->key}); return true; }
+    if (const auto at=pointer.find("/events/"); at!=pointer.npos)
+        if (const auto* event=view_.event(pointer.substr(0,pointer.find('/',at+8)))) { choose({event->key}); return true; }
     for (const auto& row : tree_.rows)
         if ((pointer==row.key || pointer.starts_with(row.key+"/")) && row.key.size()>best.size()) best=row.key;
     if (best.empty()) return false;
@@ -405,6 +455,15 @@ Keys AnimationPanel::reconciled(const Animation& next) const
             if (!same) continue;
             if (same->exposures.size()==old->exposures.size()) out.insert(same->exposures[std::size_t(exposure->index)].key);
             else return {same->key};
+            continue;
+        }
+        if (const auto* event=view_.event(key)) { // As exposures.
+            const auto* old=view_.owner(key);
+            const auto now=follow(view_.clips,next.clips,old->key);
+            const auto* same=now.empty() ? nullptr : next.owner(now);
+            if (!same) continue;
+            if (same->events.size()!=old->events.size()) return {same->key};
+            out.insert(same->events[std::size_t(event->index)].key);
             continue;
         }
         for (const auto& now : {follow(view_.clips,next.clips,key),follow(view_.aliases,next.aliases,key)})
@@ -572,6 +631,16 @@ wxString AnimationPanel::describe(const std::string& key) const
     }
     const auto* entry=view_.owner(key);
     if (!entry) return {};
+    if (const auto* event=view_.event(key)) {
+        auto out="Event "+text(event->name);
+        if (event->frame) {
+            out+="    Frame "+std::to_string(*event->frame)+(*event->frame==entry->length ? ", the end of the clip" : "");
+            if (entry->fps) out+="    "+text(secondsText(*event->frame,*entry->fps));
+            const auto shared=sharedFrame(entry->events,event->index);
+            if (shared.size()>1) out+=wxString::Format("    %d of %zu on this frame",int(std::ranges::find(shared,event->index)-shared.begin())+1,shared.size());
+        }
+        return out+problem(event->defect);
+    }
     auto out=text(entry->name);
     if (entry->fps) out+=wxString::Format("    %d FPS",*entry->fps);
     if (entry->loop) out+=*entry->loop ? ", loops" : ", plays once";
@@ -588,6 +657,7 @@ void AnimationPanel::showStatus()
     else if (!view_.readable) out="Repair this animation in JSON.";
     else if (crop_) out=wxString::Format("%d, %d    %d x %d",crop_->x,crop_->y,crop_->width,crop_->height);
     else if (pivot_) out=text("Pivot "+number(pivot_->x)+", "+number(pivot_->y));
+    else if (const auto events=marked(); events.size()>1) out=wxString::Format("%zu events",events.size());
     else if (selected_.size()>1) {
         std::uint64_t held=0;
         for (int i : chosen()) held+=current->exposures[std::size_t(i)].hold;
@@ -603,6 +673,14 @@ void AnimationPanel::showStatus()
         else if (const auto asset=art_->assets.find(image); asset!=art_->assets.end() && !asset->second.error.empty())
             out+="    "+text(asset->second.error);
     }
+    if (const auto& passed=playback_.passed(); !failed_ && !passed.empty()) {
+        // First, because there is not always room for everything.
+        wxString recent;
+        for (std::size_t i=passed.size()-std::min<std::size_t>(passed.size(),3);i<passed.size();++i)
+            recent+=(recent.empty() ? "Passed " : ", ")+text(passed[i].event.name)+" at "+std::to_string(passed[i].event.frame);
+        out=recent+"    "+out;
+    }
+    if (!failed_ && follow_) out+="    Events follow exposures.";
     if (!failed_ && onionCut_) out+="    Some onion skins exceed the 256 MiB preview budget.";
     // The buttons may be in the menu of a narrow window.
     const auto speed=playback_.speed();
@@ -625,6 +703,7 @@ void AnimationPanel::refresh()
     originButton_->Enable(!edited());
     onionButton_->SetValue(onion_.on);
     onionButton_->Enable(!edited());
+    followButton_->SetValue(follow_);
     const auto* one=single();
     editButton_->SetValue(edited()!=nullptr);
     editButton_->Enable(one && one->standalone() && !imageSize(one->image).isEmpty());
@@ -809,7 +888,7 @@ void AnimationPanel::key(wxKeyEvent& event)
     const auto exposures=chosen();
     if (k==WXK_ESCAPE) {
         if (drag_!=Drag::None) { cancel(); showStatus(); }
-        else choose(exposures.empty() ? Keys{} : Keys{current->key});
+        else choose(exposures.empty() && marked().empty() ? Keys{} : Keys{current->key});
         return;
     }
     if (drag_!=Drag::None) { event.Skip(); return; }
@@ -820,7 +899,7 @@ void AnimationPanel::key(wxKeyEvent& event)
         nudge({k==WXK_LEFT ? -by : k==WXK_RIGHT ? by : 0.f,k==WXK_UP ? -by : k==WXK_DOWN ? by : 0.f});
         return;
     }
-    if (timelineBar_->key(event) || lane_->navigate(event)) return;
+    if (timelineBar_->key(event) || lane_->navigate(event) || eventKey(event)) return;
     if (current && !current->exposures.empty() && !event.CmdDown() && (k==WXK_LEFT || k==WXK_RIGHT || k==WXK_HOME || k==WXK_END)) {
         const bool back=k==WXK_LEFT || k==WXK_HOME;
         if (event.AltDown()) { if (writable) moveBy(back ? -1 : 1); return; }
@@ -858,7 +937,13 @@ bool AnimationPanel::apply(const Change& change, const std::optional<Keys>& next
 {
     if (!canModifyEntries()) return false;
     AnimationEdit edit(owner_,doc_,sheets_);
+    edit.eventsFollow=follow_;
     if (auto done=change(edit); !done) { warn(done.error().message); return false; }
+    if (!edit.displaced().empty()) {
+        const auto fix=askDisplaced(this,edit.displaced());
+        if (!fix) { refresh(); return false; }
+        if (auto done=edit.settleEvents(*fix); !done) { warn(done.error().message); return false; }
+    }
     NameResolution how;
     const auto lost=edit.removed();
     std::vector<std::string> remaining;
@@ -880,14 +965,14 @@ bool AnimationPanel::apply(const Change& change, const std::optional<Keys>& next
     picked_();
     return true;
 }
-bool AnimationPanel::arrange(const std::function<Result<Indices>(AnimationEdit&,const std::string&)>& change)
+bool AnimationPanel::arrange(const std::function<Result<Indices>(AnimationEdit&,const std::string&)>& change, bool events)
 {
     const auto name=clip_;
     std::optional<Keys> next;
     return apply([&](AnimationEdit& edit)->Status {
         auto placed=change(edit,name);
         if (!placed) return std::unexpected(placed.error());
-        next=keysOf(*placed);
+        next=events ? eventKeys(*placed) : keysOf(*placed);
         return {};
     },next);
 }
@@ -960,6 +1045,76 @@ void AnimationPanel::openSprite()
     const auto* sprite=sheet ? sheet->named(one->sprite) : nullptr;
     openPart(one->sheet,sprite ? sprite->key : "");
 }
+void AnimationPanel::addEvent(std::uint64_t at)
+{
+    const auto* current=clip();
+    if (!canModifyEntries() || !current) return;
+    pause();
+    // Most clips repeat one event, such as the steps of a walk.
+    const auto names=eventNames(view_);
+    const auto wanted=askEvent(this,view_,current->rules(),{names.empty() ? "" : names.front(),at});
+    if (wanted) arrange([&](AnimationEdit& edit,const std::string& name) { return edit.addEvent(name,wanted->frame,wanted->name); },true);
+}
+void AnimationPanel::renameEvents()
+{
+    const auto events=marked();
+    const auto* current=clip();
+    if (!canModifyEntries() || events.empty()) return;
+    const auto old=current->events[std::size_t(*events.begin())].name;
+    const auto wanted=askEvent(this,view_,current->rules(),{old,0},true);
+    if (wanted) apply([&,name=clip_](AnimationEdit& edit) { return edit.renameEvents(name,events,wanted->name); },eventKeys(events));
+}
+void AnimationPanel::duplicateEvents()
+{
+    const auto events=marked();
+    arrange([&](AnimationEdit& edit,const std::string& name) { return edit.duplicateEvents(name,events,frame()); },true);
+}
+void AnimationPanel::removeEvents()
+{
+    const auto events=marked();
+    apply([&,name=clip_](AnimationEdit& edit) { return edit.removeEvents(name,events); },Keys{clipKey(clip_)});
+}
+void AnimationPanel::orderEvent(int step)
+{
+    const auto events=marked();
+    if (events.size()==1) arrange([&](AnimationEdit& edit,const std::string& name) { return edit.orderEvent(name,*events.begin(),step); },true);
+}
+void AnimationPanel::nudgeEvents(int by)
+{
+    const auto events=marked();
+    const auto rules=clip()->rules();
+    // At an end of the clip nothing happens.
+    for (int i : events) if (const auto at=clip()->events[std::size_t(i)].frame; at && (by<0 ? !*at : !rules.allows(std::uint64_t(*at)+1))) return;
+    arrange([&](AnimationEdit& edit,const std::string& name) { return edit.moveEvents(name,events,by); },true);
+}
+bool AnimationPanel::eventKey(const wxKeyEvent& event)
+{
+    const auto events=marked();
+    if (events.empty()) return false;
+    const auto k=event.GetKeyCode();
+    const bool writable=canModifyEntries();
+    if (k==WXK_DELETE || k==WXK_BACK) { if (writable) removeEvents(); return true; }
+    if (k==WXK_F2) { renameEvents(); return true; }
+    if (event.CmdDown()) {
+        if (k!='D') return false;
+        if (writable) duplicateEvents();
+        return true;
+    }
+    if (k!=WXK_LEFT && k!=WXK_RIGHT && k!=WXK_HOME && k!=WXK_END) return false;
+    const bool back=k==WXK_LEFT || k==WXK_HOME;
+    if (event.AltDown()) { if (writable) nudgeEvents(back ? -1 : 1); return true; }
+    // Through the events in the order in which they happen.
+    const auto order=timelineOrder(clip()->events);
+    std::vector<int> places;
+    for (int i=0;i<int(order.size());++i) if (events.contains(order[std::size_t(i)])) places.push_back(i);
+    const int last=int(order.size())-1;
+    const int to=k==WXK_HOME ? 0 : k==WXK_END ? last : std::clamp(back ? places.front()-1 : places.back()+1,0,last);
+    Indices next{order[std::size_t(to)]};
+    if (event.ShiftDown()) for (int i=std::min(to,places.front());i<=std::max(to,places.back());++i) next.insert(order[std::size_t(i)]);
+    if (const auto at=clip()->events[std::size_t(order[std::size_t(to)])].frame) seek(*at);
+    choose(eventKeys(next));
+    return true;
+}
 void AnimationPanel::transfer(bool paste)
 {
     if (!copiedExposures) return;
@@ -977,8 +1132,14 @@ void AnimationPanel::transfer(bool paste)
 bool AnimationPanel::selectAll()
 {
     const auto* current=clip();
-    if (!current || current->exposures.empty()) return false;
+    if (!current) return false;
     Keys all;
+    if (!marked().empty()) {
+        for (const auto& event : current->events) all.insert(event.key);
+        choose(std::move(all));
+        return true;
+    }
+    if (current->exposures.empty()) return false;
     for (const auto& exposure : current->exposures) all.insert(exposure.key);
     choose(std::move(all));
     return true;
@@ -1077,6 +1238,27 @@ Commands AnimationPanel::commands()
         const auto* now=current->at(frame());
         out.back().enabled=writable && now && frame()>now->start;
     };
+    auto event=[&] {
+        add("Add Event...","event",[this] { addEvent(frame()); });
+        out.back().enabled=writable && current->length;
+    };
+    if (const auto events=marked(); !events.empty()) {
+        event();
+        add("Rename...","event",[this] { renameEvents(); });
+        add("Duplicate at Playhead","event",[this] { duplicateEvents(); });
+        if (events.size()==1) {
+            const auto shared=sharedFrame(current->events,*events.begin());
+            if (shared.size()>1) {
+                add("Happens Earlier","order",[this] { orderEvent(-1); });
+                out.back().enabled=writable && *events.begin()!=shared.front();
+                add("Happens Later","order",[this] { orderEvent(1); });
+                out.back().enabled=writable && *events.begin()!=shared.back();
+            }
+        }
+        add("Remove","remove",[this] { removeEvents(); });
+        out.push_back({"Select Clip",[this,k=current->key] { choose({k}); },true,"view"});
+        return out;
+    }
     if (!picked.empty()) {
         // A command reads the selection when it runs.
         const auto* one=single();
@@ -1093,6 +1275,7 @@ Commands AnimationPanel::commands()
         add("Move Later","exposure",[this] { moveBy(1); });
         out.back().enabled=writable && *picked.rbegin()+1<int(current->exposures.size());
         add("Remove","exposure",[this] { removeExposures(); });
+        event();
         out.push_back({"Copy",[this] { transfer(false); },true,"clipboard"});
         add("Paste","clipboard",[this] { transfer(true); });
         out.back().enabled=writable && copiedExposures && !copiedExposures->items.empty();
@@ -1109,7 +1292,7 @@ Commands AnimationPanel::commands()
     }
     if (current && !sheet) {
         add("Add Artwork...","artwork",[this] { addArtwork(); });
-        if (!current->exposures.empty()) split();
+        if (!current->exposures.empty()) { split(); event(); }
         if (copiedExposures && !copiedExposures->items.empty()) add("Paste","artwork",[this] { transfer(true); });
     }
     add("Add Clip...","add",[this] { addClip(); });
@@ -1209,6 +1392,41 @@ void AnimationPanel::inspectExposures(Inspector& form, const Fixed& fixed, const
         fixed("pivot","Pivot",text(number(d.pivot.x)+", "+number(d.pivot.y)));
     }
 }
+void AnimationPanel::inspectEvents(Inspector& form, const Fixed& fixed, const Indices& picked) const
+{
+    const auto* current=clip();
+    const auto& events=current->events;
+    const auto& first=events[std::size_t(*picked.begin())];
+    auto field=[&](const char* name,const wxString& label,const std::function<std::string(const ClipMark&)>& read,bool number) {
+        auto written=[&](const ClipMark& e) { const auto* part=view_.part(e.key+"/"+name); return part ? part->text : read(e); };
+        const auto value=written(first);
+        const bool mixed=std::ranges::any_of(picked,[&](int i) { return written(events[std::size_t(i)])!=value; });
+        form.defaults[name]="Missing";
+        form.input(name,label,mixed ? "" : value,number,mixed);
+    };
+    form.heading(picked.size()==1 ? wxString("Event") : wxString::Format("%zu events",picked.size()));
+    field("event","Event",[](const ClipMark& e) { return e.name; },false);
+    field("frame","Timeline frame",[](const ClipMark& e) { return e.frame ? std::to_string(*e.frame) : ""; },true);
+    if (picked.size()>1) return;
+    if (first.frame && current->fps) fixed("time","Time",text(secondsText(*first.frame,*current->fps)));
+    if (const auto shared=sharedFrame(events,first.index); shared.size()>1)
+        fixed("order","Order on this frame",wxString::Format("%d of %zu",int(std::ranges::find(shared,first.index)-shared.begin())+1,shared.size()));
+    if (!first.defect.empty()) fixed("problem","Problem",text(first.defect));
+}
+bool AnimationPanel::changeEvents(const std::string& name, const Json& value)
+{
+    const auto picked=marked();
+    if (picked.empty()) return false;
+    if (name=="event") {
+        const auto word=value.is_string() ? value.get<std::string>() : std::string{};
+        apply([&](AnimationEdit& edit) { return edit.renameEvents(clip_,picked,word); });
+    } else if (name=="frame") {
+        const double n=value.is_number() ? value.get<double>() : -1;
+        if (n!=std::floor(n) || n<0 || n>double(animation::maxClipLength)) warn("Enter a whole timeline frame from 0 to "+std::to_string(clip()->rules().last())+".");
+        else arrange([&](AnimationEdit& edit,const std::string& target) { return edit.setEventFrame(target,picked,std::uint64_t(n)); },true);
+    }
+    return true;
+}
 bool AnimationPanel::changeExposures(const std::string& name, const Json& value)
 {
     const auto picked=chosen();
@@ -1261,6 +1479,8 @@ DesignView::ChangeField AnimationPanel::inspect(wxPropertyGrid& grid)
         problem(entry->defect);
     } else if (const auto picked=chosen(); !picked.empty()) {
         inspectExposures(form,fixed,picked);
+    } else if (const auto events=marked(); !events.empty()) {
+        inspectEvents(form,fixed,events);
     } else if (const auto* owner=view_.owner(key)) {
         // A value that is missing or wrong is shown as it is written.
         const auto* fps=view_.part(owner->key+"/fps");
@@ -1284,7 +1504,7 @@ DesignView::ChangeField AnimationPanel::inspect(wxPropertyGrid& grid)
 }
 void AnimationPanel::change(const std::string& key, const std::string& name, const Json& value)
 {
-    if (changeExposures(name,value)) return;
+    if (changeExposures(name,value) || changeEvents(name,value)) return;
     const auto word=value.is_string() ? value.get<std::string>() : std::string{};
     const auto* owner=view_.owner(key);
     const auto* entry=alias(key);
