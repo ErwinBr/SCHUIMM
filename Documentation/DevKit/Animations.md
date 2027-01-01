@@ -29,9 +29,25 @@ Each clip is a row under its animation in Project Explorer. Select the row, or u
 
 A new FPS changes how long the clip takes, not the exposures, holds or frame numbers of events. A clip with an event on its very last moment cannot loop: the end of a looping clip is its frame 0.
 
+## Timeline
+
+The timeline is below the canvas. Drag the bar between them to change its height. A taller timeline has larger pictures. The red playhead marks the timeline frame that the canvas shows. Next to the buttons you see its frame number, the first and last frame, and the time in seconds.
+
+| Action | How |
+| --- | --- |
+| Go to any frame | Click or drag on the ruler with the frame numbers. At an edge the timeline scrolls on. |
+| One frame back or forward | The single arrow buttons, or `,` and `.` |
+| Previous or next exposure | The double arrow buttons, or Up and Down |
+| First or last frame | The buttons with a bar |
+| Zoom | The - and + buttons or keys, Cmd/Ctrl with the wheel, or pinch |
+| Show the whole clip | **Fit Timeline** |
+| Scroll | The wheel or the scroll bar |
+
+Moving the playhead changes nothing in the animation and keeps the selection. It closes **Edit Image**, which shows one selected exposure instead of the clip. Selecting an exposure brings the playhead to it. The keys work while the canvas or the timeline has the focus. In **Edit Image** the arrow keys on the canvas move the pivot.
+
 ## Exposures
 
-The strip under the canvas shows the exposures of the clip in order. A block is as wide as its hold. The line marks the timeline frame that the canvas shows.
+The strip in the timeline shows the exposures of the clip in order. A block is as wide as its hold.
 
 ### Add artwork
 
@@ -53,7 +69,7 @@ You can also drop a file from either explorer. A PNG becomes an exposure with it
 | Change the hold | Drag the end of a block, or enter **Hold** in Properties for all selected exposures. |
 | Reorder | Drag the blocks, or use **Move Earlier** and **Move Later** (Alt-Left and Alt-Right). |
 | Use another drawing | **Replace Artwork...** keeps the hold. |
-| Split | Click inside a block that is held for more than one frame, then choose **Split**. The second part starts at the line. |
+| Split | Put the playhead inside a block that is held for more than one frame, then choose **Split at Playhead**. The second part starts at the playhead. |
 | Duplicate | **Duplicate** (Cmd/Ctrl-D) puts a copy behind the selection. |
 | Copy and paste | Cmd/Ctrl-C and Cmd/Ctrl-V, also between clips and animations of the project. Pasted sprites come from the same spritesheet file, also when the other animation uses that name for something else. |
 | Remove | **Remove** (Delete). |

@@ -6,6 +6,7 @@
 #include "ToolRow.h"
 #include <map>
 #include <optional>
+#include <wx/splitter.h>
 #include <wx/timer.h>
 
 namespace kit {
@@ -49,6 +50,7 @@ public:
     Commands commands(); // For the selection.
     bool smoke(int& stage);
     bool smokeExposures();
+    bool smokeTimeline();
 private:
     using Indices = visual::Indices;
     enum class Drag { None, Pan, Move, Resize, Pivot };
@@ -71,7 +73,9 @@ private:
     const visual::ClipView* clip() const { return view_.clip(clip_); } // The one on the canvas.
     const visual::AnimationAlias* alias(const std::string& key) const;
     void choose(Keys keys); // Selects, shows the clip and tells the desk.
-    void follow();          // Shows the clip and timeline frame of the selection.
+    void follow();          // Shows the clip of the selection.
+    void showSelection();   // And brings the playhead to a selected exposure.
+    void seek(std::uint64_t frame);
     bool known(const std::string& key) const { return tree_.find(key) || view_.exposure(key); }
     Indices chosen() const; // The selected exposures of the shown clip.
     Keys keysOf(const Indices& exposures) const;
@@ -141,6 +145,8 @@ private:
     std::optional<Vec2> pivot_;
 
     wxWindow* canvas_ = nullptr;
+    wxSplitterWindow* split_ = nullptr;
+    TimelineBar* timelineBar_ = nullptr;
     ExposureLane* lane_ = nullptr;
     wxStaticText* status_ = nullptr;
     wxBoxSizer *bar_ = nullptr, *second_ = nullptr;

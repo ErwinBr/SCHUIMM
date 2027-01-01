@@ -13,14 +13,10 @@ constexpr float marginPixels = 24, handlePixels = 4, grabPixels = 7;
 constexpr Vec2 bottomCentre{.5f,1};
 std::string number(float value) { return utf8(wxString::Format("%g",double(value))); }
 int nearest(float value) { return int(std::lround(std::clamp(value,-1e6f,1e6f))); }
-std::string seconds(std::uint64_t frames, int fps)
-{
-    return utf8(wxString::Format("%.3f s",double(frames)/double(fps)));
-}
 std::string counted(std::size_t n, const char* one, const char* many) { return std::to_string(n)+" "+(n==1 ? one : many); }
 wxString lengthOf(const ClipView& clip)
 {
-    return text(counted(clip.length,"timeline frame","timeline frames")+(clip.fps ? ", "+seconds(clip.length,*clip.fps) : ""));
+    return text(counted(clip.length,"timeline frame","timeline frames")+(clip.fps ? ", "+secondsText(clip.length,*clip.fps) : ""));
 }
 } // namespace
 
@@ -49,35 +45,55 @@ AnimationPanel::AnimationPanel(wxWindow* parent, Session& owner, std::shared_ptr
         cancel();
         if (canvas_) { refresh(); changed_(); }
     };
-    canvas_=createCanvas(this,[this](Renderer2D& r) { return draw(r); },options);
+    split_=new wxSplitterWindow(this,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxSP_LIVE_UPDATE | wxSP_3DSASH);
+    canvas_=createCanvas(split_,[this](Renderer2D& r) { return draw(r); },options);
     canvas_->SetName("Animation canvas");
-    GetSizer()->Add(canvas_,1,wxEXPAND);
+    auto* timeline=new wxPanel(split_);
     ExposureLane::Actions actions;
-    actions.pick=[this](Indices exposures,std::uint64_t frame) {
+    ExposureLane::Edits edits;
+    actions.seek=[this](std::uint64_t frame) { seek(frame); };
+    edits.pick=[this](Indices exposures,std::uint64_t frame) {
         const auto* current=clip();
         if (!current) return;
         frame_=std::min(frame,current->length ? current->length-1 : 0);
         choose(exposures.empty() ? Keys{current->key} : keysOf(exposures));
     };
-    actions.move=[this](const Indices& exposures,int to) {
+    edits.move=[this](const Indices& exposures,int to) {
         arrange([&](AnimationEdit& edit,const std::string& name) { return edit.move(name,exposures,to); });
     };
-    actions.hold=[this](int exposure,int hold) { setHold({exposure},hold); };
-    actions.menu=[this] {
+    edits.hold=[this](int exposure,int hold) { setHold({exposure},hold); };
+    edits.menu=[this] {
         wxMenu popup;
         menu(popup);
         PopupMenu(&popup);
         refresh();
     };
-    actions.open=[this] {
+    edits.open=[this] {
         const auto* one=single();
         if (one && one->standalone()) editImage(true);
         else openSprite();
     };
     actions.key=[this](wxKeyEvent& event) { key(event); };
     actions.say=[this](const wxString& message) { if (message.empty()) showStatus(); else status_->SetLabelText(message); };
-    lane_=new ExposureLane(this,owner_,std::move(actions));
-    GetSizer()->Add(lane_,0,wxEXPAND);
+    // The buttons come first in the keyboard order.
+    timelineBar_=new TimelineBar(timeline,"Exposure");
+    lane_=new ExposureLane(timeline,owner_,std::move(actions),std::move(edits));
+    timelineBar_->attach(*lane_);
+    auto* rows=new wxBoxSizer(wxVERTICAL);
+    rows->Add(timelineBar_,0,wxEXPAND);
+    rows->Add(lane_,1,wxEXPAND);
+    timeline->SetSizer(rows);
+    // The preview takes the room when the window grows.
+    const int height=rows->GetMinSize().y;
+    split_->SetMinimumPaneSize(FromDIP(80));
+    split_->Bind(wxEVT_SPLITTER_SASH_POS_CHANGING,[this,height](wxSplitterEvent& e) {
+        // The timeline stays usable. Only the preview can become that small.
+        const int most=split_->GetClientSize().y-split_->GetSashSize()-height;
+        e.SetSashPosition(std::max(split_->GetMinimumPaneSize(),std::min(e.GetSashPosition(),most)));
+    });
+    split_->SetSashGravity(1);
+    split_->SplitHorizontally(canvas_,timeline,-height);
+    GetSizer()->Add(split_,1,wxEXPAND);
     GetSizer()->Add(status_,0,wxALL | wxEXPAND,FromDIP(gap));
     bindInput();
     Bind(wxEVT_TIMER,[this](wxTimerEvent&) {
@@ -205,20 +221,32 @@ void AnimationPanel::follow()
     const auto before=clip_;
     if (const auto* owner=view_.owner(primary())) clip_=owner->name;
     else if (!view_.clip(clip_)) clip_=view_.clips.empty() ? "" : view_.clips.front().name;
-    if (clip_!=before) frame_=0;
+    if (clip_!=before) { frame_=0; if (lane_) lane_->restart(); }
     const auto* current=clip();
     frame_=current && current->length ? std::min(frame_,current->length-1) : 0;
-    // The canvas shows a selected exposure.
-    const auto wanted=chosen();
-    if (current && !wanted.empty() && !wanted.contains(current->at(frame_)->index))
-        frame_=current->exposures[std::size_t(*wanted.begin())].start;
     // An edit keeps the view. Another clip or image gets a new one.
     if (const auto image=edited() ? edited()->image : std::string{}; clip_!=before || image!=framed_) {
         framed_=image;
         fit_=true;
         fitView();
     }
-    if (lane_) { showLane(); lane_->reveal(wanted); }
+    if (lane_) showLane();
+}
+// A new selection is shown. After that the playhead moves freely.
+void AnimationPanel::showSelection()
+{
+    follow();
+    const auto wanted=chosen();
+    if (wanted.empty()) return;
+    const auto* current=clip();
+    if (!wanted.contains(current->at(frame_)->index)) frame_=current->exposures[std::size_t(*wanted.begin())].start;
+    if (lane_) { showLane(); lane_->revealExposures(wanted); }
+}
+void AnimationPanel::seek(std::uint64_t frame)
+{
+    frame_=frame;
+    if (edited()) { editing_=false; follow(); } // That view shows one exposure, the playhead any.
+    refresh();
 }
 Indices AnimationPanel::chosen() const
 {
@@ -248,18 +276,23 @@ RectI AnimationPanel::crop(const Exposure& exposure) const
     const auto size=imageSize(exposure.image);
     return crop_ ? *crop_ : exposure.source.value_or(RectI{0,0,size.width,size.height});
 }
-void AnimationPanel::showLane() { lane_->show(clip(),chosen(),frame_,canModifyEntries()); }
+void AnimationPanel::showLane()
+{
+    const auto* current=clip();
+    lane_->show(current,chosen(),frame_,canModifyEntries());
+    timelineBar_->show(frame_,current ? current->length : 0,current ? current->fps.value_or(0) : 0);
+}
 void AnimationPanel::select(const std::string& key, bool)
 {
     cancel();
     selected_=known(key) ? Keys{key} : Keys{};
-    follow();
+    showSelection();
     refresh();
 }
 void AnimationPanel::choose(Keys keys)
 {
     selected_=std::move(keys);
-    follow();
+    showSelection();
     refresh();
     picked_();
 }
@@ -566,7 +599,7 @@ void AnimationPanel::editImage(bool on)
 {
     cancel();
     editing_=on;
-    follow();
+    showSelection();
     refresh();
 }
 void AnimationPanel::hover(wxPoint point)
@@ -685,6 +718,7 @@ void AnimationPanel::key(wxKeyEvent& event)
         nudge({k==WXK_LEFT ? -by : k==WXK_RIGHT ? by : 0.f,k==WXK_UP ? -by : k==WXK_DOWN ? by : 0.f});
         return;
     }
+    if (lane_->navigate(event)) return;
     if (current && !current->exposures.empty() && !event.CmdDown() && (k==WXK_LEFT || k==WXK_RIGHT || k==WXK_HOME || k==WXK_END)) {
         const bool back=k==WXK_LEFT || k==WXK_HOME;
         if (event.AltDown()) { if (writable) moveBy(back ? -1 : 1); return; }
@@ -736,7 +770,7 @@ bool AnimationPanel::apply(const Change& change, const std::optional<Keys>& next
     if (next) {
         selected_=*next;
         std::erase_if(selected_,[&](const auto& key) { return !known(key); });
-        follow();
+        showSelection();
         refresh();
     }
     ++generation_;
@@ -933,6 +967,14 @@ Commands AnimationPanel::commands()
     const auto* owner=view_.owner(key);
     const auto picked=chosen();
     const auto* current=clip();
+    auto split=[&] {
+        add("Split at Playhead","exposure",[this] {
+            arrange([&](AnimationEdit& edit,const std::string& name) { return edit.split(name,std::uint32_t(frame_)); });
+        });
+        // That needs a place inside an exposure.
+        const auto* now=current->at(frame_);
+        out.back().enabled=writable && now && frame_>now->start;
+    };
     if (!picked.empty()) {
         // A command reads the selection when it runs.
         const auto* one=single();
@@ -943,12 +985,7 @@ Commands AnimationPanel::commands()
         add("Duplicate","exposure",[this] {
             arrange([&](AnimationEdit& edit,const std::string& name) { return edit.duplicate(name,chosen()); });
         });
-        add("Split","exposure",[this] {
-            arrange([&](AnimationEdit& edit,const std::string& name) { return edit.split(name,std::uint32_t(frame_)); });
-        });
-        // Splitting needs a place inside the exposure on the canvas.
-        const auto* now=current->at(frame_);
-        out.back().enabled=writable && picked.contains(now->index) && frame_>now->start;
+        split();
         add("Move Earlier","exposure",[this] { moveBy(-1); });
         out.back().enabled=writable && *picked.begin()>0;
         add("Move Later","exposure",[this] { moveBy(1); });
@@ -970,6 +1007,7 @@ Commands AnimationPanel::commands()
     }
     if (current && !sheet) {
         add("Add Artwork...","artwork",[this] { addArtwork(); });
+        if (!current->exposures.empty()) split();
         if (copiedExposures && !copiedExposures->items.empty()) add("Paste","artwork",[this] { transfer(true); });
     }
     add("Add Clip...","add",[this] { addClip(); });

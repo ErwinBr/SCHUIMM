@@ -46,13 +46,16 @@ struct Answers final : wxModalDialogHook {
                 window->GetEventHandler()->ProcessEvent(event);
             };
             auto* from=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("From",dialog));
+            auto* list=dynamic_cast<wxVListBox*>(wxWindow::FindWindowByName("Artwork list",dialog));
+            auto* held=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("Hold",dialog));
+            usable=from && list && held;
+            if (!usable) return wxID_CANCEL;
             if (!source.empty() && from->SetStringSelection(source)) send(from,wxEVT_CHOICE);
             source=from->GetStringSelection();
-            auto* list=dynamic_cast<wxVListBox*>(wxWindow::FindWindowByName("Artwork list",dialog));
             listed=list->GetItemCount();
             for (int i : rows) if (list->HasMultipleSelection()) list->Select(std::size_t(i)); else list->SetSelection(i);
             send(list,wxEVT_LISTBOX);
-            if (!hold.empty()) dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("Hold",dialog))->SetValue(hold);
+            if (!hold.empty()) held->SetValue(hold);
             usable=dialog->FindWindow(wxID_OK)->IsEnabled();
             return usable ? answer : wxID_CANCEL;
         }
@@ -165,6 +168,100 @@ bool AnimationPanel::smoke(int& stage)
     return true;
 }
 
+// The ruler, playhead and scale, on the clip of smokeExposures: holds of 2, 1 and 2.
+bool AnimationPanel::smokeTimeline()
+{
+    auto failure=[&](int at) {
+        std::fprintf(stderr,"Timeline interaction failed at line %d, frame %llu, left %g, %g pixels\n",at,
+                     static_cast<unsigned long long>(frame_),lane_->scale().left,lane_->scale().pixels);
+        return false;
+    };
+    auto mouse=[&](wxEventType type,int x,int y) {
+        wxMouseEvent e(type);
+        e.SetPosition({x,y});
+        e.SetEventObject(lane_);
+        lane_->GetEventHandler()->ProcessEvent(e);
+    };
+    auto press=[&](wxEventType type,int x) { mouse(type,x,lane_->ruler().height/2); };
+    auto at=[&](double frame) { return int(std::lround(lane_->scale().x(frame))); };
+    auto click=[&](const char* name) {
+        auto* button=timelineBar_->button(name);
+        if (!button || !button->IsEnabled()) return false;
+        wxCommandEvent event(wxEVT_BUTTON,button->GetId());
+        event.SetEventObject(button);
+        button->GetEventHandler()->ProcessEvent(event);
+        return true;
+    };
+    auto type=[&](int code) {
+        wxKeyEvent e(wxEVT_KEY_DOWN);
+        e.m_keyCode=code;
+        key(e);
+    };
+    if (!clip() || clip()->length!=5) return failure(__LINE__);
+    const auto text=doc_->text;
+    // Moving the playhead changes neither the selection nor the document.
+    choose(keysOf({0}));
+    for (const auto& [name,frame] : {std::pair{"First Frame",0},std::pair{"Next Frame",1},std::pair{"Next Exposure",2},std::pair{"Next Exposure",3},
+                                     std::pair{"Next Exposure",3},std::pair{"Last Frame",4},std::pair{"Next Frame",4},std::pair{"Previous Exposure",3},
+                                     std::pair{"Previous Exposure",2},std::pair{"Previous Frame",1},std::pair{"Previous Exposure",0},std::pair{"Previous Exposure",0}})
+        if (!click(name) || frame_!=std::uint64_t(frame) || chosen()!=Indices{0}) return failure(__LINE__);
+    for (const auto& [code,frame] : {std::pair<int,int>{'.',1},std::pair<int,int>{WXK_DOWN,2},std::pair<int,int>{',',1},std::pair<int,int>{WXK_UP,0}}) {
+        type(code);
+        if (frame_!=std::uint64_t(frame)) return failure(__LINE__);
+    }
+    press(wxEVT_LEFT_DOWN,at(1.5));
+    if (!lane_->dragging() || frame_!=1) return failure(__LINE__);
+    press(wxEVT_MOTION,at(2.5));
+    if (frame_!=2 || shown()->index!=1) return failure(__LINE__);
+    press(wxEVT_MOTION,at(5)+500);
+    refresh(); // A redraw during the drag does not end it.
+    if (frame_!=4 || !lane_->dragging()) return failure(__LINE__);
+    press(wxEVT_LEFT_UP,at(0)-500);
+    if (frame_!=0 || lane_->dragging() || chosen()!=Indices{0} || doc_->text!=text) return failure(__LINE__);
+    // Scrubbing leaves the view of a single image, which shows only the selection.
+    choose(keysOf({1}));
+    editImage(true);
+    if (!edited() || frame_!=2) return failure(__LINE__);
+    click("Last Frame");
+    if (edited() || frame_!=4) return failure(__LINE__);
+    // Zoom keeps the frame under the mouse. A short clip always starts at the left.
+    const double usual=lane_->scale().pixels;
+    click("Zoom Timeline In");
+    if (lane_->scale().pixels<=usual) return failure(__LINE__);
+    click("Fit Timeline");
+    if (lane_->scale().left!=0 || lane_->scale().x(5)>lane_->lane().width+1) return failure(__LINE__);
+
+    // The longest clip that the runtime accepts.
+    constexpr auto longest=int(animation::maxClipLength);
+    setHold({1},longest-4);
+    if (clip()->length!=animation::maxClipLength) return failure(__LINE__);
+    click("Fit Timeline");
+    const double width=lane_->lane().width;
+    if (std::abs(lane_->scale().x(double(longest))-width)>1) return failure(__LINE__);
+    click("Last Frame");
+    for (int i=0;i<90;++i) lane_->zoom(1.25);
+    if (frame_!=animation::maxClipLength-1 || lane_->scale().visible(width)>100 || at(double(frame_))<0 || at(double(frame_))>width) return failure(__LINE__);
+    click("Previous Exposure"); // Starts of the last and the second exposure.
+    if (frame_!=animation::maxClipLength-2) return failure(__LINE__);
+    click("Previous Exposure");
+    if (frame_!=2 || at(2)<0 || at(3)>width+1) return failure(__LINE__);
+    // Held at the edge, a drag on the ruler goes on.
+    press(wxEVT_LEFT_DOWN,int(width)-2);
+    const auto before=frame_;
+    const double left=lane_->scale().left;
+    for (int i=0;i<200;++i) lane_->scrollOn();
+    if (lane_->scale().left<=left || frame_<=before) return failure(__LINE__);
+    lane_->cancel();
+    lane_->Refresh();
+    lane_->Update(); // Paints the long block and its ruler.
+    if (!owner_.undo()) return failure(__LINE__);
+    sync(false);
+    if (clip()->length!=5 || frame_>4 || doc_->text!=text) return failure(__LINE__);
+    lane_->restart();
+    refresh();
+    return lane_->scale().pixels==usual || failure(__LINE__);
+}
+
 // Exposures of a clip of its own, with every step undone at the end.
 bool AnimationPanel::smokeExposures()
 {
@@ -275,9 +372,9 @@ bool AnimationPanel::smokeExposures()
     // Split at the timeline frame that was clicked, duplicate and remove.
     choose(keysOf({0}));
     frame_=0;
-    if (run("Split")) return failure(__LINE__);
+    if (run("Split at Playhead")) return failure(__LINE__);
     click(0);
-    if (!run("Split") || now()!="walk_1:1 walk_1:1 Body.png:1 walk_2:2" || !picked({0,1})) return failure(__LINE__);
+    if (!run("Split at Playhead") || now()!="walk_1:1 walk_1:1 Body.png:1 walk_2:2" || !picked({0,1})) return failure(__LINE__);
     if (!run("Duplicate") || now()!="walk_1:1 walk_1:1 walk_1:1 walk_1:1 Body.png:1 walk_2:2" || !picked({2,3})) return failure(__LINE__);
     press(WXK_DELETE);
     if (now()!="walk_1:1 walk_1:1 Body.png:1 walk_2:2" || !picked({2}) || !undo() || !undo() || !undo()) return failure(__LINE__);
@@ -303,6 +400,7 @@ bool AnimationPanel::smokeExposures()
     if (!drop(faceSheet,canvas_->ClientToScreen(wxPoint(20,20)),owner_.revision()) || answers.source!=text(faceSheet) ||
         now()!="walk_1:2 Body.png:1 walk_2:2 smile:1" || !undo()) return failure(__LINE__);
 
+    if (!smokeTimeline()) return false;
     // The rectangle and pivot of an image of its own.
     choose(keysOf({0}));
     editImage(true);

@@ -674,6 +674,61 @@ SCHUIMM_TEST(Animations_TimelineScale)
     CHECK(scale.left==0);
     scale.reveal(1e12,1e12+1,1000000000001ull,200);
     CHECK(scale.x(1e12+1)==200);
+    // Zooming keeps the frame under the mouse in place, within the limits.
+    scale={100,10};
+    scale.zoom(2,50,1000,200,64);
+    CHECK(scale.pixels==20 && scale.frame(50)==105);
+    scale.zoom(1e9,50,1000,200,64);
+    CHECK(scale.pixels==64 && scale.frame(50)==105);
+    scale.zoom(1e-9,50,1000,200,64);
+    CHECK(scale.pixels==.2 && scale.left==0); // The whole clip.
+    scale.zoom(1e-9,50,4,200,64);
+    CHECK(scale.pixels==2); // A short clip can be smaller than the view.
+    scale.zoom(0,50,4,200,64);
+    CHECK(scale.pixels==2);
+    scale.fit(animation::maxClipLength,200,64);
+    CHECK(scale.left==0 && scale.x(double(animation::maxClipLength))==200);
+    scale.fit(2,200,64);
+    CHECK(scale.pixels==64);
+    scale.fit(0,200,64);
+    CHECK(scale.pixels==64);
+}
+
+SCHUIMM_TEST(Animations_TimelineRuler)
+{
+    auto steps=[](double pixels) { const auto s=rulerSteps(pixels,50,6); return std::pair{s.label,s.tick}; };
+    using Steps=std::pair<std::uint64_t,std::uint64_t>;
+    CHECK(steps(60)==(Steps{1,1}));
+    CHECK(steps(30)==(Steps{2,1}));
+    CHECK(steps(10)==(Steps{5,1}));
+    CHECK(steps(5)==(Steps{10,2}));
+    CHECK(steps(3)==(Steps{20,2}));
+    CHECK(steps(1)==(Steps{50,10})); // Not 20, which does not divide 50.
+    // Any scale of the longest clip: readable, and few enough to draw.
+    for (double pixels=1e-4;pixels<300;pixels*=1.1) {
+        const auto s=rulerSteps(pixels,50,6);
+        CHECK(double(s.label)*pixels>=50 && s.label%s.tick==0 && (s.tick==s.label || double(s.tick)*pixels>=6));
+    }
+    CHECK(rulerSteps(0,50,6).label>0); // Ends.
+}
+
+SCHUIMM_TEST(Animations_TimelineMoves)
+{
+    using enum TimelineMove;
+    const std::vector<std::uint64_t> starts{0,2,5,6}; // Holds of 2, 3, 1 and 2.
+    auto go=[&](TimelineMove move,std::uint64_t frame) { return moved(move,frame,8,starts); };
+    CHECK(go(Start,7)==0 && go(End,0)==7);
+    CHECK(go(NextFrame,6)==7 && go(NextFrame,7)==7 && go(PreviousFrame,1)==0 && go(PreviousFrame,0)==0);
+    CHECK(go(NextBoundary,0)==2 && go(NextBoundary,3)==5 && go(NextBoundary,5)==6 && go(NextBoundary,7)==7);
+    CHECK(go(PreviousBoundary,7)==6 && go(PreviousBoundary,6)==5 && go(PreviousBoundary,3)==2 && go(PreviousBoundary,0)==0);
+    CHECK(go(NextFrame,100)==7); // The clip became shorter.
+    for (auto move : {Start,PreviousBoundary,PreviousFrame,NextFrame,NextBoundary,End}) CHECK(moved(move,3,0,{})==0);
+    // Keyframes need not start at 0, and may lie on the end of the clip.
+    const std::vector<std::uint64_t> keys{3,8};
+    CHECK(moved(PreviousBoundary,2,8,keys)==2 && moved(NextBoundary,2,8,keys)==3 && moved(NextBoundary,3,8,keys)==3);
+    const auto last=animation::maxClipLength-1;
+    CHECK(moved(NextFrame,last,animation::maxClipLength,{})==last);
+    CHECK(secondsText(3,12)=="0.250 s" && secondsText(animation::maxClipLength,1)=="1048576.000 s" && secondsText(3,0)=="0.000 s");
 }
 
 SCHUIMM_TEST(Animations_Thumbnails)

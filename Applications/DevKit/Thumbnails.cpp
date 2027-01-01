@@ -81,9 +81,8 @@ void Thumbnails::receive()
         if (kept_.size()>mostPictures) {
             std::vector<std::uint64_t> ages;
             for (const auto& [key,entry] : kept_) ages.push_back(entry.used);
-            const auto oldest=ages.end()-std::ptrdiff_t(mostPictures);
-            std::ranges::nth_element(ages,oldest);
-            std::erase_if(kept_,[limit=*oldest](const auto& item) { return item.second.used<limit; });
+            std::ranges::sort(ages);
+            std::erase_if(kept_,[limit=ages.at(ages.size()-mostPictures)](const auto& item) { return item.second.used<limit; });
         }
         ready_();
     }

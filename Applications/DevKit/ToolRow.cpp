@@ -40,6 +40,14 @@ void followDpi(wxToggleButton* control, wxButton& reference, bool bitmap)
         });
     });
 }
+wxBitmapBundle drawnIcon(const char* path)
+{
+    auto stroke = utf8(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT).GetAsString(wxC2S_HTML_SYNTAX));
+    auto svg = std::string(R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path fill="none" stroke=")") +
+        stroke + R"(" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d=")" + path + R"("/></svg>)";
+    constexpr int toolIcon = 16;
+    return wxBitmapBundle::FromSVG(svg.c_str(),wxSize(toolIcon,toolIcon));
+}
 } // namespace
 
 wxToggleButton* textToggle(wxWindow* parent, const wxString& label, wxButton& reference)
@@ -55,14 +63,17 @@ wxBitmapToggleButton* iconToggle(wxWindow* parent, const wxString& label, const 
     control->SetName(label);
     control->SetToolTip(label);
     onAppearance(*control,[control,path,&reference] {
-        auto stroke = utf8(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNTEXT).GetAsString(wxC2S_HTML_SYNTAX));
-        auto svg = std::string(R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path fill="none" stroke=")") +
-            stroke + R"(" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d=")" + path + R"("/></svg>)";
-        constexpr int toolIcon = 16;
-        control->SetBitmap(wxBitmapBundle::FromSVG(svg.c_str(),wxSize(toolIcon,toolIcon)));
+        control->SetBitmap(drawnIcon(path));
         matchButton(*control,reference,true);
     });
     followDpi(control,reference,true);
+    return control;
+}
+wxButton* iconButton(wxWindow* parent, const wxString& label, const char* path)
+{
+    auto* control = new wxBitmapButton(parent,wxID_ANY,drawnIcon(path),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);
+    control->SetName(label);
+    onAppearance(*control,[control,path] { control->SetBitmap(drawnIcon(path)); });
     return control;
 }
 void overflowItem(wxMenu& popup, wxWindow* control)
