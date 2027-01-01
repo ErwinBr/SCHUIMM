@@ -8,6 +8,7 @@
 #include <wx/choice.h>
 
 namespace kit {
+using animation::SpriteDefinition;
 namespace {
 constexpr float marginPixels = 24, handlePixels = 4, grabPixels = 7;
 constexpr Vec2 bottomCentre{.5f,1};
@@ -55,7 +56,7 @@ AnimationPanel::AnimationPanel(wxWindow* parent, Session& owner, std::shared_ptr
     edits.pick=[this](Indices exposures,std::uint64_t frame) {
         const auto* current=clip();
         if (!current) return;
-        frame_=std::min(frame,current->length ? current->length-1 : 0);
+        playback_.seek(frame);
         choose(exposures.empty() ? Keys{current->key} : keysOf(exposures));
     };
     edits.move=[this](const Indices& exposures,int to) {
@@ -76,7 +77,7 @@ AnimationPanel::AnimationPanel(wxWindow* parent, Session& owner, std::shared_ptr
     actions.key=[this](wxKeyEvent& event) { key(event); };
     actions.say=[this](const wxString& message) { if (message.empty()) showStatus(); else status_->SetLabelText(message); };
     // The buttons come first in the keyboard order.
-    timelineBar_=new TimelineBar(timeline,"Exposure");
+    timelineBar_=new TimelineBar(timeline,"Exposure",playback_,[this] { playbackChanged(); });
     lane_=new ExposureLane(timeline,owner_,std::move(actions),std::move(edits));
     timelineBar_->attach(*lane_);
     auto* rows=new wxBoxSizer(wxVERTICAL);
@@ -101,6 +102,12 @@ AnimationPanel::AnimationPanel(wxWindow* parent, Session& owner, std::shared_ptr
         if (!canvas_->IsShownOnScreen()) { suspend(); return; }
         if (art_->ready()) canvas_->Refresh(false);
     },poll_.GetId());
+    Bind(wxEVT_TIMER,[this](wxTimerEvent&) {
+        const auto now=std::chrono::steady_clock::now();
+        const std::chrono::duration<double> passed=now-std::exchange(ticked_,now);
+        if (suspended_ || !canvas_->IsShownOnScreen()) pause();
+        else advance(passed.count());
+    },clock_.GetId());
     Bind(wxEVT_SHOW,&AnimationPanel::onShow,this);
     sync(false);
 }
@@ -109,6 +116,7 @@ AnimationPanel::~AnimationPanel()
     // As in VisualPanel: a hide message can arrive after the members are gone.
     Unbind(wxEVT_SHOW,&AnimationPanel::onShow,this);
     poll_.Stop();
+    clock_.Stop();
     *art_->stop=true;
     if (canvas_->HasCapture()) canvas_->ReleaseMouse();
     delete canvas_;
@@ -128,6 +136,7 @@ void AnimationPanel::suspend()
 {
     suspended_=true;
     cancel();
+    pause();
     poll_.Stop();
     suspendCanvas(*canvas_);
 }
@@ -169,6 +178,11 @@ void AnimationPanel::controls()
     editButton_->SetToolTip("Edit the rectangle and pivot of an exposure that shows a PNG image directly");
     editButton_->Bind(wxEVT_TOGGLEBUTTON,[this](wxCommandEvent&) { editImage(editButton_->GetValue()); });
     place(bar_,editButton_);
+    onionButton_=textToggle(this,"Onion Skin",*reference);
+    onionButton_->SetToolTip("Show the previous exposures in red and the next ones in blue, while the preview does not play");
+    onionButton_->Bind(wxEVT_TOGGLEBUTTON,[this](wxCommandEvent&) { onion_.on=onionButton_->GetValue(); refresh(); });
+    place(bar_,onionButton_);
+    button("Onion Settings...","Choose how many exposures the onion skin shows, and how strongly",[this] { onionMenu(); });
     moreView_=compactButton(this,"...","More view controls");
     moreView_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
         wxMenu popup;
@@ -193,6 +207,25 @@ void AnimationPanel::controls()
     second_->Add(actions_->sizer(),1,wxEXPAND | wxBOTTOM,FromDIP(gap/2));
     GetSizer()->Add(second_,0,wxEXPAND);
     Bind(wxEVT_SIZE,[this](wxSizeEvent& event) { event.Skip(); layoutRows(); });
+}
+void AnimationPanel::onionMenu()
+{
+    wxMenu popup;
+    auto choices=[&](const wxString& title,const std::vector<int>& values,int now,const wxString& unit,auto set) {
+        auto* list=new wxMenu;
+        for (int value : values) {
+            auto* item=list->AppendRadioItem(wxID_ANY,wxString::Format("%d",value)+unit);
+            item->Check(value==now);
+            list->Bind(wxEVT_MENU,[this,set,value](wxCommandEvent&) { set(value); onion_.on=true; refresh(); },item->GetId());
+        }
+        popup.AppendSubMenu(list,title);
+    };
+    std::vector<int> counts;
+    for (int i=0;i<=maxOnionSkins;++i) counts.push_back(i);
+    choices("Previous Exposures",counts,onion_.before,"",[this](int n) { onion_.before=n; });
+    choices("Next Exposures",counts,onion_.after,"",[this](int n) { onion_.after=n; });
+    choices("Opacity",{10,20,30,40,50,60,70,80,90,100},int(std::lround(onion_.opacity*100)),"%",[this](int n) { onion_.opacity=float(n)/100; });
+    PopupMenu(&popup);
 }
 void AnimationPanel::layoutRows()
 {
@@ -221,9 +254,12 @@ void AnimationPanel::follow()
     const auto before=clip_;
     if (const auto* owner=view_.owner(primary())) clip_=owner->name;
     else if (!view_.clip(clip_)) clip_=view_.clips.empty() ? "" : view_.clips.front().name;
-    if (clip_!=before) { frame_=0; if (lane_) lane_->restart(); }
-    const auto* current=clip();
-    frame_=current && current->length ? std::min(frame_,current->length-1) : 0;
+    if (clip_!=before) {
+        playback_.reset(timing());
+        clock_.Stop();
+        if (lane_) lane_->restart();
+    } else playback_.update(timing()); // An edit during playback shows at once.
+    if (!playback_.playing()) clock_.Stop();
     // An edit keeps the view. Another clip or image gets a new one.
     if (const auto image=edited() ? edited()->image : std::string{}; clip_!=before || image!=framed_) {
         framed_=image;
@@ -232,21 +268,53 @@ void AnimationPanel::follow()
     }
     if (lane_) showLane();
 }
-// A new selection is shown. After that the playhead moves freely.
+// A new selection is shown. After that the playhead moves freely. It is never taken from playback,
+// so that exposures can be changed while the clip plays.
 void AnimationPanel::showSelection()
 {
     follow();
     const auto wanted=chosen();
     if (wanted.empty()) return;
     const auto* current=clip();
-    if (!wanted.contains(current->at(frame_)->index)) frame_=current->exposures[std::size_t(*wanted.begin())].start;
+    if (!playback_.playing() && !wanted.contains(current->at(frame())->index)) playback_.seek(current->exposures[std::size_t(*wanted.begin())].start);
     if (lane_) { showLane(); lane_->revealExposures(wanted); }
 }
-void AnimationPanel::seek(std::uint64_t frame)
+void AnimationPanel::seek(std::uint64_t to)
 {
-    frame_=frame;
+    pause();
+    playback_.seek(to);
     if (edited()) { editing_=false; follow(); } // That view shows one exposure, the playhead any.
     refresh();
+}
+PreviewPlayback::Timing AnimationPanel::timing() const
+{
+    const auto* current=clip();
+    return current ? PreviewPlayback::Timing{current->length,current->fps.value_or(0),current->loop.value_or(false)} : PreviewPlayback::Timing{};
+}
+void AnimationPanel::playbackChanged()
+{
+    if (!playback_.playing()) clock_.Stop();
+    else {
+        if (edited()) { editing_=false; follow(); } // As in seek().
+        if (!clock_.IsRunning()) {
+            ticked_=std::chrono::steady_clock::now();
+            clock_.Start(15);
+        }
+    }
+    refresh();
+}
+void AnimationPanel::pause()
+{
+    playback_.pause();
+    clock_.Stop();
+}
+void AnimationPanel::advance(double seconds)
+{
+    const auto before=frame();
+    // The game limits one step in the same way, for example after a dialog.
+    playback_.advance(animation::animationFlicks(std::min(seconds,.25)));
+    if (!playback_.playing()) { pause(); refresh(); }
+    else if (frame()!=before) { showLane(); canvas_->Refresh(false); }
 }
 Indices AnimationPanel::chosen() const
 {
@@ -279,8 +347,9 @@ RectI AnimationPanel::crop(const Exposure& exposure) const
 void AnimationPanel::showLane()
 {
     const auto* current=clip();
-    lane_->show(current,chosen(),frame_,canModifyEntries());
-    timelineBar_->show(frame_,current ? current->length : 0,current ? current->fps.value_or(0) : 0);
+    lane_->show(current,chosen(),frame(),canModifyEntries());
+    lane_->mark(playback_.limited() ? std::optional(playback_.range()) : std::nullopt);
+    timelineBar_->show();
 }
 void AnimationPanel::select(const std::string& key, bool)
 {
@@ -378,7 +447,7 @@ float AnimationPanel::dip(float value) const
 const Exposure* AnimationPanel::shown() const
 {
     const auto* current=clip();
-    return current ? current->at(frame_) : nullptr;
+    return current ? current->at(frame()) : nullptr;
 }
 // Every drawing of the clip fits, so that the view does not move from one to the next.
 void AnimationPanel::fitView()
@@ -411,40 +480,62 @@ Status AnimationPanel::draw(Renderer2D& r)
     if (suspended_ || !doc_->model.supported || shown_!=sourceRevision(doc_->text)) return {};
     const auto* exposure=shown();
     const auto* whole=edited();
-    std::optional<animation::SpriteDefinition> drawing;
+    std::optional<SpriteDefinition> drawing;
     if (whole) {
         const auto size=imageSize(whole->image);
-        if (auto asset=AssetPath::parse(whole->image)) drawing=animation::SpriteDefinition{std::move(*asset),{0,0,size.width,size.height},{}};
+        if (auto asset=AssetPath::parse(whole->image)) drawing=SpriteDefinition{std::move(*asset),{0,0,size.width,size.height},{}};
     } else if (exposure) drawing=exposure->drawing;
-    // The artwork cache keeps its limits and revisions for a scene of images.
+    const auto* current=clip();
+    const auto skins=current && !whole && !playback_.playing() ? onionSkins(*current,frame(),onion_) : std::vector<OnionSkin>{};
+    // The artwork cache keeps its limits and revisions for a scene of images. What is on the canvas
+    // comes first. The other images of the clip follow while they fit, so that playback finds them ready.
     Scene scene;
-    if (drawing) {
+    Keys images;
+    std::uint64_t room=Artwork::imageBudget;
+    auto want=[&](const SpriteDefinition& art,bool always) {
+        auto name=art.image.string();
+        if (images.contains(name)) return true;
+        const auto size=imageSize(name);
+        const auto bytes=std::uint64_t(size.width)*std::uint64_t(size.height)*4;
+        if (!always && (size.isEmpty() || bytes>room)) return false;
+        room-=std::min(room,bytes);
         auto& element=scene.elements.emplace_back();
-        element.pointer=exposure->key;
-        element.artwork=drawing->image.string();
-    }
+        element.pointer=element.artwork=name;
+        images.insert(std::move(name));
+        return true;
+    };
+    bool cut=false;
+    if (drawing) want(*drawing,true);
+    for (const auto& skin : skins)
+        if (const auto& art=current->exposures[std::size_t(skin.exposure)].drawing; art && !want(*art,false)) cut=true;
+    if (current && exposure && !whole) for (std::size_t i=1;i<current->exposures.size();++i)
+        if (const auto& art=current->exposures[(std::size_t(exposure->index)+i)%current->exposures.size()].drawing) want(*art,false);
     bool changed=art_->reserve(scene,{},owner_.index());
-    changed|=art_->prepare(r,owner_,{});
+    changed|=art_->prepare(r,owner_,{},drawing ? drawing->image.string() : std::string{});
+    changed|=std::exchange(onionCut_,cut)!=cut;
     if (changed) CallAfter([this] { changed_(); showStatus(); });
     if (art_->job.valid()) { if (!poll_.IsRunning()) poll_.Start(30); }
     else poll_.Stop();
 
     checkerboard(r,{0,0,camera_.extent.x,camera_.extent.y},camera_.extent,dip(14));
     const auto camera=camera_.view();
-    if (drawing) {
-        const auto name=drawing->image.string();
-        const auto asset=art_->assets.find(name);
-        if (asset!=art_->assets.end() && asset->second.texture) {
-            const auto& s=drawing->source;
-            Sprite image;
-            image.texture=asset->second.texture.get();
-            image.source=RectF{float(s.x),float(s.y),float(s.width),float(s.height)};
-            image.destination={-drawing->pivot.x,-drawing->pivot.y,float(s.width),float(s.height)};
-            image.transform=camera;
-            r.drawSprite(image);
-            drawn_=name;
-        }
-    }
+    auto show=[&](const SpriteDefinition& art,Color tint) {
+        const auto asset=art_->assets.find(art.image.string());
+        if (asset==art_->assets.end() || !asset->second.texture) return false;
+        const auto& area=art.source;
+        Sprite image;
+        image.texture=asset->second.texture.get();
+        image.source=RectF{float(area.x),float(area.y),float(area.width),float(area.height)};
+        image.destination={-art.pivot.x,-art.pivot.y,float(area.width),float(area.height)};
+        image.transform=camera;
+        image.tint=tint;
+        r.drawSprite(image);
+        return true;
+    };
+    skins_=0;
+    for (const auto& skin : skins) if (const auto& art=current->exposures[std::size_t(skin.exposure)].drawing)
+        skins_+=show(*art,skin.following ? Color{.45f,.7f,1,skin.opacity} : Color{1,.45f,.45f,skin.opacity});
+    if (drawing && show(*drawing,Color::white())) drawn_=drawing->image.string();
     if (!whole) {
         if (origin_ && clip()) pivotMarker(r,camera.apply({}),dip(8),dip(1.5f),false);
         return {};
@@ -512,6 +603,14 @@ void AnimationPanel::showStatus()
         else if (const auto asset=art_->assets.find(image); asset!=art_->assets.end() && !asset->second.error.empty())
             out+="    "+text(asset->second.error);
     }
+    if (!failed_ && onionCut_) out+="    Some onion skins exceed the 256 MiB preview budget.";
+    // The buttons may be in the menu of a narrow window.
+    const auto speed=playback_.speed();
+    if (!failed_ && (playback_.limited() || speed!=animation::playbackSpeedOne)) {
+        out+="    Preview:";
+        if (playback_.limited()) out+=" frames "+std::to_string(playback_.range().start)+" to "+std::to_string(playback_.range().end-1);
+        if (speed!=animation::playbackSpeedOne) out+=wxString::Format(" at %.3gx",animation::playbackSpeedValue(speed));
+    }
     if (status_->GetLabelText()!=out) status_->SetLabelText(out);
 }
 wxString AnimationPanel::properties() const
@@ -524,6 +623,8 @@ void AnimationPanel::refresh()
     if (!canvas_ || !status_) return;
     originButton_->SetValue(origin_);
     originButton_->Enable(!edited());
+    onionButton_->SetValue(onion_.on);
+    onionButton_->Enable(!edited());
     const auto* one=single();
     editButton_->SetValue(edited()!=nullptr);
     editButton_->Enable(one && one->standalone() && !imageSize(one->image).isEmpty());
@@ -598,6 +699,7 @@ void AnimationPanel::bindInput()
 void AnimationPanel::editImage(bool on)
 {
     cancel();
+    if (on) pause();
     editing_=on;
     showSelection();
     refresh();
@@ -718,7 +820,7 @@ void AnimationPanel::key(wxKeyEvent& event)
         nudge({k==WXK_LEFT ? -by : k==WXK_RIGHT ? by : 0.f,k==WXK_UP ? -by : k==WXK_DOWN ? by : 0.f});
         return;
     }
-    if (lane_->navigate(event)) return;
+    if (timelineBar_->key(event) || lane_->navigate(event)) return;
     if (current && !current->exposures.empty() && !event.CmdDown() && (k==WXK_LEFT || k==WXK_RIGHT || k==WXK_HOME || k==WXK_END)) {
         const bool back=k==WXK_LEFT || k==WXK_HOME;
         if (event.AltDown()) { if (writable) moveBy(back ? -1 : 1); return; }
@@ -731,7 +833,7 @@ void AnimationPanel::key(wxKeyEvent& event)
             next=exposures;
             for (int i=std::min(from,to);i<=std::max(from,to);++i) if (i>=0 && i<=last) next.insert(i);
         }
-        frame_=current->exposures[std::size_t(to)].start;
+        playback_.seek(current->exposures[std::size_t(to)].start);
         choose(keysOf(next));
         return;
     }
@@ -969,11 +1071,11 @@ Commands AnimationPanel::commands()
     const auto* current=clip();
     auto split=[&] {
         add("Split at Playhead","exposure",[this] {
-            arrange([&](AnimationEdit& edit,const std::string& name) { return edit.split(name,std::uint32_t(frame_)); });
+            arrange([&](AnimationEdit& edit,const std::string& name) { return edit.split(name,std::uint32_t(frame())); });
         });
         // That needs a place inside an exposure.
-        const auto* now=current->at(frame_);
-        out.back().enabled=writable && now && frame_>now->start;
+        const auto* now=current->at(frame());
+        out.back().enabled=writable && now && frame()>now->start;
     };
     if (!picked.empty()) {
         // A command reads the selection when it runs.

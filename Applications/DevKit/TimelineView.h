@@ -1,4 +1,5 @@
 #pragma once
+#include "Editor/Playback.h"
 #include "Editor/Timeline.h"
 #include <functional>
 #include <span>
@@ -11,6 +12,8 @@ class wxBoxSizer;
 class wxButton;
 class wxDC;
 class wxStaticText;
+class wxToggleButton;
+class wxControl;
 namespace kit {
 // The shared part of a timeline: its ruler, playhead, zoom, scrolling and gestures. A derived view
 // draws the contents of one kind of clip and handles the mouse there. Nothing here edits a resource
@@ -32,6 +35,8 @@ public:
     bool navigate(const wxKeyEvent& event);
     void scrollOn(); // Repeated while a gesture is held at an edge.
     void restart() { fresh_=true; } // Another clip: choose a new scale.
+    using Range = schuimm::editor::visual::PreviewPlayback::Range;
+    void mark(const std::optional<Range>& range); // The preview range, shown in the ruler.
     std::uint64_t frame() const { return frame_; }
     const schuimm::editor::visual::TimelineScale& scale() const { return scale_; }
     wxRect ruler() const;
@@ -66,23 +71,34 @@ private:
     wxTimer edge_{this};
     schuimm::editor::visual::TimelineScale scale_;
     std::uint64_t length_ = 0, frame_ = 0;
+    std::optional<Range> range_;
     bool fresh_ = true;
     Gesture gesture_ = Gesture::None;
     wxPoint last_;
 };
 
-// The buttons and readout that belong to a timeline.
+// The buttons and readout that belong to a timeline. They control the playback directly.
 class TimelineBar final : public wxPanel {
 public:
-    // `boundary` is what the timeline steps over: an exposure, or a keyframe.
-    TimelineBar(wxWindow* parent, const wxString& boundary);
+    using Playback = schuimm::editor::visual::PreviewPlayback;
+    // `boundary` is what the timeline steps over: an exposure, or a keyframe. `changed` runs after
+    // the designer used the playback.
+    TimelineBar(wxWindow* parent, const wxString& boundary, Playback& playback, std::function<void()> changed);
     void attach(TimelineView& view) { view_=&view; }
-    void show(std::uint64_t frame, std::uint64_t length, int fps); // 0 when the FPS is unknown.
-    wxButton* button(const wxString& name) const;
+    void show(); // The current state of the playback.
+    bool key(const wxKeyEvent& event); // Playback keys.
+    wxControl* control(const wxString& name) const;
+    void chooseSpeed(std::uint32_t units);
 private:
+    void toggle();
+    void run(const std::function<void()>& change);
+    void speedMenu();
+    Playback& playback_;
+    std::function<void()> changed_;
     TimelineView* view_ = nullptr;
     wxBoxSizer* row_;
-    wxButton* more_ = nullptr;
+    wxButton *more_ = nullptr, *play_ = nullptr, *speed_ = nullptr;
+    wxToggleButton* loop_ = nullptr;
     wxStaticText* readout_ = nullptr;
 };
 } // namespace kit

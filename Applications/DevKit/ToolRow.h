@@ -12,6 +12,7 @@ wxToggleButton* textToggle(wxWindow* parent, const wxString& label, wxButton& re
 // `path` is the outline of a 24 x 24 icon (SVG path data), drawn in the button text colour.
 wxBitmapToggleButton* iconToggle(wxWindow* parent, const wxString& label, const char* path, wxButton& reference);
 wxButton* iconButton(wxWindow* parent, const wxString& label, const char* path);
+void setIcon(wxButton& control, const wxString& label, const char* path); // Of an iconButton.
 // Offers a control that does not fit its row as an item of a "..." menu.
 void overflowItem(wxMenu& popup, wxWindow* control);
 

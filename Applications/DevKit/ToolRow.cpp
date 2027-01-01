@@ -73,8 +73,16 @@ wxButton* iconButton(wxWindow* parent, const wxString& label, const char* path)
 {
     auto* control = new wxBitmapButton(parent,wxID_ANY,drawnIcon(path),wxDefaultPosition,wxDefaultSize,wxBU_EXACTFIT);
     control->SetName(label);
-    onAppearance(*control,[control,path] { control->SetBitmap(drawnIcon(path)); });
+    control->SetClientData(const_cast<char*>(path));
+    onAppearance(*control,[control] { control->SetBitmap(drawnIcon(static_cast<const char*>(control->GetClientData()))); });
     return control;
+}
+void setIcon(wxButton& control, const wxString& label, const char* path)
+{
+    if (control.GetClientData()==path) return;
+    control.SetClientData(const_cast<char*>(path));
+    control.SetName(label);
+    control.SetBitmap(drawnIcon(path));
 }
 void overflowItem(wxMenu& popup, wxWindow* control)
 {

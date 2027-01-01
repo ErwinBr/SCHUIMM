@@ -486,6 +486,19 @@ const Exposure* ClipView::at(std::uint64_t frame) const
     const auto next=std::ranges::upper_bound(exposures,frame,{},&Exposure::start);
     return &*std::prev(next); // The first one starts at 0.
 }
+std::vector<OnionSkin> onionSkins(const ClipView& clip,std::uint64_t frame,const OnionSettings& settings)
+{
+    std::vector<OnionSkin> out;
+    const auto* now=clip.at(frame);
+    if (!settings.on || !now) return out;
+    const int before=std::clamp(settings.before,0,maxOnionSkins),after=std::clamp(settings.after,0,maxOnionSkins);
+    const auto fade=[&](int away,int count) { return std::clamp(settings.opacity,0.f,1.f)*float(count-away+1)/float(count); };
+    for (int away=maxOnionSkins;away>0;--away) {
+        if (away<=before && now->index>=away) out.push_back({now->index-away,fade(away,before),false});
+        if (away<=after && now->index+away<int(clip.exposures.size())) out.push_back({now->index+away,fade(away,after),true});
+    }
+    return out;
+}
 const ValuePart* Animation::part(const std::string& pointer,std::size_t i) const
 {
     const auto it=malformed.find(pointer);

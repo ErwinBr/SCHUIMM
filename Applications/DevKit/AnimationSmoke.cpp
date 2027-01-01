@@ -173,7 +173,7 @@ bool AnimationPanel::smokeTimeline()
 {
     auto failure=[&](int at) {
         std::fprintf(stderr,"Timeline interaction failed at line %d, frame %llu, left %g, %g pixels\n",at,
-                     static_cast<unsigned long long>(frame_),lane_->scale().left,lane_->scale().pixels);
+                     static_cast<unsigned long long>(frame()),lane_->scale().left,lane_->scale().pixels);
         return false;
     };
     auto mouse=[&](wxEventType type,int x,int y) {
@@ -185,7 +185,7 @@ bool AnimationPanel::smokeTimeline()
     auto press=[&](wxEventType type,int x) { mouse(type,x,lane_->ruler().height/2); };
     auto at=[&](double frame) { return int(std::lround(lane_->scale().x(frame))); };
     auto click=[&](const char* name) {
-        auto* button=timelineBar_->button(name);
+        auto* button=timelineBar_->control(name);
         if (!button || !button->IsEnabled()) return false;
         wxCommandEvent event(wxEVT_BUTTON,button->GetId());
         event.SetEventObject(button);
@@ -201,29 +201,29 @@ bool AnimationPanel::smokeTimeline()
     const auto text=doc_->text;
     // Moving the playhead changes neither the selection nor the document.
     choose(keysOf({0}));
-    for (const auto& [name,frame] : {std::pair{"First Frame",0},std::pair{"Next Frame",1},std::pair{"Next Exposure",2},std::pair{"Next Exposure",3},
+    for (const auto& [name,to] : {std::pair{"First Frame",0},std::pair{"Next Frame",1},std::pair{"Next Exposure",2},std::pair{"Next Exposure",3},
                                      std::pair{"Next Exposure",3},std::pair{"Last Frame",4},std::pair{"Next Frame",4},std::pair{"Previous Exposure",3},
                                      std::pair{"Previous Exposure",2},std::pair{"Previous Frame",1},std::pair{"Previous Exposure",0},std::pair{"Previous Exposure",0}})
-        if (!click(name) || frame_!=std::uint64_t(frame) || chosen()!=Indices{0}) return failure(__LINE__);
-    for (const auto& [code,frame] : {std::pair<int,int>{'.',1},std::pair<int,int>{WXK_DOWN,2},std::pair<int,int>{',',1},std::pair<int,int>{WXK_UP,0}}) {
+        if (!click(name) || frame()!=std::uint64_t(to) || chosen()!=Indices{0}) return failure(__LINE__);
+    for (const auto& [code,to] : {std::pair<int,int>{'.',1},std::pair<int,int>{WXK_DOWN,2},std::pair<int,int>{',',1},std::pair<int,int>{WXK_UP,0}}) {
         type(code);
-        if (frame_!=std::uint64_t(frame)) return failure(__LINE__);
+        if (frame()!=std::uint64_t(to)) return failure(__LINE__);
     }
     press(wxEVT_LEFT_DOWN,at(1.5));
-    if (!lane_->dragging() || frame_!=1) return failure(__LINE__);
+    if (!lane_->dragging() || frame()!=1) return failure(__LINE__);
     press(wxEVT_MOTION,at(2.5));
-    if (frame_!=2 || shown()->index!=1) return failure(__LINE__);
+    if (frame()!=2 || shown()->index!=1) return failure(__LINE__);
     press(wxEVT_MOTION,at(5)+500);
     refresh(); // A redraw during the drag does not end it.
-    if (frame_!=4 || !lane_->dragging()) return failure(__LINE__);
+    if (frame()!=4 || !lane_->dragging()) return failure(__LINE__);
     press(wxEVT_LEFT_UP,at(0)-500);
-    if (frame_!=0 || lane_->dragging() || chosen()!=Indices{0} || doc_->text!=text) return failure(__LINE__);
+    if (frame()!=0 || lane_->dragging() || chosen()!=Indices{0} || doc_->text!=text) return failure(__LINE__);
     // Scrubbing leaves the view of a single image, which shows only the selection.
     choose(keysOf({1}));
     editImage(true);
-    if (!edited() || frame_!=2) return failure(__LINE__);
+    if (!edited() || frame()!=2) return failure(__LINE__);
     click("Last Frame");
-    if (edited() || frame_!=4) return failure(__LINE__);
+    if (edited() || frame()!=4) return failure(__LINE__);
     // Zoom keeps the frame under the mouse. A short clip always starts at the left.
     const double usual=lane_->scale().pixels;
     click("Zoom Timeline In");
@@ -240,26 +240,129 @@ bool AnimationPanel::smokeTimeline()
     if (std::abs(lane_->scale().x(double(longest))-width)>1) return failure(__LINE__);
     click("Last Frame");
     for (int i=0;i<90;++i) lane_->zoom(1.25);
-    if (frame_!=animation::maxClipLength-1 || lane_->scale().visible(width)>100 || at(double(frame_))<0 || at(double(frame_))>width) return failure(__LINE__);
+    if (frame()!=animation::maxClipLength-1 || lane_->scale().visible(width)>100 || at(double(frame()))<0 || at(double(frame()))>width) return failure(__LINE__);
     click("Previous Exposure"); // Starts of the last and the second exposure.
-    if (frame_!=animation::maxClipLength-2) return failure(__LINE__);
+    if (frame()!=animation::maxClipLength-2) return failure(__LINE__);
     click("Previous Exposure");
-    if (frame_!=2 || at(2)<0 || at(3)>width+1) return failure(__LINE__);
+    if (frame()!=2 || at(2)<0 || at(3)>width+1) return failure(__LINE__);
     // Held at the edge, a drag on the ruler goes on.
     press(wxEVT_LEFT_DOWN,int(width)-2);
-    const auto before=frame_;
+    const auto before=frame();
     const double left=lane_->scale().left;
     for (int i=0;i<200;++i) lane_->scrollOn();
-    if (lane_->scale().left<=left || frame_<=before) return failure(__LINE__);
+    if (lane_->scale().left<=left || frame()<=before) return failure(__LINE__);
     lane_->cancel();
     lane_->Refresh();
     lane_->Update(); // Paints the long block and its ruler.
     if (!owner_.undo()) return failure(__LINE__);
     sync(false);
-    if (clip()->length!=5 || frame_>4 || doc_->text!=text) return failure(__LINE__);
+    if (clip()->length!=5 || frame()>4 || doc_->text!=text) return failure(__LINE__);
     lane_->restart();
     refresh();
-    return lane_->scale().pixels==usual || failure(__LINE__);
+    return (lane_->scale().pixels==usual || failure(__LINE__)) && smokePlayback();
+}
+
+// The same clip at 13 FPS, which repeats. Time is given, so the result does not depend on the machine.
+bool AnimationPanel::smokePlayback()
+{
+    auto failure=[&](int at) {
+        std::fprintf(stderr,"Playback failed at line %d, frame %llu, %zu onion skins\n",at,static_cast<unsigned long long>(frame()),skins_);
+        return false;
+    };
+    auto click=[&](const char* name) {
+        auto* control=timelineBar_->control(name);
+        if (!control || !control->IsEnabled()) return false;
+        auto* check=dynamic_cast<wxToggleButton*>(control);
+        if (check) check->SetValue(!check->GetValue());
+        wxCommandEvent event(check ? wxEVT_TOGGLEBUTTON : wxEVT_BUTTON,control->GetId());
+        event.SetEventObject(control);
+        control->GetEventHandler()->ProcessEvent(event);
+        return true;
+    };
+    auto type=[&](int code) {
+        wxKeyEvent e(wxEVT_KEY_DOWN);
+        e.m_keyCode=code;
+        key(e);
+    };
+    auto frames=[&](double count) { advance(count/ *clip()->fps); };
+    const auto text=doc_->text;
+    choose(keysOf({0}));
+    if (!clip()->fps || !clip()->loop || !click("Stop") || frame()!=0 || clock_.IsRunning()) return failure(__LINE__);
+    // A step is limited to a quarter of a second, 3.25 frames here.
+    if (!click("Play") || !timelineBar_->control("Pause") || !clock_.IsRunning()) return failure(__LINE__);
+    frames(1.5);
+    if (frame()!=1) return failure(__LINE__);
+    frames(1);
+    if (frame()!=2 || chosen()!=Indices{0} || shown()->index!=1) return failure(__LINE__);
+    // Edits and selections leave the playback alone.
+    setHold({2},3);
+    choose(keysOf({0}));
+    if (!playback_.playing() || frame()!=2 || clip()->length!=6) return failure(__LINE__);
+    if (!owner_.undo()) return failure(__LINE__);
+    sync(false);
+    if (!playback_.playing() || frame()!=2 || doc_->text!=text) return failure(__LINE__);
+    type(WXK_SPACE);
+    if (playback_.playing() || clock_.IsRunning() || !timelineBar_->control("Play")) return failure(__LINE__);
+    frames(2);
+    if (frame()!=2) return failure(__LINE__);
+    // The fraction of a frame is kept.
+    type(WXK_SPACE);
+    frames(.6);
+    if (frame()!=3) return failure(__LINE__);
+    // Moving the playhead pauses.
+    type(',');
+    if (playback_.playing() || clock_.IsRunning() || frame()!=2) return failure(__LINE__);
+    // Frames 2 and 3 only, again and again, and then once.
+    type('[');
+    type('.');
+    type(']');
+    if (playback_.range()!=visual::PreviewPlayback::Range{2,4} || !status_->GetLabel().Contains("frames 2 to 3")) return failure(__LINE__);
+    if (playback_.loop()!=*clip()->loop) return failure(__LINE__);
+    if (!playback_.loop()) click("Repeat Preview");
+    click("Restart");
+    for (int to : {3,2,3,2}) { frames(1.0001); if (frame()!=std::uint64_t(to)) return failure(__LINE__); }
+    click("Repeat Preview");
+    frames(3);
+    if (playback_.playing() || clock_.IsRunning() || frame()!=3) return failure(__LINE__);
+    timelineBar_->chooseSpeed(animation::playbackSpeedOne/2);
+    if (!status_->GetLabel().Contains("at 0.5x")) return failure(__LINE__);
+    click("Play"); // From the start again.
+    frames(1.9);
+    if (frame()!=2 || !playback_.playing()) return failure(__LINE__);
+    frames(.2);
+    if (frame()!=3) return failure(__LINE__);
+    lane_->Refresh();
+    lane_->Update(); // Paints the range.
+    timelineBar_->chooseSpeed(animation::playbackSpeedOne);
+    click("Preview Whole Clip");
+    if (playback_.limited() || doc_->text!=text) return failure(__LINE__);
+    // Hidden, nothing plays.
+    click("Restart");
+    suspend();
+    if (playback_.playing() || clock_.IsRunning()) return failure(__LINE__);
+    resume();
+
+    // Onion skins are exposures, and only while the preview stands still.
+    const auto before=camera_.center;
+    onion_={true,2,2,.5f};
+    playback_.seek(2);
+    refresh();
+    for (const auto& [playing,count] : {std::pair{false,2u},std::pair{true,0u}}) {
+        if (playing) click("Play");
+        // Artwork arrives in the background.
+        for (int i=0;i<200 && (i<2 || skins_!=count);++i) {
+            canvas_->Refresh(false);
+            canvas_->Update();
+            verifyCanvasFrame(*canvas_);
+            wxMilliSleep(5);
+        }
+        if (skins_!=count) return failure(__LINE__);
+    }
+    pause();
+    onion_={};
+    playback_.reset(timing());
+    refresh();
+    return (camera_.center==before && doc_->text==text) || failure(__LINE__);
 }
 
 // Exposures of a clip of its own, with every step undone at the end.
@@ -338,13 +441,13 @@ bool AnimationPanel::smokeExposures()
     if (!run("Add Artwork...") || now()!="walk_1:2 Body.png:1 walk_2:2" || !picked({1}) || clip()->exposures[1].pivot!=Vec2{16,16}) return failure(__LINE__);
     // Clicks select one, a range and single ones more.
     click(0);
-    if (!picked({0}) || frame_!=1) return failure(__LINE__);
+    if (!picked({0}) || frame()!=1) return failure(__LINE__);
     click(2,true);
     if (!picked({0,1,2})) return failure(__LINE__);
     click(1,false,true);
     if (!picked({0,2})) return failure(__LINE__);
     click(2);
-    if (!picked({2}) || frame_!=4) return failure(__LINE__);
+    if (!picked({2}) || frame()!=4) return failure(__LINE__);
     // Dragging a block moves it and dragging its end changes its hold, each as one undo step.
     lane(wxEVT_LEFT_DOWN,lane_->centre(2));
     lane(wxEVT_MOTION,lane_->centre(0)-wxPoint(4,0));
@@ -371,7 +474,7 @@ bool AnimationPanel::smokeExposures()
     if (now()!="Body.png:1 walk_2:2 walk_1:2" || !picked({0,1}) || !undo()) return failure(__LINE__);
     // Split at the timeline frame that was clicked, duplicate and remove.
     choose(keysOf({0}));
-    frame_=0;
+    playback_.seek(0);
     if (run("Split at Playhead")) return failure(__LINE__);
     click(0);
     if (!run("Split at Playhead") || now()!="walk_1:1 walk_1:1 Body.png:1 walk_2:2" || !picked({0,1})) return failure(__LINE__);

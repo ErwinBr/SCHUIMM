@@ -52,6 +52,20 @@ struct ClipView {
     // The exposure shown at a timeline frame: the last one from `length` on. Null without exposures.
     const Exposure* at(std::uint64_t frame) const;
 };
+// Onion skinning: the neighbours of an exposure, drawn through it. Never part of a resource.
+inline constexpr int maxOnionSkins=5; // On each side.
+struct OnionSettings {
+    bool on=false;
+    int before=1,after=1; // Exposures, not timeline frames.
+    float opacity=.4f;    // Of the nearest ones. Further ones are fainter.
+};
+struct OnionSkin {
+    int exposure=0;
+    float opacity=0;
+    bool following=false;
+};
+// In drawing order, the furthest first. Stops at both ends of the clip.
+std::vector<OnionSkin> onionSkins(const ClipView&,std::uint64_t frame,const OnionSettings&);
 struct AnimationAlias {
     std::string key, name, path, defect;
     std::size_t uses=0; // Exposures of all clips.

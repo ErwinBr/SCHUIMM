@@ -2,8 +2,10 @@
 #include "Canvas.h"
 #include "DesignView.h"
 #include "Editor/Animations.h"
+#include "Editor/Playback.h"
 #include "ExposureLane.h"
 #include "ToolRow.h"
+#include <chrono>
 #include <map>
 #include <optional>
 #include <wx/splitter.h>
@@ -51,6 +53,7 @@ public:
     bool smoke(int& stage);
     bool smokeExposures();
     bool smokeTimeline();
+    bool smokePlayback();
 private:
     using Indices = visual::Indices;
     enum class Drag { None, Pan, Move, Resize, Pivot };
@@ -75,7 +78,13 @@ private:
     void choose(Keys keys); // Selects, shows the clip and tells the desk.
     void follow();          // Shows the clip of the selection.
     void showSelection();   // And brings the playhead to a selected exposure.
-    void seek(std::uint64_t frame);
+    void seek(std::uint64_t to); // Pauses the preview.
+    std::uint64_t frame() const { return playback_.frame(); } // The timeline frame on the canvas.
+    visual::PreviewPlayback::Timing timing() const;
+    void playbackChanged(); // By the designer.
+    void pause();
+    void advance(double seconds); // While playing.
+    void onionMenu();
     bool known(const std::string& key) const { return tree_.find(key) || view_.exposure(key); }
     Indices chosen() const; // The selected exposures of the shown clip.
     Keys keysOf(const Indices& exposures) const;
@@ -133,7 +142,12 @@ private:
     bool fit_ = true, origin_ = true, editing_ = false, readOnly_ = false, failed_ = false, suspended_ = false;
     std::string failure_;
     std::string framed_;      // The image that the view was fitted to, while one is edited.
-    std::uint64_t frame_ = 0; // The timeline frame on the canvas.
+    visual::PreviewPlayback playback_;
+    wxTimer clock_{this};     // Runs while the preview plays.
+    std::chrono::steady_clock::time_point ticked_;
+    visual::OnionSettings onion_;
+    std::size_t skins_ = 0;   // Drawn last. For the smoke test.
+    bool onionCut_ = false;   // Some do not fit the texture budget.
 
     Drag drag_ = Drag::None;
     Vec2 grabbed_{}, start_{};
@@ -152,7 +166,7 @@ private:
     wxBoxSizer *bar_ = nullptr, *second_ = nullptr;
     wxChoice* choice_ = nullptr; // The clip on the canvas.
     wxButton* moreView_ = nullptr;
-    wxToggleButton *originButton_ = nullptr, *editButton_ = nullptr;
+    wxToggleButton *originButton_ = nullptr, *editButton_ = nullptr, *onionButton_ = nullptr;
     std::unique_ptr<ActionRow> actions_;
     wxTimer poll_{this};
     std::string drawn_; // The last image that reached the canvas. For the smoke test.

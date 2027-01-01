@@ -2,6 +2,7 @@
 // every AnimationEdit operation, and references from actors, rooms, interfaces, items and cursors.
 #include "Editor/Animations.h"
 #include "Editor/Thumbnail.h"
+#include "Editor/Playback.h"
 #include "Editor/Timeline.h"
 #include "Core/Image/Image.h"
 #include "Platform/FileSystem/FileSystem.h"
@@ -729,6 +730,184 @@ SCHUIMM_TEST(Animations_TimelineMoves)
     const auto last=animation::maxClipLength-1;
     CHECK(moved(NextFrame,last,animation::maxClipLength,{})==last);
     CHECK(secondsText(3,12)=="0.250 s" && secondsText(animation::maxClipLength,1)=="1048576.000 s" && secondsText(3,0)=="0.000 s");
+}
+
+// The preview of an authored clip is the game's playback of the decoded resource.
+SCHUIMM_TEST(Animations_PreviewAgreesWithTheRuntime)
+{
+    using animation::playbackSpeedOne;
+    for (const int fps : {1,12,13,24,60,240}) for (const bool loop : {true,false}) {
+        Hero hero;
+        AnimationEdit edit(*hero.session,hero.doc,hero.store);
+        REQUIRE(edit.setFps("walk",fps) && edit.setLoop("walk",loop));
+        // An event on frame 7 is valid in both cases. Exposures come from two texture pages.
+        REQUIRE(edit.commit(*hero.session));
+        const auto view=readAnimation(*hero.session,animPath,*hero.store);
+        const auto* clip=view.clip("walk");
+        REQUIRE(clip && clip->fps==fps && clip->length==8);
+        auto decoded=decodeAnimation(*hero.session,animPath,hero.doc->text);
+        REQUIRE(decoded);
+        animation::AnimationPlayer game;
+        game.play(*animation::AnimationClipRef::find(std::make_shared<animation::AnimationResource>(std::move(*decoded)),"walk"));
+        PreviewPlayback preview;
+        preview.reset({clip->length,*clip->fps,*clip->loop});
+        preview.play();
+        const double steps[]{1./60,1./144,.0123,0,.25,.0007,1./13,.031};
+        const std::uint32_t speeds[]{playbackSpeedOne,playbackSpeedOne/3,playbackSpeedOne*4,1049};
+        std::set<int> seen;
+        for (int i=0;i<4000;++i) {
+            if (i%97==0) { game.setSpeed(speeds[i/97%4]); preview.setSpeed(speeds[i/97%4]); }
+            if (i%211==200) { game.pause(); preview.pause(); }
+            if (i%211==210) { game.resume(); preview.play(); }
+            if (i==1500) { game.restart(); preview.restart(); }
+            const auto flicks=animation::animationFlicks(steps[i%8]);
+            game.advance(flicks);
+            preview.advance(flicks);
+            REQUIRE(preview.position()==game.position() && preview.playing()==(game.status()==animation::PlaybackStatus::Playing));
+            const auto* shown=clip->at(preview.frame());
+            REQUIRE(std::size_t(shown->index)==game.frameIndex() && shown->drawing && *shown->drawing==game.currentSprite());
+            seen.insert(shown->index);
+            if (game.status()==animation::PlaybackStatus::Finished) { game.restart(); preview.play(); }
+        }
+        CHECK(seen.size()==4);
+    }
+}
+
+SCHUIMM_TEST(Animations_PreviewRange)
+{
+    using animation::timelineUnitsPerFrame;
+    constexpr auto second=animation::flicksPerSecond;
+    PreviewPlayback p;
+    CHECK(!p.playable() && p.frame()==0 && p.range()==(PreviewPlayback::Range{0,0}));
+    p.play();
+    p.restart();
+    p.seek(5);
+    p.startHere();
+    p.advance(second);
+    CHECK(!p.playing() && p.frame()==0 && !p.limited());
+    p.reset({10,1,false});
+    // The start is included, the end is not.
+    p.setRange(PreviewPlayback::Range{3,6});
+    p.play(); // The playhead is outside.
+    CHECK(p.frame()==3 && p.playing());
+    p.advance(3*second-1);
+    CHECK(p.frame()==5 && p.playing());
+    p.advance(1);
+    CHECK(p.frame()==5 && !p.playing() && p.position()==6*timelineUnitsPerFrame);
+    p.play();
+    CHECK(p.frame()==3 && p.playing());
+    // Repeating is the preview's own. The wrap goes directly to the start and keeps the fraction.
+    p.setLoop(true);
+    p.advance(3*second+second/2);
+    CHECK(p.position()==3*timelineUnitsPerFrame+timelineUnitsPerFrame/2 && !p.timing().loop);
+    p.advance(3000*second);
+    CHECK(p.position()==3*timelineUnitsPerFrame+timelineUnitsPerFrame/2 && p.playing());
+    // A new range keeps the place when it can.
+    p.setRange(PreviewPlayback::Range{2,9});
+    CHECK(p.playing() && p.position()==3*timelineUnitsPerFrame+timelineUnitsPerFrame/2);
+    p.setRange(PreviewPlayback::Range{7,9});
+    CHECK(p.playing() && p.frame()==7);
+    // Scrubbing pauses, and may leave the range.
+    p.seek(1);
+    p.advance(second);
+    CHECK(!p.playing() && p.frame()==1);
+    p.seek(8);
+    p.play();
+    CHECK(p.playing() && p.frame()==8); // It repeats, so the last frame plays.
+    p.stop();
+    CHECK(!p.playing() && p.frame()==7);
+    p.setLoop(false);
+    p.seek(8);
+    p.play();
+    CHECK(p.playing() && p.frame()==7);
+    p.seek(100);
+    CHECK(p.frame()==9);
+    // From the playhead. The other side moves out of the way.
+    p.seek(4); p.endHere();
+    CHECK(p.range()==(PreviewPlayback::Range{0,5}));
+    p.seek(6); p.startHere();
+    CHECK(p.range()==(PreviewPlayback::Range{6,10}));
+    p.seek(0); p.startHere();
+    CHECK(!p.limited());
+    p.setRange(PreviewPlayback::Range{4,4});
+    CHECK(!p.limited());
+}
+
+SCHUIMM_TEST(Animations_PreviewFollowsEdits)
+{
+    using animation::timelineUnitsPerFrame;
+    constexpr auto second=animation::flicksPerSecond;
+    PreviewPlayback p;
+    p.reset({10,2,true});
+    p.setSpeed(animation::playbackSpeedOne/2);
+    p.play();
+    p.advance(4*second+second/2);
+    const auto at=4*timelineUnitsPerFrame+timelineUnitsPerFrame/2;
+    CHECK(p.position()==at);
+    for (const auto& next : {PreviewPlayback::Timing{12,2,true},PreviewPlayback::Timing{12,5,true},PreviewPlayback::Timing{5,5,false}}) {
+        p.update(next);
+        CHECK(p.playing() && p.position()==at && p.loop()==next.loop);
+    }
+    p.update({3,5,false});
+    CHECK(!p.playing() && p.frame()==2);
+    p.update({0,5,false});
+    CHECK(!p.playable() && p.frame()==0);
+    p.update({6,0,false}); // The FPS has to be repaired first. The playhead still moves.
+    p.seek(4);
+    p.play();
+    CHECK(!p.playing() && p.frame()==4);
+    p.update({6,12,false});
+    p.setRange(PreviewPlayback::Range{2,6});
+    p.play();
+    CHECK(p.playing() && p.frame()==4);
+    p.update({4,12,false});
+    CHECK(p.range()==(PreviewPlayback::Range{2,4}) && !p.playing() && p.frame()==3);
+    // Too long for the game.
+    p.update({std::uint64_t{animation::maxClipLength}+1,12,false});
+    CHECK(!p.playable());
+    p.update({animation::maxClipLength,240,false});
+    p.setRange({});
+    p.seek(animation::maxClipLength-2);
+    p.play();
+    p.setSpeed(animation::maxPlaybackSpeedUnits);
+    p.advance(second);
+    CHECK(!p.playing() && p.frame()==animation::maxClipLength-1);
+    // Another clip starts anew, at the chosen speed.
+    p.setLoop(true);
+    p.reset({5,12,false});
+    CHECK(p.frame()==0 && !p.loop() && !p.limited() && p.speed()==animation::maxPlaybackSpeedUnits);
+}
+
+SCHUIMM_TEST(Animations_OnionSkins)
+{
+    ClipView clip;
+    std::uint64_t start=0;
+    for (const int hold : {10,1,10,3}) {
+        auto& e=clip.exposures.emplace_back();
+        e.index=int(clip.exposures.size())-1;
+        e.hold=std::uint32_t(hold);
+        e.start=start;
+        start+=std::uint64_t(hold);
+    }
+    clip.length=start;
+    auto drawn=[&](std::uint64_t frame,OnionSettings settings) {
+        std::vector<int> out;
+        for (const auto& skin : onionSkins(clip,frame,settings)) {
+            CHECK(skin.following==(skin.exposure>clip.at(frame)->index) && skin.opacity>0 && skin.opacity<=settings.opacity);
+            out.push_back(skin.exposure);
+        }
+        return out;
+    };
+    // The same neighbours during the whole hold.
+    for (const std::uint64_t frame : {11,15,20}) CHECK(drawn(frame,{true,1,1,.4f})==(std::vector<int>{1,3}));
+    CHECK(drawn(15,{true,2,0,.4f})==(std::vector<int>{0,1}));
+    CHECK(drawn(0,{true,100,100,1})==(std::vector<int>{3,2,1})); // Never around the ends.
+    CHECK(drawn(23,{true,1,1,1})==(std::vector<int>{2}));
+    CHECK(drawn(15,{false,1,1,1}).empty() && drawn(15,{true,-1,0,1}).empty());
+    const auto skins=onionSkins(clip,15,{true,2,1,.5f});
+    REQUIRE(skins.size()==3);
+    CHECK(skins[0].opacity==.25f && skins[1].opacity==.5f && skins[2].opacity==.5f);
+    CHECK(onionSkins({},0,{true,1,1,1}).empty());
 }
 
 SCHUIMM_TEST(Animations_Thumbnails)

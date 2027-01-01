@@ -37,6 +37,7 @@ Result<Image> decodeArtwork(const Project& project, const std::string& file, std
 // At most one bounded decoder job per canvas. No worker holds a Session,
 // wx window or GL object. An obsolete result is discarded before upload.
 struct Artwork {
+    static constexpr std::uint64_t imageBudget = 256ull*1024*1024;
     struct Asset {
         std::uint64_t fingerprint = 0;
         std::unique_ptr<Texture> texture;
@@ -103,7 +104,7 @@ struct Artwork {
                 return it == index.end() || it->second.fingerprint != pair.second.fingerprint || !admit(key);
             });
         };
-        allocate(assets,images,deniedImages,256ull*1024*1024,
+        allocate(assets,images,deniedImages,imageBudget,
             [](const std::string& name) -> const auto& { return name; },
             [](const Entry& entry) {
                 const auto size = entry.dimensions;
@@ -238,7 +239,8 @@ struct Artwork {
     {
         return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     }
-    bool prepare(Renderer2D& renderer, const Session& owner,const std::string& inspect)
+    // `first` is decoded before the other images of the scene.
+    bool prepare(Renderer2D& renderer, const Session& owner,const std::string& inspect,const std::string& first = {})
     {
         bool changed = false;
         for (auto& [name,a] : assets) {
@@ -265,7 +267,10 @@ struct Artwork {
                 changed = !a.error.empty();
             }
         }
-        if (!job.valid()) for (auto& [name,a] : assets) if (currentImages.contains(name) && !a.texture && a.error.empty()) {
+        auto waits = [&](const auto& entry) { return currentImages.contains(entry.first) && !entry.second.texture && entry.second.error.empty(); };
+        const auto urgent = assets.find(first);
+        const bool preferred = urgent != assets.end() && waits(*urgent);
+        if (!job.valid()) for (auto& [name,a] : assets) if (waits(std::pair<const std::string&,const Asset&>(name,a)) && (!preferred || name == first)) {
             pending = name;
             fingerprint = a.fingerprint;
             try {

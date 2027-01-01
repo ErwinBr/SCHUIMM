@@ -43,7 +43,31 @@ The timeline is below the canvas. Drag the bar between them to change its height
 | Show the whole clip | **Fit Timeline** |
 | Scroll | The wheel or the scroll bar |
 
-Moving the playhead changes nothing in the animation and keeps the selection. It closes **Edit Image**, which shows one selected exposure instead of the clip. Selecting an exposure brings the playhead to it. The keys work while the canvas or the timeline has the focus. In **Edit Image** the arrow keys on the canvas move the pivot.
+Moving the playhead changes nothing in the animation and keeps the selection. It pauses the preview. It closes **Edit Image**, which shows one selected exposure instead of the clip. Selecting an exposure brings the playhead to it. The keys work while the canvas or the timeline has the focus. In **Edit Image** the arrow keys on the canvas move the pivot.
+
+## Preview
+
+The preview plays the clip on the canvas with the same timing as the game. It continues while you change holds or the FPS, so you see the result at once. The preview never changes the animation, adds no undo steps and does not affect the game.
+
+| Action | How |
+| --- | --- |
+| Play or pause | The first button, or Space. Playback starts at the playhead. |
+| Stop | Goes back to the start |
+| Restart | Plays from the start |
+| Repeat | **Repeat Preview**. It starts as the clip's own **Loop**, which it does not change. |
+| Speed | The button with **1x**, from 0.1x to 4x. The FPS of the clip does not change. |
+| Play a part | Put the playhead on the first frame and press `[`. Put it on the last frame and press `]`. Both frames are included. |
+| Play everything again | **Preview Whole Clip** |
+
+In a narrow window some of these are in the **...** menu. The blue bar in the ruler shows the part that plays. When it repeats, playback goes from its last frame directly to its first. If you start outside this part, playback begins at its first frame. The part consists of frame numbers. It does not move along when you insert exposures before it. Another clip starts with its own **Loop** setting and without a part.
+
+If a preview that does not repeat reaches the end, it stays on the last frame. Playing again starts from the beginning. The preview pauses when you hide the document, edit an image or click an exposure. A clip without a usable FPS or without exposures cannot play.
+
+## Onion skin
+
+**Onion Skin** draws the neighbouring exposures through the current one, each on its own pivot. Previous exposures are red and next ones are blue. Use it to check whether drawings line up. It shows exposures and not timeline frames, so a long hold still shows the drawings before and after it. It does not continue around the ends of a clip.
+
+In **Onion Settings...** you choose up to five previous and five next exposures, and the opacity of the nearest ones. Exposures further away are fainter. The onion skin is hidden while the preview plays and in **Edit Image**. These settings last until you close the document.
 
 ## Exposures
 

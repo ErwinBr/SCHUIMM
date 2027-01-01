@@ -8,6 +8,7 @@
 
 namespace kit {
 using namespace schuimm::editor::visual;
+namespace animation = schuimm::animation;
 namespace {
 constexpr int rulerHeight=22, usualFrame=44, widestFrame=240, edgeZone=16;
 }
@@ -147,6 +148,12 @@ void TimelineView::fit()
     fitScroll();
     Refresh(false);
 }
+void TimelineView::mark(const std::optional<Range>& range)
+{
+    if (range_==range) return;
+    range_=range;
+    Refresh(false);
+}
 bool TimelineView::navigate(const wxKeyEvent& event)
 {
     if (event.CmdDown() || event.AltDown() || event.RawControlDown()) return false;
@@ -235,6 +242,13 @@ void TimelineView::paintRuler(wxDC& dc)
     dc.SetBrush(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW)));
     dc.DrawRectangle(area);
     if (!length_) return;
+    if (range_) {
+        const auto edge=[&](std::uint64_t frame) { return int(std::lround(std::clamp(scale_.x(double(frame)),-10.,area.width+10.))); };
+        const int from=edge(range_->start),to=edge(range_->end);
+        dc.SetBrush(wxBrush(colour(Role::Selection)));
+        dc.DrawRectangle(from,area.height-FromDIP(4),std::max(1,to-from),FromDIP(4));
+        for (int x : {from,to-FromDIP(2)}) dc.DrawRectangle(x,0,FromDIP(2),area.height);
+    }
     dc.SetPen(wxPen(colour(Role::Grid)));
     dc.SetTextForeground(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
     const int widest=dc.GetTextExtent(wxString::Format("%llu",static_cast<unsigned long long>(length_))).x+FromDIP(16);
@@ -252,17 +266,36 @@ void TimelineView::paintRuler(wxDC& dc)
 }
 
 // --- Buttons --------------------------------------------------------------------------------
-TimelineBar::TimelineBar(wxWindow* parent, const wxString& boundary)
-    : wxPanel(parent), row_(new wxBoxSizer(wxHORIZONTAL))
+namespace {
+constexpr auto playIcon="M7 5L19 12L7 19Z", pauseIcon="M8 5V19 M16 5V19";
+constexpr double speeds[]{.1,.25,.5,1,2,4};
+wxString speedText(std::uint32_t units) { return wxString::Format("%gx",std::round(animation::playbackSpeedValue(units)*1000)/1000); }
+wxString number(std::uint64_t n) { return wxString::Format("%llu",static_cast<unsigned long long>(n)); }
+wxString readoutText(std::uint64_t frame, const PreviewPlayback::Timing& clip)
+{
+    auto out="Frame "+number(frame)+" (0 to "+number(clip.length-1)+")";
+    if (clip.fps>0) out+="    "+text(secondsText(frame,clip.fps));
+    return out;
+}
+} // namespace
+
+TimelineBar::TimelineBar(wxWindow* parent, const wxString& boundary, Playback& playback, std::function<void()> changed)
+    : wxPanel(parent), playback_(playback), changed_(std::move(changed)), row_(new wxBoxSizer(wxHORIZONTAL))
 {
     SetName("Timeline controls");
-    auto place=[this](wxWindow* control) { row_->Add(control,0,wxALIGN_CENTER_VERTICAL | wxRIGHT,FromDIP(gap/2)); };
-    auto button=[&](const wxString& name,const char* path,const char* help,std::function<void()> run) {
-        auto* control=iconButton(this,name,path);
-        control->SetToolTip(name+(*help ? text(" (")+help+")" : wxString()));
-        control->Bind(wxEVT_BUTTON,[this,run=std::move(run)](wxCommandEvent&) { if (view_) run(); });
-        place(control);
+    auto place=[this](wxWindow* item) { row_->Add(item,0,wxALIGN_CENTER_VERTICAL | wxRIGHT,FromDIP(gap/2)); };
+    auto button=[&](const wxString& name,const char* path,const wxString& help,std::function<void()> action) {
+        auto* item=iconButton(this,name,path);
+        item->SetToolTip(help.empty() ? name : name+" ("+help+")");
+        item->Bind(wxEVT_BUTTON,[action=std::move(action)](wxCommandEvent&) { action(); });
+        place(item);
+        return item;
     };
+    play_=button("Play",playIcon,"",[this] { toggle(); });
+    play_->SetToolTip("Play or Pause (Space)");
+    button("Stop","M6 6H18V18H6Z","back to the start",[this] { run([this] { playback_.stop(); }); });
+    button("Restart","M5 12A7 7 0 1 0 8 6.3 M8 2.5V6.5H12","play from the start",[this] { run([this] { playback_.restart(); }); });
+    row_->AddSpacer(FromDIP(gap));
     using Move=TimelineView::Move;
     auto move=[this](Move to) { return [this,to] { view_->go(to); }; };
     button("First Frame","M6 5V19 M19 5L10 12L19 19Z","",move(Move::Start));
@@ -272,18 +305,31 @@ TimelineBar::TimelineBar(wxWindow* parent, const wxString& boundary)
     button("Next "+boundary,"M5 6L11 12L5 18 M12 6L18 12L12 18","Down",move(Move::NextBoundary));
     button("Last Frame","M18 5V19 M5 5L14 12L5 19Z","",move(Move::End));
     row_->AddSpacer(FromDIP(gap));
-    button("Zoom Timeline Out","M5 12H19","-",[this] { view_->zoom(.8); });
-    button("Zoom Timeline In","M5 12H19 M12 5V19","+",[this] { view_->zoom(1.25); });
-    button("Fit Timeline","M4 6V18 M20 6V18 M8 12H16 M10 9L7 12L10 15 M14 9L17 12L14 15","",[this] { view_->fit(); });
-    row_->AddSpacer(FromDIP(gap));
     readout_=new wxStaticText(this,wxID_ANY,"");
     readout_->SetName("Playhead");
     place(readout_);
+    row_->AddSpacer(FromDIP(gap));
+    loop_=iconToggle(this,"Repeat Preview","M4 11V10A3 3 0 0 1 7 7H19 M16 4L19 7L16 10 M20 13V14A3 3 0 0 1 17 17H5 M8 14L5 17L8 20",*play_);
+    loop_->SetToolTip("Repeat Preview (does not change whether the clip loops in the game)");
+    loop_->Bind(wxEVT_TOGGLEBUTTON,[this](wxCommandEvent&) { run([this] { playback_.setLoop(loop_->GetValue()); }); });
+    place(loop_);
+    speed_=compactButton(this,"1x","Preview speed (does not change the FPS of the clip)");
+    speed_->SetName("Preview Speed");
+    speed_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) { speedMenu(); });
+    place(speed_);
+    button("Start Preview Here","M7 4V20 M7 12H19 M15 8L19 12L15 16","[",[this] { run([this] { playback_.startHere(); }); });
+    button("End Preview Here","M17 4V20 M5 12H17 M9 8L5 12L9 16","]",[this] { run([this] { playback_.endHere(); }); });
+    button("Preview Whole Clip","M4 6V18 M20 6V18 M4 12H20","",[this] { run([this] { playback_.setRange({}); }); });
+    row_->AddSpacer(FromDIP(gap));
+    button("Zoom Timeline Out","M5 12H19","-",[this] { view_->zoom(.8); });
+    button("Zoom Timeline In","M5 12H19 M12 5V19","+",[this] { view_->zoom(1.25); });
+    button("Fit Timeline","M4 6V18 M20 6V18 M8 12H16 M10 9L7 12L10 15 M14 9L17 12L14 15","",[this] { view_->fit(); });
     more_=compactButton(this,"...","More timeline controls");
     more_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
         wxMenu popup;
         for (auto* item : row_->GetChildren())
-            if (item->IsWindow() && !item->IsShown() && item->GetWindow()!=readout_) overflowItem(popup,item->GetWindow());
+            if (item->IsWindow() && !item->IsShown() && item->GetWindow()!=readout_ && item->GetWindow()!=speed_) overflowItem(popup,item->GetWindow());
+        if (!speed_->IsShown()) popup.Bind(wxEVT_MENU,[this](wxCommandEvent&) { CallAfter([this] { speedMenu(); }); },popup.Append(wxID_ANY,"Preview Speed...")->GetId());
         more_->PopupMenu(&popup);
     });
     place(more_);
@@ -292,21 +338,63 @@ TimelineBar::TimelineBar(wxWindow* parent, const wxString& boundary)
     SetSizer(layout);
     Bind(wxEVT_SIZE,[this](wxSizeEvent& e) { e.Skip(); fitRow(*this,*row_,*more_); });
 }
-void TimelineBar::show(std::uint64_t frame, std::uint64_t length, int fps)
+void TimelineBar::run(const std::function<void()>& change)
 {
-    const auto number=[](std::uint64_t n) { return static_cast<unsigned long long>(n); };
-    for (auto* child : GetChildren()) if (dynamic_cast<wxButton*>(child) && child!=more_) child->Enable(length>0);
-    wxString now="No timeline frames yet";
-    if (length) {
-        now=wxString::Format("Frame %llu (0 to %llu)",number(frame),number(length-1));
-        if (fps>0) now+="    "+text(secondsText(frame,fps));
-    }
-    if (readout_->GetLabelText()==now) return;
-    readout_->SetLabelText(now);
-    fitRow(*this,*row_,*more_);
+    view_->cancel();
+    change();
+    changed_();
 }
-wxButton* TimelineBar::button(const wxString& name) const
+void TimelineBar::toggle()
 {
-    return dynamic_cast<wxButton*>(wxWindow::FindWindowByName(name,this));
+    run([this] { if (playback_.playing()) playback_.pause(); else playback_.play(); });
+}
+void TimelineBar::chooseSpeed(std::uint32_t units)
+{
+    run([this,units] { playback_.setSpeed(units); });
+}
+void TimelineBar::speedMenu()
+{
+    wxMenu popup;
+    for (const double speed : speeds) {
+        const auto units=*animation::playbackSpeedUnits(speed);
+        auto* item=popup.AppendRadioItem(wxID_ANY,speedText(units));
+        item->Check(units==playback_.speed());
+        popup.Bind(wxEVT_MENU,[this,units](wxCommandEvent&) { chooseSpeed(units); },item->GetId());
+    }
+    PopupMenu(&popup);
+}
+bool TimelineBar::key(const wxKeyEvent& event)
+{
+    if (event.CmdDown() || event.AltDown() || event.RawControlDown() || !playback_.playable()) return false;
+    switch (event.GetKeyCode()) {
+        case WXK_SPACE: toggle(); return true;
+        case '[': run([this] { playback_.startHere(); }); return true;
+        case ']': run([this] { playback_.endHere(); }); return true;
+        default: return false;
+    }
+}
+void TimelineBar::show()
+{
+    const auto& clip=playback_.timing();
+    const bool ready=playback_.playable();
+    auto enable=[this](const wxString& name,bool on) { if (auto* item=control(name); item->IsEnabled()!=on) item->Enable(on); };
+    for (auto* child : GetChildren()) if (dynamic_cast<wxButton*>(child) && child!=more_ && child->IsEnabled()!=(clip.length>0)) child->Enable(clip.length>0);
+    for (const char* name : {"Stop","Restart","Repeat Preview","Preview Speed","Start Preview Here","End Preview Here"}) enable(name,ready);
+    if (play_->IsEnabled()!=ready) play_->Enable(ready);
+    enable("Preview Whole Clip",playback_.limited());
+    setIcon(*play_,playback_.playing() ? "Pause" : "Play",playback_.playing() ? pauseIcon : playIcon);
+    if (loop_->GetValue()!=playback_.loop()) loop_->SetValue(playback_.loop());
+    bool fits=true;
+    if (const auto label=speedText(playback_.speed()); speed_->GetLabel()!=label) { speed_->SetLabel(label); fits=false; }
+    const auto now=clip.length ? readoutText(playback_.frame(),clip) : wxString("No timeline frames yet");
+    if (readout_->GetLabelText()!=now) readout_->SetLabelText(now);
+    // As wide as its longest text, so that nothing moves during playback.
+    const auto widest=readout_->GetTextExtent(clip.length ? readoutText(clip.length-1,clip) : now).x+FromDIP(gap);
+    if (readout_->GetMinSize().x!=widest) { readout_->SetMinSize({widest,-1}); fits=false; }
+    if (!fits) fitRow(*this,*row_,*more_);
+}
+wxControl* TimelineBar::control(const wxString& name) const
+{
+    return dynamic_cast<wxControl*>(wxWindow::FindWindowByName(name,this));
 }
 } // namespace kit
