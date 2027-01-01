@@ -12,7 +12,7 @@ A sprite animation (`.anim.json`) has one or more clips, such as `idle` and `wal
 
 ## Create an animation
 
-1. Choose **New Resource**, then **Animation**.
+1. Choose **New Resource...**, then **Sprite Animations**, and enter a file name.
 2. Add the first clip, or continue without one.
 
 No artwork is needed yet. An animation without clips, or with an empty clip, is unfinished: you can edit, save and reopen it, and Problems tells what is missing. Building requires a finished animation.
@@ -140,7 +140,7 @@ With **Events Follow**:
 * An event on the end of a clip stays on the end.
 * New, pasted and duplicated exposures come without events.
 
-Sometimes the frame of an event disappears: the clip becomes shorter than the event, or with **Events Follow** its exposure is removed or held shorter. DevKit then lists these events and the nearest frames that are left. Choose **Move Events**, **Delete Events** or **Cancel**. The exposures and events change together, in one undo step.
+Sometimes the frame of an event disappears: the clip becomes shorter than the event, or with **Events Follow** its exposure is removed or held shorter. DevKit then lists these events and the nearest frames that are left. When another drawing takes the place of the removed one, the frame number may stay the same. Choose **Move Events**, **Delete Events** or **Cancel**. The exposures and events change together, in one undo step.
 
 ### Events in the preview
 
@@ -164,3 +164,59 @@ A rename or replacement and all its references are one undo step. Changed files 
 A path counts however it is written: `./Actors/Hero/hero.anim.json` and `Actors/Hero/hero.anim.json` are the same file.
 
 The name of a spritesheet belongs to the animation itself. **Rename...** and **Remove...** refuse when a clip with a wrong structure may use the name, and tell where. Repair that place in JSON first.
+
+## Use a clip in the game
+
+The editor only changes the animation itself. Something in the game has to show it:
+
+| To use it for | Do this |
+| --- | --- |
+| A thing in a room | Open the room. Right-click **Objects** in Project Explorer and choose **New Animated Object...**, or **Layers** and **New Animated Layer...** for scenery. Choose the animation and its first clip. You can also drop the animation on the room. |
+| An actor or inventory item | Choose the animation when you [create it](Resources.md), or add it to an existing one with [Design](VisualAuthoring.md#configure-actors-and-inventory-items). |
+| A mouse pointer | Choose **New Cursor...** under **Cursors**. The pivot of each drawing is the point that clicks. |
+
+Choose **Run** to see it. The game shows the same drawings on the same pivots, with the same holds and events as the preview. Where you place it in the room, and the room's perspective, decide its position and size.
+
+## Undo, save and repair
+
+Every dialog, drag or changed field is one undo step. The playhead, preview, onion skin, zoom and selection never change the animation. Design, Properties and JSON show the same text, and fields that the editor does not know are kept.
+
+An animation with errors stays editable as long as its JSON can be read. You can repair one value while others are still wrong, in any order. Properties shows a value that cannot be used as it is written. An exposure whose artwork is missing keeps its place and hold, so that you can choose other artwork. The editor refuses a change that adds a new error. Sometimes a repair reveals another problem. Problems then shows what is left.
+
+## Keyboard shortcuts
+
+These work while the canvas or the timeline has the focus. Cmd is Ctrl on Windows and Linux.
+
+| Key | Clip selected | Exposures selected | Events selected |
+| --- | --- | --- | --- |
+| Left, Right | Select the first or last exposure | Previous or next exposure. Shift extends the selection. | Previous or next event. Shift extends the selection. |
+| Home, End | First or last exposure | First or last exposure | First or last event |
+| Alt-Left, Alt-Right | | Move earlier or later | One frame earlier or later |
+| Cmd-A | All exposures | All exposures | All events |
+| Cmd-D | Duplicate the clip | Duplicate | Duplicate at the playhead |
+| Cmd-C, Cmd-V | Paste at the end | Copy, and paste behind the selection | |
+| Delete | Remove the clip | Remove | Remove |
+| F2 | Rename the clip | | Rename |
+| Escape | | Cancel a drag, or select the clip | Cancel a drag, or select the clip |
+
+| Key | Effect |
+| --- | --- |
+| Space | Play or pause |
+| `,` and `.` | One frame back or forward |
+| Up, Down | Previous or next exposure, without selecting it |
+| `[` and `]` | Start and end of the part that plays |
+| `+` and `-` | Zoom the timeline |
+| Arrow keys on the canvas in **Edit Image** | Move the pivot one pixel, or ten with Shift |
+
+## Limitations
+
+- Images are used as they are. There is no painting, trimming, packing or blending between drawings.
+- A clip has at most 1024 exposures, 1024 events and 1 048 576 timeline frames. The FPS is a whole number from 1 to 240. The name of an event has at most 64 characters, fewer with accented letters.
+- The preview shows one clip, without an actor, scaling or a room. It runs no scripts and plays no sounds.
+- Events cannot be copied from one clip to another. Duplicating a clip includes them.
+- Settings of the preview, the onion skin and **Events Follow** are forgotten when you close the document.
+- The preview keeps a limited amount of artwork in memory. An image that is too large for it is reported and not drawn.
+- Script text that builds the name of a clip in parts cannot be found.
+- Rigs and keyframe clips are edited as Properties or JSON until [later parts](Milestone8.md) of Milestone 8.
+
+The code is described in [Architecture](Architecture.md#sprite-animation-editing).

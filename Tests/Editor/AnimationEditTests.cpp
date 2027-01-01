@@ -1,6 +1,8 @@
 // Sprite animation editing in the editor core: the projection of unfinished and broken resources,
 // every AnimationEdit operation, and references from actors, rooms, interfaces, items and cursors.
 #include "Editor/Animations.h"
+#include "Animation/AnimationRecords.h"
+#include "Editor/Build.h"
 #include "Editor/Thumbnail.h"
 #include "Editor/Playback.h"
 #include "Editor/Timeline.h"
@@ -12,6 +14,7 @@
 
 #include <chrono>
 #include <random>
+#include <thread>
 
 using namespace schuimm;
 using namespace schuimm::editor;
@@ -1517,3 +1520,91 @@ SCHUIMM_TEST(Animations_Thumbnails)
     CHECK(thumbnail(image,{0,0,1,4},2).size()==(Extent2D{1,2}));
     CHECK(thumbnail(image,{7,0,2,1},8).isEmpty() && thumbnail(image,{-1,0,2,1},8).isEmpty() && thumbnail(image,{0,0,0,1},8).isEmpty());
 }
+
+#ifdef TEST_COMPILER
+// The ordinary workflow in one piece, from an empty resource to a built game. What the game plays
+// is what the editor shows: the same drawings, pivots, timing and events.
+SCHUIMM_TEST(Animations_BuildPlaysWhatTheEditorShows)
+{
+    Hero t(initialSource(Kind::Animation,""));
+    const Artwork2D first{bodySheet,"walk_1",{},{},{}},second{bodySheet,"walk_2",{},{},{}},turn{bodySheet,"turn",{},{},{}},smile{faceSheet,"smile",{},{},{}};
+    CHECK_EQ(t.apply([](auto& e){return e.addClip("walk",13,true);}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.addClip("idle",24,false);}),std::string{});
+    CHECK(!t.view().incomplete.empty());
+    // Two spritesheets, one with two texture pages, and an image with a crop and a pivot.
+    CHECK_EQ(t.apply([&](auto& e){return done(e.insert("walk",0,{first,second,turn,smile},3));}),std::string{});
+    CHECK_EQ(t.apply([&](auto& e){return done(e.insert("walk",1,{wholeImage(t.s(),"Art/prop.png",{.5f,1})}));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.setSource("walk",1,RectI{2,3,20,11});}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.setPivot("walk",{1},-4.5f,11.f);}),std::string{});
+    CHECK_EQ(t.apply([&](auto& e){return done(e.insert("idle",0,{smile},5));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return done(e.addEvent("walk",1,"step"));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return done(e.addEvent("walk",1,"dust"));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return done(e.addEvent("walk",0,"start"));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return done(e.addEvent("idle",5,"rested"));}),std::string{}); // On its end.
+    CHECK_EQ(t.apply([](auto& e){e.eventsFollow=true; return done(e.move("walk",{0},5));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return done(e.split("walk",2));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.setHold("walk",{4},2);}),std::string{});
+
+    // A room shows both clips, and a clip gets another name afterwards.
+    std::string room;
+    for (const auto& [file,entry] : t.s().index()) if (entry.kind==Kind::Room) room=file;
+    REQUIRE(t.s().open(room));
+    auto scene=roomSource(t.s().source(room));
+    for (const char* clip : {"walk","idle"}) scene["objects"].push_back({{"id",std::string("hero_")+clip},{"position",{20,20}},
+        {"animation_resources",{{"main",animPath}}},{"animations",{{"go",{{"resource","main"},{"clip",clip}}}}},{"default_animation","go"}});
+    REQUIRE(t.s().edit(room,scene.dump(2)));
+    CHECK_EQ(t.apply([](auto& e){return e.renameClip("walk","stroll");}),std::string{});
+    const auto shown=t.view();
+    REQUIRE(shown.issues.empty() && shown.incomplete.empty());
+    REQUIRE(t.s().saveAll());
+
+    Build job(t.s(),{TEST_COMPILER,""},path::join(t.base,"Data"));
+    REQUIRE(t.s().startScan(true));
+    REQUIRE(job.start(Operation::Build));
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(60);
+    while (job.active() && std::chrono::steady_clock::now()<until) {
+        job.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    REQUIRE(job.state()==State::Succeeded);
+    const auto bytes=fs::readFile(path::join(path::parent(job.archive()),"CompiledAssets/Output/Actors/Hero/hero.animb"));
+    REQUIRE(bytes);
+    auto decoded=animation::decodeAnimationRecord(*bytes,"hero");
+    REQUIRE(decoded);
+    const auto built=std::make_shared<animation::AnimationResource>(std::move(*decoded));
+    REQUIRE(built->clips.size()==2 && shown.clips.size()==2);
+    for (const auto& clip : built->clips) {
+        const auto* view=shown.clip(clip.name);
+        REQUIRE(view && view->exposures.size()==clip.frames.size());
+        CHECK(int(clip.fps)==*view->fps && clip.loop==*view->loop && clip.length==view->length && clip.events==playedEvents(*view));
+        for (std::size_t i=0;i<clip.frames.size();++i) {
+            const auto& e=view->exposures[i];
+            CHECK(e.drawing && *e.drawing==clip.frames[i].sprite && e.hold==clip.frames[i].hold && e.start==clip.frameStarts[i]);
+        }
+        // Played side by side, past the end and around the loop.
+        animation::AnimationPlayer game;
+        game.play(*animation::AnimationClipRef::find(built,clip.name));
+        PreviewPlayback preview;
+        preview.reset({view->length,*view->fps,*view->loop,playedEvents(*view)});
+        preview.play();
+        std::size_t happened=0;
+        for (int i=0;i<400;++i) {
+            const auto step=animation::animationFlicks(i%3 ? 1./60 : .041);
+            const auto all=animation::forEachCrossedEvent(game.clip(),game.advance(step),animation::maxEventsPerAdvance,[&](const auto& e) {
+                ++happened;
+                CHECK(std::ranges::contains(playedEvents(*view),e));
+            });
+            CHECK_EQ(preview.advance(step).visited,all.visited);
+            REQUIRE(view->at(preview.frame())->drawing && *view->at(preview.frame())->drawing==game.currentSprite());
+        }
+        CHECK(clip.loop ? happened>6 : happened==1);
+    }
+    // The drawings came from the pages and with the pivots that they have in the spritesheets.
+    const auto& stroll=built->clips[*built->findClip("stroll")];
+    std::set<std::string> pages;
+    for (const auto& frame : stroll.frames) pages.insert(frame.sprite.image.string());
+    CHECK_EQ(pages.size(),std::size_t{4});
+    CHECK(std::ranges::any_of(stroll.frames,[](const auto& f){return f.sprite.pivot==Vec2{-3.5f,15};}));
+    CHECK(std::ranges::any_of(stroll.frames,[](const auto& f){return f.sprite.pivot==Vec2{-4.5f,11} && f.sprite.source==RectI{2,3,20,11};}));
+}
+#endif

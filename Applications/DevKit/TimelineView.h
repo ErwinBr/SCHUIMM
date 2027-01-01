@@ -35,7 +35,7 @@ public:
     // A key that moves the playhead or zooms. Also for keys pressed in the preview.
     bool navigate(const wxKeyEvent& event);
     void scrollOn(); // Repeated while a gesture is held at an edge.
-    void restart() { fresh_=true; } // Another clip: choose a new scale.
+    void restart() { fresh_=true; chosenFor_=0; } // Another clip: choose a new scale.
     using Range = schuimm::editor::visual::PreviewPlayback::Range;
     void mark(const std::optional<Range>& range); // The preview range, shown in the ruler.
     void showEvents(const EventStrip::Marks* events, EventStrip::Indices selected, schuimm::editor::visual::EventRules rules, bool writable);
@@ -80,6 +80,7 @@ private:
     std::uint64_t length_ = 0, frame_ = 0;
     std::optional<Range> range_;
     bool fresh_ = true;
+    std::uint64_t chosenFor_ = 0; // The length that the automatic scale was chosen for, 0 after zooming.
     Gesture gesture_ = Gesture::None;
     wxPoint last_;
 };

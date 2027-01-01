@@ -266,6 +266,19 @@ bool AnimationPanel::smokeTimeline()
     if (!owner_.undo()) return failure(__LINE__);
     sync(false);
     if (clip()->length!=5 || frame()>4 || doc_->text!=text) return failure(__LINE__);
+    // A page is filled before it has its real width. The scale chosen then follows the width, a zoomed one does not.
+    const auto size=lane_->GetSize();
+    lane_->SetSize(lane_->FromDIP(30),size.y);
+    lane_->restart();
+    refresh();
+    if (lane_->scale().pixels>=usual) return failure(__LINE__);
+    lane_->SetSize(size);
+    if (lane_->scale().pixels!=usual) return failure(__LINE__);
+    lane_->zoom(1.25);
+    const double zoomed=lane_->scale().pixels;
+    lane_->SetSize(size.x-lane_->FromDIP(10),size.y);
+    lane_->SetSize(size);
+    if (lane_->scale().pixels!=zoomed) return failure(__LINE__);
     lane_->restart();
     refresh();
     return (lane_->scale().pixels==usual || failure(__LINE__)) && smokePlayback();
@@ -510,6 +523,13 @@ bool AnimationPanel::smokeEvents()
         if (answer!=wxID_CANCEL && !undo()) return failure(__LINE__);
         if (doc_->text!=three) return failure(__LINE__);
     }
+    // The drawing behind a removed one takes its place, with the same frame numbers.
+    follow_=true;
+    answers.answer=wxID_CANCEL;
+    choose(keysOf({0}));
+    removeExposures();
+    if (!answers.message.Contains("step at frame 0 would stay there, on another drawing") || !answers.message.Contains("delete it,") || doc_->text!=three) return failure(__LINE__);
+    follow_=false;
     // The end of a clip that plays once, and back to a loop.
     answers.answer=wxID_OK;
     apply([&](AnimationEdit& edit) { return edit.setLoop(clip_,false); },Keys{clipKey(clip_)});

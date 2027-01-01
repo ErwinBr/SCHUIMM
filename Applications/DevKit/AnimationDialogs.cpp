@@ -133,11 +133,13 @@ std::optional<EventFix> askDisplaced(wxWindow* parent, const std::vector<Displac
     std::string message=events.size()==1 ? "This change leaves an event without its frame:\n" : "This change leaves "+std::to_string(events.size())+" events without their frame:\n";
     for (std::size_t i=0;i<events.size() && i<most;++i) {
         const auto& event=events[i];
-        message+="\n"+event.name+" at frame "+std::to_string(event.from)+" would move to "+
-            (event.atEnd ? "the end of the clip, frame " : "frame ")+std::to_string(event.to);
+        message+="\n"+event.name+" at frame "+std::to_string(event.from);
+        // Its drawing is gone and the next one took its place.
+        if (event.to==event.from && !event.atEnd) message+=" would stay there, on another drawing";
+        else message+=std::string(" would move to ")+(event.atEnd ? "the end of the clip, frame " : "frame ")+std::to_string(event.to);
     }
     if (events.size()>most) message+="\nand "+std::to_string(events.size()-most)+" more";
-    message+="\n\nMove or delete them, or cancel the change.";
+    message+=events.size()==1 ? "\n\nMove or delete it, or cancel the change." : "\n\nMove or delete them, or cancel the change.";
     wxMessageDialog dialog(parent,text(message),"Events",wxYES_NO | wxCANCEL | wxICON_QUESTION);
     const wxString which=events.size()==1 ? "Event" : "Events";
     dialog.SetYesNoCancelLabels("Move "+which,"Delete "+which,"Cancel");

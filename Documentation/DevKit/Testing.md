@@ -223,3 +223,20 @@ For a manual pass, use a copy of ActorDemo and the [guide](Spritesheets.md).
 ## Animation checks
 
 The `Animations_*` cases in EditorTests cover the projection, every edit of clips, exposures and aliases, pasting between resources, the exact limits and the references in every resource type. One case repairs a resource with many independent errors, starting with each of them in turn. Another repairs every pair of 18 problems in both orders, and checks that the other value stays as it was written. References are also checked in malformed resources of every kind, in missing and conflicting documents, with paths that are written differently, and through several renames in one change. Undo and redo of a rename have to change every document or none. Another removes or replaces every value of a resource and checks that the editor and the runtime accept the same results. Others check the order of the artwork that the dialog lists, the thumbnails, the dragged rectangle, and the scale, ruler and playhead moves of the timeline, up to the greatest clip length. They compare the preview with the runtime's player at six frame rates, also 13 FPS, with irregular steps, changing speeds, pauses and restarts, and check preview ranges, edits during playback and onion skins. The events that the preview passes are compared with the runtime as well, and checked for repeats, ranges, large steps and the limit on their number. Event operations are checked up to the limits. A randomised case changes exposures and compares where every event ends up with the exposure frame that it was on.
+
+`Animations_BuildPlaysWhatTheEditorShows` makes an animation from nothing with the operations of the editor: two spritesheets, two texture pages, an individual pivot, a cropped image, changed holds, events and a renamed clip that a room uses. It saves and builds the project with the compiler. The compiled clip must have the drawings, pivots, holds, FPS and events that the editor showed, and the runtime's player must report the same frames and events as the preview.
+
+DevKit-animation drives the editor itself and needs a supported display.
+
+For a manual pass, use a copy of ActorDemo and the [guide](Animations.md). Do not edit JSON.
+
+1. Create an animation with one clip. Add drawings from Cook and Walker with different holds, and a lamp PNG.
+2. In **Edit Image**, crop the lamp to its head and put the pivot at the bottom centre.
+3. Duplicate, drag and split exposures, and drag the end of a block to change its hold.
+4. Add two events and drag one. Turn on **Events Follow**, change a hold before it and check that it stays on its exposure.
+5. Play, change the speed, play a part of the clip and turn on the onion skin. Change the FPS and the loop setting of the clip.
+6. Place the clip in Courtyard with **New Animated Object...**. Rename the clip. Check that the room follows, then undo and redo.
+7. Save All, close and reopen the animation. The timeline must fill a useful width.
+8. Run the game. Compare the drawings, footing and timing with the preview.
+9. With **Events Follow** on, remove an exposure that has an event and try each answer. Turn the loop off, drag an event to the end of the clip and play. Turn the loop on and cancel. Undo until the tab is unmodified.
+10. Narrow the window, use the overflow menus and check light and dark appearance.

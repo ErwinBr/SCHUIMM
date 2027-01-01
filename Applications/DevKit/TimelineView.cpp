@@ -22,7 +22,14 @@ TimelineView::TimelineView(wxWindow* parent, int laneHeight, Actions actions, Ev
     bar_=new wxScrollBar(this,wxID_ANY);
     SetMinSize({-1,FromDIP(rulerHeight+eventsHeight+laneHeight)+bar_->GetBestSize().y});
     Bind(wxEVT_PAINT,[this](wxPaintEvent&) { paint(); });
-    Bind(wxEVT_SIZE,[this](wxSizeEvent& e) { e.Skip(); fitScroll(); Refresh(false); });
+    Bind(wxEVT_SIZE,[this](wxSizeEvent& e) {
+        e.Skip();
+        // A page is filled before it has its real width, so the scale chosen for it follows the width
+        // until somebody zooms or the clip changes.
+        if (length_ && chosenFor_==length_) fresh_=true;
+        fitScroll();
+        Refresh(false);
+    });
     Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& e) {
         SetFocus();
         if (dragging()) return;
@@ -102,8 +109,11 @@ void TimelineView::fitScroll()
     bar_->SetSize(0,area.y+area.height,area.width,bar_->GetBestSize().y);
     if (fresh_ && area.width>0) {
         // Short clips at the usual size. Longer ones as a whole, while that still reads well.
+        const double left=chosenFor_==length_ ? scale_.left : 0;
         scale_.fit(length_,area.width,FromDIP(usualFrame));
         scale_.pixels=std::max(scale_.pixels,FromDIP(usualFrame)/8.);
+        scale_.left=left;
+        chosenFor_=length_;
         fresh_=!length_;
     }
     constexpr int steps=10000;
@@ -147,6 +157,7 @@ void TimelineView::zoomAt(double factor, double x)
 {
     if (dragging()) return;
     fresh_=false;
+    chosenFor_=0;
     scale_.zoom(factor,x,length_,lane().width,FromDIP(widestFrame));
     fitScroll();
     Refresh(false);
@@ -161,6 +172,7 @@ void TimelineView::fit()
     cancel();
     scale_.fit(length_,lane().width,FromDIP(widestFrame));
     fresh_=!length_;
+    chosenFor_=0;
     fitScroll();
     Refresh(false);
 }

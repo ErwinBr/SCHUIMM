@@ -5,7 +5,7 @@ Milestone 8 adds visual authoring of spritesheets, frame animations, rigs and ke
 | Part | Scope | Status |
 | --- | --- | --- |
 | I | Animation Foundations and Spritesheet Editor | Complete ([guide](Spritesheets.md)) |
-| II | Traditional Sprite Animation Editor | In progress: [clips, spritesheets, exposures, the timeline, preview and onion skin](Animations.md) |
+| II | Traditional Sprite Animation Editor | Complete ([guide](Animations.md)) |
 | III | Rig Editor | Planned |
 | IV | Keyframe Animation Editor | Planned |
 | V | Integration and Advanced Workflows | Planned |
