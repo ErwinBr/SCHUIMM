@@ -2,6 +2,7 @@
 #include "SheetPanel.h"
 #include "Fields.h"
 #include "Properties.h"
+#include "ReferenceDialogs.h"
 #include "SheetDialogs.h"
 #include "Animation/SpriteSheet.h"
 #include <cmath>
@@ -1033,22 +1034,12 @@ bool SheetPanel::apply(const Change& change, std::optional<Keys> next)
     if (!canModifyEntries()) return false;
     SheetEdit edit(owner_,doc_);
     if (auto done=change(edit); !done) { warn(done.error().message); return false; }
-    SheetResolution how;
+    NameResolution how;
     const auto lost=edit.removed();
-    const auto uses=edit.affected(owner_);
-    if (!lost.empty()) {
-        std::vector<std::string> remaining;
-        for (const auto& sprite : sheet_.sprites)
-            if (!sprite.name.empty() && !std::ranges::binary_search(lost,sprite.name)) remaining.push_back(sprite.name);
-        if (!resolveRemoval(this,lost,uses,std::move(remaining),how)) { refresh(); return false; }
-    } else if (!uses.scripts.empty() && !confirmScripts(this,uses)) { refresh(); return false; }
-    if (!uses.unreadable.empty() && uses.conflicts.empty()) {
-        wxString files;
-        for (const auto& entry : uses.unreadable) files+="\n"+text(entry.path)+(entry.pointer.empty() ? wxString() : "   "+text(entry.pointer));
-        if (wxMessageBox("These resources may use this spritesheet, but contain errors that hide which sprites they use:"+files+
-                "\n\nContinue without checking them? They are not changed.","Spritesheet",wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,this)!=wxYES) return false;
-        how.ignoreUnreadable=true;
-    }
+    std::vector<std::string> remaining;
+    if (!lost.empty()) for (const auto& sprite : sheet_.sprites)
+        if (!sprite.name.empty() && !std::ranges::binary_search(lost,sprite.name)) remaining.push_back(sprite.name);
+    if (!settleReferences(this,spriteWords,lost,edit.affected(owner_),std::move(remaining),how)) { refresh(); return false; }
     if (auto done=edit.commit(owner_,how); !done) { warn(done.error().message); refresh(); return false; }
     owner_.validate();
     sync(readOnly_);

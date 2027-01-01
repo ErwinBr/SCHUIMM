@@ -1,5 +1,6 @@
 #include "Resource/Image/ImageEncoder.h"
 #include "ResourceDesk.h"
+#include "AnimationDialogs.h"
 #include "SheetDialogs.h"
 #include "VisualPanel.h"
 #include "Properties.h"
@@ -944,6 +945,10 @@ void ResourceDesk::operation(int id)
             contents=*initial;
         } else if (kind == Kind::Sheet) {
             auto initial=createSheet(this,*session_);
+            if (!initial) return;
+            contents=*initial;
+        } else if (kind == Kind::Animation) {
+            auto initial=createAnimation(this);
             if (!initial) return;
             contents=*initial;
         } else if (kind != Kind::Script) {

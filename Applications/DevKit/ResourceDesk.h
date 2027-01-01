@@ -1,5 +1,6 @@
 #pragma once
 #include "DocumentPage.h"
+#include "Editor/Animations.h"
 #include "Editor/Build.h"
 #include <wx/fswatcher.h>
 #include <wx/notebook.h>
@@ -25,6 +26,7 @@ public:
     bool compositionSmoke(int& stage);
     bool designSmoke(int& stage, bool failure, bool& done);
     bool sheetSmoke(int& stage, bool& done);
+    bool animationSmoke(int& stage, bool& done);
     bool buildSmoke(int& stage, bool actor, bool compileOnly, bool& done);
     bool command(int id);
     bool release();
@@ -47,6 +49,7 @@ private:
     std::weak_ptr<schuimm::editor::Document> visualOwner_;
     std::map<std::string,std::uint64_t> roomRevisions_;
     std::map<std::string,visual::RoomTree> roomTrees_;
+    visual::SheetStore sheets_;
     void select(const std::string& path, const std::string& pointer = {});
     std::string selection() const;
     std::string destination() const;

@@ -84,7 +84,7 @@ struct Hero {
     Result<animation::AnimationResource> runtime() { return decodeAnimation(*session,animPath,doc->text); }
     void set(const std::string& text) { REQUIRE(session->edit(animPath,text)); }
     // One change, committed. Returns the message of the first failure.
-    std::string apply(const std::function<Status(AnimationEdit&)>& change,const ClipResolution& how={})
+    std::string apply(const std::function<Status(AnimationEdit&)>& change,const NameResolution& how={})
     {
         auto next=edit();
         if (auto done=change(next); !done) return done.error().message;
@@ -230,6 +230,33 @@ SCHUIMM_TEST(Animations_ClipsAreAddedCopiedAndRemoved)
     CHECK(t.view().clip(longest)!=nullptr);
 }
 
+SCHUIMM_TEST(Animations_ExplorerRows)
+{
+    Hero t;
+    auto rows=[&] {
+        std::vector<std::string> out;
+        for (const auto& row : animationTree(t.view()).rows) out.push_back(row.key+(row.malformed ? "!" : ""));
+        return out;
+    };
+    CHECK(rows()==(std::vector<std::string>{"/clips/idle","/clips/walk","/spritesheets","/spritesheets/body","/spritesheets/face"}));
+    const auto tree=animationTree(t.view());
+    const auto clip=tree.find("/clips/walk"),alias=tree.find("/spritesheets/face");
+    CHECK(clip->kind==NodeKind::AnimationClip && clip->renameable() && clip->deletable() && clip->parent.empty());
+    CHECK(alias->kind==NodeKind::AnimationAlias && alias->renameable() && alias->deletable() && alias->parent=="/spritesheets");
+    CHECK(freeAlias(t.view(),bodySheet)=="body_2" && freeAlias(t.view(),"Art/Big Cat.sprites.json")=="Big_Cat");
+    // A problem marks the clip and the spritesheet it belongs to, and nothing else.
+    auto root=t.json();
+    root["clips"]["walk"]["frames"][0]["hold"]=0;
+    root["spritesheets"]["face"]="Art/lost.sprites.json";
+    root["clips"]["idle"]["events"]=Json::array({{{"frame",99},{"event","late"}}});
+    t.set(root.dump());
+    CHECK(rows()==(std::vector<std::string>{"/clips/idle!","/clips/walk!","/spritesheets","/spritesheets/body","/spritesheets/face!"}));
+    t.set(R"({"version":1,"clips":{"a/b":{"fps":1,"loop":true,"frames":[]}}})");
+    CHECK(rows()==std::vector<std::string>{"/clips/a~1b!"});
+    t.set("[]");
+    CHECK(rows().empty());
+}
+
 SCHUIMM_TEST(Animations_SpritesheetAliases)
 {
     Hero t;
@@ -248,7 +275,7 @@ SCHUIMM_TEST(Animations_SpritesheetAliases)
     // Another sheet needs the same sprites.
     CHECK(t.apply([](auto& e){return e.setAlias("torso",faceSheet);}).contains("walk_2"));
     CHECK(!t.apply([](auto& e){return e.setAlias("torso","Art/prop.png");}).empty());
-    CHECK(t.apply([](auto& e){return e.removeAlias("torso");}).contains("3 frames"));
+    CHECK(t.apply([](auto& e){return e.removeAlias("torso");}).contains("3 exposures"));
     CHECK(t.apply([](auto& e){return e.removeAlias("torso","face");}).contains("walk_2"));
     CHECK_EQ(t.apply([](auto& e){return e.removeAlias("torso","again");}),std::string{});
     CHECK(t.frames()[1]["sheet"]=="again" && t.json()["spritesheets"].size()==2);

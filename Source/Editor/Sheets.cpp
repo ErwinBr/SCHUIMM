@@ -529,7 +529,7 @@ Sheet readSheet(const Session& owner,const std::string& path)
     return out;
 }
 
-bool hasChildren(Kind kind) { return kind==Kind::Sheet || definition(kind) || visualDocument(kind); }
+bool hasChildren(Kind kind) { return kind==Kind::Sheet || kind==Kind::Animation || definition(kind) || visualDocument(kind); }
 RoomTree sheetTree(const Sheet& sheet)
 {
     RoomTree tree;
@@ -567,7 +567,7 @@ RoomTree sheetTree(const Sheet& sheet)
     return tree;
 }
 
-SpriteUses spriteUses(const Session& owner,const std::string& sheet,const Names& names)
+NameUses spriteUses(const Session& owner,const std::string& sheet,const Names& names)
 {
     return {findReferences(owner,sheet,names,{Kind::Animation,Kind::Rig,Kind::Clip},readReferences),spelledInScripts(owner,names)};
 }
@@ -994,14 +994,14 @@ std::vector<std::string> SheetEdit::removed() const
     for (const auto& [name,count] : counts) if (!after.contains(name) && !moved.contains(name)) out.push_back(name);
     return out;
 }
-SpriteUses SheetEdit::affected(const Session& owner) const
+NameUses SheetEdit::affected(const Session& owner) const
 {
     Names names;
     for (auto& name : removed()) names.insert(name);
     for (const auto& [name,next] : moved) names.insert(name);
     return spriteUses(owner,path,names);
 }
-Status SheetEdit::commit(Session& owner,const SheetResolution& how) const
+Status SheetEdit::commit(Session& owner,const NameResolution& how) const
 {
     if (revision!=owner.revision() || doc->path!=path || !owner.documents().contains(path) ||
         owner.documents().at(path)!=doc || !doc->model.supported || doc->missing || doc->conflict ||

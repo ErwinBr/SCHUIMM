@@ -109,7 +109,7 @@ int count(std::string_view text,std::string_view part)
     for (auto at=text.find(part);at!=text.npos;at=text.find(part,at+part.size())) ++n;
     return n;
 }
-const SheetResolution removal{true,{},false};
+const NameResolution removal{true,{},false};
 } // namespace
 
 SCHUIMM_TEST(Sheets_FromNothingToAFinishedSheet)

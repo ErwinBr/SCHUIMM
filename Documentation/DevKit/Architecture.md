@@ -152,4 +152,6 @@ VisualPanel owns the temporary sample and playback options. The existing texture
 
 Copied exposures carry the path of their spritesheet. Pasting looks up the alias of that path and adds one when there is none. An alias with the same name but another spritesheet is never used.
 
-`clipUses` finds references to clips in actors, rooms, interfaces, inventory items and cursors. Renaming or replacing a clip publishes all of them as one undo step. [Values](../../Source/Editor/Values.h) has the readers and repairs of single values that the spritesheet and animation editors share.
+`clipUses` finds references to clips in actors, rooms, interfaces, inventory items and cursors. Renaming or replacing a clip publishes all of them as one undo step. The dialogs that settle such references are shared with sprites ([ReferenceDialogs](../../Applications/DevKit/ReferenceDialogs.h)). [Values](../../Source/Editor/Values.h) has the readers and repairs of single values that the spritesheet and animation editors share.
+
+[AnimationPanel](../../Applications/DevKit/AnimationPanel.h) is the design view. It shows one clip and implements [DesignView](../../Applications/DevKit/DesignView.h). Clips and spritesheet aliases are rows in Project Explorer. Exposures and events have keys for selection, but no rows.

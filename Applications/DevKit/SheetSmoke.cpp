@@ -3,11 +3,9 @@
 #include "ResourceDesk.h"
 #include "SheetDialogs.h"
 #include "SheetPanel.h"
+#include "SmokeTools.h"
 #include "Platform/FileSystem/FileSystem.h"
-#include "Resource/Image/ImageEncoder.h"
-#include <cstdio>
 #include <wx/choice.h>
-#include <wx/modalhook.h>
 #include <wx/propgrid/propgrid.h>
 #include <wx/stopwatch.h>
 
@@ -55,30 +53,6 @@ struct Answers final : wxModalDialogHook {
         return answer==wxID_OK && title=="Spritesheet" ? wxID_YES : answer;
     }
 };
-// A dialog that nobody expects must not block the test.
-struct Unexpected final : wxModalDialogHook {
-    Unexpected() { Register(); }
-    ~Unexpected() override { Unregister(); }
-    int Enter(wxDialog* dialog) override
-    {
-        auto* message=dynamic_cast<wxMessageDialog*>(dialog);
-        std::fprintf(stderr,"Unexpected dialog: %s: %s\n",utf8(dialog->GetTitle()).c_str(),message ? utf8(message->GetMessage()).c_str() : "");
-        return wxID_CANCEL;
-    }
-};
-bool writeImage(const std::string& file, int width, int height, unsigned char tone)
-{
-    auto image=Image::create({width,height});
-    if (!image) return false;
-    auto data=image->pixels();
-    for (std::size_t i=0;i<data.size();i+=4) {
-        data[i]=tone;
-        data[i+1]=data[i+2]=90;
-        data[i+3]=(i/16)%3 ? 255 : 0;
-    }
-    const auto png=encodePng(*image);
-    return png && fs::writeFileAtomically(file,*png);
-}
 } // namespace
 
 bool SheetPanel::smoke(int& stage)

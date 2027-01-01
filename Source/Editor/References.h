@@ -17,6 +17,16 @@ struct ReferenceReport {
     std::vector<UncheckedResource> unreadable;
     std::vector<std::string> conflicts; // Open documents that are missing or differ from their file.
 };
+struct NameUses : ReferenceReport {
+    std::vector<NamedUse> scripts; // String literals that spell a name. Never rewritten.
+};
+// How a commit treats names that disappear. A name that is still used always needs a replacement:
+// a commit never leaves a dangling structured reference.
+struct NameResolution {
+    bool remove=false;                         // Names may disappear.
+    std::map<std::string,std::string> replace; // Removed name -> one that stays in the resource.
+    bool ignoreUnreadable=false;               // Resources that cannot be checked are accepted.
+};
 
 // One resource under inspection. The format's reader reports what it finds.
 class ReferenceReader {

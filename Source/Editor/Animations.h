@@ -71,20 +71,16 @@ struct Animation {
 inline constexpr auto animationClips="/clips";
 inline constexpr auto animationAliases="/spritesheets";
 std::string clipKey(const std::string& name);
+// Explorer rows: the clips, then the spritesheets by alias.
+RoomTree animationTree(const Animation&);
+// An unused alias for a spritesheet, made from its file name.
+std::string freeAlias(const Animation&,const std::string& sheet);
 Animation readAnimation(const Session&,const std::string& path,SheetStore&);
 // What the game makes of `text`, with the editor's unsaved spritesheets.
 Result<animation::AnimationResource> decodeAnimation(const Session&,const std::string& path,std::string_view text);
 
 // Structured references to clips: actors, rooms, interfaces, inventory items and cursors.
-struct ClipUses : ReferenceReport {
-    std::vector<NamedUse> scripts; // String literals that spell a name. Never rewritten.
-};
-ClipUses clipUses(const Session&,const std::string& animation,const Names&);
-struct ClipResolution {
-    bool remove=false;                        // Clips may disappear.
-    std::map<std::string,std::string> replace; // Removed clip -> a clip that stays.
-    bool ignoreUnreadable=false;
-};
+NameUses clipUses(const Session&,const std::string& animation,const Names&);
 
 // Artwork to show in an exposure: a sprite of a spritesheet, or an image.
 struct Artwork2D {
@@ -142,8 +138,8 @@ public:
     Status presetPivot(const std::string& clip,const Indices&,Vec2 fraction);
 
     std::vector<std::string> removed() const; // Clips, sorted.
-    ClipUses affected(const Session&) const;
-    Status commit(Session&,const ClipResolution& = {}) const;
+    NameUses affected(const Session&) const;
+    Status commit(Session&,const NameResolution& = {}) const;
 private:
     std::shared_ptr<Document> doc;
     std::shared_ptr<SheetStore> store;

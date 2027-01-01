@@ -1,5 +1,5 @@
 #include "ResourceDesk.h"
-#include "Editor/Sheets.h"
+#include "Editor/Animations.h"
 #include "Platform/FileSystem/Path.h"
 
 #include <wx/artprov.h>
@@ -428,11 +428,12 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
         }
         wxMenu menu;
         contextMenu(menu);
-        if (&side == &project_ && (visual::visualDocument(classify(selected_.path)) || classify(selected_.path)==Kind::Sheet)) {
+        const auto kind = classify(selected_.path);
+        if (&side == &project_ && (visual::visualDocument(kind) || kind==Kind::Sheet || kind==Kind::Animation)) {
             menu.AppendSeparator();
             if (selected_.property.empty()) {
-                auto* command = menu.Append(wxID_ANY,classify(selected_.path)==Kind::Sheet ? "Spritesheet Actions..." :
-                    classify(selected_.path)==Kind::Interface ? "Interface Actions..." : "Add Room Element...");
+                auto* command = menu.Append(wxID_ANY,kind==Kind::Sheet ? "Spritesheet Actions..." : kind==Kind::Animation ? "Animation Actions..." :
+                    kind==Kind::Interface ? "Interface Actions..." : "Add Room Element...");
                 menu.Bind(wxEVT_MENU,[this,name=selected_.path](wxCommandEvent&) {
                     if (auto* current = show(name); current && current->visual) {
                         current->design();
@@ -548,9 +549,9 @@ bool ResourceDesk::inProject(const std::string& path) const
     const auto it=session_->index().find(path);
     if (it==session_->index().end() || it->second.kind>Kind::Script) return false;
     const auto kind=it->second.kind;
-    // A spritesheet is made before the animations that use it, so it is always listed. A new actor
-    // or item is listed while it is open.
-    return it->second.reachable || kind==Kind::Sheet ||
+    // Spritesheets and animations are made before anything uses them, so they are always listed. A
+    // new actor or item is listed while it is open.
+    return it->second.reachable || kind==Kind::Sheet || kind==Kind::Animation ||
         ((kind==Kind::Actor || kind==Kind::Item) && session_->documents().contains(path));
 }
 bool ResourceDesk::roomChild() const
@@ -760,8 +761,9 @@ void ResourceDesk::rebuild(Explorer& side)
                 continue;
             }
             auto& nodes=roomTrees_[name];
-            // The state of a sheet's rows also depends on its images.
+            // The state of these rows also depends on images and spritesheets.
             if (kind==Kind::Sheet) nodes=visual::sheetTree(visual::readSheet(*session_,name));
+            else if (kind==Kind::Animation) nodes=visual::animationTree(visual::readAnimation(*session_,name,sheets_));
             else if (previousTrees.contains(name) && previousRevisions.at(name)==roomRevisions_.at(name))
                 nodes=std::move(previousTrees.at(name));
             else if (visual::definition(kind)) nodes=visual::definitionTree(visual::roomSource(session_->source(name)),kind);
@@ -781,7 +783,7 @@ void ResourceDesk::rebuild(Explorer& side)
                 ensureRoom();
                 auto parent=node.parent.empty() ? resource : side.rows.at({name,node.parent});
                 const Target target{name,node.key};
-                const auto item=add(parent,target,node.label+(!node.malformed ? "" : kind==Kind::Sheet ? " (needs repair)" : " (invalid coordinates)"),node.kind==visual::NodeKind::Collection ? 0 : 1,
+                const auto item=add(parent,target,node.label+(!node.malformed ? "" : kind==Kind::Sheet || kind==Kind::Animation ? " (needs repair)" : " (invalid coordinates)"),node.kind==visual::NodeKind::Collection ? 0 : 1,
                                     name+" / "+node.label);
                 if (nodes.points.contains(node.key) && !nodes.points.at(node.key).empty()) {
                     tree->SetItemHasChildren(item);

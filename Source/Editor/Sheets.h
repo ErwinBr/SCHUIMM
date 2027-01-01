@@ -82,18 +82,7 @@ bool hasChildren(Kind);
 
 // --- References to sprites ------------------------------------------------------------------
 // Frames, rig nodes and keyframes, by resolved alias.
-struct SpriteUses : ReferenceReport {
-    std::vector<NamedUse> scripts; // String literals that spell a name. Never rewritten.
-};
-SpriteUses spriteUses(const Session&,const std::string& sheet,const Names& names);
-
-// How a commit treats sprites that disappear. A sprite that is still used always needs a
-// replacement: a commit never leaves a dangling structured reference.
-struct SheetResolution {
-    bool remove = false;                             // Named sprites may disappear.
-    std::map<std::string,std::string> replace;       // Removed sprite -> a sprite of the sheet.
-    bool ignoreUnreadable = false;                   // Resources that cannot be checked are accepted.
-};
+NameUses spriteUses(const Session&,const std::string& sheet,const Names& names);
 
 struct GridPatch {
     std::optional<std::array<int,2>> origin, cell, spacing;
@@ -153,8 +142,8 @@ public:
     // The sprites this edit removes, sorted.
     std::vector<std::string> removed() const;
     // Uses of the sprites the edit removes or renames.
-    SpriteUses affected(const Session&) const;
-    Status commit(Session&,const SheetResolution& = {}) const;
+    NameUses affected(const Session&) const;
+    Status commit(Session&,const NameResolution& = {}) const;
 private:
     std::shared_ptr<Document> doc;
     std::string path;
