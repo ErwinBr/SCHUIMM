@@ -218,3 +218,7 @@ For a manual pass, use a copy of ActorDemo and the [guide](Spritesheets.md).
 4. Replace an image with a smaller one, repair the entries one by one, then undo everything.
 5. Narrow the window, use the overflow menus and check light and dark appearance.
 6. Save All, reopen, playtest and export. Check that the feet of the figure stay on their place.
+
+## Animation checks
+
+The `Animations_*` cases in EditorTests cover the projection, every edit of clips, exposures and aliases, pasting between resources, the exact limits and the references in every resource type. One case repairs a resource with many independent errors, starting with each of them in turn. Another removes or replaces every value of a resource and checks that the editor and the runtime accept the same results.

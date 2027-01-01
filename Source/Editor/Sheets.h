@@ -1,6 +1,7 @@
 #pragma once
 #include "Editor/Definitions.h"
 #include "Editor/References.h"
+#include "Editor/Values.h"
 #include "Core/Image/Image.h"
 #include <unordered_map>
 
@@ -41,13 +42,8 @@ struct SheetSprite {
     int grid = -1, cell = -1;    // -1 for a manually defined sprite.
     std::string defect;
 };
-struct SheetIssue { std::string key, id, message; };
-// One component of an array as it is written, for values that cannot be used as a whole.
-struct SheetPart {
-    enum State { Missing, Valid, Invalid } state=Missing;
-    std::string text;
-    bool operator==(const SheetPart&) const = default;
-};
+using SheetIssue=ValueIssue;
+using SheetPart=ValuePart;
 struct Sheet {
     bool readable = false; // False when the text is not a JSON object without duplicate keys.
     std::vector<SheetPage> pages;

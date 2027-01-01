@@ -5,7 +5,7 @@ Milestone 8 adds visual authoring of spritesheets, frame animations, rigs and ke
 | Part | Scope | Status |
 | --- | --- | --- |
 | I | Animation Foundations and Spritesheet Editor | Complete ([guide](Spritesheets.md)) |
-| II | Traditional Sprite Animation Editor | Planned |
+| II | Traditional Sprite Animation Editor | In progress: [Editor Core](Architecture.md#sprite-animation-editing) |
 | III | Rig Editor | Planned |
 | IV | Keyframe Animation Editor | Planned |
 | V | Integration and Advanced Workflows | Planned |
@@ -27,6 +27,18 @@ Milestone 8 adds visual authoring of spritesheets, frame animations, rigs and ke
 - Playback, scrubbing and preview ranges.
 - Onion skinning.
 - Animation event authoring.
+
+Agreed terms and behaviour for Part II:
+
+- A sprite is an image, a source rectangle and a pivot. An exposure is one drawing that is shown for a number of timeline frames, its hold. A timeline frame is the unit of authored time. The JSON array `frames` holds the exposures, and the format stays the same.
+- The ordered exposures determine the length of a clip. There is no separate length.
+- A change of FPS never moves exposures or events.
+- The timeline, playback controls and event lane are shared with Part IV. Exposures and keyframes remain separate models.
+- Playback uses the runtime's clock, player and event traversal. Speed, range and looping of the preview never change the resource.
+- Onion skins show neighbouring exposures, not neighbouring timeline frames.
+- Events keep their timeline frame when exposures change. Rippling is optional. An event that would fall outside the clip needs an explicit decision.
+- The editor reports events in the preview and never runs their scripts or sounds.
+- Clip names are protected and renamed like sprite names, in actors, rooms, interfaces, inventory items and cursors.
 
 ## Part III — Rig Editor
 

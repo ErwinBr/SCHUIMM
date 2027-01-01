@@ -1,4 +1,5 @@
 #include "Editor/References.h"
+#include "Editor/Values.h"
 #include <algorithm>
 #include <cctype>
 
@@ -19,14 +20,15 @@ std::string pointerToken(const std::string& key)
 ReferenceReader::ReferenceReader(const std::string& p,Kind k,const Json& value,const std::string& target,const Names& names,ReferenceReport& out)
     : path(p),kind(k),root(value),target_(target),names_(names),out_(out) {}
 
-ReferenceReader::Alias ReferenceReader::alias(const char* group,const Json& name) const
+ReferenceReader::Alias ReferenceReader::alias(const Json& owner,const char* group,const Json& name) const
 {
-    if (!name.is_string() || !root.contains(group) || !root.at(group).is_object()) return Alias::Unknown;
-    const auto& table=root.at(group);
+    if (!name.is_string() || !owner.is_object() || !owner.contains(group) || !owner.at(group).is_object()) return Alias::Unknown;
+    const auto& table=owner.at(group);
     const auto it=table.find(name.get_ref<const std::string&>());
     if (it==table.end() || !it->is_string()) return Alias::Unknown;
-    return it->get_ref<const std::string&>()==target_ ? Alias::Target : Alias::Other;
+    return targets(*it) ? Alias::Target : Alias::Other;
 }
+bool ReferenceReader::targets(const Json& asset) const { return asset.is_string() && asset.get_ref<const std::string&>()==target_; }
 void ReferenceReader::use(const std::string& pointer,const std::string& name)
 {
     known(pointer);
@@ -106,6 +108,44 @@ std::vector<NamedUse> spelledInScripts(const Session& owner,const Names& names)
         for (const auto& name : found) out.push_back({path,"",name});
     }
     return out;
+}
+std::string joined(const std::vector<std::string>& list,std::size_t most)
+{
+    std::string out;
+    for (std::size_t i=0;i<list.size() && i<most;++i) out+=(i ? ", " : "")+list[i];
+    if (list.size()>most) out+=" and "+std::to_string(list.size()-most)+" more";
+    return out;
+}
+Status checkReferences(const ReferenceReport& uses,bool ignoreUnreadable)
+{
+    if (!uses.conflicts.empty()) return values::reject("Resolve the changes on disk to "+joined(uses.conflicts)+" first. Nothing was changed.");
+    if (!uses.unreadable.empty() && !ignoreUnreadable)
+        return values::reject("References in "+describe(uses.unreadable)+" cannot be checked. Repair them first.");
+    return {};
+}
+Status publishRenamed(Session& owner,const std::string& path,std::string text,const ReferenceReport& uses,
+                      const std::map<std::string,std::string>& next,const char* key)
+{
+    std::map<std::string,Json> related;
+    for (const auto& use : uses.uses) {
+        const auto it=next.find(use.name);
+        if (it==next.end()) return values::reject("'"+use.name+"' is still used by "+use.path+". Choose a replacement first.");
+        auto target=related.find(use.path);
+        if (target==related.end()) target=related.emplace(use.path,roomSource(owner.source(use.path))).first;
+        target->second[Json::json_pointer(use.pointer)][key]=it->second;
+    }
+    if (related.empty()) return owner.edit(path,std::move(text));
+    std::map<std::string,std::string> changes{{path,std::move(text)}};
+    for (const auto& [file,value] : related) {
+        Document snapshot;
+        snapshot.path=file;
+        snapshot.text=owner.source(file);
+        snapshot.model=owner.model(file);
+        auto result=editedSource(snapshot,value);
+        if (!result) return makeError(result.error().code,file+": "+result.error().message);
+        changes[file]=std::move(*result);
+    }
+    return owner.editTogether(changes);
 }
 std::string describe(const std::vector<UncheckedResource>& list)
 {

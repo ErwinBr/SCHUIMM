@@ -143,3 +143,13 @@ links and non-directory entries independently of preference loading.
 Editor Core's DefinitionView projects the current actor, item or game declaration into the shared scene using the editor dependency snapshot. ActorInstance and ArtworkAnimation own disposable playback. Frame bounds and poses come from runtime evaluation. DefinitionEdit patches authored fields only. Session::editTogether checks participating document identities and source snapshots before applying grouped edits. New associated scripts use the existing file transaction journal. Named media live in the game buffer. The editor tracks the selected declaration by group and identifier when array indices change.
 
 VisualPanel owns the temporary sample and playback options. The existing texture and font workers verify input fingerprints. RecordingPreview owns a separate audio device on a worker, streams Vorbis and decodes bounded WAV data. Suspending the panel releases the worker and device. Closing a tab leaves no audio controls attached to the player process.
+
+## Sprite animation editing
+
+[Animations](../../Source/Editor/Animations.h) is the Editor Core part of the sprite animation editor. `readAnimation` projects a document into spritesheet aliases, clips, exposures and events, including documents that are unfinished or broken. Each exposure has the drawing that the game shows, or none when its artwork is missing. `SheetStore` keeps the projected spritesheets until their text or images change.
+
+`AnimationEdit` holds one authored change on a snapshot, like `SheetEdit`. Its commit compares the problems before and after the change. Exposures and events move, so a problem is recognised by what is wrong instead of by its index. A repair may make other problems visible, such as an unknown sprite once its spritesheet is found. The runtime decoder checks every finished resource before it is published.
+
+Copied exposures carry the path of their spritesheet. Pasting looks up the alias of that path and adds one when there is none. An alias with the same name but another spritesheet is never used.
+
+`clipUses` finds references to clips in actors, rooms, interfaces, inventory items and cursors. Renaming or replacing a clip publishes all of them as one undo step. [Values](../../Source/Editor/Values.h) has the readers and repairs of single values that the spritesheet and animation editors share.

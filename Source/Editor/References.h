@@ -26,7 +26,10 @@ public:
     const json::Json& root;
     // What an alias in `group` ("spritesheets") stands for. Unknown: not declared, or not a path.
     enum class Alias { Target, Other, Unknown };
-    Alias alias(const char* group,const json::Json& name) const;
+    Alias alias(const char* group,const json::Json& name) const { return alias(root,group,name); }
+    // The same for a part of the resource with aliases of its own, such as a room object.
+    Alias alias(const json::Json& owner,const char* group,const json::Json& name) const;
+    bool targets(const json::Json& asset) const; // A path written in the reference itself.
 
     // A well-formed reference, whether or not it uses one of the names.
     void known(const std::string& pointer) { seen_.insert(pointer); }
@@ -54,6 +57,13 @@ ReferenceReport findReferences(const Session&,const std::string& target,const Na
                                const std::function<void(ReferenceReader&)>& read);
 // Scripts with a string literal that spells one of the names.
 std::vector<NamedUse> spelledInScripts(const Session&,const Names&);
+// Refuses an edit whose effects on other resources cannot be known.
+Status checkReferences(const ReferenceReport&,bool ignoreUnreadable);
+// Publishes `text` as the resource at `path` and changes the member `key` of every use to its new
+// name, as one undo step. A use without a new name refuses the edit.
+Status publishRenamed(Session&,const std::string& path,std::string text,const ReferenceReport&,
+                      const std::map<std::string,std::string>& next,const char* key);
+std::string joined(const std::vector<std::string>& list,std::size_t most=4); // "a, b and 3 more"
 // "a.anim.json (/clips/walk), b.rig.json".
 std::string describe(const std::vector<UncheckedResource>&);
 std::string pointerToken(const std::string& key); // Escaped for a JSON pointer.
