@@ -154,6 +154,8 @@ struct Projector {
         }
         const Json* source=member(entry,"source");
         const Json* pivot=member(entry,"pivot");
+        e.source=rectangle(source);
+        e.pivot=pointAt(pivot,{});
         check("pivot",pivot,pivotValue,issue);
         if (!sound(pivot,pivotValue)) out.malformed[e.key+"/pivot"]=partsOf(pivot,pivotValue);
         RectI area{0,0,size.width,size.height};
@@ -175,7 +177,7 @@ struct Projector {
             fits=fits && whole;
             if (whole) area=*whole;
         }
-        if (asset && !size.isEmpty() && fits) e.drawing=animation::SpriteDefinition{std::move(*asset),area,pointAt(pivot,{})};
+        if (asset && !size.isEmpty() && fits) e.drawing=animation::SpriteDefinition{std::move(*asset),area,e.pivot};
     }
     void exposure(const Json& entry,const std::string& clip,Exposure& e)
     {
@@ -406,6 +408,72 @@ std::shared_ptr<const Sheet> SheetStore::find(const Session& owner,const std::st
     };
     if (!current()) kept={revision,std::make_shared<const Sheet>(readSheet(owner,path))};
     return kept.sheet;
+}
+namespace {
+// "walk_2" before "walk_10".
+bool counts(std::string_view a,std::string_view b)
+{
+    auto digit=[](char c) { return c>='0' && c<='9'; };
+    std::size_t i=0,j=0;
+    while (i<a.size() && j<b.size()) {
+        if (!digit(a[i]) || !digit(b[j])) {
+            if (a[i]!=b[j]) return static_cast<unsigned char>(a[i])<static_cast<unsigned char>(b[j]);
+            ++i;
+            ++j;
+            continue;
+        }
+        auto number=[&](std::string_view text,std::size_t& at) {
+            while (at<text.size() && text[at]=='0') ++at;
+            const auto from=at;
+            while (at<text.size() && digit(text[at])) ++at;
+            return text.substr(from,at-from);
+        };
+        const auto n=number(a,i),m=number(b,j);
+        if (n.size()!=m.size()) return n.size()<m.size();
+        if (n!=m) return n<m;
+    }
+    if (a.size()-i!=b.size()-j) return a.size()-i<b.size()-j;
+    return a<b; // Only leading zeros differ.
+}
+} // namespace
+std::vector<ArtworkChoice> artworkChoices(const Session& owner,SheetStore& store,const std::string& sheet)
+{
+    std::vector<ArtworkChoice> out;
+    if (sheet.empty()) {
+        auto images=owner.choices(Kind::Image);
+        std::ranges::sort(images,counts);
+        for (auto& image : images) {
+            ArtworkChoice choice{image,wholeImage(owner,image,{}),{}};
+            const auto size=imageSize(owner,image);
+            if (auto asset=AssetPath::parse(image); asset && !size.isEmpty())
+                choice.drawing=animation::SpriteDefinition{std::move(*asset),{0,0,size.width,size.height},{}};
+            out.push_back(std::move(choice));
+        }
+        return out;
+    }
+    const auto view=store.find(owner,sheet);
+    if (!view) return out;
+    auto sprites=view->sprites; // Cells in grid order, then the sprites that were drawn by hand.
+    const auto manual=std::ranges::find_if(sprites,[](const auto& s){return s.grid<0;});
+    std::stable_sort(manual,sprites.end(),[](const auto& a,const auto& b){return counts(a.name,b.name);});
+    for (const auto& sprite : sprites) {
+        ArtworkChoice choice{sprite.name,{},{}};
+        choice.art.sheet=sheet;
+        choice.art.sprite=sprite.name;
+        const auto* page=view->page(sprite.page);
+        if (sprite.source && sprite.defect.empty() && page && !page->size.isEmpty())
+            if (auto asset=AssetPath::parse(page->image)) choice.drawing=animation::SpriteDefinition{std::move(*asset),*sprite.source,sprite.pivot};
+        out.push_back(std::move(choice));
+    }
+    return out;
+}
+Artwork2D wholeImage(const Session& owner,const std::string& image,Vec2 fraction)
+{
+    const auto size=imageSize(owner,image);
+    Artwork2D out;
+    out.image=image;
+    out.pivot={float(size.width)*fraction.x,float(size.height)*fraction.y};
+    return out;
 }
 std::string Exposure::title() const
 {

@@ -1,6 +1,8 @@
 // Sprite animation editing in the editor core: the projection of unfinished and broken resources,
 // every AnimationEdit operation, and references from actors, rooms, interfaces, items and cursors.
 #include "Editor/Animations.h"
+#include "Editor/Thumbnail.h"
+#include "Editor/Timeline.h"
 #include "Core/Image/Image.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
@@ -606,4 +608,91 @@ SCHUIMM_TEST(Animations_ChecksAgreeWithTheRuntime)
     }
     CHECK(tried>1000 && valid>50 && valid<tried);
     t.doc->text=typical;
+}
+
+SCHUIMM_TEST(Animations_ArtworkChoices)
+{
+    Hero t;
+    for (const char* name : {"Art/walk_10.png","Art/walk_2.png","Art/walk_01.png"}) t.image(name,{4,6});
+    REQUIRE(t.s().refresh());
+    auto names=[](const std::vector<ArtworkChoice>& choices) {
+        Names_ out;
+        for (const auto& c : choices) out.push_back(c.name);
+        return out;
+    };
+    // Images in counting order, whole.
+    const auto images=artworkChoices(t.s(),*t.store,"");
+    CHECK(names(images)==(Names_{"Art/body.png","Art/extra.png","Art/face.png","Art/prop.png","Art/walk_01.png","Art/walk_2.png","Art/walk_10.png"}));
+    REQUIRE(images[6].drawing);
+    CHECK(images[6].drawing->source==(RectI{0,0,4,6}) && images[6].art.image=="Art/walk_10.png" && !images[6].art.source);
+    // Cells in the order of the grid, then the other sprites.
+    const auto body=artworkChoices(t.s(),*t.store,bodySheet);
+    CHECK(names(body)==(Names_{"walk_1","walk_2","turn"}));
+    CHECK(body[2].drawing && body[2].drawing->image.string()=="Art/extra.png" && body[2].art.sheet==bodySheet);
+    CHECK(artworkChoices(t.s(),*t.store,"Art/none.sprites.json").empty());
+    CHECK(wholeImage(t.s(),"Art/prop.png",{.5f,1}).pivot==(Vec2{15,20}));
+    // Every sprite of a spritesheet at once, in this order.
+    CHECK(t.apply([&](auto& e) {
+        std::vector<Artwork2D> art;
+        for (const auto& c : body) art.push_back(c.art);
+        return done(e.insert("idle",1,art,2));
+    }).empty());
+    CHECK(sprites(*t.view().clip("idle"))==(Names_{"prop.png:1","walk_1:2","walk_2:2","turn:2","prop.png:1"}));
+    // A sprite that cannot be read is listed but has no drawing.
+    REQUIRE(t.s().open(faceSheet));
+    REQUIRE(t.s().edit(faceSheet,R"({"version":1,"pages":{"p":"Art/gone.png"},"sprites":{"smile":{"page":"p","source":[0,0,8,8]}}})"));
+    const auto face=artworkChoices(t.s(),*t.store,faceSheet);
+    REQUIRE(face.size()==1);
+    CHECK(!face[0].drawing);
+}
+
+SCHUIMM_TEST(Animations_ResizedRectangle)
+{
+    const Extent2D image{32,16};
+    const RectI r{4,4,10,8};
+    CHECK(resized(r,1,1,3,2,image)==(RectI{4,4,13,10}));
+    CHECK(resized(r,-1,0,3,9,image)==(RectI{7,4,7,8}));
+    CHECK(resized(r,1,1,1000000,1000000,image)==(RectI{4,4,28,12}));
+    CHECK(resized(r,-1,-1,-1000000,-1000000,image)==(RectI{0,0,14,12}));
+    CHECK(resized(r,-1,-1,1000000,1000000,image)==(RectI{13,11,1,1}));
+    CHECK(resized(r,1,1,-1000000,-1000000,image)==(RectI{4,4,1,1}));
+}
+
+SCHUIMM_TEST(Animations_TimelineScale)
+{
+    TimelineScale scale;
+    scale.pixels=10;
+    CHECK(scale.x(3)==30 && scale.frame(45)==4.5);
+    scale.reveal(30,32,100,200); // Twenty frames fit.
+    CHECK(scale.left==12);
+    scale.reveal(5,40,100,200); // Both ends do not fit: the start wins.
+    CHECK(scale.left==5);
+    scale.left=99;
+    scale.clamp(100,200);
+    CHECK(scale.left==80);
+    scale.clamp(4,200); // A short clip starts at the left.
+    CHECK(scale.left==0);
+    scale.reveal(1e12,1e12+1,1000000000001ull,200);
+    CHECK(scale.x(1e12+1)==200);
+}
+
+SCHUIMM_TEST(Animations_Thumbnails)
+{
+    auto image=*Image::create({8,4});
+    for (int y=0;y<4;++y) for (int x=0;x<8;++x) {
+        const auto p=image.pixel(x,y);
+        p[0]=x<4 ? 200 : 100;
+        p[3]=x%2 ? 255 : 0; // Every other column is transparent, with a colour that must not show.
+        if (!(x%2)) p[1]=255;
+    }
+    const auto small=thumbnail(image,{0,0,8,4},2);
+    REQUIRE(small.size()==(Extent2D{2,1}));
+    CHECK(small.pixel(0,0)[0]==200 && small.pixel(1,0)[0]==100);
+    CHECK(small.pixel(0,0)[1]==0 && small.pixel(0,0)[3]==128);
+    // Small artwork is enlarged with hard pixels.
+    const auto large=thumbnail(image,{3,0,2,1},8);
+    REQUIRE(large.size()==(Extent2D{8,4}));
+    CHECK(large.pixel(3,3)[0]==200 && large.pixel(3,3)[3]==255 && large.pixel(4,0)[3]==0);
+    CHECK(thumbnail(image,{0,0,1,4},2).size()==(Extent2D{1,2}));
+    CHECK(thumbnail(image,{7,0,2,1},8).isEmpty() && thumbnail(image,{-1,0,2,1},8).isEmpty() && thumbnail(image,{0,0,0,1},8).isEmpty());
 }

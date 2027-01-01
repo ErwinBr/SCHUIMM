@@ -1,6 +1,7 @@
 #include "Artwork.h"
 #include "AnimationPanel.h"
 #include "AnimationDialogs.h"
+#include "ArtworkDialog.h"
 #include "Fields.h"
 #include "Properties.h"
 #include "ReferenceDialogs.h"
@@ -8,7 +9,10 @@
 
 namespace kit {
 namespace {
-constexpr float marginPixels = 24;
+constexpr float marginPixels = 24, handlePixels = 4, grabPixels = 7;
+constexpr Vec2 bottomCentre{.5f,1};
+std::string number(float value) { return utf8(wxString::Format("%g",double(value))); }
+int nearest(float value) { return int(std::lround(std::clamp(value,-1e6f,1e6f))); }
 std::string seconds(std::uint64_t frames, int fps)
 {
     return utf8(wxString::Format("%.3f s",double(frames)/double(fps)));
@@ -48,6 +52,32 @@ AnimationPanel::AnimationPanel(wxWindow* parent, Session& owner, std::shared_ptr
     canvas_=createCanvas(this,[this](Renderer2D& r) { return draw(r); },options);
     canvas_->SetName("Animation canvas");
     GetSizer()->Add(canvas_,1,wxEXPAND);
+    ExposureLane::Actions actions;
+    actions.pick=[this](Indices exposures,std::uint64_t frame) {
+        const auto* current=clip();
+        if (!current) return;
+        frame_=std::min(frame,current->length ? current->length-1 : 0);
+        choose(exposures.empty() ? Keys{current->key} : keysOf(exposures));
+    };
+    actions.move=[this](const Indices& exposures,int to) {
+        arrange([&](AnimationEdit& edit,const std::string& name) { return edit.move(name,exposures,to); });
+    };
+    actions.hold=[this](int exposure,int hold) { setHold({exposure},hold); };
+    actions.menu=[this] {
+        wxMenu popup;
+        menu(popup);
+        PopupMenu(&popup);
+        refresh();
+    };
+    actions.open=[this] {
+        const auto* one=single();
+        if (one && one->standalone()) editImage(true);
+        else openSprite();
+    };
+    actions.key=[this](wxKeyEvent& event) { key(event); };
+    actions.say=[this](const wxString& message) { if (message.empty()) showStatus(); else status_->SetLabelText(message); };
+    lane_=new ExposureLane(this,owner_,std::move(actions));
+    GetSizer()->Add(lane_,0,wxEXPAND);
     GetSizer()->Add(status_,0,wxALL | wxEXPAND,FromDIP(gap));
     bindInput();
     Bind(wxEVT_TIMER,[this](wxTimerEvent&) {
@@ -87,8 +117,12 @@ void AnimationPanel::suspend()
 }
 void AnimationPanel::cancel()
 {
-    panning_=false;
+    drag_=Drag::None;
+    crop_.reset();
+    pivot_.reset();
+    if (lane_) lane_->cancel();
     if (canvas_ && canvas_->HasCapture()) canvas_->ReleaseMouse();
+    if (canvas_) canvas_->Refresh(false);
 }
 
 void AnimationPanel::controls()
@@ -115,6 +149,10 @@ void AnimationPanel::controls()
     originButton_->SetToolTip("Show the point on which every drawing places its pivot");
     originButton_->Bind(wxEVT_TOGGLEBUTTON,[this](wxCommandEvent&) { origin_=originButton_->GetValue(); refresh(); });
     place(bar_,originButton_);
+    editButton_=textToggle(this,"Edit Image",*reference);
+    editButton_->SetToolTip("Edit the rectangle and pivot of an exposure that shows a PNG image directly");
+    editButton_->Bind(wxEVT_TOGGLEBUTTON,[this](wxCommandEvent&) { editImage(editButton_->GetValue()); });
+    place(bar_,editButton_);
     moreView_=compactButton(this,"...","More view controls");
     moreView_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
         wxMenu popup;
@@ -167,12 +205,54 @@ void AnimationPanel::follow()
     const auto before=clip_;
     if (const auto* owner=view_.owner(primary())) clip_=owner->name;
     else if (!view_.clip(clip_)) clip_=view_.clips.empty() ? "" : view_.clips.front().name;
-    if (clip_!=before) { fit_=true; fitView(); }
+    if (clip_!=before) frame_=0;
+    const auto* current=clip();
+    frame_=current && current->length ? std::min(frame_,current->length-1) : 0;
+    // The canvas shows a selected exposure.
+    const auto wanted=chosen();
+    if (current && !wanted.empty() && !wanted.contains(current->at(frame_)->index))
+        frame_=current->exposures[std::size_t(*wanted.begin())].start;
+    // An edit keeps the view. Another clip or image gets a new one.
+    if (const auto image=edited() ? edited()->image : std::string{}; clip_!=before || image!=framed_) {
+        framed_=image;
+        fit_=true;
+        fitView();
+    }
+    if (lane_) { showLane(); lane_->reveal(wanted); }
 }
+Indices AnimationPanel::chosen() const
+{
+    Indices out;
+    for (const auto& key : selected_) if (const auto* exposure=view_.exposure(key)) out.insert(exposure->index);
+    return out;
+}
+Keys AnimationPanel::keysOf(const Indices& exposures) const
+{
+    Keys out;
+    for (int i : exposures) out.insert(clipKey(clip_)+"/frames/"+std::to_string(i));
+    return out;
+}
+const Exposure* AnimationPanel::single() const { return selected_.size()==1 ? view_.exposure(primary()) : nullptr; }
+const Exposure* AnimationPanel::edited() const
+{
+    const auto* one=editing_ ? single() : nullptr;
+    return one && one->standalone() && !imageSize(one->image).isEmpty() ? one : nullptr;
+}
+Extent2D AnimationPanel::imageSize(const std::string& image) const
+{
+    const auto it=owner_.index().find(image);
+    return it==owner_.index().end() || it->second.kind!=Kind::Image ? Extent2D{} : it->second.dimensions;
+}
+RectI AnimationPanel::crop(const Exposure& exposure) const
+{
+    const auto size=imageSize(exposure.image);
+    return crop_ ? *crop_ : exposure.source.value_or(RectI{0,0,size.width,size.height});
+}
+void AnimationPanel::showLane() { lane_->show(clip(),chosen(),frame_,canModifyEntries()); }
 void AnimationPanel::select(const std::string& key, bool)
 {
     cancel();
-    selected_=tree_.find(key) ? Keys{key} : Keys{};
+    selected_=known(key) ? Keys{key} : Keys{};
     follow();
     refresh();
 }
@@ -186,6 +266,9 @@ void AnimationPanel::choose(Keys keys)
 bool AnimationPanel::navigateGeometry(const std::string& pointer)
 {
     std::string best;
+    // Problems of an exposure lead to that exposure.
+    if (const auto at=pointer.find("/frames/"); at!=pointer.npos)
+        if (const auto* exposure=view_.exposure(pointer.substr(0,pointer.find('/',at+8)))) { choose({exposure->key}); return true; }
     for (const auto& row : tree_.rows)
         if ((pointer==row.key || pointer.starts_with(row.key+"/")) && row.key.size()>best.size()) best=row.key;
     if (best.empty()) return false;
@@ -212,6 +295,16 @@ Keys AnimationPanel::reconciled(const Animation& next) const
     Keys out;
     for (const auto& key : selected_) {
         if (key==animationAliases) { if (!next.aliases.empty()) out.insert(key); continue; }
+        if (const auto* exposure=view_.exposure(key)) {
+            // Exposures have no names. Their places only mean something while none came or went.
+            const auto* old=view_.owner(key);
+            const auto now=follow(view_.clips,next.clips,old->key);
+            const auto* same=now.empty() ? nullptr : next.owner(now);
+            if (!same) continue;
+            if (same->exposures.size()==old->exposures.size()) out.insert(same->exposures[std::size_t(exposure->index)].key);
+            else return {same->key};
+            continue;
+        }
         for (const auto& now : {follow(view_.clips,next.clips,key),follow(view_.aliases,next.aliases,key)})
             if (!now.empty()) out.insert(now);
     }
@@ -232,6 +325,7 @@ void AnimationPanel::sync(bool readOnly)
             // A clip that was renamed stays on the canvas, also while something else is selected.
             if (!next.clip(clip_) && next.clips.size()==view_.clips.size())
                 for (const auto& entry : next.clips) if (!view_.clip(entry.name)) { clip_=entry.name; break; }
+            lane_->show(nullptr,{},0,false); // It refers to the old clip.
             view_=std::move(next);
             tree_=animationTree(view_);
             shown_=revision;
@@ -251,7 +345,7 @@ float AnimationPanel::dip(float value) const
 const Exposure* AnimationPanel::shown() const
 {
     const auto* current=clip();
-    return current ? current->at(0) : nullptr;
+    return current ? current->at(frame_) : nullptr;
 }
 // Every drawing of the clip fits, so that the view does not move from one to the next.
 void AnimationPanel::fitView()
@@ -259,7 +353,15 @@ void AnimationPanel::fitView()
     if (!canvas_ || camera_.extent==Vec2{}) return;
     Vec2 low{},high{};
     bool any=false;
-    if (const auto* current=clip()) for (const auto& exposure : current->exposures) if (const auto& drawing=exposure.drawing) {
+    if (const auto* one=edited()) {
+        // The pivot may lie outside the image.
+        const auto size=imageSize(one->image);
+        const auto r=crop(*one);
+        const Vec2 at{float(r.x)+one->pivot.x,float(r.y)+one->pivot.y};
+        low={std::min(0.f,at.x),std::min(0.f,at.y)};
+        high={std::max(float(size.width),at.x),std::max(float(size.height),at.y)};
+        any=true;
+    } else if (const auto* current=clip()) for (const auto& exposure : current->exposures) if (const auto& drawing=exposure.drawing) {
         const Vec2 a{-drawing->pivot.x,-drawing->pivot.y};
         const Vec2 b=a+Vec2{float(drawing->source.width),float(drawing->source.height)};
         low={std::min(low.x,a.x),std::min(low.y,a.y)};
@@ -275,7 +377,12 @@ Status AnimationPanel::draw(Renderer2D& r)
     r.clear(ink(Role::Canvas));
     if (suspended_ || !doc_->model.supported || shown_!=sourceRevision(doc_->text)) return {};
     const auto* exposure=shown();
-    const auto* drawing=exposure && exposure->drawing ? &*exposure->drawing : nullptr;
+    const auto* whole=edited();
+    std::optional<animation::SpriteDefinition> drawing;
+    if (whole) {
+        const auto size=imageSize(whole->image);
+        if (auto asset=AssetPath::parse(whole->image)) drawing=animation::SpriteDefinition{std::move(*asset),{0,0,size.width,size.height},{}};
+    } else if (exposure) drawing=exposure->drawing;
     // The artwork cache keeps its limits and revisions for a scene of images.
     Scene scene;
     if (drawing) {
@@ -305,8 +412,28 @@ Status AnimationPanel::draw(Renderer2D& r)
             drawn_=name;
         }
     }
-    if (origin_ && clip()) pivotMarker(r,camera.apply({}),dip(8),dip(1.5f),false);
+    if (!whole) {
+        if (origin_ && clip()) pivotMarker(r,camera.apply({}),dip(8),dip(1.5f),false);
+        return {};
+    }
+    const auto area=crop(*whole);
+    const Vec2 corner{float(area.x),float(area.y)};
+    const auto a=camera.apply(corner),b=camera.apply(corner+Vec2{float(area.width),float(area.height)});
+    for (const auto& [width,role] : {std::pair{3.f,Role::Canvas},std::pair{1.5f,Role::Selection}})
+        outline(r,{a,Vec2{b.x,a.y},b,Vec2{a.x,b.y}},dip(width),ink(role));
+    for (const auto& h : handles()) handleBox(r,camera.apply(h.point),dip(handlePixels),dip(1),ink(Role::Selection));
+    pivotMarker(r,camera.apply(corner+pivot_.value_or(whole->pivot)),dip(8),dip(1.5f),pivotHot_ || drag_==Drag::Pivot);
     return {};
+}
+std::vector<AnimationPanel::Handle> AnimationPanel::handles() const
+{
+    std::vector<Handle> out;
+    const auto* one=edited();
+    if (!one || !canModifyEntries()) return out;
+    const auto r=crop(*one);
+    for (int y=-1;y<=1;++y) for (int x=-1;x<=1;++x) if (x || y)
+        out.push_back({{float(r.x)+float(r.width)*float(x+1)*.5f,float(r.y)+float(r.height)*float(y+1)*.5f},x,y});
+    return out;
 }
 wxString AnimationPanel::describe(const std::string& key) const
 {
@@ -314,6 +441,11 @@ wxString AnimationPanel::describe(const std::string& key) const
     if (key==animationAliases) return "The spritesheets that the clips of this animation use.";
     if (const auto* entry=alias(key))
         return text(entry->name+"    "+entry->path+"    Used by "+counted(entry->uses,"exposure","exposures"))+problem(entry->defect);
+    if (const auto* e=view_.exposure(key)) {
+        auto out=text(e->title()+"    Exposure "+std::to_string(e->index+1)+"    Hold "+std::to_string(e->hold)+"    From frame "+std::to_string(e->start));
+        if (e->drawing) out+=text("    Pivot "+number(e->drawing->pivot.x)+", "+number(e->drawing->pivot.y));
+        return out+problem(e->defect);
+    }
     const auto* entry=view_.owner(key);
     if (!entry) return {};
     auto out=text(entry->name);
@@ -330,11 +462,18 @@ void AnimationPanel::showStatus()
     wxString out;
     if (failed_) out=text("Design unavailable. "+failure_);
     else if (!view_.readable) out="Repair this animation in JSON.";
-    else if (!selected_.empty()) out=describe(primary());
+    else if (crop_) out=wxString::Format("%d, %d    %d x %d",crop_->x,crop_->y,crop_->width,crop_->height);
+    else if (pivot_) out=text("Pivot "+number(pivot_->x)+", "+number(pivot_->y));
+    else if (selected_.size()>1) {
+        std::uint64_t held=0;
+        for (int i : chosen()) held+=current->exposures[std::size_t(i)].hold;
+        out=wxString::Format("%zu exposures",selected_.size())+text(", "+counted(held,"timeline frame","timeline frames"));
+    } else if (!selected_.empty()) out=describe(primary());
     else if (!current) out="Add a clip to start.";
     else out=describe(current->key);
     if (!failed_ && exposure) {
-        if (!exposure->drawing) out+="    "+text(exposure->defect.empty() ? "The drawing of "+exposure->title()+" is unavailable." : exposure->defect);
+        if (!exposure->drawing && (exposure->defect.empty() || single()!=exposure)) out+="    "+text(exposure->defect.empty() ? "The drawing of "+exposure->title()+" is unavailable." : exposure->defect);
+        else if (!exposure->drawing) {} // Described already.
         else if (const auto image=exposure->drawing->image.string(); art_->blockedImages.contains(image))
             out+="    The image exceeds the 256 MiB preview budget.";
         else if (const auto asset=art_->assets.find(image); asset!=art_->assets.end() && !asset->second.error.empty())
@@ -344,13 +483,18 @@ void AnimationPanel::showStatus()
 }
 wxString AnimationPanel::properties() const
 {
-    const auto info=describe(nodeKey());
+    const auto info=describe(primary());
     return info.empty() ? text(doc_->path) : info;
 }
 void AnimationPanel::refresh()
 {
     if (!canvas_ || !status_) return;
     originButton_->SetValue(origin_);
+    originButton_->Enable(!edited());
+    const auto* one=single();
+    editButton_->SetValue(edited()!=nullptr);
+    editButton_->Enable(one && one->standalone() && !imageSize(one->image).isEmpty());
+    showLane();
     wxArrayString names;
     int active=wxNOT_FOUND;
     for (const auto& entry : view_.clips) {
@@ -396,44 +540,124 @@ void AnimationPanel::bindInput()
     canvas_->Bind(wxEVT_LEFT_DOWN,&AnimationPanel::down,this);
     canvas_->Bind(wxEVT_MIDDLE_DOWN,&AnimationPanel::down,this);
     canvas_->Bind(wxEVT_MOTION,&AnimationPanel::motion,this);
-    for (const auto& type : {wxEVT_LEFT_UP,wxEVT_MIDDLE_UP}) canvas_->Bind(type,[this](wxMouseEvent&) { cancel(); });
+    for (const auto& type : {wxEVT_LEFT_UP,wxEVT_MIDDLE_UP}) canvas_->Bind(type,[this](wxMouseEvent& e) { motion(e); up(); });
+    canvas_->Bind(wxEVT_LEAVE_WINDOW,[this](wxMouseEvent& e) {
+        if (drag_==Drag::None) { hot_.reset(); pivotHot_=false; canvas_->Refresh(false); }
+        e.Skip();
+    });
     canvas_->Bind(wxEVT_KEY_DOWN,&AnimationPanel::key,this);
     canvas_->Bind(wxEVT_KILL_FOCUS,[this](wxFocusEvent& e) { cancel(); e.Skip(); });
     canvas_->Bind(wxEVT_MOUSE_CAPTURE_LOST,[this](wxMouseCaptureLostEvent&) { cancel(); });
     canvas_->Bind(wxEVT_MOUSEWHEEL,[this](wxMouseEvent& e) {
         const auto cursor=canvasPoint(*canvas_,e.GetPosition());
-        if (panning_ || !cursor || !wheelNavigation(e,camera_,*cursor,dip(1))) return;
+        if (drag_!=Drag::None || !cursor || !wheelNavigation(e,camera_,*cursor,dip(1))) return;
         fit_=false;
         refresh();
     });
     canvas_->Bind(wxEVT_MAGNIFY,[this](wxMouseEvent& e) {
         const auto cursor=canvasPoint(*canvas_,e.GetPosition());
-        if (panning_ || !cursor) return;
+        if (drag_!=Drag::None || !cursor) return;
         fit_=false;
         camera_.magnify(std::max(.1f,1+e.GetMagnification()),*cursor);
         refresh();
     });
 }
+void AnimationPanel::editImage(bool on)
+{
+    cancel();
+    editing_=on;
+    follow();
+    refresh();
+}
+void AnimationPanel::hover(wxPoint point)
+{
+    const auto before=std::pair{pivotHot_,hot_.has_value()};
+    hot_.reset();
+    pivotHot_=false;
+    wxStockCursor cursor=wxCURSOR_ARROW;
+    const auto* one=edited();
+    const auto at=canvasPoint(*canvas_,point);
+    if (one && at && canModifyEntries()) {
+        const auto camera=camera_.view();
+        const auto r=crop(*one);
+        pivotHot_=length(camera.apply(Vec2{float(r.x),float(r.y)}+one->pivot)-*at)<=double(dip(grabPixels));
+        double best=double(dip(grabPixels));
+        // The pivot wins within its marker, also in a corner.
+        if (!pivotHot_) for (const auto& h : handles())
+            if (const double d=length(camera.apply(h.point)-*at); d<=best) { best=d; hot_=h; }
+        if (pivotHot_) cursor=wxCURSOR_CROSS;
+        else if (hot_) cursor=!hot_->y ? wxCURSOR_SIZEWE : !hot_->x ? wxCURSOR_SIZENS : hot_->x==hot_->y ? wxCURSOR_SIZENWSE : wxCURSOR_SIZENESW;
+    }
+    canvas_->SetCursor(wxCursor(cursor));
+    if (before!=std::pair{pivotHot_,hot_.has_value()}) canvas_->Refresh(false);
+}
 void AnimationPanel::down(wxMouseEvent& event)
 {
     canvas_->SetFocus();
     const auto cursor=canvasPoint(*canvas_,event.GetPosition());
-    if (failed_ || panning_ || !cursor) return;
+    if (failed_ || drag_!=Drag::None || !cursor || shown_!=sourceRevision(doc_->text)) return;
+    hover(event.GetPosition());
     grabbed_=*cursor;
-    panning_=true;
+    start_=camera_.document(*cursor);
+    drag_=Drag::Pan;
+    if (const auto* one=edited(); one && canModifyEntries() && event.LeftDown()) {
+        const auto r=crop(*one);
+        const auto size=imageSize(one->image);
+        if (pivotHot_) drag_=Drag::Pivot;
+        else if (hot_) { drag_=Drag::Resize; grip_=*hot_; }
+        // A rectangle that covers the image cannot move. The view does instead.
+        else if (Extent2D{r.width,r.height}!=size && start_.x>=float(r.x) && start_.y>=float(r.y) &&
+                 start_.x<float(r.x+r.width) && start_.y<float(r.y+r.height)) drag_=Drag::Move;
+    }
     canvas_->CaptureMouse();
 }
 void AnimationPanel::motion(wxMouseEvent& event)
 {
-    if (!panning_) return;
+    if (drag_==Drag::None) { hover(event.GetPosition()); return; }
     const auto cursor=canvasPoint(*canvas_,event.GetPosition());
-    if (!cursor) { cancel(); return; }
-    if (*cursor==grabbed_) return;
-    fit_=false;
-    camera_.pan(*cursor-grabbed_);
-    grabbed_=*cursor;
+    const auto* one=edited();
+    if (!cursor || (drag_!=Drag::Pan && (!one || shown_!=sourceRevision(doc_->text)))) { cancel(); return; }
+    const auto at=camera_.document(*cursor);
+    if (drag_==Drag::Pan) {
+        if (*cursor==grabbed_) return;
+        fit_=false;
+        camera_.pan(*cursor-grabbed_);
+        grabbed_=*cursor;
+    } else if (drag_==Drag::Pivot) {
+        // Whole pixel edges. Shift allows the middle of a pixel.
+        const float steps=event.ShiftDown() ? 2.f : 1.f;
+        const auto moved=one->pivot+(at-start_);
+        pivot_=at==start_ ? one->pivot : Vec2{std::round(moved.x*steps)/steps,std::round(moved.y*steps)/steps};
+    } else {
+        const auto size=imageSize(one->image);
+        auto r=one->source.value_or(RectI{0,0,size.width,size.height});
+        const int dx=nearest(at.x-start_.x),dy=nearest(at.y-start_.y);
+        if (drag_==Drag::Resize) crop_=dx || dy ? resized(r,grip_.x,grip_.y,dx,dy,size) : r;
+        else {
+            r.x=std::clamp(r.x+dx,0,std::max(0,size.width-r.width));
+            r.y=std::clamp(r.y+dy,0,std::max(0,size.height-r.height));
+            crop_=r;
+        }
+    }
+    showStatus();
     canvas_->Refresh(false);
 }
+void AnimationPanel::up()
+{
+    const auto* one=edited();
+    const auto area=crop_;
+    const auto pivot=pivot_;
+    const bool edit=one && drag_!=Drag::Pan && drag_!=Drag::None;
+    cancel();
+    if (!edit) return;
+    const int index=one->index;
+    const auto name=clip_;
+    if (pivot && *pivot!=one->pivot) apply([&](AnimationEdit& e) { return e.setPivot(name,{index},pivot->x,pivot->y); });
+    else if (const auto size=imageSize(one->image); area && *area!=one->source.value_or(RectI{0,0,size.width,size.height}))
+        apply([&](AnimationEdit& e) { return e.setSource(name,index,*area); });
+    refresh();
+}
+// From Project Explorer, whose row is the clip also while exposures are selected.
 bool AnimationPanel::treeKey(int key, bool command)
 {
     if (selected_.empty()) return false;
@@ -446,9 +670,44 @@ bool AnimationPanel::treeKey(int key, bool command)
 void AnimationPanel::key(wxKeyEvent& event)
 {
     const auto k=event.GetKeyCode();
+    const auto* current=clip();
+    const auto exposures=chosen();
     if (k==WXK_ESCAPE) {
-        if (panning_) cancel();
-        else choose({});
+        if (drag_!=Drag::None) { cancel(); showStatus(); }
+        else choose(exposures.empty() ? Keys{} : Keys{current->key});
+        return;
+    }
+    if (drag_!=Drag::None) { event.Skip(); return; }
+    const bool writable=canModifyEntries();
+    // On the strip the arrows always select.
+    if (edited() && event.GetEventObject()!=lane_ && !event.CmdDown() && !event.AltDown() && (k==WXK_LEFT || k==WXK_RIGHT || k==WXK_UP || k==WXK_DOWN)) {
+        const float by=event.ShiftDown() ? 10.f : 1.f;
+        nudge({k==WXK_LEFT ? -by : k==WXK_RIGHT ? by : 0.f,k==WXK_UP ? -by : k==WXK_DOWN ? by : 0.f});
+        return;
+    }
+    if (current && !current->exposures.empty() && !event.CmdDown() && (k==WXK_LEFT || k==WXK_RIGHT || k==WXK_HOME || k==WXK_END)) {
+        const bool back=k==WXK_LEFT || k==WXK_HOME;
+        if (event.AltDown()) { if (writable) moveBy(back ? -1 : 1); return; }
+        const int last=int(current->exposures.size())-1;
+        const int from=exposures.empty() ? (back ? 1 : -1) : back ? *exposures.begin() : *exposures.rbegin();
+        const int to=k==WXK_HOME ? 0 : k==WXK_END ? last : std::clamp(from+(back ? -1 : 1),0,last);
+        // Shift adds everything in between.
+        Indices next{to};
+        if (event.ShiftDown()) {
+            next=exposures;
+            for (int i=std::min(from,to);i<=std::max(from,to);++i) if (i>=0 && i<=last) next.insert(i);
+        }
+        frame_=current->exposures[std::size_t(to)].start;
+        choose(keysOf(next));
+        return;
+    }
+    if (!exposures.empty()) {
+        if (k==WXK_DELETE || k==WXK_BACK) { if (writable) removeExposures(); return; }
+        if (event.CmdDown() && k=='D') {
+            arrange([&](AnimationEdit& edit,const std::string& name) { return edit.duplicate(name,exposures); });
+            return;
+        }
+        event.Skip();
         return;
     }
     if (!treeKey(k,event.CmdDown())) event.Skip();
@@ -459,7 +718,7 @@ void AnimationPanel::warn(const std::string& message)
 {
     wxMessageBox(text(message),clipWords.title,wxOK | wxICON_WARNING,this);
 }
-bool AnimationPanel::apply(const Change& change, std::optional<Keys> next)
+bool AnimationPanel::apply(const Change& change, const std::optional<Keys>& next)
 {
     if (!canModifyEntries()) return false;
     AnimationEdit edit(owner_,doc_,sheets_);
@@ -475,14 +734,117 @@ bool AnimationPanel::apply(const Change& change, std::optional<Keys> next)
     owner_.validate();
     sync(readOnly_);
     if (next) {
-        std::erase_if(*next,[&](const auto& key) { return !tree_.find(key); });
-        selected_=std::move(*next);
+        selected_=*next;
+        std::erase_if(selected_,[&](const auto& key) { return !known(key); });
         follow();
         refresh();
     }
     ++generation_;
     changed_();
     picked_();
+    return true;
+}
+bool AnimationPanel::arrange(const std::function<Result<Indices>(AnimationEdit&,const std::string&)>& change)
+{
+    const auto name=clip_;
+    std::optional<Keys> next;
+    return apply([&](AnimationEdit& edit)->Status {
+        auto placed=change(edit,name);
+        if (!placed) return std::unexpected(placed.error());
+        next=keysOf(*placed);
+        return {};
+    },next);
+}
+int AnimationPanel::insertion() const
+{
+    const auto exposures=chosen();
+    const auto* current=clip();
+    return !exposures.empty() ? *exposures.rbegin()+1 : current ? int(current->exposures.size()) : 0;
+}
+bool AnimationPanel::insert(const std::vector<Artwork2D>& artwork, int at, int hold)
+{
+    return arrange([&](AnimationEdit& edit,const std::string& name) { return edit.insert(name,at,artwork,hold); });
+}
+void AnimationPanel::addArtwork(const std::string& start, int at)
+{
+    if (!canModifyEntries() || !clip()) return;
+    std::vector<std::string> used;
+    for (const auto& entry : view_.aliases) used.push_back(entry.path);
+    // Continue with the artwork of the exposure before it.
+    const auto& exposures=clip()->exposures;
+    const int before=(at<0 ? insertion() : at)-1;
+    const auto* one=before>=0 ? &exposures[std::size_t(before)] : nullptr;
+    const auto artwork=chooseArtwork(this,owner_,*sheets_,!start.empty() ? start : one ? (one->standalone() ? one->image : one->sheet) : "",used,true);
+    if (artwork) insert(artwork->items,at<0 ? insertion() : at,artwork->hold);
+}
+void AnimationPanel::replaceArtwork()
+{
+    const auto exposures=chosen();
+    if (!canModifyEntries() || exposures.empty()) return;
+    std::vector<std::string> used;
+    for (const auto& entry : view_.aliases) used.push_back(entry.path);
+    const auto& first=clip()->exposures[std::size_t(*exposures.begin())];
+    const auto artwork=chooseArtwork(this,owner_,*sheets_,first.standalone() ? first.image : first.sheet,used,false);
+    if (artwork && !artwork->items.empty())
+        apply([&,name=clip_](AnimationEdit& edit) { return edit.replaceArtwork(name,exposures,artwork->items.front()); });
+}
+void AnimationPanel::removeExposures()
+{
+    const auto exposures=chosen();
+    if (exposures.empty()) return;
+    // The exposure that takes the place of the first one, or else the last one that is left.
+    const int left=int(clip()->exposures.size()-exposures.size());
+    const auto next=left ? keysOf({std::min(*exposures.begin(),left-1)}) : Keys{clip()->key};
+    apply([&,name=clip_](AnimationEdit& edit) { return edit.remove(name,exposures); },next);
+}
+void AnimationPanel::setHold(const Indices& exposures, int hold)
+{
+    apply([&,name=clip_](AnimationEdit& edit) { return edit.setHold(name,exposures,hold); },keysOf(exposures));
+}
+void AnimationPanel::moveBy(int step)
+{
+    const auto exposures=chosen();
+    if (exposures.empty()) return;
+    const int to=step<0 ? *exposures.begin()-1 : *exposures.rbegin()+2;
+    if (to<0 || to>int(clip()->exposures.size())) return;
+    arrange([&](AnimationEdit& edit,const std::string& name) { return edit.move(name,exposures,to); });
+}
+void AnimationPanel::nudge(Vec2 step)
+{
+    const auto* one=edited();
+    if (!one) return;
+    const auto at=one->pivot+step;
+    apply([&,name=clip_,index=one->index](AnimationEdit& edit) { return edit.setPivot(name,{index},at.x,at.y); });
+}
+void AnimationPanel::openSprite()
+{
+    const auto* one=single();
+    if (!one || one->sheet.empty() || !openPart) return;
+    const auto sheet=sheets_->find(owner_,one->sheet);
+    const auto* sprite=sheet ? sheet->named(one->sprite) : nullptr;
+    openPart(one->sheet,sprite ? sprite->key : "");
+}
+void AnimationPanel::transfer(bool paste)
+{
+    if (!copiedExposures) return;
+    if (!paste) {
+        if (chosen().empty()) return;
+        auto copied=copyExposures(owner_,doc_->path,clip_,chosen());
+        if (copied) *copiedExposures=std::move(*copied);
+        else warn(copied.error().message);
+    } else if (canModifyEntries() && clip() && !copiedExposures->items.empty()) {
+        const auto copied=*copiedExposures;
+        arrange([&,at=insertion()](AnimationEdit& edit,const std::string& name) { return edit.paste(name,at,copied); });
+    }
+    refresh();
+}
+bool AnimationPanel::selectAll()
+{
+    const auto* current=clip();
+    if (!current || current->exposures.empty()) return false;
+    Keys all;
+    for (const auto& exposure : current->exposures) all.insert(exposure.key);
+    choose(std::move(all));
     return true;
 }
 void AnimationPanel::addClip()
@@ -569,6 +931,47 @@ Commands AnimationPanel::commands()
     const auto key=primary();
     const auto* sheet=alias(key);
     const auto* owner=view_.owner(key);
+    const auto picked=chosen();
+    const auto* current=clip();
+    if (!picked.empty()) {
+        // A command reads the selection when it runs.
+        const auto* one=single();
+        const bool own=std::ranges::all_of(picked,[&](int i) { return current->exposures[std::size_t(i)].standalone(); });
+        add("Add Artwork...","artwork",[this] { addArtwork(); });
+        add("Replace Artwork...","artwork",[this] { replaceArtwork(); });
+        if (one && !one->sheet.empty()) out.push_back({"Edit Sprite",[this] { openSprite(); },owner_.index().contains(one->sheet),"artwork"});
+        add("Duplicate","exposure",[this] {
+            arrange([&](AnimationEdit& edit,const std::string& name) { return edit.duplicate(name,chosen()); });
+        });
+        add("Split","exposure",[this] {
+            arrange([&](AnimationEdit& edit,const std::string& name) { return edit.split(name,std::uint32_t(frame_)); });
+        });
+        // Splitting needs a place inside the exposure on the canvas.
+        const auto* now=current->at(frame_);
+        out.back().enabled=writable && picked.contains(now->index) && frame_>now->start;
+        add("Move Earlier","exposure",[this] { moveBy(-1); });
+        out.back().enabled=writable && *picked.begin()>0;
+        add("Move Later","exposure",[this] { moveBy(1); });
+        out.back().enabled=writable && *picked.rbegin()+1<int(current->exposures.size());
+        add("Remove","exposure",[this] { removeExposures(); });
+        out.push_back({"Copy",[this] { transfer(false); },true,"clipboard"});
+        add("Paste","clipboard",[this] { transfer(true); });
+        out.back().enabled=writable && copiedExposures && !copiedExposures->items.empty();
+        if (own) {
+            for (const auto& [label,fraction] : {std::pair{"Pivot Top Left",Vec2{0,0}},std::pair{"Pivot Centre",Vec2{.5f,.5f}},
+                                                 std::pair{"Pivot Bottom Centre",bottomCentre}})
+                add(label,"pivot",[this,at=fraction] { apply([&](AnimationEdit& edit) { return edit.presetPivot(clip_,chosen(),at); }); });
+            if (one && one->source) add("Use Whole Image","pivot",[this] {
+                if (const auto* only=single()) apply([&,index=only->index](AnimationEdit& edit) { return edit.setSource(clip_,index,{}); });
+            });
+        }
+        out.push_back({"Select Clip",[this,k=current->key] { choose({k}); },true,"view"});
+        return out;
+    }
+    if (current && !sheet) {
+        add("Add Artwork...","artwork",[this] { addArtwork(); });
+        if (copiedExposures && !copiedExposures->items.empty()) add("Paste","artwork",[this] { transfer(true); });
+    }
     add("Add Clip...","add",[this] { addClip(); });
     add("Add Spritesheet...","add",[this] { addSheet(); });
     if (owner || sheet) add("Rename...","entry",[this] { renameEntry(); });
@@ -595,15 +998,104 @@ void AnimationPanel::menu(wxMenu& target, std::string)
 }
 bool AnimationPanel::drop(const std::string& path, wxPoint screen, std::uint64_t revision)
 {
-    const auto client=canvas_->ScreenToClient(screen);
-    if (!canvas_->IsShownOnScreen() || !canvas_->GetClientRect().Contains(client)) return false;
-    if (classify(path)!=Kind::Sheet) warn("Drop a spritesheet to add it to this animation.");
+    auto over=[&](wxWindow* window) {
+        return window->IsShownOnScreen() && window->GetClientRect().Contains(window->ScreenToClient(screen));
+    };
+    const bool lane=over(lane_);
+    if (!lane && !over(canvas_)) return false;
+    const auto kind=classify(path);
+    if (kind!=Kind::Sheet && kind!=Kind::Image) warn("Drop a spritesheet or a PNG image.");
     else if (!canModifyEntries() || revision!=owner_.revision()) warn("Drop unavailable. Refresh the project and try again.");
-    else addSheet(path);
+    else if (!clip()) {
+        if (kind==Kind::Sheet) addSheet(path);
+        else warn("Add a clip first.");
+    } else {
+        const int at=lane ? lane_->boundary(lane_->ScreenToClient(screen)) : insertion();
+        if (kind==Kind::Sheet) addArtwork(path,at);
+        else insert({wholeImage(owner_,path,bottomCentre)},at,1);
+    }
     return true;
 }
 
 // --- Properties -----------------------------------------------------------------------------
+void AnimationPanel::inspectExposures(Inspector& form, const Fixed& fixed, const Indices& picked) const
+{
+    const auto& exposures=clip()->exposures;
+    const auto& first=exposures[std::size_t(*picked.begin())];
+    const bool one=picked.size()==1;
+    const bool own=std::ranges::all_of(picked,[&](int i) { return exposures[std::size_t(i)].standalone(); });
+    // Values that cannot be used are shown as they are written.
+    auto written=[&](const Exposure& e,const char* name,std::size_t i,const std::string& value) {
+        const auto* part=view_.part(e.key+name,i);
+        return part ? part->text : value;
+    };
+    auto field=[&](const char* name,const wxString& label,const std::function<std::string(const Exposure&)>& read) {
+        const auto value=read(first);
+        const bool mixed=std::ranges::any_of(picked,[&](int i) { return read(exposures[std::size_t(i)])!=value; });
+        form.defaults[name]="Missing";
+        form.input(name,label,mixed ? "" : value,true,mixed);
+    };
+    form.heading(one ? wxString("Exposure") : wxString::Format("%zu exposures",picked.size()));
+    if (one) {
+        if (own) form.choice("image","Image",owner_.choices(Kind::Image),first.image);
+        else {
+            fixed("sprite","Sprite",text(first.sprite));
+            fixed("from","Spritesheet",text(first.alias));
+        }
+    }
+    field("hold","Hold",[&](const Exposure& e) { return written(e,"/hold",0,std::to_string(e.hold)); });
+    if (one) {
+        fixed("start","Starts at frame",text(std::to_string(first.start)));
+        if (!first.defect.empty()) fixed("problem","Problem",text(first.defect));
+    }
+    if (own && one) {
+        const auto r=crop(first);
+        form.heading("Source rectangle");
+        std::size_t i=0;
+        for (const auto& [name,label,value] : {std::tuple{"x","X",r.x},std::tuple{"y","Y",r.y},std::tuple{"w","Width",r.width},std::tuple{"h","Height",r.height}})
+            field(name,label,[&,at=i++,n=value](const Exposure& e) { return written(e,"/source",at,std::to_string(n)); });
+    }
+    if (own) {
+        form.heading("Pivot");
+        field("px","Pivot X",[&](const Exposure& e) { return written(e,"/pivot",0,number(e.pivot.x)); });
+        field("py","Pivot Y",[&](const Exposure& e) { return written(e,"/pivot",1,number(e.pivot.y)); });
+        form.defaults["preset"]="Choose...";
+        form.choice("preset","Pivot preset",{"Top left","Centre","Bottom centre"});
+    } else if (one && first.drawing) {
+        // Shared by everything that uses the sprite. Edit Sprite opens it.
+        const auto& d=*first.drawing;
+        form.heading("Shared sprite");
+        fixed("area","Rectangle",wxString::Format("%d, %d    %d x %d",d.source.x,d.source.y,d.source.width,d.source.height));
+        fixed("pivot","Pivot",text(number(d.pivot.x)+", "+number(d.pivot.y)));
+    }
+}
+bool AnimationPanel::changeExposures(const std::string& name, const Json& value)
+{
+    const auto picked=chosen();
+    if (picked.empty()) return false;
+    const auto word=value.is_string() ? value.get<std::string>() : std::string{};
+    const double n=value.is_number() ? value.get<double>() : std::nan("");
+    const bool whole=std::isfinite(n) && n==std::floor(n) && std::abs(n)<=double(animation::maxClipLength);
+    static const std::map<std::string,std::size_t> places{{"x",0},{"y",1},{"w",2},{"h",3}};
+    if (name=="image") {
+        if (!word.empty()) apply([&](AnimationEdit& edit) { return edit.setImage(clip_,picked,word); });
+    } else if (name=="preset") {
+        const Vec2 at=word=="Centre" ? Vec2{.5f,.5f} : word=="Bottom centre" ? bottomCentre : Vec2{};
+        if (!word.empty()) apply([&](AnimationEdit& edit) { return edit.presetPivot(clip_,picked,at); });
+    } else if (name=="hold") {
+        if (value.is_null()) setHold(picked,1); // The default.
+        else if (whole) setHold(picked,int(n));
+        else warn("Enter a whole number of timeline frames.");
+    } else if (name=="px" || name=="py") {
+        if (!std::isfinite(n) && !value.is_null()) { warn("Enter a finite number."); return true; }
+        const auto at=value.is_null() ? 0.f : float(n);
+        apply([&](AnimationEdit& edit) { return name=="px" ? edit.setPivot(clip_,picked,at,{}) : edit.setPivot(clip_,picked,{},at); });
+    } else if (const auto at=places.find(name); at!=places.end()) {
+        if (!whole) warn("Enter a whole number of pixels.");
+        else apply([&](AnimationEdit& edit) { return edit.setComponent(clip_,*picked.begin(),at->second,int(n)); });
+    }
+    return true;
+}
 DesignView::ChangeField AnimationPanel::inspect(wxPropertyGrid& grid)
 {
     Inspector form{grid,{},{}};
@@ -627,6 +1119,8 @@ DesignView::ChangeField AnimationPanel::inspect(wxPropertyGrid& grid)
         form.choice("sheet","Resource",owner_.choices(Kind::Sheet),entry->path);
         fixed("uses","Used by",text(counted(entry->uses,"exposure","exposures")));
         problem(entry->defect);
+    } else if (const auto picked=chosen(); !picked.empty()) {
+        inspectExposures(form,fixed,picked);
     } else if (const auto* owner=view_.owner(key)) {
         // A value that is missing or wrong is shown as it is written.
         const auto* fps=view_.part(owner->key+"/fps");
@@ -650,6 +1144,7 @@ DesignView::ChangeField AnimationPanel::inspect(wxPropertyGrid& grid)
 }
 void AnimationPanel::change(const std::string& key, const std::string& name, const Json& value)
 {
+    if (changeExposures(name,value)) return;
     const auto word=value.is_string() ? value.get<std::string>() : std::string{};
     const auto* owner=view_.owner(key);
     const auto* entry=alias(key);

@@ -555,9 +555,7 @@ void SheetPanel::drawEntries(Renderer2D& r)
     }
     for (const auto& h : handles()) {
         const auto p=camera.apply(h.point);
-        const float s=dip(handlePixels);
-        r.fillRect({p.x-s-dip(1),p.y-s-dip(1),s*2+dip(2),s*2+dip(2)},ink(Role::Canvas));
-        r.fillRect({p.x-s,p.y-s,s*2,s*2},ink(h.drag==Drag::CellCount ? Role::Success : Role::Selection));
+        handleBox(r,p,dip(handlePixels),dip(1),ink(h.drag==Drag::CellCount ? Role::Success : Role::Selection));
     }
     auto marker=[&](Vec2 at,bool own,bool hot) {
         const auto p=camera.apply(at);
@@ -853,12 +851,7 @@ void SheetPanel::dragTo(Vec2 point, bool fine)
     } else if (drag_==Drag::Resize) {
         const auto entry=sheet_.entry(primary());
         if (!entry || !entry->source) return;
-        int left=entry->source->x,top=entry->source->y,right=left+entry->source->width,bottom=top+entry->source->height;
-        if (grip_.x<0) left=std::clamp(left+dx,0,right-1);
-        if (grip_.x>0) right=std::max(std::min(right+dx,width),left+1);
-        if (grip_.y<0) top=std::clamp(top+dy,0,bottom-1);
-        if (grip_.y>0) bottom=std::max(std::min(bottom+dy,height),top+1);
-        rects_[entry->key]={left,top,right-left,bottom-top};
+        rects_[entry->key]=resized(*entry->source,grip_.x,grip_.y,dx,dy,{width,height});
     } else if (drag_==Drag::Pivot) {
         // Whole pixel edges. Shift allows the middle of a pixel.
         const auto* grid=sheet_.grid(primary());

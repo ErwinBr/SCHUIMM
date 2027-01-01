@@ -1,4 +1,5 @@
 #pragma once
+#include "Editor/Animations.h"
 #include "Editor/Geometry.h"
 #include "Editor/Visual.h"
 #include <functional>
@@ -24,7 +25,10 @@ public:
     using ChangeField = std::function<void(const std::string&,const wxVariant&)>;
     using wxPanel::wxPanel;
     std::function<void(const std::string&)> openAsset, behaviour;
+    // Opens a resource at one of its parts.
+    std::function<void(const std::string& file,const std::string& pointer)> openPart;
     std::shared_ptr<RoomClipboard> clipboard;
+    std::shared_ptr<visual::ExposureClipboard> copiedExposures; // Shared by the animations of a project.
 
     // Follows the document, the project and the read-only state. Cancels stale gestures.
     virtual void sync(bool readOnly) = 0;
@@ -61,6 +65,7 @@ public:
     virtual void toggleFlag(const std::string&, bool) {}
     virtual bool ownsFocus() const = 0;
     virtual void transfer(bool) {}
+    virtual bool selectAll() { return false; }
     virtual void menu(wxMenu& target, std::string group = {}) = 0;
     virtual bool drop(const std::string& path, wxPoint screen, std::uint64_t revision) = 0;
     virtual std::vector<schuimm::editor::Problem> diagnostics() const = 0;

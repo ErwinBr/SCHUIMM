@@ -5,6 +5,7 @@
 #include "SmokeTools.h"
 #include <wx/choice.h>
 #include <wx/propgrid/propgrid.h>
+#include <wx/vlbox.h>
 
 namespace kit {
 using namespace schuimm;
@@ -18,6 +19,9 @@ const std::string startRoom="Rooms/Start.room.json";
 struct Answers final : wxModalDialogHook {
     int answer=wxID_OK, seen=0;
     wxString title, message, name, fps;
+    std::vector<int> rows; // To select in the artwork dialog.
+    wxString source, hold;
+    std::size_t listed=0;
     bool usable=true; // Whether the dialog could be confirmed.
     Answers() { Register(); }
     ~Answers() override { Unregister(); }
@@ -32,6 +36,23 @@ struct Answers final : wxModalDialogHook {
             for (auto* child : dialog->GetChildren()) if (auto* field=dynamic_cast<wxTextCtrl*>(child)) fields.push_back(field);
             if (!name.empty()) fields.at(0)->SetValue(name);
             if (!fps.empty()) fields.at(1)->SetValue(fps);
+            usable=dialog->FindWindow(wxID_OK)->IsEnabled();
+            return usable ? answer : wxID_CANCEL;
+        }
+        if (title=="Add Artwork" || title=="Replace Artwork") {
+            auto send=[](wxWindow* window,wxEventType type) {
+                wxCommandEvent event(type,window->GetId());
+                event.SetEventObject(window);
+                window->GetEventHandler()->ProcessEvent(event);
+            };
+            auto* from=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("From",dialog));
+            if (!source.empty() && from->SetStringSelection(source)) send(from,wxEVT_CHOICE);
+            source=from->GetStringSelection();
+            auto* list=dynamic_cast<wxVListBox*>(wxWindow::FindWindowByName("Artwork list",dialog));
+            listed=list->GetItemCount();
+            for (int i : rows) if (list->HasMultipleSelection()) list->Select(std::size_t(i)); else list->SetSelection(i);
+            send(list,wxEVT_LISTBOX);
+            if (!hold.empty()) dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("Hold",dialog))->SetValue(hold);
             usable=dialog->FindWindow(wxID_OK)->IsEnabled();
             return usable ? answer : wxID_CANCEL;
         }
@@ -124,7 +145,7 @@ bool AnimationPanel::smoke(int& stage)
         down(press);
         auto move=event(wxEVT_MOTION,20);
         motion(move);
-        if (!panning_ || camera_.center==before || fit_) return failure(__LINE__);
+        if (drag_!=Drag::Pan || camera_.center==before || fit_) return failure(__LINE__);
         cancel();
         fit_=true;
         fitView();
@@ -137,9 +158,194 @@ bool AnimationPanel::smoke(int& stage)
         if (!action("Duplicate") || primary()!="/clips/walk_2" || clip_!="walk_2" || view_.clip("walk_2")->length!=3) return failure(__LINE__);
         if (!undo() || clip_=="walk_2" || doc_->text!=text) return failure(__LINE__);
         choose({"/clips/walk"});
+        if (!smokeExposures()) return false;
+        choose({"/clips/walk"});
         ++stage;
     }
     return true;
+}
+
+// Exposures of a clip of its own, with every step undone at the end.
+bool AnimationPanel::smokeExposures()
+{
+    auto failure=[&](int at) {
+        std::fprintf(stderr,"Exposure interaction failed at line %d, %s, %s\n%s\n",at,utf8(status_->GetLabel()).c_str(),
+                     primary().c_str(),doc_->text.c_str());
+        return false;
+    };
+    auto run=[&](const wxString& title) {
+        for (const auto& command : commands()) if (command.label==title) { if (command.enabled) command.run(); return command.enabled; }
+        return false;
+    };
+    auto undo=[&] {
+        if (!owner_.undo()) return false;
+        sync(false);
+        return true;
+    };
+    // The clip in short: every drawing with its hold.
+    auto now=[&] {
+        std::string out;
+        for (const auto& e : clip()->exposures) out+=(out.empty() ? "" : " ")+e.title()+":"+std::to_string(e.hold);
+        return out;
+    };
+    auto picked=[&](Indices wanted) { return chosen()==wanted; };
+    auto lane=[&](wxEventType type,wxPoint at,bool shift=false,bool command=false) {
+        wxMouseEvent e(type);
+        e.SetPosition(at);
+        e.SetShiftDown(shift);
+        e.SetControlDown(command);
+        e.SetEventObject(lane_);
+        lane_->GetEventHandler()->ProcessEvent(e);
+    };
+    auto click=[&](int i,bool shift=false,bool command=false) {
+        const auto at=lane_->centre(i);
+        lane(wxEVT_LEFT_DOWN,at,shift,command);
+        lane(wxEVT_LEFT_UP,at,shift,command);
+    };
+    auto drag=[&](wxPoint from,wxPoint to) {
+        lane(wxEVT_LEFT_DOWN,from);
+        lane(wxEVT_MOTION,to);
+        lane(wxEVT_LEFT_UP,to);
+    };
+    auto press=[&](int code,bool shift=false,bool alt=false) {
+        wxKeyEvent e(wxEVT_KEY_DOWN);
+        e.m_keyCode=code;
+        e.SetShiftDown(shift);
+        e.SetAltDown(alt);
+        key(e);
+    };
+    const auto original=doc_->text;
+    Answers answers;
+    answers.name="drawn";
+    answers.fps="12";
+    addClip();
+    if (clip_!="drawn" || !clip()->exposures.empty()) return failure(__LINE__);
+    // Sprites of a spritesheet in its order, whatever order they were selected in.
+    answers.source=text(bodySheet);
+    answers.rows={1,0};
+    answers.hold="2";
+    if (!run("Add Artwork...") || !answers.usable || answers.listed!=2 || now()!="walk_1:2 walk_2:2" || !picked({0,1})) return failure(__LINE__);
+    // An impossible hold cannot be confirmed, and nothing selected neither.
+    const auto before=doc_->text;
+    answers.hold="0";
+    run("Add Artwork...");
+    if (answers.usable || doc_->text!=before) return failure(__LINE__);
+    answers.hold="";
+    answers.rows={};
+    run("Add Artwork...");
+    if (answers.usable || doc_->text!=before) return failure(__LINE__);
+    // An image joins them behind the selection, with its pivot at the feet.
+    choose(keysOf({0}));
+    answers.source="PNG images";
+    answers.rows={0};
+    if (!run("Add Artwork...") || now()!="walk_1:2 Body.png:1 walk_2:2" || !picked({1}) || clip()->exposures[1].pivot!=Vec2{16,16}) return failure(__LINE__);
+    // Clicks select one, a range and single ones more.
+    click(0);
+    if (!picked({0}) || frame_!=1) return failure(__LINE__);
+    click(2,true);
+    if (!picked({0,1,2})) return failure(__LINE__);
+    click(1,false,true);
+    if (!picked({0,2})) return failure(__LINE__);
+    click(2);
+    if (!picked({2}) || frame_!=4) return failure(__LINE__);
+    // Dragging a block moves it and dragging its end changes its hold, each as one undo step.
+    lane(wxEVT_LEFT_DOWN,lane_->centre(2));
+    lane(wxEVT_MOTION,lane_->centre(0)-wxPoint(4,0));
+    if (!lane_->dragging()) return failure(__LINE__);
+    const auto dragged=doc_->text;
+    press(WXK_ESCAPE);
+    cancel();
+    if (lane_->dragging() || doc_->text!=dragged) return failure(__LINE__);
+    click(2);
+    drag(lane_->centre(2),lane_->centre(0)-wxPoint(4,0));
+    if (now()!="walk_2:2 walk_1:2 Body.png:1" || !picked({0}) || !undo() || now()!="walk_1:2 Body.png:1 walk_2:2") return failure(__LINE__);
+    const int step=lane_->edge(0).x/2;
+    drag(lane_->edge(0),lane_->edge(0)+wxPoint(3*step,0));
+    if (now()!="walk_1:5 Body.png:1 walk_2:2" || !picked({0}) || !undo() || now()!="walk_1:2 Body.png:1 walk_2:2") return failure(__LINE__);
+    drag(lane_->edge(0),lane_->edge(0)-wxPoint(9*step,0));
+    if (now()!="walk_1:1 Body.png:1 walk_2:2" || !undo()) return failure(__LINE__);
+    // The keyboard.
+    choose(keysOf({0}));
+    press(WXK_RIGHT);
+    if (!picked({1})) return failure(__LINE__);
+    press(WXK_RIGHT,true);
+    if (!picked({1,2})) return failure(__LINE__);
+    press(WXK_LEFT,false,true);
+    if (now()!="Body.png:1 walk_2:2 walk_1:2" || !picked({0,1}) || !undo()) return failure(__LINE__);
+    // Split at the timeline frame that was clicked, duplicate and remove.
+    choose(keysOf({0}));
+    frame_=0;
+    if (run("Split")) return failure(__LINE__);
+    click(0);
+    if (!run("Split") || now()!="walk_1:1 walk_1:1 Body.png:1 walk_2:2" || !picked({0,1})) return failure(__LINE__);
+    if (!run("Duplicate") || now()!="walk_1:1 walk_1:1 walk_1:1 walk_1:1 Body.png:1 walk_2:2" || !picked({2,3})) return failure(__LINE__);
+    press(WXK_DELETE);
+    if (now()!="walk_1:1 walk_1:1 Body.png:1 walk_2:2" || !picked({2}) || !undo() || !undo() || !undo()) return failure(__LINE__);
+    // Replacing keeps the hold.
+    choose(keysOf({0,2}));
+    answers.source=text(faceSheet);
+    if (!run("Replace Artwork...") || now()!="smile:2 Body.png:1 smile:2" || !undo()) return failure(__LINE__);
+    // Copies go behind the selection, also in another clip.
+    if (!selectAll() || !picked({0,1,2})) return failure(__LINE__);
+    transfer(false);
+    choose(keysOf({0}));
+    transfer(true);
+    if (now()!="walk_1:2 walk_1:2 Body.png:1 walk_2:2 Body.png:1 walk_2:2" || !picked({1,2,3}) || !undo()) return failure(__LINE__);
+    choose({"/clips/idle"});
+    transfer(true);
+    if (clip_!="idle" || now()!="smile:1 walk_1:2 Body.png:1 walk_2:2" || !undo()) return failure(__LINE__);
+    // Dropping an image on a block inserts it there.
+    choose({"/clips/drawn"});
+    if (!drop("Art/Face.png",lane_->ClientToScreen(lane_->centre(0)-wxPoint(4,0)),owner_.revision()) ||
+        now()!="Face.png:1 walk_1:2 Body.png:1 walk_2:2" || !picked({0}) || !undo()) return failure(__LINE__);
+    answers.source="";
+    answers.rows={0};
+    if (!drop(faceSheet,canvas_->ClientToScreen(wxPoint(20,20)),owner_.revision()) || answers.source!=text(faceSheet) ||
+        now()!="walk_1:2 Body.png:1 walk_2:2 smile:1" || !undo()) return failure(__LINE__);
+
+    // The rectangle and pivot of an image of its own.
+    choose(keysOf({0}));
+    editImage(true);
+    if (edited() || editButton_->IsEnabled()) return failure(__LINE__); // A sprite belongs to its spritesheet.
+    choose(keysOf({1}));
+    if (!edited() || handles().size()!=8) return failure(__LINE__);
+    auto point=[&](Vec2 at) {
+        const auto pixel=camera_.view().apply(at);
+        const auto size=canvas_->GetClientSize();
+        return wxPoint(int(std::lround(pixel.x*float(size.x)/camera_.extent.x)),int(std::lround(pixel.y*float(size.y)/camera_.extent.y)));
+    };
+    auto pull=[&](Vec2 from,Vec2 to) {
+        wxMouseEvent a(wxEVT_LEFT_DOWN),b(wxEVT_MOTION);
+        a.SetLeftDown(true);
+        a.SetPosition(point(from));
+        b.SetPosition(point(to));
+        down(a);
+        motion(b);
+        up();
+    };
+    pull({0,8},{4,8});
+    auto source=[&] { return clip()->exposures[1].source.value_or(RectI{}); };
+    if (source()!=RectI{4,0,28,16} || clip()->exposures[1].pivot!=Vec2{16,16}) return failure(__LINE__);
+    pull({10,8},{2,8}); // Inside it moves, up to the edge of the image.
+    if (source()!=RectI{0,0,28,16}) return failure(__LINE__);
+    pull({16,16},{20,18});
+    if (clip()->exposures[1].pivot!=Vec2{20,18} || !run("Pivot Centre") || clip()->exposures[1].pivot!=Vec2{14,8}) return failure(__LINE__);
+    // An edit keeps the view.
+    fit_=false;
+    camera_.zoom=7;
+    const auto zoom=camera_.zoom;
+    press(WXK_RIGHT,true);
+    if (fit_ || camera_.zoom!=zoom) return failure(__LINE__);
+    wxKeyEvent arrow(wxEVT_KEY_DOWN); // On the strip the arrows select.
+    arrow.m_keyCode=WXK_LEFT;
+    arrow.SetEventObject(lane_);
+    key(arrow);
+    if (!picked({0}) || clip()->exposures[1].pivot!=Vec2{24,8}) return failure(__LINE__);
+    choose(keysOf({1}));
+    if (clip()->exposures[1].pivot!=Vec2{24,8} || !run("Use Whole Image") || clip()->exposures[1].source) return failure(__LINE__);
+    editImage(false);
+    for (int i=0;i<200 && doc_->text!=original;++i) if (!undo()) return failure(__LINE__);
+    return doc_->text==original || failure(__LINE__);
 }
 
 bool ResourceDesk::animationSmoke(int& stage, bool& done)
@@ -232,6 +438,24 @@ bool ResourceDesk::animationSmoke(int& stage, bool& done)
             if (!answers.seen || page->doc->text!=text) return fail(__LINE__);
         }
         refresh();
+        // Exposures have no rows. Their properties belong to the selection in the view.
+        {
+            const auto text=page->doc->text;
+            auto pick=[&](const std::string& key) { return panel->navigateGeometry(key) && panel->primary()==key && panel->nodeKey()=="/clips/walk"; };
+            if (!pick("/clips/walk/frames/0") || !set("hold",wxVariant("4")) || read(file)["clips"]["walk"]["frames"][0]["hold"]!=4 ||
+                fields_->GetPropertyByName("px") || panel->primary()!="/clips/walk/frames/0" || !session_->undo()) return fail(__LINE__);
+            refresh();
+            if (page->doc->text!=text || panel->primary()!="/clips/walk/frames/0") return fail(__LINE__);
+            // Edit Sprite opens the spritesheet and changes nothing.
+            const auto commands=panel->commands();
+            const auto edit=std::ranges::find(commands,wxString("Edit Sprite"),&Command::label);
+            if (edit==commands.end() || !edit->enabled) return fail(__LINE__);
+            edit->run();
+            if (active()->doc->path!=bodySheet || !active()->designing() || active()->visual->primary()!="/grids/0/names/0" ||
+                active()->doc->modified()) return fail(__LINE__);
+            page=show(file);
+            refresh();
+        }
         // A rename reaches the room, as one undo step.
         if (!row("/clips/walk") || !set("name",wxVariant("stride"))) return fail(__LINE__);
         refresh();

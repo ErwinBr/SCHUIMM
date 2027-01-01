@@ -293,6 +293,8 @@ DocumentPage* ResourceDesk::show(const std::string& name)
     page->editor()->SetReadOnly(build_->locked());
     if (page->visual) {
         page->visual->clipboard = roomClipboard_;
+        page->visual->copiedExposures = exposures_;
+        page->visual->openPart=[this](const auto& file,const auto& pointer) { jumpTo({file,"",pointer}); };
         page->visual->openAsset=[this](const auto& file){openAsset(file);};
         page->visual->behaviour=[this](const auto& object){behaviour(object);};
         page->visual->sync(build_->locked());
@@ -443,6 +445,7 @@ void ResourceDesk::attach(std::unique_ptr<Session> session)
 {
     session_ = std::move(session);
     roomClipboard_ = makeRoomClipboard();
+    exposures_ = std::make_shared<visual::ExposureClipboard>();
     auto bin = fs::executableDirectory();
     auto base = fs::userDataDirectory();
     auto tools = bin ? HostTools::beside(*bin) : HostTools{};
@@ -1028,6 +1031,7 @@ bool ResourceDesk::command(int id)
             page->visual->transfer(id == wxID_PASTE);
             return true;
         }
+        if (id == wxID_SELECTALL && page && page->designing() && page->visual->ownsFocus()) return page->visual->selectAll();
         if (!page || wxWindow::FindFocus() != page->editor()) return false;
         session_->endTyping();
         if (id == wxID_COPY) page->editor()->Copy();

@@ -40,6 +40,12 @@ void pivotMarker(Renderer2D& r, Vec2 at, float arm, float width, bool hot)
         line(r,at-axis,at+axis,width,hot ? Color{1,1,1,1} : Color{1,.08f,.08f,1});
     }
 }
+void handleBox(Renderer2D& r, Vec2 at, float half, float edge, Color c)
+{
+    const float outer=half+edge;
+    r.fillRect({at.x-outer,at.y-outer,outer*2,outer*2},ink(Role::Canvas));
+    r.fillRect({at.x-half,at.y-half,half*2,half*2},c);
+}
 Result<std::vector<std::byte>> readAsset(const Project& project, const std::string& file, std::uint64_t fingerprint,
                      const std::shared_ptr<std::atomic_bool>& stop)
 {

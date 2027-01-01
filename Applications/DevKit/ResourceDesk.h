@@ -50,6 +50,7 @@ private:
     std::map<std::string,std::uint64_t> roomRevisions_;
     std::map<std::string,visual::RoomTree> roomTrees_;
     visual::SheetStore sheets_;
+    std::shared_ptr<visual::ExposureClipboard> exposures_;
     void select(const std::string& path, const std::string& pointer = {});
     std::string selection() const;
     std::string destination() const;

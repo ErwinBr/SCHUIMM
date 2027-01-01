@@ -25,6 +25,8 @@ struct Exposure {
     std::string alias, sprite; // From a spritesheet, as written.
     std::string sheet;         // The path the alias stands for, empty when it is unknown.
     std::string image;         // A standalone image, as written.
+    std::optional<RectI> source; // Standalone: the written rectangle, if it can be read.
+    Vec2 pivot{};
     // What the game draws: empty while the artwork is missing or wrong.
     std::optional<animation::SpriteDefinition> drawing;
     std::uint64_t start=0;     // The timeline frame at which it begins.
@@ -94,6 +96,16 @@ struct ExposureClipboard {
     struct Item { std::string sheet, alias; json::Json entry; };
     std::vector<Item> items;
 };
+// Artwork to choose from: the sprites of a spritesheet, or with an empty `sheet` the PNG images of
+// the project. Grid cells keep their order. Other names are sorted, walk_2 before walk_10.
+struct ArtworkChoice {
+    std::string name;
+    Artwork2D art;
+    std::optional<animation::SpriteDefinition> drawing; // Empty when it cannot be used.
+};
+std::vector<ArtworkChoice> artworkChoices(const Session&,SheetStore&,const std::string& sheet);
+// A whole image, with its pivot at a fraction of its size.
+Artwork2D wholeImage(const Session&,const std::string& image,Vec2 pivotFraction);
 using Indices=std::set<int>;
 std::string freeName(const std::string& base,const std::function<bool(const std::string&)>& taken);
 

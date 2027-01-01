@@ -1,6 +1,6 @@
 # Sprite animation editor
 
-A sprite animation (`.anim.json`) has one or more clips, such as `idle` and `walk`. A clip shows drawings one after another. Open an animation from Project Explorer to edit it in Design. The editor is part of [Milestone 8](Milestone8.md): clips and spritesheets can be managed here now. Exposures and events are still edited in [Properties or JSON](Resources.md#edit-and-save).
+A sprite animation (`.anim.json`) has one or more clips, such as `idle` and `walk`. A clip shows drawings one after another. Open an animation from Project Explorer to edit it in Design. The editor is part of [Milestone 8](Milestone8.md): clips, spritesheets and exposures can be edited here now. There is no playback yet. Events are still edited in [Properties or JSON](Resources.md#edit-and-save).
 
 | Word | Meaning |
 | --- | --- |
@@ -28,6 +28,49 @@ Each clip is a row under its animation in Project Explorer. Select the row, or u
 | Remove Clip... (Delete) | Asks for a replacement when something still uses the clip. |
 
 A new FPS changes how long the clip takes, not the exposures, holds or frame numbers of events. A clip with an event on its very last moment cannot loop: the end of a looping clip is its frame 0.
+
+## Exposures
+
+The strip under the canvas shows the exposures of the clip in order. A block is as wide as its hold. The line marks the timeline frame that the canvas shows.
+
+### Add artwork
+
+1. Select the exposure after which the artwork should come. Without a selection it is added at the end.
+2. Choose **Add Artwork...**.
+3. Choose a spritesheet, or **PNG images** for images that are used without a spritesheet. One clip may mix them.
+4. Select one or more drawings. Shift selects a range and Cmd/Ctrl adds single ones.
+5. Enter the hold for each new exposure. For images, also choose where the pivot goes.
+
+The drawings are added from top to bottom, whatever order you selected them in. Cells of a grid are listed row by row. Other sprites and images are listed by name, with `walk_2` before `walk_10`. A spritesheet that is new to this animation gets a name automatically.
+
+You can also drop a file from either explorer. A PNG becomes an exposure with its pivot at the bottom centre. A spritesheet asks which sprites to add. Drop on the strip to choose the place, or on the canvas to add it behind the selection.
+
+### Change exposures
+
+| Action | How |
+| --- | --- |
+| Select | Click. Shift-click selects a range, Cmd/Ctrl-click adds or removes one, and Cmd/Ctrl-A selects all. Left, Right, Home and End move the selection. |
+| Change the hold | Drag the end of a block, or enter **Hold** in Properties for all selected exposures. |
+| Reorder | Drag the blocks, or use **Move Earlier** and **Move Later** (Alt-Left and Alt-Right). |
+| Use another drawing | **Replace Artwork...** keeps the hold. |
+| Split | Click inside a block that is held for more than one frame, then choose **Split**. The second part starts at the line. |
+| Duplicate | **Duplicate** (Cmd/Ctrl-D) puts a copy behind the selection. |
+| Copy and paste | Cmd/Ctrl-C and Cmd/Ctrl-V, also between clips and animations of the project. Pasted sprites come from the same spritesheet file, also when the other animation uses that name for something else. |
+| Remove | **Remove** (Delete). |
+
+Each action, also a whole drag, is one undo step. Escape cancels a drag. An edit that would leave an event behind the end of the clip is refused. Move or remove that event first.
+
+### Images without a spritesheet
+
+Select one exposure that shows a PNG directly and choose **Edit Image**, or double-click its block. The canvas then shows the whole image.
+
+* Drag the handles to choose the part of the image that is used. Drag inside the rectangle to move it. **Use Whole Image** removes the rectangle.
+* Drag the red marker to move the pivot. It moves by whole pixels, or by half pixels with Shift. The arrow keys move it one pixel, or ten with Shift. The pivot may lie outside the image.
+* Properties has the same values, and a preset for the top left, centre or bottom centre. Pivots and presets can be set for several images at once.
+
+The pivot is measured from the top left of the rectangle, so it moves along with the rectangle.
+
+The rectangle and pivot of a sprite belong to its spritesheet and are only shown here. **Edit Sprite**, or a double-click on the block, opens it in the [spritesheet editor](Spritesheets.md). A change there is seen by everything that uses the sprite.
 
 ## Spritesheets
 

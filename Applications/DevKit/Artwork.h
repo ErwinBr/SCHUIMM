@@ -25,6 +25,8 @@ void outline(Renderer2D& r, const std::array<Vec2,4>& points, float width, Color
 void checkerboard(Renderer2D& r, RectF area, Vec2 extent, float tile);
 // The red pivot marker. `hot` while it is hovered or dragged.
 void pivotMarker(Renderer2D& r, Vec2 at, float arm, float width, bool hot);
+// A resize handle with an edge of the canvas colour.
+void handleBox(Renderer2D& r, Vec2 at, float half, float edge, Color c);
 // Project files are read through the inventory: links that leave the project are refused, and
 // contents that differ from `fingerprint` are stale.
 Result<std::vector<std::byte>> readAsset(const Project& project, const std::string& file, std::uint64_t fingerprint,

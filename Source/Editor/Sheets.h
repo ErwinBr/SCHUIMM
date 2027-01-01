@@ -93,6 +93,9 @@ struct CellName { int cell; std::string name, issue; };
 // name cannot be used (an invalid identifier, or a sprite outside `cells` that has it).
 std::vector<CellName> sequentialNames(const Sheet&,int grid,std::set<int> cells,const std::string& prefix,
                                       int first,int digits);
+// A rectangle whose edges named by the grip (-1, 0 or 1 on each axis) move by a whole number of pixels.
+// It keeps at least one pixel and stays inside the image.
+RectI resized(RectI,int gripX,int gripY,int dx,int dy,Extent2D image);
 // The cell size that divides an image evenly over `count` columns and rows, in whole pixels. Zero
 // when a cell would be smaller than a pixel.
 std::array<int,2> dividedCell(Extent2D image,const std::array<int,2>& origin,const std::array<int,2>& count,

@@ -2,6 +2,7 @@
 #include "Canvas.h"
 #include "DesignView.h"
 #include "Editor/Animations.h"
+#include "ExposureLane.h"
 #include "ToolRow.h"
 #include <map>
 #include <optional>
@@ -9,8 +10,10 @@
 
 namespace kit {
 struct Artwork;
+struct Inspector;
 // The design view of a sprite animation: one clip at a time, drawn with its pivots on a fixed
-// origin. Every authored change is one AnimationEdit. The view never touches the document.
+// origin above its exposures. An image of its own can be shown instead, to edit its rectangle and
+// pivot. Every authored change is one AnimationEdit. The view never touches the document.
 class AnimationPanel final : public DesignView {
 public:
     using Document = schuimm::editor::Document;
@@ -35,30 +38,49 @@ public:
     wxString properties() const override;
     bool canModifyEntries() const override { return !readOnly_ && !failed_ && view_.readable; }
     bool describesResource() const override { return true; }
-    bool ownsFocus() const override { return wxWindow::FindFocus() == canvas_; }
+    bool ownsFocus() const override { return wxWindow::FindFocus() == canvas_ || wxWindow::FindFocus() == lane_; }
+    void transfer(bool paste) override;
+    bool selectAll() override;
     void menu(wxMenu& target, std::string group = {}) override;
     bool drop(const std::string& path, wxPoint screen, std::uint64_t revision) override;
     std::vector<schuimm::editor::Problem> diagnostics() const override;
     bool unavailable() const override { return failed_; }
     // Native smoke test: real events on the drawn canvas.
+    Commands commands(); // For the selection.
     bool smoke(int& stage);
+    bool smokeExposures();
 private:
+    using Indices = visual::Indices;
+    enum class Drag { None, Pan, Move, Resize, Pivot };
+    struct Handle { Vec2 point; int x = 0, y = 0; };
     void controls();
     void layoutRows();
     void refresh();
     void showStatus();
-    Commands commands();
+    void showLane();
     void bindInput();
     void down(wxMouseEvent& event);
     void motion(wxMouseEvent& event);
+    void up();
     void key(wxKeyEvent& event);
+    void editImage(bool on);
+    void hover(wxPoint point);
     void onShow(wxShowEvent& event);
     float dip(float value) const;
 
     const visual::ClipView* clip() const { return view_.clip(clip_); } // The one on the canvas.
     const visual::AnimationAlias* alias(const std::string& key) const;
     void choose(Keys keys); // Selects, shows the clip and tells the desk.
-    void follow();          // Shows the clip of the selection.
+    void follow();          // Shows the clip and timeline frame of the selection.
+    bool known(const std::string& key) const { return tree_.find(key) || view_.exposure(key); }
+    Indices chosen() const; // The selected exposures of the shown clip.
+    Keys keysOf(const Indices& exposures) const;
+    const visual::Exposure* single() const; // The only selected exposure.
+    // The exposure whose own image is shown for editing, if that view is on and possible.
+    const visual::Exposure* edited() const;
+    schuimm::Extent2D imageSize(const std::string& image) const;
+    schuimm::RectI crop(const visual::Exposure& exposure) const; // During a drag, its result.
+    std::vector<Handle> handles() const;
     Keys reconciled(const visual::Animation& next) const;
     const visual::Exposure* shown() const; // The drawing on the canvas.
     void fitView();
@@ -66,7 +88,22 @@ private:
     wxString describe(const std::string& key) const;
 
     using Change = std::function<schuimm::Status(visual::AnimationEdit&)>;
-    bool apply(const Change& change, std::optional<Keys> next = {});
+    // `next` is read after the change was made.
+    bool apply(const Change& change, const std::optional<Keys>& next = {});
+    // An operation on the selected clip that returns where its exposures are afterwards.
+    bool arrange(const std::function<schuimm::Result<Indices>(visual::AnimationEdit&,const std::string&)>& change);
+    int insertion() const; // Behind the selection, or the end of the clip.
+    void addArtwork(const std::string& start = {}, int at = -1);
+    bool insert(const std::vector<visual::Artwork2D>& artwork, int at, int hold);
+    void replaceArtwork();
+    void removeExposures();
+    void setHold(const Indices& exposures, int hold);
+    void moveBy(int step);
+    void nudge(Vec2 step);
+    void openSprite();
+    using Fixed = std::function<void(const char*,const wxString&,const wxString&)>;
+    void inspectExposures(Inspector& form, const Fixed& fixed, const Indices& picked) const;
+    bool changeExposures(const std::string& name, const schuimm::json::Json& value);
     void change(const std::string& key, const std::string& name, const schuimm::json::Json& value);
     void addClip();
     void renameEntry();
@@ -89,16 +126,27 @@ private:
     std::map<std::string,std::uint64_t> inputs_;
     std::uint64_t shown_ = 0, synced_ = 0, generation_ = 0;
     visual::Viewport camera_;
-    bool fit_ = true, origin_ = true, readOnly_ = false, failed_ = false, suspended_ = false, panning_ = false;
+    bool fit_ = true, origin_ = true, editing_ = false, readOnly_ = false, failed_ = false, suspended_ = false;
     std::string failure_;
-    Vec2 grabbed_{};
+    std::string framed_;      // The image that the view was fitted to, while one is edited.
+    std::uint64_t frame_ = 0; // The timeline frame on the canvas.
+
+    Drag drag_ = Drag::None;
+    Vec2 grabbed_{}, start_{};
+    Handle grip_{};
+    std::optional<Handle> hot_;
+    bool pivotHot_ = false;
+    // The result of the current drag, drawn in place of the authored values.
+    std::optional<schuimm::RectI> crop_;
+    std::optional<Vec2> pivot_;
 
     wxWindow* canvas_ = nullptr;
+    ExposureLane* lane_ = nullptr;
     wxStaticText* status_ = nullptr;
     wxBoxSizer *bar_ = nullptr, *second_ = nullptr;
     wxChoice* choice_ = nullptr; // The clip on the canvas.
     wxButton* moreView_ = nullptr;
-    wxToggleButton* originButton_ = nullptr;
+    wxToggleButton *originButton_ = nullptr, *editButton_ = nullptr;
     std::unique_ptr<ActionRow> actions_;
     wxTimer poll_{this};
     std::string drawn_; // The last image that reached the canvas. For the smoke test.

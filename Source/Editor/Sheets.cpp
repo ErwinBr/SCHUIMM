@@ -529,6 +529,16 @@ Sheet readSheet(const Session& owner,const std::string& path)
     return out;
 }
 
+RectI resized(RectI r,int gripX,int gripY,int dx,int dy,Extent2D image)
+{
+    int left=r.x,top=r.y,right=left+r.width,bottom=top+r.height;
+    if (gripX<0) left=std::clamp(left+dx,0,right-1);
+    if (gripX>0) right=std::max(std::min(right+dx,image.width),left+1);
+    if (gripY<0) top=std::clamp(top+dy,0,bottom-1);
+    if (gripY>0) bottom=std::max(std::min(bottom+dy,image.height),top+1);
+    return {left,top,right-left,bottom-top};
+}
+
 bool hasChildren(Kind kind) { return kind==Kind::Sheet || kind==Kind::Animation || definition(kind) || visualDocument(kind); }
 RoomTree sheetTree(const Sheet& sheet)
 {
