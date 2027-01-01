@@ -233,8 +233,8 @@ bool resolveRemoval(wxWindow* parent, const std::vector<std::string>& lost, cons
     how.remove=true;
     std::map<std::string,std::vector<std::string>> used;
     for (const auto& use : uses.uses) {
-        if (!std::ranges::contains(lost,use.sprite)) continue;
-        auto& files=used[use.sprite];
+        if (!std::ranges::binary_search(lost,use.name)) continue;
+        auto& files=used[use.name];
         if (!std::ranges::contains(files,use.path)) files.push_back(use.path);
     }
     if (used.empty())

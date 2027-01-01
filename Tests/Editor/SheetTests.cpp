@@ -11,6 +11,7 @@
 #include "TestFramework.h"
 
 #include <chrono>
+#include <functional>
 #include <thread>
 
 using namespace schuimm;
@@ -62,7 +63,9 @@ struct Sheets {
     Result<animation::SpriteSheet> runtime()
     {
         return animation::decodeSpriteSheet(std::as_bytes(std::span(doc->text)),sheetPath,[&](const AssetPath& p)->Result<Extent2D> {
-            return session->index().at(p.string()).dimensions;
+            const auto it=session->index().find(p.string());
+            if (it==session->index().end()) return makeError(ErrorCode::NotFound,"Missing image");
+            return it->second.dimensions;
         });
     }
 };
@@ -598,6 +601,420 @@ SCHUIMM_TEST(Sheets_LargeSheetReportsEveryProblem)
     for (const auto& issue : view.issues) reported.insert(issue.key);
     CHECK(reported.contains("/grids/0"));
     for (int i=0;i<8000;++i) CHECK(reported.contains("/sprites/s"+std::to_string(i))==(i%97==0));
+}
+
+// --- References that cannot be checked ------------------------------------------------------
+SCHUIMM_TEST(Sheets_MissingOpenDocumentsBlockARename)
+{
+    Sheets t(typical);
+    references(t);
+    for (const auto& file : {animPath,rigPath,clipPath}) {
+        REQUIRE(t.s().open(file));
+        const auto text=t.s().source(file);
+        REQUIRE(fs::remove(t.disk(file)));
+        REQUIRE(t.s().refresh());
+        REQUIRE(t.s().documents().at(file)->missing && !t.s().index().contains(file));
+        const auto uses=spriteUses(t.s(),sheetPath,{"head"});
+        CHECK(uses.conflicts==std::vector<std::string>{file});
+        auto edit=t.edit();
+        REQUIRE(edit.renameSprite("/sprites/head","skull"));
+        const auto result=edit.commit(t.s(),{false,{},true});
+        CHECK(!result && result.error().message.contains(file));
+        CHECK(t.doc->text==typical && t.s().source(file)==text);
+        put(t.disk(file),text);
+        REQUIRE(t.s().refresh());
+        CHECK(!t.s().documents().at(file)->missing);
+    }
+    // With every file back, the rename reaches all of them.
+    auto edit=t.edit();
+    REQUIRE(edit.renameSprite("/sprites/head","skull"));
+    REQUIRE(edit.commit(t.s()));
+    CHECK(!t.s().source(rigPath).contains("\"head\" }") && t.s().source(rigPath).contains("\"skull\""));
+
+    // A missing document that has nothing to do with the sheet is no obstacle.
+    const std::string other="Actors/Other/other.rig.json";
+    put(t.disk(other),R"({"version":1,"nodes":[{"name":"head"}]})");
+    REQUIRE(t.s().refresh());
+    REQUIRE(t.s().open(other));
+    REQUIRE(fs::remove(t.disk(other)));
+    REQUIRE(t.s().refresh());
+    CHECK(spriteUses(t.s(),sheetPath,{"hand"}).conflicts.empty());
+
+    // A missing script only adds to the warning.
+    put(t.disk("lost.sch"),"global:\n\tfunc hint():\n\t\tsay(\"hand\")\n");
+    REQUIRE(t.s().refresh());
+    REQUIRE(t.s().open("lost.sch"));
+    REQUIRE(fs::remove(t.disk("lost.sch")));
+    REQUIRE(t.s().refresh());
+    CHECK_EQ(spriteUses(t.s(),sheetPath,{"hand"}).scripts.size(),std::size_t{1});
+}
+
+SCHUIMM_TEST(Sheets_MalformedResourcesAreReported)
+{
+    Sheets t(typical);
+    const std::string head=R"({"version":1,"spritesheets":{"h":"Actors/Hero/hero.sprites.json","o":"Actors/Hero/other.sprites.json"},)";
+    struct Case { std::string file,text,pointer; };
+    // Valid JSON, but the place of the reference is not where the format has one.
+    const std::vector<Case> hidden{
+        {animPath,head+R"("clips":[{"frames":[{"sheet":"h","sprite":"walk_1"}]}]})","/clips"},
+        {animPath,head+R"("clips":{"a/b":[{"sheet":"h","sprite":"walk_1"}]}})","/clips/a~1b"},
+        {animPath,head+R"("clips":{"w":{"frames":{"0":{"sheet":"h","sprite":"walk_1"}}}}})","/clips/w/frames"},
+        {animPath,head+R"("clips":{"w":{"frames":["walk_1"]}}})","/clips/w/frames/0"},
+        {animPath,head+R"("clips":{"w":{"frame":[{"sheet":"h","sprite":"walk_1"}]}}})","/clips/w/frame/0"},
+        {animPath,head+R"("clips":{"w":{"frames":[{"sheet":["h"],"sprite":"walk_1"}]}}})","/clips/w/frames/0"},
+        {animPath,head+R"("clips":{"w":{"frames":[{"sprite":"walk_1"}]}}})","/clips/w/frames/0"},
+        {animPath,head+R"("clips":{"w":{"frames":[{"sheet":"h","sprite":["walk_1"]}]}}})","/clips/w/frames/0"},
+        {animPath,head+R"("clips":{"w":{"frames":[{"sheet":"gone","sprite":"walk_1"}]}}})","/clips/w/frames/0"},
+        {animPath,R"({"version":1,"spritesheets":"Actors/Hero/hero.sprites.json","clips":{"w":{"frames":[{"sheet":"h","sprite":"walk_1"}]}}})","/clips/w/frames/0"},
+        {rigPath,head+R"("nodes":{"body":{"sprite":{"sheet":"h","sprite":"walk_1"}}}})","/nodes"},
+        {rigPath,head+R"("nodes":[{"name":"b","sprite":"walk_1"}]})","/nodes/0/sprite"},
+        {clipPath,head+R"("tracks":{"t":{"property":"sprite","keyframes":[{"value":{"sheet":"h","sprite":"walk_1"}}]}}})","/tracks"},
+        {clipPath,head+R"("tracks":[{"property":5,"keyframes":[{"value":{"sheet":"h","sprite":"walk_1"}}]}]})","/tracks/0"},
+        {clipPath,head+R"("tracks":[{"property":"sprite","keyframes":{"0":{"value":{"sheet":"h","sprite":"walk_1"}}}}]})","/tracks/0/keyframes"},
+        {clipPath,head+R"("tracks":[{"property":"rotation","keyframes":[{"value":{"sheet":"h","sprite":"walk_1"}}]}]})","/tracks/0/keyframes/0/value"}};
+    for (const auto& c : hidden) {
+        put(t.disk(c.file),c.text);
+        REQUIRE(t.s().refresh());
+        const auto uses=spriteUses(t.s(),sheetPath,{"walk_1"});
+        REQUIRE(uses.unreadable.size()==1);
+        CHECK_EQ(uses.unreadable[0].path,c.file);
+        CHECK_EQ(uses.unreadable[0].pointer,c.pointer);
+        CHECK(uses.uses.empty());
+        for (bool rename : {true,false}) {
+            auto edit=t.edit();
+            REQUIRE(rename ? edit.renameSprite("/grids/0/names/0","stride") : edit.remove({"/grids/0/names/0"}));
+            const auto result=edit.commit(t.s(),removal);
+            CHECK(!result && result.error().message.contains(c.file) && result.error().message.contains(c.pointer));
+        }
+        // It does not use this one, so it is not in the way.
+        CHECK(spriteUses(t.s(),sheetPath,{"idle"}).unreadable.empty());
+        REQUIRE(fs::remove(t.disk(c.file)));
+    }
+    // Broken, or the same word, but certainly no reference to this sheet.
+    for (const auto& text : {head+R"("clips":"none"})",head+R"("clips":{"walk_1":{"fps":0,"frames":[null,{"image":"Art/front.png"}]}}})",
+                             head+R"("clips":{"w":{"frames":[{"sheet":"o","sprite":"walk_1"}],"events":["walk_1"]}}})"}) {
+        put(t.disk(animPath),text);
+        REQUIRE(t.s().refresh());
+        const auto uses=spriteUses(t.s(),sheetPath,{"walk_1"});
+        CHECK(uses.unreadable.empty() && uses.uses.empty() && uses.conflicts.empty());
+    }
+}
+
+// --- Independent problems -------------------------------------------------------------------
+// Any two defects can be repaired in either order, each in its own edit.
+SCHUIMM_TEST(Sheets_IndependentProblemsAreRepairedInAnyOrder)
+{
+    using Change=std::function<Status(SheetEdit&)>;
+    struct Defect { std::string pointer; Json value; Change repair; std::string place; };
+    const std::string grid="/grids/0",head="/sprites/head";
+    const auto shape=[](GridPatch patch)->Change {
+        return [patch](SheetEdit& e)->Status { auto lost=e.setGrid(0,patch); return lost ? Status{} : std::unexpected(lost.error()); };
+    };
+    const auto value=[](std::string key,const char* field,std::size_t i,int n)->Change {
+        return [=](SheetEdit& e) { return e.setComponent(key,field,i,n); };
+    };
+    const std::vector<Defect> defects{
+        {"/grids/0/pivot/0","x",[&](SheetEdit& e){return e.setPivot({grid},1.f,{});},grid},
+        {"/grids/0/pivot/1",Json::object(),[&](SheetEdit& e){return e.setPivot({grid},{},1.f);},grid},
+        {"/grids/0/origin/0",900,value(grid,"origin",0,0),grid},
+        {"/grids/0/origin/1","top",value(grid,"origin",1,0),grid},
+        {"/grids/0/cell_size/0",500,value(grid,"cell_size",0,16),grid},
+        {"/grids/0/cell_size/1",-4,value(grid,"cell_size",1,16),grid},
+        {"/grids/0/spacing",Json{600,0},value(grid,"spacing",0,0),grid},
+        {"/grids/0/columns","three",shape({{},{},{},3,{}}),grid},
+        {"/grids/0/rows",0,shape({{},{},{},{},2}),grid},
+        {"/grids/0/page","nowhere",[&](SheetEdit& e){return e.setPage(grid,"front");},grid},
+        {"/grids/0/pivots/walk_2/0","x",[](SheetEdit& e){return e.setPivot({"/grids/0/names/1"},1.f,{});},grid},
+        {"/grids/0/pivots/ghost",Json{1,2},[](SheetEdit& e){return e.dropStrayPivots(0);},grid},
+        {"/grids/0/names/3","1dle",[](SheetEdit& e){return e.nameCells(0,{{3,"idle"}});},grid},
+        {"/sprites/head/source/0",900,value(head,"source",0,0),head},
+        {"/sprites/head/source/1","y",value(head,"source",1,0),head},
+        {"/sprites/head/source/2","invalid",value(head,"source",2,10),head},
+        {"/sprites/head/source/3",700,value(head,"source",3,12),head},
+        {"/sprites/head/pivot/0",nullptr,[&](SheetEdit& e){return e.setPivot({head},5.f,{});},head},
+        {"/sprites/head/pivot/1","y",[&](SheetEdit& e){return e.setPivot({head},{},12.f);},head},
+        {"/sprites/head/page",7,[&](SheetEdit& e){return e.setPage(head,"back");},head}};
+    Sheets t(typical);
+    for (const auto& first : defects) for (const auto& second : defects) {
+        if (first.pointer==second.pointer) continue;
+        auto root=roomSource(typical);
+        root["grids"][0]["spacing"]={0,0};
+        root[Json::json_pointer(first.pointer)]=first.value;
+        root[Json::json_pointer(second.pointer)]=second.value;
+        REQUIRE(t.s().edit(sheetPath,root.dump(1)));
+        const auto before=t.view().issues.size();
+        CHECK(before>=1); // Both may push the same edge outside the page.
+        auto one=t.edit();
+        auto done=first.repair(one);
+        // A cell or sprite may only move to a page it fits: its size comes first.
+        if (!done && first.pointer.ends_with("/page")) continue;
+        REQUIRE(done);
+        done=one.commit(t.s(),removal);
+        if (!done) std::printf("%s then %s: %s\n",first.pointer.c_str(),second.pointer.c_str(),done.error().message.c_str());
+        REQUIRE(done);
+        CHECK(t.view().issues.size()<=before);
+        auto two=t.edit();
+        REQUIRE(second.repair(two));
+        done=two.commit(t.s(),removal);
+        if (!done) std::printf("%s, second: %s: %s\n",first.pointer.c_str(),second.pointer.c_str(),done.error().message.c_str());
+        REQUIRE(done);
+        CHECK(t.view().issues.empty() && t.view().malformed.empty());
+        CHECK(t.runtime().has_value());
+    }
+    // A repaired value has to fit by itself.
+    auto wide=roomSource(typical);
+    wide["grids"][0]["columns"]="three";
+    REQUIRE(t.s().edit(sheetPath,wide.dump(1)));
+    auto many=t.edit();
+    REQUIRE(shape({{},{},{},65,{}})(many));
+    CHECK(!many.commit(t.s(),removal));
+    // A repair does not excuse a new problem next to it.
+    auto root=roomSource(typical);
+    root["sprites"]["head"]["pivot"][0]="x";
+    REQUIRE(t.s().edit(sheetPath,root.dump(1)));
+    auto wrong=t.edit();
+    REQUIRE(wrong.setComponent(head,"source",2,64));
+    CHECK(!wrong.commit(t.s()));
+}
+
+// The editor's own checks and the runtime decoder agree, also on values no editor would write.
+SCHUIMM_TEST(Sheets_ChecksAgreeWithTheRuntime)
+{
+    Sheets t(typical);
+    std::vector<std::string> places;
+    const std::function<void(const Json&,const std::string&)> collect=[&](const Json& value,const std::string& at) {
+        if (!at.empty()) places.push_back(at);
+        if (value.is_object()) for (const auto& [key,part] : value.items()) collect(part,at+"/"+key);
+        if (value.is_array()) for (std::size_t i=0;i<value.size();++i) collect(value[i],at+"/"+std::to_string(i));
+    };
+    collect(roomSource(typical),"");
+    const std::vector<Json> values{nullptr,true,"text","front","walk_1","Art/back.png",-1,0,1,3,40,16384,16385,0.5,2e6,Json::array(),Json{1},Json{1,2},
+        Json{1,2,3},Json{0,0,4,4},Json{60,0,8,8},Json::object(),Json{{"walk_2",{1,2}}},Json{{"extra",1}}};
+    int valid=0,invalid=0;
+    for (const auto& place : places) for (const auto& value : values) {
+        auto root=roomSource(typical);
+        root[Json::json_pointer(place)]=value;
+        REQUIRE(t.s().edit(sheetPath,root.dump()));
+        const auto view=t.view();
+        const bool sound=t.runtime().has_value();
+        ++(sound ? valid : invalid);
+        const bool agree=(sound ? view.issues.empty() && view.incomplete.empty() : !view.issues.empty() || !view.incomplete.empty()) &&
+            std::ranges::none_of(view.issues,[](const auto& issue) { return issue.id=="runtime"; });
+        if (!agree) std::printf("%s = %s\n",place.c_str(),value.dump().c_str());
+        CHECK(agree);
+    }
+    CHECK(valid>50 && invalid>500);
+}
+
+// --- Partly readable values -----------------------------------------------------------------
+SCHUIMM_TEST(Sheets_EditingOneValueKeepsTheOthers)
+{
+    Sheets t(R"({ "version": 1, "pages": { "front": "Art/front.png" },
+      "grids": [ { "page": "front", "origin": [3, "top"], "cell_size": [null, 8], "columns": 1, "rows": 1, "pivot": ["a", 2.50],
+                   "names": ["one"] } ],
+      "sprites": { "bad": { "page": "front", "source": [30, 4, "invalid", 12], "pivot": [5, "low"] },
+                   "short": { "page": "front", "source": [7, 9] },
+                   "text": { "page": "front", "source": "all" },
+                   "none": { "page": "front" },
+                   "long": { "page": "front", "source": [1, 2, 3, 4, 5] } } })");
+    const auto view=t.view();
+    using S=SheetPart;
+    const auto parts=[&](const char* pointer) { return view.malformed.at(pointer); };
+    CHECK(parts("/sprites/bad/source")==std::vector<S>({{S::Valid,"30"},{S::Valid,"4"},{S::Invalid,"invalid"},{S::Valid,"12"}}));
+    CHECK(parts("/sprites/bad/pivot")==std::vector<S>({{S::Valid,"5"},{S::Invalid,"low"}}));
+    CHECK(parts("/sprites/short/source")==std::vector<S>({{S::Valid,"7"},{S::Valid,"9"},{},{}}));
+    CHECK(parts("/sprites/none/source")==std::vector<S>(4));
+    CHECK(parts("/grids/0/cell_size")==std::vector<S>({{},{S::Valid,"8"}}));
+    CHECK(!view.part("/sprites/short/pivot",0)); // An absent pivot is fine.
+    CHECK(view.named("bad")->pivot==(Vec2{5,0}));
+
+    const auto set=[&](const std::string& key,const char* field,std::size_t i,int value) {
+        auto edit=t.edit();
+        REQUIRE(edit.setComponent(key,field,i,value));
+        REQUIRE(edit.commit(t.s()));
+    };
+    const auto sprite=[&](const char* name) { return t.json()["sprites"][name]; };
+    set("/sprites/bad","source",0,20);
+    CHECK(sprite("bad")["source"]==Json({20,4,"invalid",12}));
+    set("/sprites/bad","source",2,16);
+    CHECK(sprite("bad")["source"]==Json({20,4,16,12}));
+    CHECK(sprite("bad")["pivot"]==Json({5,"low"}));
+    auto pivot=t.edit();
+    REQUIRE(pivot.setPivot({"/sprites/bad"},6.f,{}));
+    REQUIRE(pivot.commit(t.s()));
+    CHECK(sprite("bad")["pivot"]==Json({6,"low"}));
+
+    // Values that are not there are missing, never a made-up number.
+    set("/sprites/short","source",3,5);
+    CHECK(sprite("short")["source"]==Json({7,9,nullptr,5}));
+    set("/sprites/short","source",2,6);
+    for (const char* name : {"none","text"}) {
+        const auto key=std::string("/sprites/")+name;
+        set(key,"source",2,4);
+        CHECK(sprite(name)["source"]==Json({nullptr,nullptr,4,nullptr}));
+        for (std::size_t i : {0u,1u,3u}) set(key,"source",i,int(i)+1);
+        CHECK(sprite(name)["source"]==Json({1,2,4,4}));
+    }
+    set("/sprites/long","source",0,0);
+    CHECK(sprite("long")["source"]==Json({0,2,3,4,5}));
+
+    set("/grids/0","origin",0,1);
+    CHECK(t.json()["grids"][0]["origin"]==Json({1,"top"}));
+    set("/grids/0","cell_size",0,8);
+    set("/grids/0","spacing",1,2);
+    CHECK(t.json()["grids"][0]["spacing"]==Json({0,2}));
+    // A cell cannot inherit half of a broken pivot.
+    auto own=t.edit();
+    CHECK(!own.setPivot({"/grids/0/names/0"},3.f,{}));
+    REQUIRE(own.setPivot({"/grids/0"},1.f,{}));
+    CHECK(own.root["grids"][0]["pivot"]==Json({1,2.5}));
+    CHECK(t.doc->text.contains("2.50")); // Values that were not edited keep their spelling.
+
+    auto refused=t.edit();
+    CHECK(!refused.setComponent("/sprites/bad","source",2,0));
+    CHECK(!refused.setComponent("/sprites/bad","source",4,1));
+    CHECK(!refused.setComponent("/sprites/bad","pivot",0,1));
+    CHECK(!refused.setComponent("/grids/0/names/0","origin",0,1));
+    CHECK(refused.root==t.json());
+}
+
+// --- Exact limits ---------------------------------------------------------------------------
+SCHUIMM_TEST(Sheets_ExactLimitsAreCheckedCompletely)
+{
+    Json pages=Json::object(),sprites=Json::object();
+    for (std::size_t i=0;i<animation::maxSpriteSheetPages;++i) {
+        const auto name="p"+std::to_string(i);
+        pages[name]="Art/front.png";
+        sprites["s"+std::to_string(i)]={{"page",name},{"source",{0,0,4,4}}};
+    }
+    Sheets t(Json{{"version",1},{"pages",pages},{"sprites",sprites}}.dump());
+    CHECK(t.view().issues.empty() && t.runtime().has_value());
+    // One broken sprite takes the sheet apart. Every other page stays known.
+    sprites["bad"]={{"page","p9"},{"source",{0,0,0,4}}};
+    REQUIRE(t.s().edit(sheetPath,Json{{"version",1},{"pages",pages},{"sprites",sprites}}.dump()));
+    REQUIRE(t.view().issues.size()==1);
+    CHECK(t.view().issues[0].key=="/sprites/bad");
+    for (int i=0;i<int(animation::maxSpriteSheetPages);i+=9) {
+        auto edit=t.edit();
+        REQUIRE(edit.setComponent("/sprites/s"+std::to_string(i),"source",0,1));
+        REQUIRE(edit.commit(t.s()));
+    }
+    CHECK(!t.edit().addPage("more","Art/tiny.png"));
+
+    // Every grid, and every sprite.
+    Json grids=Json::array();
+    for (std::size_t i=0;i<animation::maxSpriteSheetGrids;++i)
+        grids.push_back({{"page","p"},{"origin",{0,0}},{"cell_size",{1,1}},{"columns",1},{"rows",1},{"names",{"g"+std::to_string(i)}}});
+    grids.back()["cell_size"][0]=0;
+    const Json one{{"p","Art/front.png"}};
+    REQUIRE(t.s().edit(sheetPath,Json{{"version",1},{"pages",one},{"grids",grids}}.dump()));
+    REQUIRE(t.view().issues.size()==1);
+    CHECK(t.view().issues[0].key=="/grids/"+std::to_string(animation::maxSpriteSheetGrids-1));
+
+    sprites=Json::object();
+    for (std::size_t i=0;i<animation::maxSpritesPerSheet;++i) sprites["s"+std::to_string(i)]={{"page","p"},{"source",{0,0,4,4}}};
+    REQUIRE(t.s().edit(sheetPath,Json{{"version",1},{"pages",one},{"sprites",sprites}}.dump()));
+    CHECK(t.view().issues.empty() && t.runtime().has_value());
+    sprites["s77"]["source"][2]="wide";
+    sprites["s99"]["pivot"]=3;
+    REQUIRE(t.s().edit(sheetPath,Json{{"version",1},{"pages",one},{"sprites",sprites}}.dump()));
+    const auto broken=t.view();
+    REQUIRE(broken.issues.size()==2);
+    CHECK(!broken.named("s77")->defect.empty() && !broken.named("s99")->defect.empty());
+    auto full=t.edit();
+    REQUIRE(full.addSprite("more","p",{0,0,4,4},{}));
+    CHECK(!full.commit(t.s()));
+    auto repair=t.edit();
+    REQUIRE(repair.setComponent("/sprites/s77","source",2,4));
+    REQUIRE(repair.commit(t.s()));
+    CHECK_EQ(t.view().issues.size(),std::size_t{1});
+}
+
+// --- Size -----------------------------------------------------------------------------------
+SCHUIMM_TEST(Sheets_CellsWithinAnArea)
+{
+    SheetGrid g;
+    g.origin={3,5};
+    g.cell={4,6};
+    g.spacing={2,0};
+    g.columns=7;
+    g.rows=5;
+    const auto touches=[](RectI r,Vec2 a,Vec2 b) {
+        return float(r.x)<=b.x && float(r.x+r.width)>=a.x && float(r.y)<=b.y && float(r.y+r.height)>=a.y;
+    };
+    for (float left=-8;left<60;left+=1.5f) for (float top=-8;top<50;top+=2.5f) for (float size : {0.f,1.f,9.f,100.f}) {
+        const Vec2 a{left,top},b{left+size,top+size};
+        const auto range=g.cellsWithin(a,b);
+        CHECK(range.column>=0 && range.columnEnd<=g.columns && range.row>=0 && range.rowEnd<=g.rows);
+        bool same=true;
+        for (int i=0;i<g.columns*g.rows;++i) {
+            const int column=i%g.columns,row=i/g.columns;
+            const bool inside=column>=range.column && column<range.columnEnd && row>=range.row && row<range.rowEnd;
+            same=same && inside==touches(g.cellRect(i),a,b);
+        }
+        CHECK(same);
+    }
+    // A small view of the largest grid only touches a few cells.
+    g={};
+    g.cell={8,8};
+    g.columns=g.rows=128;
+    const auto part=g.cellsWithin({400,400},{480,480});
+    CHECK_EQ((part.columnEnd-part.column)*(part.rowEnd-part.row),144);
+}
+
+// No time limit: an accidentally quadratic step makes this test take minutes. Debug builds use a
+// smaller sheet, because the checked containers of MSVC are far slower.
+SCHUIMM_TEST(Sheets_LargestSheetIsRenamedAtOnce)
+{
+#ifdef NDEBUG
+    constexpr int side=128,cells=side*side;
+    static_assert(cells==int(animation::maxSpritesPerSheet));
+#else
+    constexpr int side=48,cells=side*side;
+#endif
+    Json names=Json::array(),frames=Json::array(),pivots=Json::object();
+    for (int i=0;i<cells;++i) {
+        names.push_back("c"+std::to_string(i));
+        pivots["c"+std::to_string(i)]={1,2};
+        if (i%4==0) frames.push_back({{"sheet","h"},{"sprite","c"+std::to_string(i)}});
+    }
+    Sheets t(Json{{"version",1},{"pages",{{"p","Art/big.png"}}},{"grids",{{{"page","p"},{"origin",{0,0}},{"cell_size",{4,4}},
+        {"columns",side},{"rows",side},{"names",names},{"pivots",pivots}}}}}.dump());
+    t.image("Art/big.png",{512,512});
+    put(t.disk(animPath),Json{{"version",1},{"spritesheets",{{"h",sheetPath}}},{"clips",{{"w",{{"fps",8},{"loop",true},{"frames",frames}}}}}}.dump());
+    std::string script="global:\n\tfunc hint():\n";
+    for (int i=0;i<cells/8;++i) script+="\t\tsay(\"c"+std::to_string(i*3)+"\")\n";
+    put(t.disk("many.sch"),script);
+    REQUIRE(t.s().refresh());
+    const auto view=t.view();
+    REQUIRE(view.issues.empty() && view.sprites.size()==std::size_t(cells));
+    bool found=true;
+    for (int i=0;i<cells;++i) {
+        const auto* sprite=view.sprite(cellKey(0,i));
+        found=found && sprite && sprite->cell==i && view.named("c"+std::to_string(i))==sprite;
+    }
+    CHECK(found);
+
+    std::set<int> all;
+    for (int i=0;i<cells;++i) all.insert(i);
+    std::map<int,std::string> next;
+    for (auto& name : sequentialNames(view,0,all,"walk_",1,5)) next[name.cell]=name.name;
+    auto edit=t.edit();
+    REQUIRE(edit.nameCells(0,next));
+    CHECK_EQ(edit.affected(t.s()).scripts.size(),std::size_t(cells/8));
+    REQUIRE(edit.commit(t.s()));
+    const auto after=t.view();
+    CHECK(after.issues.empty() && after.sprites.back().ownPivot && after.named("walk_00001") && !after.named("c0"));
+    CHECK_EQ(count(t.s().source(animPath),"walk_"),cells/4);
+    auto pivot=t.edit();
+    Keys keys;
+    for (const auto& sprite : after.sprites) keys.insert(sprite.key);
+    REQUIRE(pivot.setPivot(keys,{},3.f));
+    REQUIRE(pivot.commit(t.s()));
+    CHECK(t.view().named("walk_01999")->pivot==(Vec2{1,3}));
+    REQUIRE(t.s().undo());
+    REQUIRE(t.s().undo());
+    CHECK(t.view().named("c0"));
 }
 
 #ifdef TEST_COMPILER

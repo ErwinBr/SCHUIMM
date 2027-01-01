@@ -45,6 +45,9 @@ public:
     bool unavailable() const override { return failed_; }
     // Native smoke test: real pointer events on the drawn canvas.
     bool smoke(int& stage);
+    bool selectCells(int grid);
+    // Milliseconds of the last overlay that was drawn since the selection changed, or -1.
+    long overlayTime() const { return overlayTime_; }
 private:
     enum class Tool { Select, Create, Pan };
     static constexpr const char* unavailableHint = "Unavailable for this selection";
@@ -81,7 +84,11 @@ private:
     schuimm::Status draw(schuimm::Renderer2D& r);
     void drawEntries(schuimm::Renderer2D& r);
     std::optional<RectI> bounds(const visual::SheetSprite& sprite) const; // During a drag, its result.
-    std::vector<visual::SheetSprite> chosen() const; // The selected cells and sprites.
+    // The selected cells and sprites. Read once per selection and document revision.
+    const std::vector<visual::SheetSprite>& chosen() const;
+    void setSelection(Keys keys);
+    // A pivot as it is written. Only a malformed one differs from the sprite's resolved pivot.
+    std::array<visual::SheetPart,2> pivotParts(const visual::SheetSprite& sprite) const;
     Keys pivotKeys() const;                          // What pivot commands apply to.
     wxString describe(const std::string& key) const;
 
@@ -112,7 +119,8 @@ private:
     std::function<void()> changed_, picked_;
     visual::Sheet sheet_;
     visual::RoomTree tree_;
-    Keys selected_;
+    Keys selected_; // Changed by setSelection only.
+    mutable std::optional<std::vector<visual::SheetSprite>> chosen_;
     std::string page_, hovered_;
     std::map<std::string,std::uint64_t> inputs_;
     std::uint64_t shown_ = 0, synced_ = 0, generation_ = 0;
@@ -141,6 +149,7 @@ private:
     wxToggleButton *overlayButton_ = nullptr, *isolateButton_ = nullptr;
     std::unique_ptr<ActionRow> actions_;
     wxTimer poll_{this};
+    long overlayTime_ = -1; // For the smoke test.
     std::string drawn_; // The last image that reached the canvas. For the smoke test.
 };
 } // namespace kit

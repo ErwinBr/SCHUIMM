@@ -8,11 +8,12 @@ schuimm_add_test(ResourceTests
         GameArchiveTests.cpp
         IconSetTests.cpp
         ImageDecoderTests.cpp
+        JsonDecoderTests.cpp
         RecordIOTests.cpp
         ResourceCacheTests.cpp
         VorbisDecoderTests.cpp
         WavDecoderTests.cpp
-    LIBRARIES Schuimm::Resource
+    LIBRARIES Schuimm::Resource Schuimm::ResourceJson
     LABELS unit)
 target_compile_definitions(ResourceTests PRIVATE
     SCHUIMM_TEST_ASSET_DIR="${PROJECT_SOURCE_DIR}/Tests/Assets"

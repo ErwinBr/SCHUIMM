@@ -4,65 +4,95 @@
 
 #include <algorithm>
 #include <cmath>
-#include <set>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace schuimm::json {
 
 namespace {
 
-// Records the first duplicate key of any JSON object while nlohmann parses (its objects are maps
-// and would silently keep the last value), with the property path where it occurs.
-class DuplicateKeyFinder {
+// Builds the document while nlohmann reads it, and records the first duplicate key of any object
+// (nlohmann would silently keep the last value) with the property path where it occurs.
+// A Json::parse callback could do the same, but it searches the complete parent again after every
+// nested value, which takes seconds for an object with thousands of members.
+class TreeBuilder {
 public:
-    bool onEvent(Json::parse_event_t event, const Json& parsed)
+    bool null() { return add(nullptr); }
+    bool boolean(bool value) { return add(value); }
+    bool number_integer(Json::number_integer_t value) { return add(value); }
+    bool number_unsigned(Json::number_unsigned_t value) { return add(value); }
+    bool number_float(Json::number_float_t value, const std::string&) { return add(value); }
+    bool string(std::string& value) { return add(std::move(value)); }
+    bool binary(Json::binary_t& value) { return add(std::move(value)); }
+    bool start_object(std::size_t) { return open(Json::object()); }
+    bool start_array(std::size_t) { return open(Json::array()); }
+    bool end_object() { return close(); }
+    bool end_array() { return close(); }
+    bool key(std::string& name)
     {
-        switch (event) {
-        case Json::parse_event_t::object_start: stack_.push_back(Frame{false, 0, {}, {}}); break;
-        case Json::parse_event_t::array_start: stack_.push_back(Frame{true, 0, {}, {}}); break;
-        case Json::parse_event_t::key: {
-            Frame& frame = stack_.back();
-            frame.key = parsed.get<std::string>();
-            if (!frame.keys.insert(frame.key).second && !duplicate_) {
-                duplicate_ = std::make_pair(path(), frame.key);
-            }
-            break;
-        }
-        case Json::parse_event_t::object_end:
-        case Json::parse_event_t::array_end:
-            stack_.pop_back();
-            elementDone();
-            break;
-        case Json::parse_event_t::value: elementDone(); break;
-        }
+        Frame& frame = stack_.back();
+        frame.key = name;
+        const auto [member, added] = frame.container->emplace(name, nullptr);
+        frame.member = &*member;
+        if (!added && !duplicate_) duplicate_ = std::make_pair(path(), name);
         return true;
     }
+    template<class Exception>
+    bool parse_error(std::size_t, const std::string&, const Exception& error)
+    {
+        throw error;
+    }
 
+    [[nodiscard]] Json take() { return std::move(root_); }
     // {path of the duplicate member, key}.
     [[nodiscard]] const std::optional<std::pair<std::string, std::string>>& duplicate() const noexcept { return duplicate_; }
 
 private:
+    // An object or array that is still being read. Its parent does not change meanwhile, so the
+    // pointers stay valid.
     struct Frame {
-        bool array = false;
-        std::size_t index = 0;
+        Json* container;
+        Json* member = nullptr; // Objects: the value of `key`.
         std::string key;
-        std::set<std::string> keys;
     };
 
-    void elementDone()
+    // Stores a value at the current position.
+    Json& place(Json value)
     {
-        if (!stack_.empty() && stack_.back().array) ++stack_.back().index;
+        if (stack_.empty()) return root_ = std::move(value);
+        Frame& frame = stack_.back();
+        if (!frame.container->is_array()) return *frame.member = std::move(value);
+        frame.container->push_back(std::move(value));
+        return frame.container->back();
+    }
+    bool add(Json value)
+    {
+        place(std::move(value));
+        return true;
+    }
+    bool open(Json value)
+    {
+        Json& container = place(std::move(value));
+        stack_.push_back(Frame{&container, nullptr, {}});
+        return true;
+    }
+    bool close()
+    {
+        stack_.pop_back();
+        return true;
     }
 
     [[nodiscard]] std::string path() const
     {
         std::string text;
         for (const Frame& frame : stack_) {
-            text = frame.array ? element(text, frame.index) : member(text, frame.key);
+            text = frame.container->is_array() ? element(text, frame.container->size() - 1) : member(text, frame.key);
         }
         return text;
     }
 
+    Json root_;
     std::vector<Frame> stack_;
     std::optional<std::pair<std::string, std::string>> duplicate_;
 };
@@ -118,12 +148,9 @@ Result<Json> Decoder::parse(std::span<const std::byte> data) const
 {
     const char* const begin = reinterpret_cast<const char*>(data.data());
     const char* const end = begin + data.size();
-    DuplicateKeyFinder duplicates;
-    Json root;
+    TreeBuilder tree;
     try {
-        root = Json::parse(begin, end, [&duplicates](int, Json::parse_event_t event, Json& parsed) {
-            return duplicates.onEvent(event, parsed);
-        });
+        Json::sax_parse(begin, end, &tree);
     } catch (const Json::parse_error& error) {
         // error.byte: 1-based offset of the character where parsing failed.
         std::size_t line = 1;
@@ -144,10 +171,10 @@ Result<Json> Decoder::parse(std::span<const std::byte> data) const
     } catch (const Json::exception& error) {
         return fail("", concat("invalid JSON: ", error.what()));
     }
-    if (const auto& duplicate = duplicates.duplicate()) {
+    if (const auto& duplicate = tree.duplicate()) {
         return fail(duplicate->first, concat("duplicate property '", duplicate->second, "'"));
     }
-    return root;
+    return tree.take();
 }
 
 Status Decoder::readVersion(const Json& root, std::string_view kind, int minimum, int maximum, int& out) const

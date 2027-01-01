@@ -58,7 +58,7 @@ A grid has a default pivot for all of its cells. Changing the pivot of one or mo
 
 Animations, rigs and clips refer to a sprite by the sheet and its name. Renaming updates those references in all resources, including closed ones and unsaved tabs. The changed files open as modified tabs. The rename and the updates are one undo step. Save All writes them.
 
-Removing a sprite that is still used asks for a replacement among the remaining sprites. The change is refused while a resource that mentions the sheet is missing or in conflict. When such a resource contains errors that hide its references, the editor names it and asks before continuing.
+Removing a sprite that is still used asks for a replacement among the remaining sprites. The change is refused while an open resource that mentions the sheet is missing on disk or in conflict: restore the file, save or close the tab, or resolve the conflict first. Some errors hide which sprites a resource uses, such as a list of frames in the wrong place. The editor then names the resource and the part that it cannot check, and asks before continuing. Errors that cannot hide the sprite are no obstacle.
 
 Names in scripts are text and are never changed. The editor names the scripts that contain the old name so that you can check them.
 
@@ -66,7 +66,7 @@ Names in scripts are text and are never changed. The editor names the scripts th
 
 A drag, a dialog or a changed field is one undo step. Zoom, the active page and the selection never modify the document. Design, Properties and JSON show the same text. Fields and formatting that the editor does not know are preserved.
 
-A sheet with errors stays editable as long as its JSON can be read. You can repair one entry while others are still wrong. The editor refuses a change that adds a new error.
+A sheet with errors stays editable as long as its JSON can be read. You can repair one value while others are still wrong, in any order. Properties shows a value that cannot be used as it is written, and **Missing** where there is none. Changing one value leaves the values next to it alone. The editor refuses a change that adds a new error. Repairing a value may reveal that the other values do not fit the page. That repair is accepted, and Problems shows what is left.
 
 ## Limitations
 
@@ -79,6 +79,8 @@ A sheet with errors stays editable as long as its JSON can be read. You can repa
 ## Implementation
 
 - [Sheets](../../Source/Editor/Sheets.h) in Editor Core projects the document text into pages, grids and sprites. It reads every usable entry, so one error does not hide the others. The projection also supplies the explorer rows.
-- `SheetEdit` holds one authored change on a snapshot. Commit validates with the runtime decoder rules, refuses new problems and publishes the sheet and its users with `Session::editTogether`.
+- Validation checks every property, and every component of an array, on its own with the readers that the runtime uses. The runtime decoder has the last word: a difference between the two is reported as a problem.
+- [References](../../Source/Editor/References.h) finds the uses of names that one resource defines. It covers the project and every open document, and tells confirmed uses from resources that cannot be checked and documents that are missing or in conflict. The reader of each format decides what a reference is.
+- `SheetEdit` holds one authored change on a snapshot. Commit refuses new problems and publishes the sheet and its users with `Session::editTogether`.
 - [SheetPanel](../../Applications/DevKit/SheetPanel.h) is the canvas and its commands. It implements [DesignView](../../Applications/DevKit/DesignView.h), the interface between a document page and its visual editor. The editors of the [next parts](Milestone8.md) implement the same interface.
 - The panel draws whole pages from a bounded cache that decodes on a worker. A sprite never has its own texture.

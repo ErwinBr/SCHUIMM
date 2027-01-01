@@ -9,6 +9,7 @@
 #include <wx/choice.h>
 #include <wx/modalhook.h>
 #include <wx/propgrid/propgrid.h>
+#include <wx/stopwatch.h>
 
 namespace kit {
 using namespace schuimm;
@@ -403,7 +404,62 @@ bool ResourceDesk::sheetSmoke(int& stage, bool& done)
         if (!row("/sprites/sprite") || !set("w","8")) return fail(__LINE__);
         refresh();
         if (read(sheetFile)["sprites"]["sprite"]["source"][0]!=20) return fail(__LINE__);
+        // Properties shows each value as it is written, and changes only the edited one.
+        auto broken=read(sheetFile);
+        broken["sprites"]["sprite"]["source"]={20,1,"invalid",4};
+        broken["sprites"]["sprite"]["pivot"]={"left",3};
+        broken["grids"][0]["origin"]={nullptr,2};
+        if (!session_->edit(sheetFile,broken.dump(2))) return fail(__LINE__);
+        refresh();
+        auto shown=[&](const char* name,const char* value) {
+            const auto* property=fields_->GetPropertyByName(name);
+            return property && property->GetValueAsString()==value;
+        };
+        if (!row("/sprites/sprite") || !shown("x","20") || !shown("w","invalid") || !shown("h","4") || !shown("px","left") || !shown("py","3"))
+            return fail(__LINE__);
+        if (!set("w","8") || read(sheetFile)["sprites"]["sprite"]["source"]!=Json({20,1,8,4})) return fail(__LINE__);
+        refresh();
+        if (!row("/sprites/sprite") || !set("py","2") || read(sheetFile)["sprites"]["sprite"]["pivot"]!=Json({"left",2})) return fail(__LINE__);
+        refresh();
+        if (!row("/grids/0") || !shown("ox","") || !shown("oy","2") || !set("oy","1") ||
+            read(sheetFile)["grids"][0]["origin"]!=Json({nullptr,1})) return fail(__LINE__);
         ++stage;
+        return true;
+    }
+    if (stage==6 || stage==8) {
+        // The largest sheet, with everything selected. Painted between the two stages.
+        constexpr int side=128;
+        wxStopWatch watch;
+        auto lap=[&](const char* what) { std::printf("Largest sheet: %s %ld ms\n",what,watch.Time()); watch.Start(); };
+        if (stage==6) {
+            Json names=Json::array();
+            for (int i=0;i<side*side;++i) names.push_back("c"+std::to_string(i));
+            const Json large{{"version",1},{"pages",{{"front","Art/Front.png"}}},{"grids",{{{"page","front"},{"origin",{0,0}},
+                {"cell_size",{4,4}},{"columns",side},{"rows",side},{"names",names}}}}};
+            if (!writeImage(session_->absolute("Art/Front.png"),side*4,side*4,200) || !session_->refresh() ||
+                !session_->edit(sheetFile,large.dump())) return fail(__LINE__);
+            watch.Start();
+            refresh();
+            lap("open");
+            if (!row("/grids/0")) return fail(__LINE__);
+            lap("select grid");
+            if (!panel->selectCells(0) || panel->selected().size()!=std::size_t(side*side)) return fail(__LINE__);
+            lap("select every cell");
+            stage=8;
+            return true;
+        }
+        if (panel->overlayTime()<0) return true; // Not painted yet.
+        std::printf("Largest sheet: paint overlay %ld ms\n",panel->overlayTime());
+        watch.Start();
+        if (!set("px","2")) return fail(__LINE__);
+        lap("change every pivot");
+        refresh();
+        if (panel->selected().size()!=std::size_t(side*side) || read(sheetFile)["grids"][0]["pivots"].size()!=std::size_t(side*side))
+            return fail(__LINE__);
+        lap("refresh");
+        if (!command(wxID_UNDO)) return fail(__LINE__);
+        lap("undo");
+        stage=9;
         return true;
     }
     if (!session_->saveAll() || !closePages(true)) return fail(__LINE__);

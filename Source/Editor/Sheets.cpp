@@ -15,17 +15,7 @@ const Json* member(const Json& object,const char* key)
 {
     return object.is_object() && object.contains(key) && !object.at(key).is_null() ? &object.at(key) : nullptr;
 }
-std::string escaped(const std::string& key)
-{
-    std::string out;
-    for (char c : key) {
-        if (c=='~') out+="~0";
-        else if (c=='/') out+="~1";
-        else out+=c;
-    }
-    return out;
-}
-std::string key(const char* group,const std::string& name) { return std::string(group)+"/"+escaped(name); }
+std::string key(const char* group,const std::string& name) { return std::string(group)+"/"+pointerToken(name); }
 std::string gridKey(int index) { return std::string(sheetGrids)+"/"+std::to_string(index); }
 
 // Whole pixels are written without a fraction, others with the shortest decimal that reads back
@@ -44,17 +34,11 @@ Json pointOf(Vec2 p) { return Json::array({coordinate(p.x),coordinate(p.y)}); }
 Json rectOf(RectI r) { return Json::array({r.x,r.y,r.width,r.height}); }
 
 const json::Decoder plain("Spritesheet");
-std::optional<Vec2> point(const Json* value)
-{
-    Vec2 out;
-    if (!value || !plain.readPoint(*value,"",out)) return {};
-    return out;
-}
 // The readable coordinate of a possibly malformed point.
 float coordinateAt(const Json* value,std::size_t i,float fallback)
 {
     float out=0;
-    if (!value || !value->is_array() || value->size()!=2 || !plain.readCoordinate((*value)[i],"",out)) return fallback;
+    if (!value || !value->is_array() || i>=value->size() || !plain.readCoordinate((*value)[i],"",out)) return fallback;
     return out;
 }
 std::optional<int> integer(const Json* value,int minimum,int maximum=Image::maxDimension)
@@ -82,102 +66,178 @@ std::optional<RectI> rectangle(const Json* value)
     return RectI{n[0],n[1],n[2],n[3]};
 }
 
+// --- Composite values ---------------------------------------------------------------------
+// The arrays of an entry. Each component is read, checked and edited on its own.
+struct Composite {
+    const char* name;
+    std::size_t size;
+    bool required;
+    bool whole;                      // Whole pixels, otherwise coordinates.
+    std::array<int,4> minimum;
+    std::array<const char*,4> parts;
+};
+constexpr Composite gridValues[]{{"origin",2,true,true,{0,0,0,0},{"x","y"}},{"cell_size",2,true,true,{1,1,0,0},{"width","height"}},
+                                 {"spacing",2,false,true,{0,0,0,0},{"x","y"}}};
+constexpr Composite sourceValue{"source",4,true,true,{0,0,1,1},{"x","y","width","height"}};
+constexpr Composite pivotValue{"pivot",2,false,false,{0,0,0,0},{"x","y"}};
+const Composite* composite(std::string_view field)
+{
+    for (const auto& c : gridValues) if (c.name==field) return &c;
+    return field==sourceValue.name ? &sourceValue : field==pivotValue.name ? &pivotValue : nullptr;
+}
+std::optional<double> component(const Composite& c,const Json& value,std::size_t i)
+{
+    if (c.whole) { const auto n=integer(&value,c.minimum[i]); return n ? std::optional<double>(*n) : std::nullopt; }
+    float n=0;
+    return plain.readCoordinate(value,"",n) ? std::optional<double>(n) : std::nullopt;
+}
+SheetPart scalarPart(const Json* value,int minimum,int maximum)
+{
+    if (!value) return {};
+    return {integer(value,minimum,maximum) ? SheetPart::Valid : SheetPart::Invalid,value->is_string() ? value->get<std::string>() : value->dump()};
+}
+std::vector<SheetPart> partsOf(const Json* value,const Composite& c)
+{
+    std::vector<SheetPart> out(c.size);
+    for (std::size_t i=0;i<c.size;++i) {
+        if (!value && !c.required) { out[i]={SheetPart::Valid,"0"}; continue; }
+        if (!value || !value->is_array() || i>=value->size() || (*value)[i].is_null()) continue;
+        const auto& part=(*value)[i];
+        out[i]={component(c,part,i) ? SheetPart::Valid : SheetPart::Invalid,part.is_string() ? part.get<std::string>() : part.dump()};
+    }
+    return out;
+}
+bool sound(const Json* value,const Composite& c)
+{
+    if (!value) return !c.required;
+    if (!value->is_array() || value->size()!=c.size) return false;
+    for (std::size_t i=0;i<c.size;++i) if (!component(c,(*value)[i],i)) return false;
+    return true;
+}
+// Changes one component and keeps the others as they were written, also when they are wrong.
+// Components that do not exist yet become null, which reads as missing.
+void patch(Json& value,std::size_t size,std::size_t i,Json part)
+{
+    if (!value.is_array()) value=Json::array();
+    while (value.size()<size) value.push_back(nullptr);
+    value[i]=std::move(part);
+}
+
 // --- Validation ---------------------------------------------------------------------------
-// The runtime decoder reports its first error only. Each entry is therefore decoded on its own, in
-// a sheet with one page of the actual size, and the parts of an entry one at a time. An issue's id
-// says what is wrong, so that an edit may leave what was already broken, but add nothing.
+// The runtime decoder reports its first error only. Here every property, and every component of an
+// array, is checked on its own with the same readers. Geometry uses the components that can be
+// read, and the smallest allowed value for the others: a repair of one property then never
+// reveals a problem that could have been reported before. An issue's id says what is wrong, so that
+// an edit may leave what was already broken, but add nothing.
+// How far an entry reaches along one axis. Absent values cannot be read.
+struct Reach {
+    std::optional<double> start, size, gap=0, count=1;
+    std::int64_t end() const
+    {
+        const auto cell=std::int64_t(size.value_or(1));
+        return std::int64_t(start.value_or(0))+(std::int64_t(count.value_or(1))-1)*(cell+std::int64_t(gap.value_or(0)))+cell;
+    }
+};
+using Reaches=std::map<std::string,std::pair<Reach,int>>; // By issue id, with the page's size.
 struct Checker {
     std::map<std::string,Extent2D> sizes; // Page name -> size, the largest image when unreadable.
     std::vector<SheetIssue>& out;
+    Reaches* reaches=nullptr;
+    using Parts=std::array<std::optional<double>,4>;
 
-    static constexpr auto prefix="Entry.sprites.json: ";
-    // Empty when the entry is valid, otherwise "<path>: <reason>".
-    static std::string decode(const Json& sheet,const std::vector<Extent2D>& pages)
+    static std::string reason(const Error& error)
     {
-        const auto text=sheet.dump();
-        auto result=animation::decodeSpriteSheet(std::as_bytes(std::span(text)),"Entry.sprites.json",
-            [&](const AssetPath& p)->Result<Extent2D> {
-                std::size_t i=0;
-                const std::string name(p.view());
-                std::from_chars(name.data()+1,name.data()+name.size(),i);
-                return pages.at(i);
-            });
-        if (result) return {};
-        auto why=result.error().message;
-        if (why.starts_with(prefix)) why.erase(0,std::char_traits<char>::length(prefix));
-        return why;
+        constexpr std::string_view prefix="Spritesheet: ";
+        return error.message.starts_with(prefix) ? error.message.substr(prefix.size()) : error.message;
     }
-    std::string decode(Json grids,Json sprites,bool largest) const
-    {
-        Json sheet{{"version",1},{"pages",Json::object()},{"grids",std::move(grids)},{"sprites",std::move(sprites)}};
-        std::vector<Extent2D> list;
-        auto page=[&](const std::string& name,Extent2D size) {
-            sheet["pages"][name]="p"+std::to_string(list.size())+".png";
-            list.push_back(size);
-        };
-        constexpr Extent2D most{Image::maxDimension,Image::maxDimension};
-        for (const auto& [name,size] : sizes) {
-            if (list.size()+1>=animation::maxSpriteSheetPages) break;
-            page(name,largest ? most : size);
-        }
-        // A page name no other entry has: the anchor of fields that are checked on their own.
-        page(anchor(),most);
-        sheet["sprites"][anchor()]={{"page",anchor()},{"source",{0,0,1,1}}};
-        return decode(sheet,list);
-    }
-    std::string anchor_="_";
-    const std::string& anchor() const { return anchor_; }
-
     void add(const std::string& key,const std::string& id,std::string message)
     {
         out.push_back({key,key+":"+id,std::move(message)});
     }
-    static std::string reason(const std::string& why,const std::string& path)
+    void known(const std::string& key,const Json& entry,std::initializer_list<std::string_view> names)
     {
-        auto text=why.starts_with(path) ? why.substr(path.size()) : why;
-        while (!text.empty() && (text.front()=='.' || text.front()==':' || text.front()==' ')) text.erase(0,1);
-        return text;
+        for (const auto& item : entry.items())
+            if (std::ranges::find(names,std::string_view(item.key()))==names.end()) add(key,"unknown:"+item.key(),item.key()+": unknown property");
     }
-    // Checks every field of `entry` within a valid entry. `wrap` places it in a sheet.
-    template<class Wrap> void fields(const std::string& key,const std::string& where,const Json& entry,const Json& valid,
-                                     std::initializer_list<const char*> needed,const std::set<std::string>& skip,Wrap wrap)
+    Parts values(const std::string& key,const std::string& field,const Json* value,const Composite& c)
     {
-        auto check=[&](const std::string& name,const Json& candidate,const std::string& value) {
-            const auto path=json::member(where,name);
-            const auto why=wrap(candidate);
-            if (why.starts_with(path) && (why.size()==path.size() || why[path.size()]==':' || why[path.size()]=='['))
-                add(key,name+"="+value,reason(why,where));
-        };
-        for (const char* name : needed) if (!member(entry,name) && !skip.contains(name)) {
-            auto candidate=valid;
-            candidate.erase(name);
-            check(name,candidate,"");
+        Parts read;
+        if (!value && !c.required) { read.fill(0); return read; }
+        if (!value) { add(key,field,field+": missing required property"); return read; }
+        if (auto array=plain.readArray(*value,field); !array) { add(key,field,reason(array.error())); return read; }
+        for (std::size_t i=0;i<c.size;++i) {
+            const Json* part=i<value->size() && !(*value)[i].is_null() ? &(*value)[i] : nullptr;
+            if (part) read[i]=component(c,*part,i);
+            if (read[i]) continue;
+            const auto at=json::element(field,i);
+            if (!part) { add(key,at,field+": the "+c.parts[i]+" is missing"); continue; }
+            int whole=0;
+            float number=0;
+            auto status=c.whole ? plain.readInteger(*part,at,c.minimum[i],Image::maxDimension,whole) : plain.readCoordinate(*part,at,number);
+            if (!status) add(key,at+"="+part->dump(),reason(status.error()));
         }
-        for (const auto& [name,value] : entry.items()) {
-            if (skip.contains(name)) continue;
-            auto candidate=valid;
-            candidate[name]=value;
-            check(name,candidate,value.dump());
-        }
+        if (value->size()>c.size)
+            add(key,field+":extra",field+": expected "+std::to_string(c.size)+" values, found "+std::to_string(value->size())+". Remove the others in JSON.");
+        return read;
+    }
+    std::optional<int> count(const std::string& key,const char* field,const Json* value)
+    {
+        int n=0;
+        if (!value) { add(key,std::string(field)+"=",std::string(field)+": missing required property"); return {}; }
+        if (auto status=plain.readInteger(*value,field,1,maxCells,n); !status) { add(key,std::string(field)+"="+value->dump(),reason(status.error())); return {}; }
+        return n;
+    }
+    // The size of the entry's page, when that page exists.
+    std::optional<Extent2D> page(const std::string& key,const Json& entry)
+    {
+        const Json* value=member(entry,"page");
+        std::string name;
+        if (!value) add(key,"page=","page: missing required property");
+        else if (auto status=plain.readString(*value,"page",name); !status) add(key,"page="+value->dump(),reason(status.error()));
+        else if (const auto it=sizes.find(name); it!=sizes.end()) return it->second;
+        else add(key,"page="+value->dump(),"page: unknown page '"+name+"'");
+        return {};
+    }
+    void reach(const std::string& key,const Json& entry,Extent2D size,int axis,const Reach& reached,const char* what)
+    {
+        const int limit=axis ? size.height : size.width;
+        const auto end=reached.end();
+        const auto name=stringAt(entry,"page");
+        const auto id=std::string("extent-")+(axis ? "y:" : "x:")+name;
+        if (reaches) reaches->emplace(key+":"+id,std::pair{reached,limit});
+        if (end>limit) add(key,id,std::string(what)+(axis ? " y " : " x ")+std::to_string(end)+
+            ", outside page '"+name+"' ("+std::to_string(size.width)+"x"+std::to_string(size.height)+")");
     }
     void grid(const Json& entry,int index,std::map<std::string,std::string>& names)
     {
         const auto key=gridKey(index);
-        const std::string at="grids[0]";
         if (!entry.is_object()) { add(key,"type="+entry.dump(),"A grid must be an object."); return; }
-        const Json valid{{"page",anchor()},{"origin",{0,0}},{"cell_size",{1,1}},{"columns",1},{"rows",1},{"names",{nullptr}}};
-        auto wrap=[&](const Json& candidate){return decode(Json::array({candidate}),Json::object(),true);};
-        const auto start=out.size();
-        fields(key,at,entry,valid,{"page","origin","cell_size","columns","rows"},{"names","pivots"},wrap);
-        const bool readable=out.size()==start;
+        known(key,entry,{"page","origin","cell_size","columns","rows","spacing","pivot","pivots","names"});
+        const auto size=page(key,entry);
+        std::array<Parts,3> shape;
+        for (std::size_t i=0;i<3;++i) shape[i]=values(key,gridValues[i].name,member(entry,gridValues[i].name),gridValues[i]);
+        const std::array counts{count(key,"columns",member(entry,"columns")),count(key,"rows",member(entry,"rows"))};
+        values(key,"pivot",member(entry,"pivot"),pivotValue);
+        if (size) for (int axis=0;axis<2;++axis) {
+            const auto i=std::size_t(axis);
+            reach(key,entry,*size,axis,{shape[0][i],shape[1][i],shape[2][i],counts[i]},"the grid's cells reach");
+        }
         const Json* list=member(entry,"names");
-        if (!list || !list->is_array()) add(key,"names="+(list ? list->dump() : ""),"names: expected an array.");
+        if (!list) add(key,"names=","names: missing required property");
+        else if (!list->is_array()) add(key,"names="+list->dump(),"names: expected an array.");
+        if (counts[0] && counts[1]) {
+            const auto cells=std::int64_t(*counts[0])*(*counts[1]);
+            if (cells>maxCells) add(key,"cells","a grid has at most "+std::to_string(maxCells)+" cells, found "+std::to_string(cells));
+            else if (list && list->is_array() && cells!=std::int64_t(list->size()))
+                add(key,"count","names: expected "+std::to_string(cells)+" names (columns × rows, null for an unused cell), found "+
+                    std::to_string(list->size())+".");
+        }
         std::set<std::string> cells;
         if (list && list->is_array()) for (std::size_t i=0;i<list->size();++i) {
             const auto& name=(*list)[i];
             if (name.is_null()) continue;
             const auto cell=cellKey(index,int(i));
-            if (!name.is_string() || !json::isValidIdentifier(name.get<std::string>())) {
+            if (!name.is_string() || !json::isValidIdentifier(name.get_ref<const std::string&>())) {
                 // Identified by its text, not its place: a resize may move the cell.
                 out.push_back({cell,key+":name="+name.dump(),"Invalid sprite name "+name.dump()+
                     ". Use letters, digits and '_', not starting with a digit."});
@@ -190,75 +250,53 @@ struct Checker {
         if (const Json* own=member(entry,"pivots")) {
             if (!own->is_object()) add(key,"pivots="+own->dump(),"pivots: expected an object of sprite names.");
             else for (const auto& [name,value] : own->items()) {
-                if (!cells.contains(name)) {
-                    add(key,"pivots."+name,"pivots."+name+": no cell of this grid is named '"+name+"'.");
-                    continue;
-                }
-                Vec2 pivot;
-                if (auto status=plain.readPoint(value,"pivots."+name,pivot); !status)
-                    add(key,"pivots."+name+"="+value.dump(),reason(status.error().message,"Spritesheet: "));
+                auto required=pivotValue;
+                required.required=true;
+                if (!cells.contains(name)) add(key,"pivots."+name+":stray","pivots."+name+": no cell of this grid is named '"+name+"'.");
+                values(key,"pivots."+name,value.is_null() ? nullptr : &value,required);
             }
-        }
-        if (!readable) return;
-        // The geometry as a whole, on the actual page. The names only count.
-        auto shape=entry;
-        shape.erase("pivots");
-        shape["names"]=Json::array({nullptr});
-        auto why=decode(Json::array({shape}),Json::object(),false);
-        if (why.starts_with(at+":")) add(key,"extent:"+stringAt(entry,"page"),reason(why,at));
-        else if (list && list->is_array()) {
-            const auto count=std::int64_t(entry.at("columns").get<int>())*entry.at("rows").get<int>();
-            if (count!=std::int64_t(list->size()))
-                add(key,"count","names: expected "+std::to_string(count)+" names (columns × rows, null for an unused cell), found "+
-                    std::to_string(list->size())+".");
         }
     }
     void unique(const std::string& name,const std::string& key,std::map<std::string,std::string>& names)
     {
         auto [first,added]=names.emplace(name,key);
-        if (!added) out.push_back({key,"duplicate="+name,"Duplicate sprite name '"+name+"'."});
+        if (added) return;
+        out.push_back({key,"duplicate="+name,"Duplicate sprite name '"+name+"'."});
     }
     void sprite(const std::string& name,const Json& entry)
     {
         const auto key=visual::key(sheetSprites,name);
-        if (!json::isValidIdentifier(name)) {
+        if (!json::isValidIdentifier(name))
             add(key,"name","Invalid sprite name '"+name+"'. Use letters, digits and '_', not starting with a digit.");
-            return;
-        }
         if (!entry.is_object()) { add(key,"type="+entry.dump(),"A sprite must be an object."); return; }
-        const auto at="sprites."+name;
-        const Json valid{{"page",anchor()},{"source",{0,0,1,1}}};
-        const auto start=out.size();
-        fields(key,at,entry,valid,{"page","source"},{},
-               [&](const Json& candidate){return decode(Json::array(),Json{{name,candidate}},true);});
-        if (out.size()!=start) return;
-        const auto why=decode(Json::array(),Json{{name,entry}},false);
-        if (!why.empty()) add(key,"bounds:"+stringAt(entry,"page"),reason(why,at));
-    }
-    // Finds the broken sprites with few decodes: one pass over small blocks, most of which are
-    // sound. Halving the whole list instead would decode it again for every level.
-    void sprites(const std::vector<std::pair<std::string,const Json*>>& list,std::size_t begin,std::size_t end)
-    {
-        if (begin==end) return;
-        if (end-begin==1) { sprite(list[begin].first,*list[begin].second); return; }
-        constexpr std::size_t block=32;
-        if (end-begin>block) {
-            for (auto i=begin;i<end;i+=block) sprites(list,i,std::min(i+block,end));
-            return;
-        }
-        Json group=Json::object();
-        for (auto i=begin;i<end;++i) group[list[i].first]=*list[i].second;
-        if (decode(Json::array(),std::move(group),false).empty()) return;
-        const auto middle=begin+(end-begin)/2;
-        sprites(list,begin,middle);
-        sprites(list,middle,end);
+        known(key,entry,{"page","source","pivot"});
+        const auto size=page(key,entry);
+        const auto r=values(key,"source",member(entry,"source"),sourceValue);
+        values(key,"pivot",member(entry,"pivot"),pivotValue);
+        if (size) for (int axis=0;axis<2;++axis)
+            reach(key,entry,*size,axis,{r[std::size_t(axis)],r[std::size_t(axis)+2]},"source: the rectangle reaches");
     }
 };
+// Whether an issue that was not reported before belongs to what was already broken.
+// A missing array covers its missing components, so that it can be filled in one value at a time.
+// A repaired value may also reveal that the others do not fit the page, as long as it fits itself.
+bool covered(const std::set<std::string>& before,const Reaches& old,const Reaches& now,const std::string& id)
+{
+    if (id.ends_with(']') && before.contains(id.substr(0,id.rfind('[')))) return true;
+    const auto was=old.find(id),is=now.find(id);
+    if (was==old.end() || is==now.end()) return false;
+    const auto& a=was->second.first;
+    Reach repaired;
+    bool any=false;
+    for (auto part : {&Reach::start,&Reach::size,&Reach::gap,&Reach::count})
+        if (!(a.*part)) { repaired.*part=is->second.first.*part; any=true; }
+    return any && repaired.end()<=is->second.second;
+}
 
-std::vector<SheetIssue> issuesOf(const Json& root,const std::map<std::string,Extent2D>& images)
+std::vector<SheetIssue> issuesOf(const Json& root,const std::map<std::string,Extent2D>& images,Reaches* reaches=nullptr)
 {
     std::vector<SheetIssue> out;
-    Checker check{{},out};
+    Checker check{{},out,reaches};
     if (!root.is_object()) return {{"","root","The spritesheet is not a readable JSON object."}};
     auto general=[&](const std::string& id,std::string message){out.push_back({"",id,std::move(message)});};
     int version=0;
@@ -279,21 +317,17 @@ std::vector<SheetIssue> issuesOf(const Json& root,const std::map<std::string,Ext
             const auto key=visual::key(sheetPages,name);
             const auto image=value.is_string() ? value.get<std::string>() : "";
             const auto found=images.find(image);
-            if (!json::isValidIdentifier(name)) {
+            if (!json::isValidIdentifier(name))
                 out.push_back({key,"page:"+name,"Invalid page name '"+name+"'. Use letters, digits and '_', not starting with a digit."});
-                continue;
-            }
             const bool readable=found!=images.end() && !found->second.isEmpty();
             check.sizes[name]=readable ? found->second : Extent2D{Image::maxDimension,Image::maxDimension};
             std::optional<AssetPath> asset;
             if (auto status=plain.readAssetPath(value,"image",asset); !status)
-                out.push_back({key,"image="+value.dump(),Checker::reason(status.error().message,"Spritesheet: ")});
+                out.push_back({key,"image="+value.dump(),Checker::reason(status.error())});
             else if (!readable) out.push_back({key,"image="+value.dump(),
                 found==images.end() ? "Missing image "+image+"." : "Unreadable image "+image+"."});
         }
     }
-    while (check.sizes.contains(check.anchor_) || (sprites && sprites->is_object() && sprites->contains(check.anchor_)))
-        check.anchor_+="_";
     std::map<std::string,std::string> names;
     if (grids && grids->is_array()) {
         if (grids->size()>animation::maxSpriteSheetGrids)
@@ -303,12 +337,10 @@ std::vector<SheetIssue> issuesOf(const Json& root,const std::map<std::string,Ext
     cells=names.size();
     if (sprites && sprites->is_object()) {
         cells+=sprites->size();
-        std::vector<std::pair<std::string,const Json*>> list;
         for (const auto& [name,value] : sprites->items()) {
             check.unique(name,visual::key(sheetSprites,name),names);
-            list.emplace_back(name,&value);
+            check.sprite(name,value);
         }
-        if (list.size()<animation::maxSpritesPerSheet) check.sprites(list,0,list.size());
     }
     if (cells>animation::maxSpritesPerSheet)
         general("sprites:count","A spritesheet has at most "+std::to_string(animation::maxSpritesPerSheet)+" sprites.");
@@ -387,37 +419,53 @@ void dropPivot(Json& grid,const std::string& name)
     grid["pivots"].erase(name);
     if (grid["pivots"].empty()) grid.erase("pivots");
 }
-// The sprite reference objects ({"sheet","sprite"}) of an animation, rig or clip.
-void eachReference(Json& root,Kind kind,const std::function<void(Json&,const std::string&)>& use)
+// The sprite references ({"sheet", "sprite"}) of an animation, rig or clip.
+void readReferences(ReferenceReader& in)
 {
-    auto visit=[&](Json& entry,const std::string& pointer) {
-        if (entry.is_object() && entry.contains("sheet") && entry.contains("sprite") &&
-            entry["sheet"].is_string() && entry["sprite"].is_string()) use(entry,pointer);
+    auto reference=[&](const Json& entry,const std::string& pointer) {
+        if (!entry.is_object()) { in.unchecked(pointer,entry); return; }
+        if (!member(entry,"sprite")) return; // An image, or unfinished.
+        const auto& sprite=entry.at("sprite");
+        const auto sheet=member(entry,"sheet") ? in.alias("spritesheets",entry.at("sheet")) : ReferenceReader::Alias::Unknown;
+        if (sheet==ReferenceReader::Alias::Other) in.known(pointer);
+        else if (sheet==ReferenceReader::Alias::Unknown || !sprite.is_string()) in.unchecked(pointer,entry);
+        else in.use(pointer,sprite.get<std::string>());
     };
-    auto list=[](Json& owner,const char* name)->Json* {
-        return owner.is_object() && owner.contains(name) && owner[name].is_array() ? &owner[name] : nullptr;
+    // The items of a list, or nothing when it has another type.
+    auto list=[&](const Json& owner,const char* name,const std::string& pointer)->const Json* {
+        const Json* value=member(owner,name);
+        if (value && !value->is_array()) { in.unchecked(pointer+"/"+name,*value); return nullptr; }
+        return value;
     };
-    if (kind==Kind::Animation && root.contains("clips") && root["clips"].is_object()) {
-        for (auto& [name,clip] : root["clips"].items()) if (Json* frames=list(clip,"frames"))
-            for (std::size_t i=0;i<frames->size();++i) visit((*frames)[i],"/clips/"+escaped(name)+"/frames/"+std::to_string(i));
-    } else if (kind==Kind::Rig) {
-        if (Json* nodes=list(root,"nodes")) for (std::size_t i=0;i<nodes->size();++i)
-            if ((*nodes)[i].is_object() && (*nodes)[i].contains("sprite")) visit((*nodes)[i]["sprite"],"/nodes/"+std::to_string(i)+"/sprite");
-    } else if (kind==Kind::Clip) {
-        if (Json* tracks=list(root,"tracks")) for (std::size_t t=0;t<tracks->size();++t) {
-            if (stringAt((*tracks)[t].is_object() ? (*tracks)[t] : Json::object(),"property")!="sprite") continue;
-            if (Json* keys=list((*tracks)[t],"keyframes")) for (std::size_t i=0;i<keys->size();++i)
-                if ((*keys)[i].is_object() && (*keys)[i].contains("value"))
-                    visit((*keys)[i]["value"],"/tracks/"+std::to_string(t)+"/keyframes/"+std::to_string(i)+"/value");
+    auto item=[](const std::string& pointer,std::size_t i) { return pointer+"/"+std::to_string(i); };
+    if (in.kind==Kind::Animation) {
+        const Json* clips=member(in.root,"clips");
+        if (clips && !clips->is_object()) in.unchecked("/clips",*clips);
+        else if (clips) for (const auto& [name,clip] : clips->items()) {
+            const auto at="/clips/"+pointerToken(name);
+            if (!clip.is_object()) { in.unchecked(at,clip); continue; }
+            if (const Json* frames=list(clip,"frames",at)) for (std::size_t i=0;i<frames->size();++i) reference((*frames)[i],item(at+"/frames",i));
+        }
+    } else if (in.kind==Kind::Rig) {
+        if (const Json* nodes=list(in.root,"nodes","")) for (std::size_t i=0;i<nodes->size();++i) {
+            const auto& node=(*nodes)[i];
+            if (!node.is_object()) in.unchecked(item("/nodes",i),node);
+            else if (const Json* sprite=member(node,"sprite")) reference(*sprite,item("/nodes",i)+"/sprite");
+        }
+    } else if (const Json* tracks=list(in.root,"tracks","")) for (std::size_t t=0;t<tracks->size();++t) {
+        const auto& track=(*tracks)[t];
+        const auto at=item("/tracks",t);
+        const Json* property=member(track,"property");
+        if (!property || !property->is_string()) { in.unchecked(at,track); continue; }
+        if (*property!="sprite") continue;
+        if (const Json* keys=list(track,"keyframes",at)) for (std::size_t i=0;i<keys->size();++i) {
+            const auto& key=(*keys)[i];
+            if (!key.is_object()) in.unchecked(item(at+"/keyframes",i),key);
+            else if (const Json* value=member(key,"value")) reference(*value,item(at+"/keyframes",i)+"/value");
         }
     }
-}
-Keys aliasesOf(const Json& root,const std::string& sheet)
-{
-    Keys out;
-    if (const Json* sheets=member(root,"spritesheets"); sheets && sheets->is_object())
-        for (const auto& [alias,file] : sheets->items()) if (file==sheet) out.insert(alias);
-    return out;
+    // References under a misspelled or misplaced property.
+    in.stray("sprite");
 }
 std::string joined(const std::vector<std::string>& list,std::size_t most=4)
 {
@@ -463,13 +511,42 @@ const SheetGrid* Sheet::grid(std::string_view key) const
 }
 const SheetSprite* Sheet::sprite(std::string_view key) const
 {
-    auto it=std::ranges::find(sprites,key,&SheetSprite::key);
-    return it==sprites.end() ? nullptr : &*it;
+    const auto it=byKey.find(key);
+    return it==byKey.end() ? nullptr : &sprites[it->second];
 }
 const SheetSprite* Sheet::named(std::string_view name) const
 {
-    auto it=std::ranges::find(sprites,name,&SheetSprite::name);
-    return it==sprites.end() ? nullptr : &*it;
+    const auto it=byName.find(name);
+    return it==byName.end() ? nullptr : &sprites[it->second];
+}
+const SheetPart* Sheet::part(const std::string& pointer,std::size_t i) const
+{
+    const auto it=malformed.find(pointer);
+    return it==malformed.end() || i>=it->second.size() ? nullptr : &it->second[i];
+}
+void Sheet::index()
+{
+    byKey.clear();
+    byName.clear();
+    byKey.reserve(sprites.size());
+    byName.reserve(sprites.size());
+    for (std::size_t i=0;i<sprites.size();++i) {
+        byKey.emplace(sprites[i].key,i);
+        byName.emplace(sprites[i].name,i);
+    }
+}
+SheetGrid::Range SheetGrid::cellsWithin(Vec2 low,Vec2 high) const
+{
+    // Cell i covers [start + i * step, start + i * step + size].
+    auto within=[](double a,double b,int start,int size,int gap,int count) {
+        const double step=double(size)+gap;
+        const double first=std::ceil((a-start-size)/step),last=std::floor((b-start)/step);
+        const int begin=int(std::clamp(first,0.,double(count)));
+        return std::pair{begin,int(std::clamp(last+1,double(begin),double(count)))};
+    };
+    const auto x=within(double(low.x),double(high.x),origin[0],cell[0],spacing[0],columns);
+    const auto y=within(double(low.y),double(high.y),origin[1],cell[1],spacing[1],rows);
+    return {x.first,x.second,y.first,y.second};
 }
 std::optional<SheetSprite> Sheet::entry(std::string_view key) const
 {
@@ -494,14 +571,23 @@ Sheet readSheet(const Session& owner,const std::string& path)
     if (!root.is_object()) return out;
     out.readable=true;
     const auto images=imageSizes(owner);
+    auto pivotOf=[](const Json* value,Vec2 fallback) { return Vec2{coordinateAt(value,0,fallback.x),coordinateAt(value,1,fallback.y)}; };
+    auto broken=[&](const std::string& key,const Json* value,const Composite& c) {
+        if (!sound(value,c)) out.malformed[key+"/"+c.name]=partsOf(value,c);
+    };
     // The common case needs one decode. Only a sheet the runtime refuses is taken apart.
     const auto text=std::as_bytes(std::span(owner.source(path)));
-    if (!animation::decodeSpriteSheet(text,path,[&](const AssetPath& p)->Result<Extent2D> {
-            auto found=images.find(p.string());
-            if (found==images.end() || found->second.isEmpty()) return makeError(ErrorCode::NotFound,"Missing image");
-            return found->second;
-        })) out.issues=issuesOf(root,images);
+    const auto decoded=animation::decodeSpriteSheet(text,path,[&](const AssetPath& p)->Result<Extent2D> {
+        auto found=images.find(p.string());
+        if (found==images.end() || found->second.isEmpty()) return makeError(ErrorCode::NotFound,"Missing image");
+        return found->second;
+    });
     out.incomplete=missingParts(root);
+    if (!decoded) {
+        out.issues=issuesOf(root,images);
+        // The runtime has the last word.
+        if (out.issues.empty() && out.incomplete.empty()) out.issues.push_back({"","runtime",decoded.error().message});
+    }
     std::map<std::string,std::string> defects;
     for (const auto& issue : out.issues) defects.try_emplace(issue.key,issue.message);
     auto defect=[&](const std::string& key){auto it=defects.find(key); return it==defects.end() ? std::string{} : it->second;};
@@ -529,7 +615,11 @@ Sheet readSheet(const Session& owner,const std::string& path)
             if (spacing) grid.spacing=*spacing;
             if (columns) grid.columns=*columns;
             if (rows) grid.rows=*rows;
-            grid.pivot=point(member(entry,"pivot")).value_or(Vec2{});
+            grid.pivot=pivotOf(member(entry,"pivot"),{});
+            for (const auto& c : gridValues) broken(grid.key,member(entry,c.name),c);
+            broken(grid.key,member(entry,"pivot"),pivotValue);
+            for (const char* field : {"columns","rows"})
+                if (auto part=scalarPart(member(entry,field),1,maxCells); part.state!=SheetPart::Valid) out.malformed[grid.key+"/"+field]={std::move(part)};
             const Json* names=member(entry,"names");
             const Json* own=member(entry,"pivots");
             if (names && names->is_array()) for (std::size_t n=0;n<names->size() && n<std::size_t(maxCells);++n) {
@@ -544,12 +634,17 @@ Sheet readSheet(const Session& owner,const std::string& path)
                 sprite.cell=int(n);
                 if (grid.placed && std::int64_t(n)<std::int64_t(grid.columns)*grid.rows) sprite.source=grid.cellRect(int(n));
                 sprite.ownPivot=own && own->is_object() && own->contains(sprite.name);
-                sprite.pivot=sprite.ownPivot ? point(&own->at(sprite.name)).value_or(grid.pivot) : grid.pivot;
+                sprite.pivot=sprite.ownPivot ? pivotOf(&own->at(sprite.name),grid.pivot) : grid.pivot;
                 sprite.defect=defect(sprite.key);
                 out.sprites.push_back(std::move(sprite));
             }
-            if (own && own->is_object()) for (const auto& [name,value] : own->items())
-                if (!std::ranges::contains(grid.names,name)) grid.strayPivots.push_back(name);
+            if (own && own->is_object()) {
+                const std::set<std::string_view> cells(grid.names.begin(),grid.names.end());
+                for (const auto& [name,value] : own->items()) {
+                    if (!cells.contains(name)) grid.strayPivots.push_back(name);
+                    if (!sound(&value,pivotValue)) out.malformed[grid.key+"/pivots/"+pointerToken(name)]=partsOf(&value,pivotValue);
+                }
+            }
             // Every cell of a readable grid can be selected, also when names are missing.
             if (grid.placed && grid.names.size()<std::size_t(grid.columns)*std::size_t(grid.rows))
                 grid.names.resize(std::size_t(grid.columns)*std::size_t(grid.rows));
@@ -562,10 +657,13 @@ Sheet readSheet(const Session& owner,const std::string& path)
             sprite.name=name;
             sprite.page=stringAt(value.is_object() ? value : Json::object(),"page");
             sprite.source=rectangle(member(value,"source"));
-            sprite.pivot=point(member(value,"pivot")).value_or(Vec2{});
+            sprite.pivot=pivotOf(member(value,"pivot"),{});
+            broken(sprite.key,member(value,"source"),sourceValue);
+            broken(sprite.key,member(value,"pivot"),pivotValue);
             sprite.defect=defect(sprite.key);
             out.sprites.push_back(std::move(sprite));
         }
+    out.index();
     return out;
 }
 
@@ -607,35 +705,9 @@ RoomTree sheetTree(const Sheet& sheet)
     return tree;
 }
 
-SpriteUses spriteUses(const Session& owner,const std::string& sheet,const std::set<std::string>& names)
+SpriteUses spriteUses(const Session& owner,const std::string& sheet,const Names& names)
 {
-    SpriteUses out;
-    if (names.empty()) return out;
-    const auto file=sheet.substr(sheet.rfind('/')==sheet.npos ? 0 : sheet.rfind('/')+1);
-    for (const auto& [path,entry] : owner.index()) {
-        const auto& text=owner.source(path);
-        if (entry.kind==Kind::Script) {
-            for (const auto& name : names) if (text.contains("\""+name+"\"")) out.scripts.push_back({path,"",name});
-            continue;
-        }
-        if (entry.kind!=Kind::Animation && entry.kind!=Kind::Rig && entry.kind!=Kind::Clip) continue;
-        auto root=roomSource(text);
-        const auto aliases=root.is_object() ? aliasesOf(root,sheet) : Keys{};
-        if (auto doc=owner.documents().find(path); doc!=owner.documents().end() && (doc->second->conflict || doc->second->missing) &&
-            (!aliases.empty() || entry.disk.contains(file) || text.contains(file))) out.conflicts.push_back(path);
-        if (!root.is_object()) {
-            // Its references cannot be read. It matters only if it may use this sheet.
-            if (text.contains(file) || (text.empty() && !entry.issue.empty())) out.unreadable.push_back(path);
-            continue;
-        }
-        if (aliases.empty()) continue;
-        eachReference(root,entry.kind,[&](Json& reference,const std::string& pointer) {
-            const auto name=reference["sprite"].get<std::string>();
-            if (aliases.contains(reference["sheet"].get<std::string>()) && names.contains(name))
-                out.uses.push_back({path,pointer,name});
-        });
-    }
-    return out;
+    return {findReferences(owner,sheet,names,{Kind::Animation,Kind::Rig,Kind::Clip},readReferences),spelledInScripts(owner,names)};
 }
 
 std::string freeSpriteName(const Sheet& sheet,const std::string& base)
@@ -687,7 +759,7 @@ std::array<int,2> fittingCells(Extent2D image,const std::array<int,2>& origin,co
 
 // --- Editing --------------------------------------------------------------------------------
 SheetEdit::SheetEdit(const Session& s,std::shared_ptr<Document> d)
-    : root(roomSource(d->text)),doc(std::move(d)),path(doc->path),revision(s.revision()),images(imageSizes(s)),before(root),expected(root) {}
+    : root(roomSource(d->text)),doc(std::move(d)),path(doc->path),revision(s.revision()),images(imageSizes(s)),before(root),expected(root),counts(nameCounts(root)) {}
 
 std::optional<Extent2D> SheetEdit::sizeOf(const std::string& page) const
 {
@@ -799,6 +871,21 @@ Status SheetEdit::setSource(const std::string& sprite,RectI source)
     (*entry)["source"]=rectOf(source);
     return {};
 }
+Status SheetEdit::setComponent(const std::string& key,std::string_view field,std::size_t index,int value)
+{
+    const auto* c=composite(field);
+    const bool sprite=field==sourceValue.name;
+    Json* entry=sprite ? spriteAt(root,key) : cellIndex(key)<0 ? gridAt(root,gridIndex(key)) : nullptr;
+    if (!c || !c->whole || !entry) return reject("Select a manually defined sprite or a grid.");
+    if (index>=c->size || value<c->minimum[index] || value>Image::maxDimension)
+        return reject("Enter a whole number of pixels from "+std::to_string(index<c->size ? c->minimum[index] : 0)+" to "+std::to_string(Image::maxDimension)+".");
+    if (!member(*entry,c->name)) {
+        if (!c->required) (*entry)[c->name]=Json::array({0,0});
+        else (*entry)[c->name]=Json::array();
+    }
+    patch((*entry)[c->name],c->size,index,value);
+    return {};
+}
 Status SheetEdit::setPage(const std::string& key,const std::string& page)
 {
     if (auto known=checkPage(page); !known) return known;
@@ -826,7 +913,7 @@ Status SheetEdit::setPage(const std::string& key,const std::string& page)
 Status SheetEdit::rename(const std::string& old,const std::string& next)
 {
     // Another entry with the old name keeps its references.
-    if (nameCounts(before)[old]==1) moved[old]=next;
+    if (const auto it=counts.find(old); it!=counts.end() && it->second==1) moved[old]=next;
     return {};
 }
 Status SheetEdit::renameSprite(const std::string& target,const std::string& next)
@@ -967,8 +1054,10 @@ Status SheetEdit::setPivot(const Keys& keys,std::optional<float> x,std::optional
 {
     for (auto value : {x,y}) if (value && (!std::isfinite(*value) || std::abs(double(*value))>json::maxCoordinate))
         return reject("Enter pivot coordinates within ±1048576.");
-    auto next=[&](const Json* old,Vec2 fallback) {
-        return Vec2{x.value_or(coordinateAt(old,0,fallback.x)),y.value_or(coordinateAt(old,1,fallback.y))};
+    auto set=[&](Json& value) {
+        if (x && y) { value=pointOf({*x,*y}); return; }
+        if (x) patch(value,2,0,coordinate(*x));
+        if (y) patch(value,2,1,coordinate(*y));
     };
     for (const auto& key : keys) {
         if (const int cell=cellIndex(key); cell>=0) {
@@ -978,16 +1067,21 @@ Status SheetEdit::setPivot(const Keys& keys,std::optional<float> x,std::optional
                 return reject("Name the cell before giving it a pivot.");
             const auto name=(*names)[std::size_t(cell)].get<std::string>();
             if (member(*grid,"pivots") && !(*grid)["pivots"].is_object()) return reject("Repair the grid's pivots in JSON first.");
-            const Json* own=member(*grid,"pivots");
-            const Vec2 shared{coordinateAt(member(*grid,"pivot"),0,0),coordinateAt(member(*grid,"pivot"),1,0)};
-            const auto value=next(own && own->contains(name) ? &own->at(name) : nullptr,shared);
-            if (!own) (*grid)["pivots"]=Json::object();
-            (*grid)["pivots"][name]=pointOf(value);
+            if (!member(*grid,"pivots")) (*grid)["pivots"]=Json::object();
+            auto& own=(*grid)["pivots"];
+            if (!own.contains(name)) {
+                // It starts from the pivot the cell has now.
+                const Json* shared=member(*grid,"pivot");
+                if (!(x && y) && !sound(shared,pivotValue)) return reject("Repair the grid's default pivot first.");
+                own[name]=shared ? *shared : Json::array({0,0});
+            }
+            set(own[name]);
         } else {
             Json* entry=gridAt(root,gridIndex(key));
             if (!entry) entry=spriteAt(root,key);
             if (!entry) return reject("Select sprites or a grid.");
-            (*entry)["pivot"]=pointOf(next(member(*entry,"pivot"),{}));
+            if (!member(*entry,"pivot")) (*entry)["pivot"]=Json::array({0,0});
+            set((*entry)["pivot"]);
         }
     }
     return {};
@@ -1042,12 +1136,12 @@ std::vector<std::string> SheetEdit::removed() const
 {
     const auto after=nameCounts(root);
     std::vector<std::string> out;
-    for (const auto& [name,count] : nameCounts(before)) if (!after.contains(name) && !moved.contains(name)) out.push_back(name);
+    for (const auto& [name,count] : counts) if (!after.contains(name) && !moved.contains(name)) out.push_back(name);
     return out;
 }
 SpriteUses SheetEdit::affected(const Session& owner) const
 {
-    std::set<std::string> names;
+    Names names;
     for (auto& name : removed()) names.insert(name);
     for (const auto& [name,next] : moved) names.insert(name);
     return spriteUses(owner,path,names);
@@ -1060,11 +1154,13 @@ Status SheetEdit::commit(Session& owner,const SheetResolution& how) const
         return reject("The spritesheet changed. Refresh and retry.");
     const auto known=imageSizes(owner);
     std::multiset<std::string> old;
-    for (const auto& issue : issuesOf(expected,known)) old.insert(issue.id);
-    const auto left=issuesOf(root,known);
+    Reaches was,is;
+    for (const auto& issue : issuesOf(expected,known,&was)) old.insert(issue.id);
+    const std::set<std::string> broken(old.begin(),old.end());
+    const auto left=issuesOf(root,known,&is);
     for (const auto& issue : left) {
         if (auto it=old.find(issue.id); it!=old.end()) old.erase(it);
-        else return reject(issue.message);
+        else if (!covered(broken,was,is,issue.id)) return reject(issue.message);
     }
     auto edited=editedSource(*doc,root);
     if (!edited) return std::unexpected(edited.error());
@@ -1085,18 +1181,19 @@ Status SheetEdit::commit(Session& owner,const SheetResolution& how) const
         next[name]=it->second;
     }
     std::erase_if(next,[](const auto& entry){return entry.first==entry.second;});
-    std::set<std::string> names(gone.begin(),gone.end());
+    Names names(gone.begin(),gone.end());
     for (const auto& entry : next) names.insert(entry.first);
     const auto uses=spriteUses(owner,path,names);
     if (!uses.conflicts.empty()) return reject("Resolve the changes on disk to "+joined(uses.conflicts)+" first. Nothing was changed.");
     if (!uses.unreadable.empty() && !how.ignoreUnreadable)
-        return reject("References in "+joined(uses.unreadable)+" cannot be checked. Repair its JSON first.");
+        return reject("References in "+describe(uses.unreadable)+" cannot be checked. Repair them first.");
     std::map<std::string,Json> related;
     for (const auto& use : uses.uses) {
-        auto it=next.find(use.sprite);
-        if (it==next.end()) return reject("'"+use.sprite+"' is still used by "+use.path+". Choose a replacement first.");
-        auto& target=related.try_emplace(use.path,roomSource(owner.source(use.path))).first->second;
-        target[Ptr(use.pointer)]["sprite"]=it->second;
+        auto it=next.find(use.name);
+        if (it==next.end()) return reject("'"+use.name+"' is still used by "+use.path+". Choose a replacement first.");
+        auto target=related.find(use.path);
+        if (target==related.end()) target=related.emplace(use.path,roomSource(owner.source(use.path))).first;
+        target->second[Ptr(use.pointer)]["sprite"]=it->second;
     }
     if (related.empty()) return owner.edit(path,std::move(*edited));
     std::map<std::string,std::string> changes{{path,*edited}};

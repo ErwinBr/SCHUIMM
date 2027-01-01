@@ -5,6 +5,7 @@
 #include "SheetDialogs.h"
 #include "Animation/SpriteSheet.h"
 #include <cmath>
+#include <wx/stopwatch.h>
 #include <wx/choice.h>
 
 namespace kit {
@@ -221,23 +222,33 @@ void SheetPanel::select(const std::string& key, bool toggle)
 {
     cancel();
     const bool known=key==sheetOrphans || tree_.find(key) || sheet_.entry(key);
-    if (!known) { if (!toggle) selected_.clear(); }
-    else if (!toggle) selected_={key};
+    if (!known) { if (!toggle) setSelection({}); }
+    else if (!toggle) setSelection({key});
     else {
         // Only cells and sprites can be selected together.
-        std::erase_if(selected_,[&](const auto& k) { return !sheet_.entry(k); });
-        if (!sheet_.entry(key)) selected_={key};
-        else if (!selected_.erase(key)) selected_.insert(key);
+        auto next=selected_;
+        std::erase_if(next,[&](const auto& k) { return !sheet_.entry(k); });
+        if (!sheet_.entry(key)) next={key};
+        else if (!next.erase(key)) next.insert(key);
+        setSelection(std::move(next));
     }
     follow();
     refresh();
 }
 void SheetPanel::choose(Keys keys)
 {
-    selected_=std::move(keys);
+    setSelection(std::move(keys));
     follow();
     refresh();
     picked_();
+}
+bool SheetPanel::selectCells(int grid)
+{
+    if (grid<0 || std::size_t(grid)>=sheet_.grids.size()) return false;
+    Keys all;
+    for (int i=0;i<int(sheet_.grids[std::size_t(grid)].names.size());++i) all.insert(cellKey(grid,i));
+    choose(std::move(all));
+    return true;
 }
 bool SheetPanel::navigateGeometry(const std::string& pointer)
 {
@@ -252,10 +263,27 @@ bool SheetPanel::navigateGeometry(const std::string& pointer)
     choose({best});
     return true;
 }
-std::vector<SheetSprite> SheetPanel::chosen() const
+void SheetPanel::setSelection(Keys keys)
 {
-    std::vector<SheetSprite> out;
-    for (const auto& key : selected_) if (auto entry=sheet_.entry(key)) out.push_back(std::move(*entry));
+    selected_=std::move(keys);
+    chosen_.reset();
+    overlayTime_=-1;
+}
+const std::vector<SheetSprite>& SheetPanel::chosen() const
+{
+    if (!chosen_) {
+        chosen_.emplace();
+        for (const auto& key : selected_) if (auto entry=sheet_.entry(key)) chosen_->push_back(std::move(*entry));
+    }
+    return *chosen_;
+}
+std::array<SheetPart,2> SheetPanel::pivotParts(const SheetSprite& sprite) const
+{
+    std::array<SheetPart,2> out{SheetPart{SheetPart::Valid,number(sprite.pivot.x)},SheetPart{SheetPart::Valid,number(sprite.pivot.y)}};
+    if (sheet_.malformed.empty()) return out;
+    const auto pointer=sprite.grid<0 ? sprite.key+"/pivot" : sheet_.grids.at(std::size_t(sprite.grid)).key+
+        (sprite.ownPivot ? "/pivots/"+pointerToken(sprite.name) : "/pivot");
+    for (std::size_t i=0;i<2;++i) if (const auto* part=sheet_.part(pointer,i)) out[i]=*part;
     return out;
 }
 Keys SheetPanel::pivotKeys() const
@@ -269,21 +297,28 @@ Keys SheetPanel::pivotKeys() const
 // follows its name first, then its place.
 Keys SheetPanel::reconciled(const Sheet& next) const
 {
-    auto fresh=[](const auto& before,const auto& after) {
+    // The only entry with a name that is new.
+    auto fresh=[](const auto& after,const auto& existed) {
         std::string only;
         int count=0;
-        for (const auto& entry : after)
-            if (std::ranges::none_of(before,[&](const auto& old) { return old.name==entry.name; })) { only=entry.key; ++count; }
+        for (const auto& entry : after) if (!existed(entry.name)) { only=entry.key; ++count; }
         return count==1 ? only : std::string{};
     };
-    auto counterpart=[&](const SheetGrid& old) -> const SheetGrid* {
+    std::map<int,const SheetGrid*> counterparts;
+    auto match=[&](const SheetGrid& old) -> const SheetGrid* {
+        const std::set<std::string_view> names(old.names.begin(),old.names.end());
         auto shares=[&](const SheetGrid& g) {
-            return std::ranges::any_of(g.names,[&](const auto& name) { return !name.empty() && std::ranges::contains(old.names,name); });
+            return std::ranges::any_of(g.names,[&](const auto& name) { return !name.empty() && names.contains(name); });
         };
         const auto same=std::size_t(old.index)<next.grids.size() ? &next.grids[std::size_t(old.index)] : nullptr;
         if (same && shares(*same)) return same;
         for (const auto& g : next.grids) if (shares(g)) return &g;
         return same && next.grids.size()==sheet_.grids.size() ? same : nullptr;
+    };
+    auto counterpart=[&](const SheetGrid& old) {
+        const auto [it,added]=counterparts.try_emplace(old.index,nullptr);
+        if (added) it->second=match(old);
+        return it->second;
     };
     Keys out;
     for (const auto& key : selected_) {
@@ -291,7 +326,8 @@ Keys SheetPanel::reconciled(const Sheet& next) const
         if (const auto entry=sheet_.entry(key)) {
             if (!entry->name.empty()) if (const auto* found=next.named(entry->name)) { out.insert(found->key); continue; }
             if (entry->grid<0) {
-                if (const auto renamed=fresh(sheet_.sprites,next.sprites); !renamed.empty() && selected_.size()==1) out.insert(renamed);
+                if (selected_.size()==1) if (const auto renamed=fresh(next.sprites,[&](const auto& n) { return sheet_.named(n); }); !renamed.empty())
+                    out.insert(renamed);
                 continue;
             }
             const auto& old=sheet_.grids[std::size_t(entry->grid)];
@@ -303,7 +339,7 @@ Keys SheetPanel::reconciled(const Sheet& next) const
             if (const auto* grid=counterpart(*old)) out.insert(grid->key);
         } else for (const auto& page : sheet_.pages) if (page.key==key) {
             if (next.page(page.name)) out.insert(key);
-            else if (const auto renamed=fresh(sheet_.pages,next.pages); !renamed.empty()) out.insert(renamed);
+            else if (const auto renamed=fresh(next.pages,[&](const auto& n) { return sheet_.page(n); }); !renamed.empty()) out.insert(renamed);
         }
     }
     return out;
@@ -320,12 +356,13 @@ void SheetPanel::sync(bool readOnly)
             inputs_=std::move(inputs);
             cancel();
             auto next=readSheet(owner_,doc_->path);
-            selected_=reconciled(next);
+            auto keys=reconciled(next);
             // A page that was renamed keeps its place on screen.
             if (!next.page(page_) && sheet_.pages.size()==next.pages.size())
                 for (const auto& page : next.pages) if (!sheet_.page(page.name)) { page_=page.name; break; }
             const auto before=pageSize();
             sheet_=std::move(next);
+            setSelection(std::move(keys));
             tree_=sheetTree(sheet_);
             shown_=revision;
             hovered_.clear();
@@ -461,7 +498,9 @@ Status SheetPanel::draw(Renderer2D& r)
         r.drawSprite(image);
         drawn_=page->image;
     }
+    wxStopWatch watch;
     if (overlays_) drawEntries(r);
+    overlayTime_=watch.Time();
     return {};
 }
 void SheetPanel::drawEntries(Renderer2D& r)
@@ -485,6 +524,8 @@ void SheetPanel::drawEntries(Renderer2D& r)
     };
     auto fill=[&](const RectI& rect,Color c) { const auto q=corners(rect); if (visible(q)) r.fillRect({q[0].x,q[0].y,q[2].x-q[0].x,q[2].y-q[0].y},c); };
 
+    // The part of the page that is on screen.
+    const Vec2 low=view_.document({}),high=view_.document(view_.extent);
     if (const auto one=subject()) frame(*one->source,ink(Role::Focus,.8f));
     else {
         for (const auto& authored : sheet_.grids) {
@@ -493,7 +534,8 @@ void SheetPanel::drawEntries(Renderer2D& r)
             const auto& g=edited ? *grid_ : authored;
             // Cells of a few pixels would only cover the artwork.
             const bool cells=float(std::min(g.cell[0],g.cell[1]))*zoom>=dip(4);
-            if (cells) for (int row=0;row<g.rows;++row) for (int column=0;column<g.columns;++column) {
+            const auto range=g.cellsWithin(low,high);
+            if (cells) for (int row=range.row;row<range.rowEnd;++row) for (int column=range.column;column<range.columnEnd;++column) {
                 const bool named=column<authored.columns && row<authored.rows && !authored.names[std::size_t(row*authored.columns+column)].empty();
                 frame(g.cellRect(row*g.columns+column),named ? ink(Role::Focus,.75f) : ink(Role::Disabled,.45f));
             }
@@ -505,11 +547,9 @@ void SheetPanel::drawEntries(Renderer2D& r)
         }
         if (drag_==Drag::None && !hovered_.empty()) if (const auto entry=sheet_.entry(hovered_); entry && entry->source)
             fill(*entry->source,ink(Role::Selection,.16f));
-        for (const auto& key : selected_) {
-            const auto entry=sheet_.entry(key);
-            if (entry) { if (const auto rect=bounds(*entry); rect && entry->page==page_) highlight(*rect); }
-            else if (const auto* grid=sheet_.grid(key); grid && grid->placed && grid->page==page_) highlight(grid_ ? grid_->extent() : grid->extent());
-        }
+        for (const auto& entry : chosen()) if (entry.page==page_) if (const auto rect=bounds(entry)) highlight(*rect);
+        if (chosen().empty()) if (const auto* grid=sheet_.grid(primary()); grid && grid->placed && grid->page==page_)
+            highlight(grid_ ? grid_->extent() : grid->extent());
         if (drag_==Drag::Create) if (auto it=rects_.find(""); it!=rects_.end()) highlight(it->second);
     }
     for (const auto& h : handles()) {
@@ -520,6 +560,7 @@ void SheetPanel::drawEntries(Renderer2D& r)
     }
     auto marker=[&](Vec2 at,bool own,bool hot) {
         const auto p=camera.apply(at);
+        if (const float edge=dip(10); p.x<-edge || p.y<-edge || p.x>view_.extent.x+edge || p.y>view_.extent.y+edge) return;
         pivotMarker(r,p,dip(8),dip(1.5f),hot);
         // An individual pivot has a frame around it.
         const float s=dip(5);
@@ -796,7 +837,7 @@ void SheetPanel::dragTo(Vec2 point, bool fine)
         rects_.clear();
         int lowX=dx,lowY=dy;
         std::vector<SheetSprite> moving;
-        for (auto& entry : chosen()) if (entry.grid<0 && entry.source && entry.page==page_) moving.push_back(std::move(entry));
+        for (const auto& entry : chosen()) if (entry.grid<0 && entry.source && entry.page==page_) moving.push_back(entry);
         for (const auto& entry : moving) {
             const auto& r=*entry.source;
             lowX=std::max(std::min(lowX,width-r.x-r.width),-r.x);
@@ -871,8 +912,13 @@ void SheetPanel::finish()
             if (const auto found=pick(pointer_); !found.empty()) keys.insert(found.front());
         } else {
             const Vec2 a{std::min(start_.x,pointer_.x),std::min(start_.y,pointer_.y)},b{std::max(start_.x,pointer_.x),std::max(start_.y,pointer_.y)};
-            for (const auto& g : sheet_.grids) if (g.placed && g.page==page_)
-                for (int i=0;i<g.columns*g.rows;++i) if (overlaps(g.cellRect(i),a,b)) keys.insert(cellKey(g.index,i));
+            for (const auto& g : sheet_.grids) if (g.placed && g.page==page_) {
+                const auto range=g.cellsWithin(a,b);
+                for (int row=range.row;row<range.rowEnd;++row) for (int column=range.column;column<range.columnEnd;++column) {
+                    const int i=row*g.columns+column;
+                    if (overlaps(g.cellRect(i),a,b)) keys.insert(cellKey(g.index,i));
+                }
+            }
             for (const auto& s : sheet_.sprites)
                 if (s.grid<0 && s.page==page_ && s.source && overlaps(*s.source,a,b)) keys.insert(s.key);
         }
@@ -993,13 +1039,13 @@ bool SheetPanel::apply(const Change& change, std::optional<Keys> next)
     if (!lost.empty()) {
         std::vector<std::string> remaining;
         for (const auto& sprite : sheet_.sprites)
-            if (!sprite.name.empty() && !std::ranges::contains(lost,sprite.name)) remaining.push_back(sprite.name);
+            if (!sprite.name.empty() && !std::ranges::binary_search(lost,sprite.name)) remaining.push_back(sprite.name);
         if (!resolveRemoval(this,lost,uses,std::move(remaining),how)) { refresh(); return false; }
     } else if (!uses.scripts.empty() && !confirmScripts(this,uses)) { refresh(); return false; }
     if (!uses.unreadable.empty() && uses.conflicts.empty()) {
         wxString files;
-        for (const auto& file : uses.unreadable) files+="\n"+text(file);
-        if (wxMessageBox("These resources mention this spritesheet, but contain errors that hide which sprites they use:"+files+
+        for (const auto& entry : uses.unreadable) files+="\n"+text(entry.path)+(entry.pointer.empty() ? wxString() : "   "+text(entry.pointer));
+        if (wxMessageBox("These resources may use this spritesheet, but contain errors that hide which sprites they use:"+files+
                 "\n\nContinue without checking them? They are not changed.","Spritesheet",wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,this)!=wxYES) return false;
         how.ignoreUnreadable=true;
     }
@@ -1007,8 +1053,8 @@ bool SheetPanel::apply(const Change& change, std::optional<Keys> next)
     owner_.validate();
     sync(readOnly_);
     if (next) {
-        selected_.clear();
-        for (const auto& key : *next) if (tree_.find(key) || sheet_.entry(key)) selected_.insert(key);
+        std::erase_if(*next,[&](const auto& key) { return !tree_.find(key) && !sheet_.entry(key); });
+        setSelection(std::move(*next));
         follow();
         refresh();
     }
@@ -1119,7 +1165,7 @@ Commands SheetPanel::commands()
 {
     Commands out;
     const bool writable=canModifyEntries();
-    const auto entries=chosen();
+    const auto& entries=chosen();
     const auto key=primary();
     const auto* active=sheet_.page(page_);
     const SheetPage* page=nullptr;
@@ -1128,10 +1174,11 @@ Commands SheetPanel::commands()
     auto add=[&](const wxString& label,const wxString& section,std::function<void()> run,bool enabled=true) {
         out.push_back({label,std::move(run),enabled && writable,section});
     };
-    auto presets=[&](const Keys& keys) {
+    // A command reads the selection when it runs.
+    auto presets=[&](bool enabled) {
         for (const auto& [label,fraction] : {std::pair{"Pivot Top Left",Vec2{0,0}},std::pair{"Pivot Centre",Vec2{.5f,.5f}},
                                              std::pair{"Pivot Bottom Centre",Vec2{.5f,1}}})
-            add(label,"pivot",[this,keys,at=fraction] { apply([&](SheetEdit& edit) { return edit.presetPivot(keys,at); }); },!keys.empty());
+            add(label,"pivot",[this,at=fraction] { apply([&](SheetEdit& edit) { return edit.presetPivot(pivotKeys(),at); }); },enabled);
     };
     if (!entries.empty()) {
         const bool single=entries.size()==1;
@@ -1144,9 +1191,8 @@ Commands SheetPanel::commands()
             add("Duplicate","entry",[this] { duplicateSprite(); });
             add("Move to Page...","entry",[this,k=key] { moveToPage(k); },sheet_.pages.size()>1);
         }
-        add(cells ? "Mark Unused" : "Remove...","entry",[this,keys=selected_] { removeEntries(keys); },named);
-        const auto keys=pivotKeys();
-        presets(keys);
+        add(cells ? "Mark Unused" : "Remove...","entry",[this] { removeEntries(selected_); },named);
+        presets(named);
         const bool own=std::ranges::any_of(entries,[](const auto& e) { return e.ownPivot; });
         if (own) add("Reset Pivot","pivot",[this] { resetPivots(); });
         if (oneGrid) out.push_back({"Select Grid",[this,k=grid->key] { choose({k}); },true,"view"});
@@ -1156,14 +1202,10 @@ Commands SheetPanel::commands()
         add("Name Cells...","entry",[this,index=grid->index] { nameCells(index); },grid->placed);
         add("Move to Page...","entry",[this,k=key] { moveToPage(k); },sheet_.pages.size()>1);
         add("Remove Grid...","entry",[this,k=key] { removeEntries({k}); });
-        presets({key});
+        presets(true);
         if (!grid->strayPivots.empty())
             add("Remove Stray Pivots","pivot",[this,index=grid->index] { apply([&](SheetEdit& edit) { return edit.dropStrayPivots(index); }); });
-        out.push_back({"Select Cells",[this,index=grid->index] {
-            Keys all;
-            for (int i=0;i<int(sheet_.grids.at(std::size_t(index)).names.size());++i) all.insert(cellKey(index,i));
-            choose(std::move(all));
-        },grid->placed,"view"});
+        out.push_back({"Select Cells",[this,index=grid->index] { selectCells(index); },grid->placed,"view"});
         return out;
     }
     add("Add Page...","page",[this] { addPage(); });
@@ -1231,11 +1273,20 @@ DesignView::ChangeField SheetPanel::inspect(wxPropertyGrid& grid)
         for (const auto& page : sheet_.pages) out.push_back(page.name);
         return out;
     };
+    // A value that is missing or wrong is shown as it is written, next to the values that are fine.
+    auto field=[&](const char* name,const wxString& label,const SheetPart& part,bool mixed=false) {
+        form.defaults[name]="Missing";
+        form.input(name,label,mixed ? "" : part.text,true,mixed);
+    };
+    auto written=[&](const std::string& pointer,std::size_t i,const std::string& value) {
+        const auto* part=sheet_.part(pointer,i);
+        return part ? *part : SheetPart{SheetPart::Valid,value};
+    };
     auto presets=[&] {
         form.defaults["preset"]="Choose...";
         form.choice("preset","Pivot preset",{"Top left","Centre","Bottom centre"});
     };
-    const auto entries=chosen();
+    const auto& entries=chosen();
     const auto key=primary();
     if (key==sheetOrphans) return {};
     if (selected_.empty()) {
@@ -1253,7 +1304,7 @@ DesignView::ChangeField SheetPanel::inspect(wxPropertyGrid& grid)
         const auto& first=entries.front();
         const bool single=entries.size()==1;
         const bool cells=std::ranges::all_of(entries,[](const auto& e) { return e.grid>=0; });
-        const auto keys=pivotKeys();
+        const bool named=std::ranges::any_of(entries,[](const auto& e) { return !e.name.empty(); });
         form.heading(single ? wxString(first.grid>=0 ? "Grid sprite" : "Sprite") : wxString::Format("%zu sprites",entries.size()));
         if (single) {
             form.defaults["name"]="Unused cell";
@@ -1263,23 +1314,26 @@ DesignView::ChangeField SheetPanel::inspect(wxPropertyGrid& grid)
             problem(first.defect);
             form.heading("Source rectangle");
             const auto r=first.source.value_or(RectI{});
+            std::size_t i=0;
             for (const auto& [name,label,value] : {std::tuple{"x","X",r.x},std::tuple{"y","Y",r.y},std::tuple{"w","Width",r.width},std::tuple{"h","Height",r.height}}) {
-                if (first.grid<0) form.input(name,label,first.source ? std::to_string(value) : "",true);
+                if (first.grid<0) field(name,label,written(first.key+"/source",i++,std::to_string(value)));
                 else fixed(name,label,first.source ? wxString::Format("%d",value) : wxString("Repair the grid"));
             }
         }
-        if (!keys.empty()) {
+        if (named) {
             form.heading("Pivot");
-            std::optional<Vec2> shared;
+            const SheetSprite* shared=nullptr;
+            std::array<SheetPart,2> parts;
             bool mixedX=false,mixedY=false,anyOwn=false,anyShared=false;
             for (const auto& e : entries) if (!e.name.empty()) {
-                if (shared) { mixedX|=shared->x!=e.pivot.x; mixedY|=shared->y!=e.pivot.y; }
-                else shared=e.pivot;
+                if (!shared) { shared=&e; parts=pivotParts(e); }
+                else if (sheet_.malformed.empty()) { mixedX|=shared->pivot.x!=e.pivot.x; mixedY|=shared->pivot.y!=e.pivot.y; }
+                else { const auto other=pivotParts(e); mixedX|=parts[0]!=other[0]; mixedY|=parts[1]!=other[1]; }
                 (e.ownPivot ? anyOwn : anyShared)=true;
             }
             if (cells) form.choice("source","Used pivot",{"Grid default","Individual"},anyOwn && anyShared ? "" : anyOwn ? "Individual" : "Grid default",anyOwn && anyShared);
-            form.input("px","Pivot X",mixedX ? "" : number(shared->x),true,mixedX);
-            form.input("py","Pivot Y",mixedY ? "" : number(shared->y),true,mixedY);
+            field("px","Pivot X",parts[0],mixedX);
+            field("py","Pivot Y",parts[1],mixedY);
             presets();
         }
     } else if (const auto* g=sheet_.grid(key)) {
@@ -1289,14 +1343,15 @@ DesignView::ChangeField SheetPanel::inspect(wxPropertyGrid& grid)
         fixed("used","Named cells",wxString::Format("%d of %zu",int(used),g->names.size()));
         problem(g->defect);
         form.heading("Cells");
-        for (const auto& [name,label,value] : {std::tuple{"ox","Origin X",g->origin[0]},std::tuple{"oy","Origin Y",g->origin[1]},
-                std::tuple{"cw","Cell width",g->cell[0]},std::tuple{"ch","Cell height",g->cell[1]},
-                std::tuple{"columns","Columns",g->columns},std::tuple{"rows","Rows",g->rows},
-                std::tuple{"sx","Spacing X",g->spacing[0]},std::tuple{"sy","Spacing Y",g->spacing[1]}})
-            form.input(name,label,std::to_string(value),true);
+        using Cell=std::tuple<const char*,const char*,const char*,std::size_t,int>;
+        for (const auto& [name,label,value,i,n] : {Cell{"ox","Origin X","/origin",0,g->origin[0]},Cell{"oy","Origin Y","/origin",1,g->origin[1]},
+                Cell{"cw","Cell width","/cell_size",0,g->cell[0]},Cell{"ch","Cell height","/cell_size",1,g->cell[1]},
+                Cell{"columns","Columns","/columns",0,g->columns},Cell{"rows","Rows","/rows",0,g->rows},
+                Cell{"sx","Spacing X","/spacing",0,g->spacing[0]},Cell{"sy","Spacing Y","/spacing",1,g->spacing[1]}})
+            field(name,label,written(g->key+value,i,std::to_string(n)));
         form.heading("Default pivot");
-        form.input("px","Pivot X",number(g->pivot.x),true);
-        form.input("py","Pivot Y",number(g->pivot.y),true);
+        field("px","Pivot X",written(g->key+"/pivot",0,number(g->pivot.x)));
+        field("py","Pivot Y",written(g->key+"/pivot",1,number(g->pivot.y)));
         presets();
     } else for (const auto& page : sheet_.pages) if (page.key==key) {
         form.heading("Texture page");
@@ -1315,7 +1370,6 @@ void SheetPanel::change(const std::string& key, const std::string& name, const J
 {
     if (value.is_discarded()) { warn("Enter a finite number."); return; }
     const auto word=value.is_string() ? value.get<std::string>() : std::string{};
-    const auto keys=pivotKeys();
     const auto entry=sheet_.entry(key);
     if (name=="name") {
         if (entry && value.is_null() && entry->grid>=0) removeEntries({key});
@@ -1327,40 +1381,43 @@ void SheetPanel::change(const std::string& key, const std::string& name, const J
         for (const auto& page : sheet_.pages) if (page.key==key && !word.empty()) { replaceImage(page.name,word); break; }
     } else if (name=="preset") {
         const Vec2 at=word=="Centre" ? Vec2{.5f,.5f} : word=="Bottom centre" ? Vec2{.5f,1} : Vec2{};
-        if (!word.empty()) apply([&](SheetEdit& edit) { return edit.presetPivot(keys,at); });
+        if (!word.empty()) apply([&](SheetEdit& edit) { return edit.presetPivot(pivotKeys(),at); });
     } else if (name=="source") {
         if (word=="Individual") apply([&](SheetEdit& edit)->Status {
-            for (const auto& e : chosen()) if (!e.name.empty() && !e.ownPivot)
+            for (const auto& e : chosen()) if (!e.name.empty() && !e.ownPivot) {
+                if (sheet_.part(sheet_.grids.at(std::size_t(e.grid)).key+"/pivot",0))
+                    return schuimm::makeError(schuimm::ErrorCode::InvalidArgument,"Repair the grid's default pivot first.");
                 if (auto done=edit.setPivot({e.key},e.pivot.x,e.pivot.y); !done) return done;
+            }
             return {};
         });
         else resetPivots();
     } else if (name=="px" || name=="py") {
         const float number=value.is_null() ? 0.f : float(value.get<double>());
         apply([&](SheetEdit& edit) {
-            return name=="px" ? edit.setPivot(keys,number,{}) : edit.setPivot(keys,{},number);
+            return name=="px" ? edit.setPivot(pivotKeys(),number,{}) : edit.setPivot(pivotKeys(),{},number);
         });
     } else {
         const double n=value.is_number() ? value.get<double>() : -1;
         if (n<0 || n>Image::maxDimension || n!=std::floor(n)) { warn("Enter a whole number of pixels."); return; }
         const int whole=int(n);
-        if (entry) {
-            auto r=entry->source.value_or(RectI{0,0,1,1});
-            (name=="x" ? r.x : name=="y" ? r.y : name=="w" ? r.width : r.height)=whole;
-            apply([&](SheetEdit& edit) { return edit.setSource(key,r); });
-        } else if (const auto* g=sheet_.grid(key)) {
+        if (name=="columns" || name=="rows") {
+            const auto* grid=sheet_.grid(key);
+            if (!grid) return;
             GridPatch patch;
-            auto pair=[&](auto& field,std::array<int,2> old,const char* first) { old[name==first ? 0 : 1]=whole; field=old; };
-            if (name=="ox" || name=="oy") pair(patch.origin,g->origin,"ox");
-            if (name=="cw" || name=="ch") pair(patch.cell,g->cell,"cw");
-            if (name=="sx" || name=="sy") pair(patch.spacing,g->spacing,"sx");
-            if (name=="columns") patch.columns=whole;
-            if (name=="rows") patch.rows=whole;
+            (name=="columns" ? patch.columns : patch.rows)=whole;
             apply([&](SheetEdit& edit)->Status {
-                auto lost=edit.setGrid(g->index,patch);
+                auto lost=edit.setGrid(grid->index,patch);
                 return lost ? Status{} : std::unexpected(lost.error());
             });
+            return;
         }
+        // Only the edited value changes. The values next to it may still need their own repair.
+        static const std::map<std::string,std::pair<const char*,std::size_t>> places{{"x",{"source",0}},{"y",{"source",1}},
+            {"w",{"source",2}},{"h",{"source",3}},{"ox",{"origin",0}},{"oy",{"origin",1}},{"cw",{"cell_size",0}},{"ch",{"cell_size",1}},
+            {"sx",{"spacing",0}},{"sy",{"spacing",1}}};
+        if (const auto at=places.find(name); at!=places.end())
+            apply([&](SheetEdit& edit) { return edit.setComponent(key,at->second.first,at->second.second,whole); });
     }
 }
 } // namespace kit

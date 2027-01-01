@@ -208,7 +208,7 @@ Create traditional and rigged actors using existing artwork. Create a script wit
 
 ## Spritesheet checks
 
-The `Sheets_*` cases in EditorTests cover the projection of broken sheets, every edit, naming, references by alias, conflicts, incremental repair and undo. One case builds an edited copy of ActorDemo and compares the compiled sheet and rig with the pivots that the editor shows. SpriteSheetTests cover the `pivots` property. A compiled asset test covers its effect on every consumer. DevKit-sheet needs a supported display.
+The `Sheets_*` cases in EditorTests cover the projection of broken sheets, every edit, naming, references by alias, conflicts, incremental repair and undo. They also repair every pair of independent defects in both orders, compare the editor's checks with the runtime decoder on over a thousand malformed sheets, and use sheets at the exact limits of the format. DevKit-sheet prints how long the largest sheet takes to open, select, paint and change. One case builds an edited copy of ActorDemo and compares the compiled sheet and rig with the pivots that the editor shows. SpriteSheetTests cover the `pivots` property. A compiled asset test covers its effect on every consumer. DevKit-sheet needs a supported display.
 
 For a manual pass, use a copy of ActorDemo and the [guide](Spritesheets.md).
 

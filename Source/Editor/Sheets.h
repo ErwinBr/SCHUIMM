@@ -1,6 +1,8 @@
 #pragma once
 #include "Editor/Definitions.h"
+#include "Editor/References.h"
 #include "Core/Image/Image.h"
+#include <unordered_map>
 
 namespace schuimm::editor::visual {
 // The design projection of a spritesheet document. It reads whatever is usable, so one broken
@@ -27,6 +29,9 @@ struct SheetGrid {
     RectI cellRect(int cellIndex) const;
     RectI extent() const;
     std::string title() const;
+    // The cells that touch an area of the page: [first, last) columns and rows.
+    struct Range { int column=0, columnEnd=0, row=0, rowEnd=0; };
+    Range cellsWithin(Vec2 low,Vec2 high) const;
 };
 struct SheetSprite {
     std::string key, name, page;
@@ -37,12 +42,22 @@ struct SheetSprite {
     std::string defect;
 };
 struct SheetIssue { std::string key, id, message; };
+// One component of an array as it is written, for values that cannot be used as a whole.
+struct SheetPart {
+    enum State { Missing, Valid, Invalid } state=Missing;
+    std::string text;
+    bool operator==(const SheetPart&) const = default;
+};
 struct Sheet {
     bool readable = false; // False when the text is not a JSON object without duplicate keys.
     std::vector<SheetPage> pages;
     std::vector<SheetGrid> grids;
     std::vector<SheetSprite> sprites; // Named cells in grid order, then manually defined sprites.
     std::vector<SheetIssue> issues;
+    // The components of malformed values, by JSON pointer (/sprites/head/source). A value that is
+    // not here can be taken from the typed fields above.
+    std::map<std::string,std::vector<SheetPart>,std::less<>> malformed;
+    const SheetPart* part(const std::string& pointer,std::size_t index) const;
     std::string incomplete; // What an unfinished sheet still needs, if anything.
     const SheetPage* page(std::string_view name) const;
     const SheetGrid* grid(std::string_view key) const;      // Also for the key of one of its cells.
@@ -50,6 +65,15 @@ struct Sheet {
     const SheetSprite* named(std::string_view name) const;
     // Also for unused cells: what the cell would be. Null when `key` is neither a cell nor a sprite.
     std::optional<SheetSprite> entry(std::string_view key) const;
+    // Called once `sprites` is complete.
+    void index();
+private:
+    struct Hash {
+        using is_transparent=void;
+        std::size_t operator()(std::string_view text) const noexcept { return std::hash<std::string_view>{}(text); }
+    };
+    using Lookup=std::unordered_map<std::string,std::size_t,Hash,std::equal_to<>>;
+    Lookup byKey,byName; // The first sprite of a duplicate name.
 };
 inline constexpr auto sheetOrphans="/unplaced"; // Explorer group of entries without a page.
 std::string cellKey(int grid,int cell);
@@ -61,14 +85,11 @@ RoomTree sheetTree(const Sheet&);
 bool hasChildren(Kind);
 
 // --- References to sprites ------------------------------------------------------------------
-struct SpriteUse { std::string path, pointer, sprite; };
-struct SpriteUses {
-    std::vector<SpriteUse> uses;         // Frames, rig nodes and keyframes, by resolved alias.
-    std::vector<SpriteUse> scripts;      // String literals that spell a name. Never rewritten.
-    std::vector<std::string> unreadable; // They mention the sheet but cannot be checked.
-    std::vector<std::string> conflicts;  // They mention the sheet and are missing or conflicting.
+// Frames, rig nodes and keyframes, by resolved alias.
+struct SpriteUses : ReferenceReport {
+    std::vector<NamedUse> scripts; // String literals that spell a name. Never rewritten.
 };
-SpriteUses spriteUses(const Session&,const std::string& sheet,const std::set<std::string>& names);
+SpriteUses spriteUses(const Session&,const std::string& sheet,const Names& names);
 
 // How a commit treats sprites that disappear. A sprite that is still used always needs a
 // replacement: a commit never leaves a dangling structured reference.
@@ -111,6 +132,9 @@ public:
     Status addSprite(const std::string& name,const std::string& page,RectI source,Vec2 pivot);
     Status duplicateSprite(const std::string& name,const std::string& next);
     Status setSource(const std::string& sprite,RectI source);
+    // One value of a sprite's source, or of a grid's origin, cell_size or spacing. The other values
+    // stay as they are written, also when they are missing or wrong.
+    Status setComponent(const std::string& key,std::string_view field,std::size_t index,int value);
     Status setPage(const std::string& key,const std::string& page); // A manual sprite or a grid.
     Status renameSprite(const std::string& key,const std::string& next);
 
@@ -122,7 +146,7 @@ public:
     Status remove(const Keys&); // Pages, grids, named cells (which become unused) and sprites.
 
     // Pivots of sprites, cells and (by a grid's key) every cell that inherits. Absent coordinates
-    // are kept.
+    // are kept as they are written.
     Status setPivot(const Keys&,std::optional<float> x,std::optional<float> y);
     // fraction (0.5, 1) is the bottom centre of each entry's own size.
     Status presetPivot(const Keys&,Vec2 fraction);
@@ -142,6 +166,7 @@ private:
     std::map<std::string,Extent2D> images;
     json::Json before;                        // The document's own value.
     json::Json expected;                      // `before` with the edit's structural changes: what may stay broken.
+    std::map<std::string,int> counts;         // The names in `before`.
     std::map<std::string,std::string> moved;  // Renamed sprites.
     Status checkPage(const std::string& page) const;
     Status freshName(const std::string& name) const;

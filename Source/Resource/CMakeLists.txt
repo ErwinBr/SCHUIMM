@@ -32,3 +32,8 @@ add_library(Schuimm::ResourceJson ALIAS schuimm_resource_json)
 target_link_libraries(schuimm_resource_json
     PUBLIC Schuimm::Resource Schuimm::ThirdParty::Json)
 schuimm_configure_target(schuimm_resource_json)
+if(MSVC)
+    # nlohmann's sax_parse also instantiates its binary reader, whose byte swap has code after a
+    # constant branch (C4702).
+    set_source_files_properties(Json/JsonDecoder.cpp PROPERTIES COMPILE_OPTIONS /wd4702)
+endif()
