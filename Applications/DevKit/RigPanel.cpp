@@ -285,15 +285,7 @@ bool RigPanel::apply(const Change& change)
     if (!editable()) return false;
     auto next=begin();
     if (auto done=change(next); !done) { warn(done.error().message); return false; }
-    if (auto done=next.commit(owner_); !done) {
-        auto message=done.error().message;
-        const auto report=next.affected(owner_);
-        if (report.conflicts.empty() && report.unreadable.empty() && std::ranges::any_of(report.clips,[&](const auto& clip) { return clip.standing!=AffectedClip::Own || !next.removed().empty(); }))
-            message+="\n\nNothing was changed. Design cannot make this choice for you yet, so change the clip itself first.";
-        warn(message);
-        refresh();
-        return false;
-    }
+    if (!commitRig(this,owner_,doc_->path,next)) { refresh(); return false; }
     owner_.validate();
     applying_=true;
     sync(readOnly_);

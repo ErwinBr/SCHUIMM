@@ -155,6 +155,8 @@ public:
     std::vector<std::string> removed() const;
     // The keyframe clips that have tracks for those names.
     ClipReport affected(const Session&) const;
+    // Whether the rig itself may become this, whatever clips use it.
+    Status check(const Session& s) const { const auto made=prepare(s); return made ? Status{} : Status(std::unexpected(made.error())); }
     // Also changes the clips that mean a renamed or deleted node, in the same undo step. Refuses while a
     // decision about one of them is missing.
     Status commit(Session&,const ClipResolution& = {}) const;
@@ -169,6 +171,8 @@ private:
     Result<json::Json*> standalone(int node);
     json::Json* origin(int node); // The same node in `expected`.
     Result<int> arrange(int node,bool forward,const Indices& locked);
+    struct Prepared { std::string text; Names nodes; };
+    Result<Prepared> prepare(const Session&) const;
 };
 // The nodes and everything below them.
 Indices branchOf(const RigView&,const Indices&);

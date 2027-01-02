@@ -125,7 +125,6 @@ Result<Json> retarget(const Session& owner,const AffectedClip& clip,const std::m
         if (name!=next.end()) { tracks[std::size_t(it->index)]["node"]=name->second; continue; }
         tracks.erase(std::size_t(it->index));
     }
-    if (tracks.empty()) return titled("would have no tracks left. Choose another node for them, or delete the clip first.");
     for (const auto& track : clip.tracks) if (const auto name=next.find(track.node); name!=next.end() && name->second!=track.node) {
         const auto same=std::ranges::count_if(tracks,[&](const Json& other) {
             const Json *node=member(other,"node"),*property=member(other,"property");
@@ -204,6 +203,18 @@ Status publishRig(Session& owner,const std::string& rig,std::string text,const N
     };
     for (const auto& entry : how.copies) if (!settled(entry.first,AffectedClip::Shared)) return reject("The use of "+entry.first+" changed. Check the affected clips again.");
     for (const auto& entry : how.unbound) if (!settled(entry.first,AffectedClip::Unbound)) return reject("The use of "+entry.first+" changed. Check the affected clips again.");
+
+    // All of them at once, because every one needs another answer.
+    std::vector<std::string> emptied;
+    for (const auto& clip : report.clips) {
+        const auto choice=how.unbound.find(clip.path);
+        if (clip.standing==AffectedClip::Unbound && (choice==how.unbound.end() || !choice->second)) continue;
+        const auto root=roomSource(owner.source(clip.path));
+        if (clip.tracks.size()==root["tracks"].size() && std::ranges::all_of(clip.tracks,[&](const ClipTrack& track) { return how.discard.contains(track.node); }))
+            emptied.push_back(fileOf(clip.path));
+    }
+    if (!emptied.empty()) return reject(joined(emptied)+" would have no tracks left. Choose another node for the tracks, or delete "+
+                                        (emptied.size()==1 ? "the clip" : "these clips")+" first.");
 
     std::map<std::string,std::string> changes{{rig,std::move(text)}},created;
     std::map<std::string,Json> actors;

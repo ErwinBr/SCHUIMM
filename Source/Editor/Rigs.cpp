@@ -1079,7 +1079,7 @@ ClipReport RigEdit::affected(const Session& s) const
     for (const auto& entry : renamed()) names.insert(entry.first);
     return affectedClips(s,path,names);
 }
-Status RigEdit::commit(Session& s,const ClipResolution& how) const
+Result<RigEdit::Prepared> RigEdit::prepare(const Session& s) const
 {
     if (!current(s)) return reject("The rig changed. Refresh and retry.");
     Trace was,is;
@@ -1099,8 +1099,14 @@ Status RigEdit::commit(Session& s,const ClipResolution& how) const
     // Nothing is known to be wrong, so the runtime has to agree once the resource is finished.
     if (view.issues.empty() && view.incomplete.empty())
         if (auto decoded=decodeRigSource(s,path,*edited); !decoded) return std::unexpected(decoded.error());
-    Names nodes;
-    for (const auto& node : view.nodes) if (!node.name.empty()) nodes.insert(node.name);
-    return publishRig(s,path,std::move(*edited),nodes,renamed(),removed(),how);
+    Prepared out{std::move(*edited),{}};
+    for (const auto& node : view.nodes) if (!node.name.empty()) out.nodes.insert(node.name);
+    return out;
+}
+Status RigEdit::commit(Session& s,const ClipResolution& how) const
+{
+    auto made=prepare(s);
+    if (!made) return std::unexpected(made.error());
+    return publishRig(s,path,std::move(made->text),made->nodes,renamed(),removed(),how);
 }
 } // namespace schuimm::editor::visual

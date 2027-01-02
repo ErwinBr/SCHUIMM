@@ -1,6 +1,6 @@
 # Rig editor
 
-A rig (`.rig.json`) is a puppet made of nodes. Each node has a place relative to its parent, and can show a sprite. Keyframe clips move the nodes by their name. Open a rig from Project Explorer to edit it in Design. The editor is part of [Milestone 8](Milestone8.md) and not finished: questions about keyframe clips that several actors share follow. The [format](../Architecture/Rigs.md) has the details of every value.
+A rig (`.rig.json`) is a puppet made of nodes. Each node has a place relative to its parent, and can show a sprite. Keyframe clips move the nodes by their name. Open a rig from Project Explorer to edit it in Design. The editor is part of [Milestone 8](Milestone8.md). The [format](../Architecture/Rigs.md) has the details of every value.
 
 ## Create a rig
 
@@ -94,9 +94,18 @@ Sprites of a spritesheet have their rectangle and pivot there. **Edit Sprite** o
 
 ## Keyframe clips
 
-A clip refers to nodes by name. When you rename a node, the clips that only actors with this rig play are changed in the same undo step. Some changes need a choice that the editor does not offer yet. It then tells which clip is in the way and changes nothing:
+A clip refers to nodes by name. When you rename a node, the clips that only actors with this rig play follow without a question. The **Keyframe Clips** dialog opens when there is something to decide:
 
-- Deleting a node that a clip animates.
-- Renaming or deleting a node when its clip is also played by an actor with another rig, or by no actor at all.
+| Question | When | Answers |
+|---|---|---|
+| Movement of deleted nodes | A clip animates a node that you delete | Delete the tracks, or use them for another node. That node cannot have a track for the same value already |
+| Clips that other rigs play too | An actor with another rig, or without one, plays the clip as well | The clip stays as it is. The actors with this rig get a changed copy. You can change its name, such as `nod_puppet` |
+| Clips that no actor plays | The clip has the name of the node, but nothing tells for which rig it was made | Change it too, or leave it as it is |
+
+With **Cancel** nothing changes. When an answer is not possible, DevKit says why and asks again, with your other answers kept. A clip cannot lose its last track this way: let another node use it, or delete the clip first.
+
+The rig, the clips, the copies and the actors are one undo step. A copy is written to disk at once and Undo removes it. Use **Save All** for the other changes. Scripts never change.
+
+If a clip or actor contains errors and may use the node, DevKit asks whether to go on without it. Files that were changed by another program have to be resolved first.
 
 The code is described in [Architecture](Architecture.md#rig-editing).

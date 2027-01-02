@@ -8,7 +8,7 @@ This page is a summary with the status of each part. The [complete specification
 | --- | --- | --- |
 | I | Animation Foundations and Spritesheet Editor | Complete ([guide](Spritesheets.md)) |
 | II | Traditional Sprite Animation Editor | Complete ([guide](Animations.md)) |
-| III | Rig Editor | In progress ([guide](Rigs.md)): editing core, keyframe clip safety, Project Explorer, Properties, the canvas with selection, moving, rotating and scaling, artwork by drag and drop, hierarchy and draw order. The dialogs for shared clips follow |
+| III | Rig Editor | In progress ([guide](Rigs.md)): editing core, keyframe clip safety, Project Explorer, Properties, the canvas with selection, moving, rotating and scaling, artwork by drag and drop, hierarchy, draw order and the dialog for keyframe clips. The acceptance test follows |
 | IV | Keyframe Animation Editor | Planned |
 | V | Integration and Advanced Workflows | Planned |
 

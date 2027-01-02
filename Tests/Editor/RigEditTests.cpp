@@ -1082,6 +1082,7 @@ SCHUIMM_TEST(RigClips_ASharedClipIsCopiedForTheEditedRig)
     const auto before=t.all();
     auto edit=t.edit();
     REQUIRE(edit.rename(3,"face"));
+    CHECK(edit.check(t.s())); // Only the clips are still open.
     CHECK(t.refused(edit).contains("Loose"));
     CHECK(t.refused(edit,{.unbound={{loose,false}}}).contains(actorB));
     // The other rig has a node `face`, which makes no difference.
@@ -1140,7 +1141,7 @@ SCHUIMM_TEST(RigClips_DecisionsAreCheckedAgain)
     CHECK_EQ(t.commit(edit,good),std::string{});
     CHECK(t.nodesOf(loose)==List{"face"} && t.wrong().empty());
     // It was made for a rig that has changed since.
-    CHECK(!t.commit(edit,good).empty());
+    CHECK(!edit.check(t.s()) && !t.commit(edit,good).empty());
 }
 
 SCHUIMM_TEST(RigClips_ATakenNameIsRefused)
@@ -1201,6 +1202,13 @@ SCHUIMM_TEST(RigClips_DeletedNodes)
     REQUIRE(edit.remove({3},Children::Delete));
     how.unbound={{loose,true}};
     CHECK(t.refused(edit,how).contains("no tracks left"));
+    // All of these clips are named at once.
+    REQUIRE(t.write(turn,clipOf({{"head","rotation"}})));
+    edit=t.edit();
+    REQUIRE(edit.remove({3},Children::Delete));
+    const auto empty=t.refused(edit,how);
+    CHECK(empty.contains("Loose.clip.json") && empty.contains("Turn.clip.json") && !empty.contains("Nod.clip.json"));
+    REQUIRE(t.s().undo());
     // Nodes without tracks need no decision.
     auto hat=t.edit();
     REQUIRE(hat.remove({4},Children::Refuse));

@@ -166,7 +166,7 @@ A row of Project Explorer can be dropped on another row of the same resource whe
 
 The eye and padlock are marks on node numbers in the panel (`markOf`, `toggleMark`). They follow their nodes with `followRig`, and never reach the document. A locked node refuses commands and Properties through `canModifyEntries`.
 
-The panel calls `RigEdit::commit` without a `ClipResolution`, so a change that needs a decision about a clip is refused and the message names the clip. An unfinished rig is reported in Problems as information, next to the error of the runtime decoder. The questions about spritesheets are shared with the animation editor ([ArtworkDialog](../../Applications/DevKit/ArtworkDialog.h)).
+The panel publishes every change with `commitRig` ([RigDialogs](../../Applications/DevKit/RigDialogs.h)). It first lets `RigEdit::check` look at the rig itself, so nobody answers questions for a change that is refused anyway. Then it asks for the decisions that `affected()` shows are needed, in one dialog, and commits with that `ClipResolution`. When the commit refuses an answer, the clips are looked up again and the dialog returns with the earlier answers. An unfinished rig is reported in Problems as information, next to the error of the runtime decoder. The questions about spritesheets are shared with the animation editor ([ArtworkDialog](../../Applications/DevKit/ArtworkDialog.h)).
 
 ### Keyframe clips of a rig
 

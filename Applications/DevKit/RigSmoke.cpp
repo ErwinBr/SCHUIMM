@@ -3,7 +3,9 @@
 #include "RigDialogs.h"
 #include "RigPanel.h"
 #include "SmokeTools.h"
+#include <wx/choice.h>
 #include <wx/choicdlg.h>
+#include <wx/textctrl.h>
 #include <wx/listbox.h>
 #include <wx/propgrid/propgrid.h>
 #include <wx/vlbox.h>
@@ -22,6 +24,8 @@ struct Answers final : wxModalDialogHook {
     std::vector<wxString> names; // One for each question, the last one for all that follow.
     int sprite=0, choice=0;
     wxArrayString options; // Of the last list.
+    std::vector<std::map<wxString,wxString>> clips; // Control -> value, for every time that the clip dialog opens.
+    std::vector<bool> ready; // Whether it could be accepted each time before these answers.
     Answers() { Register(); }
     ~Answers() override { Unregister(); }
     int Enter(wxDialog* dialog) override
@@ -41,6 +45,23 @@ struct Answers final : wxModalDialogHook {
             for (auto* child : list->GetChildren()) if (auto* box=dynamic_cast<wxListBox*>(child)) options=box->GetStrings();
             list->SetSelection(choice);
             return answer;
+        }
+        if (title=="Keyframe Clips") {
+            if (clips.empty()) return wxID_CANCEL;
+            const auto fields=clips.front();
+            clips.erase(clips.begin());
+            ready.push_back(dialog->FindWindow(wxID_OK)->IsEnabled());
+            for (const auto& [name,value] : fields) {
+                auto* control=wxWindow::FindWindowByName(name,dialog);
+                if (auto* box=dynamic_cast<wxTextCtrl*>(control)) { suggested=box->GetValue(); box->SetValue(value); continue; }
+                auto* list=dynamic_cast<wxChoice*>(control);
+                if (!list || !list->SetStringSelection(value)) { std::fprintf(stderr,"No %s: %s\n",utf8(name).c_str(),utf8(value).c_str()); return wxID_CANCEL; }
+                wxCommandEvent event(wxEVT_CHOICE,list->GetId());
+                event.SetEventObject(list);
+                event.SetInt(list->GetSelection());
+                list->GetEventHandler()->ProcessEvent(event);
+            }
+            return dialog->FindWindow(wxID_OK)->IsEnabled() ? int(wxID_OK) : int(wxID_CANCEL);
         }
         if (title=="Replace Artwork" || title=="Add Artwork" || title=="Choose Artwork") {
             auto* list=dynamic_cast<wxVListBox*>(wxWindow::FindWindowByName("Artwork list",dialog));
@@ -683,7 +704,61 @@ bool ResourceDesk::rigSmoke(int& stage, bool& done)
             Answers answers;
             answers.answer=wxID_YES;
             const auto text=page->doc->text;
-            if (!row("/nodes/2") || !page->visual->treeKey(WXK_DELETE,false) || !answers.message.Contains(clipFile) || page->doc->text!=text) return fail(__LINE__);
+            const auto press=[&] { return row("/nodes/2") && page->visual->treeKey(WXK_DELETE,false); };
+            // The hat below the head is a question of its own. Cancelling, or a clip without tracks, changes nothing.
+            if (!press() || answers.title!="Keyframe Clips" || page->doc->text!=text) return fail(__LINE__);
+            answers.clips={{{"Tracks of head","Delete the tracks"}}};
+            if (!press() || !answers.message.Contains("no tracks left") || answers.title!="Keyframe Clips" || page->doc->text!=text || answers.ready!=std::vector{false}) return fail(__LINE__);
+            answers.clips={{{"Tracks of head","Use them for torso"}}};
+            if (!press() || read(clipFile)["tracks"][0]["node"]!="torso" || read(file)["nodes"].size()==roomSource(text)["nodes"].size() || !session_->undo()) return fail(__LINE__);
+            refresh();
+            if (page->doc->text!=text || read(clipFile)["tracks"][0]["node"]!="head") return fail(__LINE__);
+        }
+        {
+            // Another rig plays the clip too, and nobody plays the second one.
+            const std::string otherRig="Art/Other.rig.json",otherActor="Art/Other.actor.json",spare="Art/Spare.clip.json",copy="Art/Nod_Puppet.clip.json",mine="Art/Mine.clip.json";
+            auto other=actor;
+            other["id"]="other";
+            other["rig"]=otherRig;
+            if (!session_->create(otherRig,R"({"version":1,"nodes":[{"name":"head"}]})",false) || !session_->create(otherActor,other.dump(2),false) ||
+                !session_->create(spare,clip.dump(2),false)) return fail(__LINE__);
+            refresh();
+            page=show(file);
+            const auto text=page->doc->text,shared=session_->source(clipFile),others=session_->source(otherActor);
+            Answers answers;
+            const auto renameTo=[&](const char* name) { if (!row("/nodes/2")) return false; set("name",wxVariant(name)); refresh(); return true; };
+            if (!renameTo("skull") || answers.title!="Keyframe Clips" || page->doc->text!=text) return fail(__LINE__);
+            // A name that is taken is asked again.
+            answers.clips={{{"Copy of Nod","Spare"},{"Change Spare","Leave it as it is"}},{{"Copy of Nod","Mine"}}};
+            if (!renameTo("skull") || answers.ready!=std::vector{false,true} || !answers.clips.empty() || answers.suggested!="Spare" || !answers.message.Contains("Spare")) return fail(__LINE__);
+            if (read(file)["nodes"][2]["name"]!="skull" || read(mine)["tracks"][0]["node"]!="skull" || read(actorFile)["animations"]["idle"]["any"]["clip"]!=mine ||
+                session_->source(clipFile)!=shared || session_->source(otherActor)!=others || read(spare)["tracks"][0]["node"]!="head") return fail(__LINE__);
+            // The copy is on disk at once, and goes with Undo.
+            if (!files_.rows.contains({mine,{}}) || !fs::linkInfo(session_->absolute(mine)) || !session_->undo()) return fail(__LINE__);
+            refresh();
+            if (page->doc->text!=text || session_->index().contains(mine) || read(actorFile)["animations"]["idle"]["any"]["clip"]!=clipFile) return fail(__LINE__);
+            answers.clips={{{"Change Spare","Change it too"}}};
+            if (!renameTo("skull") || !session_->index().contains(copy) || read(spare)["tracks"][0]["node"]!="skull" || !session_->undo()) return fail(__LINE__);
+            refresh();
+            page=show(file);
+            if (page->doc->text!=text) return fail(__LINE__);
+            // A change that is refused anyway comes without the questions.
+            const int asked=answers.seen;
+            if (!renameTo("torso") || answers.seen!=asked+1 || answers.title=="Keyframe Clips") return fail(__LINE__);
+            // What cannot be read may use the node.
+            if (!session_->edit(spare,"{ \"tracks\": [ { \"node\": \"head\" ")) return fail(__LINE__);
+            refresh();
+            page=show(file);
+            answers.answer=wxID_NO;
+            if (!renameTo("skull") || !answers.message.Contains(spare) || page->doc->text!=text) return fail(__LINE__);
+            if (!session_->undo()) return fail(__LINE__);
+            refresh();
+            if (!session_->saveAll() || !closePages(true)) return fail(__LINE__);
+            for (const auto& name : {otherActor,otherRig,spare}) if (!fs::remove(session_->absolute(name))) return fail(__LINE__);
+            if (!session_->refresh()) return fail(__LINE__);
+            refresh();
+            page=show(file);
+            panel=dynamic_cast<RigPanel*>(page->visual);
         }
         // An open branch stays open when the nodes before it go.
         project_.expanded.erase({file,"/nodes/3"}); // Opened for a child that it had before.

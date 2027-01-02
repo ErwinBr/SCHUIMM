@@ -7,14 +7,14 @@
 
 namespace kit {
 using namespace schuimm::editor::visual;
-namespace {
-wxString listed(const std::vector<std::string>& names, std::size_t most=6)
+wxString listed(const std::vector<std::string>& names, std::size_t most)
 {
     wxString out;
     for (std::size_t i=0;i<names.size() && i<most;++i) out+=(i ? ", " : "")+text(names[i]);
     if (names.size()>most) out+=wxString::Format(" and %zu more",names.size()-most);
     return out;
 }
+namespace {
 wxString scriptWarning(const NameUses& uses)
 {
     if (uses.scripts.empty()) return {};
@@ -100,10 +100,14 @@ bool settleReferences(wxWindow* parent, const NameWords& words, const std::vecto
     } else if (!uses.scripts.empty() && wxMessageBox("Rename the "+wxString(words.one)+"?"+scriptWarning(uses),words.title,
                                                      wxYES_NO | wxICON_QUESTION,parent)!=wxYES) return false;
     if (uses.unreadable.empty()) return true;
-    wxString files;
-    for (const auto& entry : uses.unreadable) files+="\n"+text(entry.path)+(entry.pointer.empty() ? wxString() : "   "+text(entry.pointer));
-    how.ignoreUnreadable=wxMessageBox(wxString::Format("These resources may use the %s, but contain errors that hide what they use:",words.many)+files+
-        "\n\nContinue without checking them? They are not changed.",words.title,wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,parent)==wxYES;
+    how.ignoreUnreadable=acceptUnreadable(parent,words.title,words.many,uses.unreadable);
     return how.ignoreUnreadable;
+}
+bool acceptUnreadable(wxWindow* parent, const wxString& title, const char* many, const std::vector<UncheckedResource>& unreadable)
+{
+    wxString files;
+    for (const auto& entry : unreadable) files+="\n"+text(entry.path)+(entry.pointer.empty() ? wxString() : "   "+text(entry.pointer));
+    return wxMessageBox(wxString::Format("These resources may use the %s, but contain errors that hide what they use:",many)+files+
+        "\n\nContinue without checking them? They are not changed.",title,wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,parent)==wxYES;
 }
 } // namespace kit

@@ -20,4 +20,8 @@ inline constexpr NameWords clipWords{"Animation","clip","clips","Actors, rooms, 
 bool settleReferences(wxWindow* parent, const NameWords& words, const std::vector<std::string>& lost,
                       const schuimm::editor::visual::NameUses& uses, std::vector<std::string> remaining,
                       schuimm::editor::visual::NameResolution& how);
+// Names separated by commas, the first `most` of them.
+wxString listed(const std::vector<std::string>& names, std::size_t most = 6);
+// Whether to go on without checking the resources that cannot be read, which may use these `many`.
+bool acceptUnreadable(wxWindow* parent, const wxString& title, const char* many, const std::vector<schuimm::editor::visual::UncheckedResource>& unreadable);
 } // namespace kit
