@@ -237,7 +237,7 @@ bool RigPanel::smokeCanvas(int& stage)
     tool_=Tool::Pan;
     drag(face,face+Vec2{5,0});
     if (camera_.center.x>=panned.x || !selected_.empty()) return failure(__LINE__);
-    tool_=Tool::Select;
+    tool_=Tool::Move;
     fit_=true;
     fitView();
     // None of this is an edit.
@@ -261,9 +261,136 @@ bool RigPanel::smokeCanvas(int& stage)
     wxKeyEvent escape(wxEVT_KEY_DOWN);
     escape.m_keyCode=WXK_ESCAPE;
     key(escape);
-    if (!locked_.empty() || !hidden_.empty() || !selected_.empty() || !owner_.undo()) return failure(__LINE__); // The places of this test.
+    if (!locked_.empty() || !hidden_.empty() || !selected_.empty() || !smokeGestures()) return failure(__LINE__);
+    if (!owner_.undo()) return failure(__LINE__); // The places of this test.
     sync(false);
     ++stage;
+    return true;
+}
+
+// Dragging on the same canvas: every drag is one step, and what is broken off leaves nothing behind.
+bool RigPanel::smokeGestures()
+{
+    auto failure=[&](int at) {
+        std::fprintf(stderr,"Rig gestures failed at line %d, %s, %s\n",at,utf8(status_->GetLabel()).c_str(),primary_.c_str());
+        return false;
+    };
+    const auto text=doc_->text;
+    auto send=[&](wxEventType type, Vec2 point, bool shift=false) {
+        const auto v=camera_.view().apply(point);
+        const auto scale=canvas_->GetContentScaleFactor();
+        wxMouseEvent e(type);
+        e.SetEventObject(canvas_);
+        e.SetPosition({wxRound(double(v.x)/scale),wxRound(double(v.y)/scale)});
+        e.SetShiftDown(shift);
+        canvas_->GetEventHandler()->ProcessEvent(e);
+    };
+    auto drag=[&](Vec2 from, Vec2 to, bool shift=false) {
+        send(wxEVT_MOTION,from);
+        send(wxEVT_LEFT_DOWN,from);
+        send(wxEVT_MOTION,(from+to)*.5f,shift);
+        send(wxEVT_MOTION,to,shift);
+        send(wxEVT_LEFT_UP,to,shift);
+    };
+    auto press=[&](int code, bool shift=false) {
+        wxKeyEvent e(wxEVT_KEY_DOWN);
+        e.m_keyCode=code;
+        e.SetShiftDown(shift);
+        key(e);
+    };
+    auto rest=[&](int i) { return view_.nodes[std::size_t(i)].rest; };
+    auto undone=[&] { if (!owner_.undo()) return false; sync(false); return doc_->text==text; };
+    const double slack=1.5/double(camera_.zoom)+.01; // The pointer is on whole points.
+    const auto saved=settings_;
+    settings_.snap=false;
+    settings_.spacing=16;
+    tool_=Tool::Move;
+    const Vec2 face{-2.5f,-23.5f};
+    const auto centre=camera_.center;
+    choose({});
+    // A press selects, and the same drag moves. The view stays.
+    drag(face,face+Vec2{6,3});
+    if (chosen()!=Indices{2} || length(rest(2).position-Vec2{6,-13})>slack || fit_ || camera_.center!=centre || !undone()) return failure(__LINE__);
+    // A small movement is still a click.
+    send(wxEVT_LEFT_DOWN,face);
+    send(wxEVT_MOTION,face+Vec2{dip(1)/camera_.zoom,0});
+    send(wxEVT_LEFT_UP,face);
+    if (doc_->text!=text || gesture_ || drag_!=Drag::None) return failure(__LINE__);
+    // Snapped, and with Shift not.
+    settings_.snap=true;
+    drag(face,face+Vec2{6,3});
+    if (rest(2).position!=Vec2{0,-16} || doc_->text!=text) return failure(__LINE__);
+    drag(face,face+Vec2{13,3});
+    if (rest(2).position!=Vec2{16,-16} || !undone()) return failure(__LINE__);
+    press(WXK_LEFT);
+    if (rest(2).position!=Vec2{-16,-16} || !undone()) return failure(__LINE__);
+    press(WXK_DOWN,true);
+    if (rest(2).position!=Vec2{0,-15} || !undone()) return failure(__LINE__);
+    settings_.snap=false;
+    // Broken off in every way: the drag shows, and then everything is as it was.
+    for (int way=0;way<6;++way) {
+        choose({"/nodes/2"});
+        const auto shown=*scene_.outline(2);
+        send(wxEVT_LEFT_DOWN,face);
+        send(wxEVT_MOTION,face+Vec2{8,0});
+        if (!gesture_ || *scene_.outline(2)==shown || doc_->text!=text || !status_->GetLabelText().Contains("Position")) return failure(__LINE__);
+        if (way==0) press(WXK_ESCAPE);
+        else if (way==1) { wxMouseCaptureLostEvent lost; canvas_->GetEventHandler()->ProcessEvent(lost); }
+        else if (way==2) { wxFocusEvent away(wxEVT_KILL_FOCUS); canvas_->GetEventHandler()->ProcessEvent(away); }
+        else if (way==3) { sync(true); if (gesture_) return failure(__LINE__); sync(false); }
+        else if (way==4) select("/nodes/1");
+        else {
+            // Changed underneath, before the panel heard of it.
+            auto next=roomSource(text);
+            next["nodes"][2]["position"]=Json::array({1,-16});
+            if (!owner_.edit(doc_->path,next.dump(2))) return failure(__LINE__);
+        }
+        send(wxEVT_LEFT_UP,face+Vec2{8,0});
+        if (gesture_ || drag_!=Drag::None) return failure(__LINE__);
+        if (way==5) { sync(false); if (rest(2).position!=Vec2{1,-16} || !undone()) return failure(__LINE__); }
+        if (doc_->text!=text || *scene_.outline(2)!=shown) return failure(__LINE__);
+    }
+    // Scaling by a side and by a corner.
+    choose({"/nodes/2"});
+    tool_=Tool::Scale;
+    const auto all=handles();
+    if (all.empty()) return failure(__LINE__);
+    for (const auto& h : all) if (h.x || h.y) {
+        const auto origin=*scene_.origin(2);
+        drag(h.point,origin+(h.point-origin)*2);
+        const auto scale=rest(2).scale;
+        const double least=length(h.point-origin);
+        if (std::abs(double(scale.x)-(h.x ? 2 : 1))>2*slack/least+.1 || std::abs(double(scale.y)-(h.y ? 2 : 1))>2*slack/least+.1 || !undone()) return failure(__LINE__);
+    }
+    // Rotating: also from a place far from the node, and by steps with Shift.
+    tool_=Tool::Rotate;
+    if (!handles().empty()) return failure(__LINE__);
+    const Vec2 pivot=*scene_.origin(2);
+    drag(pivot+Vec2{-25,0},pivot+Vec2{-1,-24},true);
+    if (rest(2).rotation!=90 || chosen()!=Indices{2} || !undone()) return failure(__LINE__);
+    // No inverse: nothing changes, and the status line tells why. The same for a locked node.
+    auto next=roomSource(text);
+    next["nodes"][1]["scale"]=Json::array({0,1});
+    if (!owner_.edit(doc_->path,next.dump(2))) return failure(__LINE__);
+    sync(false);
+    const auto flat=doc_->text;
+    choose({"/nodes/2"});
+    press(WXK_LEFT);
+    tool_=Tool::Scale;
+    if (doc_->text!=flat || !handles().empty() || !status_->GetLabelText().Contains("cannot be dragged")) return failure(__LINE__);
+    choose({});
+    tool_=Tool::Move;
+    drag(*scene_.origin(3),*scene_.origin(3)+Vec2{5,5});
+    if (doc_->text!=flat || !status_->GetLabelText().Contains("cannot be dragged") || !undone()) return failure(__LINE__);
+    choose({"/nodes/2"});
+    toggleFlag("/nodes/2",true);
+    press(WXK_LEFT);
+    if (doc_->text!=text || !handles().empty()) return failure(__LINE__);
+    toggleFlag("/nodes/2",true);
+    settings_=saved;
+    choose({});
+    fit_=true;
+    fitView();
     return true;
 }
 

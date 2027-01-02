@@ -76,6 +76,8 @@ const Sheet* RigPanel::sheetOf(const RigNodeView& node) const
 }
 void RigPanel::select(const std::string& key, bool toggle)
 {
+    if (drag_==Drag::Edit) cancel();
+    notice_.clear();
     // Only nodes can be selected together.
     const auto several=[&] { return view_.node(key) && !chosen().empty(); };
     if (!tree_.lookup.contains(key)) { selected_.clear(); primary_.clear(); }
@@ -86,6 +88,8 @@ void RigPanel::select(const std::string& key, bool toggle)
 }
 void RigPanel::choose(Keys keys, std::string primary)
 {
+    if (drag_==Drag::Edit) cancel();
+    notice_.clear();
     std::erase_if(keys,[&](const auto& key) { return !tree_.lookup.contains(key); });
     selected_=std::move(keys);
     primary_=selected_.contains(primary) ? std::move(primary) : selected_.empty() ? std::string{} : *selected_.begin();
@@ -154,11 +158,13 @@ void RigPanel::sync(bool readOnly)
 {
     readOnly_=readOnly || doc_->missing || doc_->conflict || !doc_->model.supported;
     const auto revision=sourceRevision(doc_->text);
-    if (revision!=shown_) cancel();
+    if (revision!=shown_ || (readOnly_ && drag_==Drag::Edit)) cancel();
+    if (revision!=shown_) notice_.clear();
     if (revision!=shown_ || synced_!=owner_.revision()) {
         auto inputs=previewInputs(owner_,doc_->path);
         synced_=owner_.revision();
         if (revision!=shown_ || inputs!=inputs_) {
+            if (drag_==Drag::Edit) cancel(); // It was about the old scene.
             inputs_=std::move(inputs);
             auto view=readRig(owner_,doc_->path,*sheets_);
             auto tree=rigTree(view);
@@ -218,6 +224,13 @@ void RigPanel::showStatus()
     wxString out;
     if (failed_) out=text("Canvas unavailable. "+failure_+" The nodes can still be edited in Project Explorer and Properties.");
     else if (!view_.readable) out="Repair this rig in JSON.";
+    else if (!notice_.empty()) out=text(notice_);
+    else if (const auto now=gesture_ && moved_ ? gesture_->values() : std::map<int,animation::NodeValues>{}; now.size()==1 && count==1) {
+        const auto& [node,value]=*now.begin();
+        auto pair=[&](const char* what,Vec2 v) { return text(what+number(v.x)+", "+number(v.y)); };
+        out=text(view_.nodes[std::size_t(node)].title())+"    "+(gesture_->kind()==Motion::Move ? pair("Position ",value.position) :
+            gesture_->kind()==Motion::Scale ? pair("Scale ",value.scale) : text("Rotation "+number(value.rotation)+" degrees"));
+    }
     else if (count>1) out=wxString::Format("%zu nodes",count);
     else if (primary_.empty() && view_.nodes.empty())
         out=text(view_.incomplete.empty() ? view_.issues.empty() ? "" : view_.issues.front().message : view_.incomplete);
@@ -235,6 +248,8 @@ void RigPanel::refresh()
     for (std::size_t i=0;i<tools_.size();++i) tools_[i]->SetValue(tool_==Tool(i));
     originButton_->SetValue(origin_);
     nodesButton_->SetValue(nodes_);
+    gridButton_->SetValue(settings_.grid);
+    snapButton_->SetValue(settings_.snap);
     if (actions_->show(commands(),[this](const Command&) {
             return wxString(readOnly_ ? "Document is read-only" : markOf(locked_,chosen()) ? "Unlock the node first" : "Unavailable for this selection");
         })) layoutRows();

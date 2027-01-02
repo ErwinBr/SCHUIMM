@@ -275,6 +275,209 @@ SCHUIMM_TEST(Rigs_Canvas)
     CHECK(marked.empty());
 }
 
+namespace {
+bool close(Vec2 a,Vec2 b,double by) { return length(a-b)<=by; }
+Vec2 originOf(Puppet& t,int node) { return RigScene(t.view()).origin(node).value(); }
+std::string refusal(const Result<RigGesture>& made) { return made ? std::string{} : made.error().message; }
+// Drags and writes, and tells whether the preview showed what the file became.
+bool dragged(Puppet& t,RigGesture gesture,Vec2 to,int spacing=0,bool steady=false)
+{
+    gesture.drag(to,spacing,steady);
+    RigScene shown(t.view());
+    shown.place(gesture.values());
+    auto next=t.edit();
+    if (!gesture.write(next) || !next.commit(t.s()) || !t.runtime()) return false;
+    const auto view=t.view();
+    RigScene after(view);
+    for (const auto& node : view.nodes) {
+        const auto a=shown.origin(node.index),b=after.origin(node.index);
+        if (a.has_value()!=b.has_value() || (a && !close(*a,*b,.01))) return false;
+    }
+    return true;
+}
+} // namespace
+// 0 root, 1 turned, 2 flat (not uniform, mirrored), 3 deep, 4 leaf, 5 gone (scale 0), 6 child
+SCHUIMM_TEST(Rigs_MoveOnTheCanvas)
+{
+    const std::string nested=R"({"version":1,"nodes":[
+        {"name":"root","position":[10,5]},
+        {"name":"turned","parent":"root","position":[20,0],"rotation":30},
+        {"name":"flat","parent":"turned","position":[5,-5],"scale":[3,-0.5]},
+        {"name":"deep","parent":"flat","position":[1,2],"rotation":200,"flip_x":true,"scale":[-1.5,0.7]},
+        {"name":"leaf","parent":"deep","position":[4,-3],"rotation":720.5,"draw_order":3,"sprite":{"image":"Art/small.png","pivot":[3,3]}},
+        {"name":"gone","position":[-40,0],"scale":[0,1]},
+        {"name":"child","parent":"gone","position":[1,1]}]})";
+    Puppet t(nested);
+    auto start=[&](const Indices& nodes,RigGesture::Kind kind=RigGesture::Kind::Move,Vec2 from={}) {
+        const auto view=t.view();
+        return RigGesture::start(view,RigScene(view),nodes,kind,from);
+    };
+    // The node goes along with the pointer, whatever the nodes above it do. Its other values stay as written.
+    for (int i : {0,1,2,3,4,5}) {
+        const auto before=originOf(t,i);
+        auto entry=t.node(i);
+        CHECK(dragged(t,*start({i}),{7.25f,-11.5f}));
+        CHECK(close(originOf(t,i),before+Vec2{7.25f,-11.5f},.05));
+        auto now=t.node(i);
+        entry.erase("position");
+        now.erase("position");
+        CHECK(now==entry);
+        REQUIRE(t.s().undo());
+        CHECK(t.doc->text==nested); // One step.
+    }
+    // A node comes along with the one that it is attached to, and is not moved twice.
+    {
+        auto both=start({1,4});
+        both->drag({6,0});
+        CHECK(both->values().size()==1 && both->values().contains(1));
+        const auto leaf=originOf(t,4);
+        CHECK(dragged(t,*both,{6,0}) && close(originOf(t,4),leaf+Vec2{6,0},.05));
+        REQUIRE(t.s().undo());
+    }
+    {
+        // Snapping is for the first node, in the rig. The others keep their distance.
+        const auto flat=originOf(t,2),gone=originOf(t,5);
+        CHECK(dragged(t,*start({2,5}),{3,3},16));
+        const auto now=originOf(t,2);
+        CHECK(close(now,Viewport::snap(now,16),.05) && close(originOf(t,5)-gone,now-flat,.05));
+        REQUIRE(t.s().undo());
+    }
+    {
+        // Back at the start is no change, and writes nothing.
+        auto still=start({4});
+        still->drag({50,50},16);
+        CHECK(still->changed());
+        still->drag({},16);
+        CHECK(!still->changed() && still->values()==still->original());
+        auto next=t.edit();
+        CHECK(still->write(next) && next.commit(t.s()) && t.doc->text==nested);
+    }
+    {
+        // A preview can be taken back exactly.
+        const auto view=t.view();
+        RigScene scene(view);
+        const auto shown=*scene.outline(4);
+        auto gesture=*start({2});
+        gesture.drag({30,30});
+        scene.place(gesture.values());
+        CHECK(*scene.outline(4)!=shown && scene.parts().size()==1);
+        scene.place(gesture.original());
+        CHECK(*scene.outline(4)==shown);
+    }
+    // No inverse: refused, for every kind. The node with the scale itself can be moved, and repaired by typing.
+    for (auto kind : {RigGesture::Kind::Move,RigGesture::Kind::Rotate,RigGesture::Kind::Scale})
+        CHECK(refusal(start({6},kind)).contains("child cannot be dragged, because the scale above it is 0"));
+    CHECK(refusal(start({0,6})).contains("child"));
+    CHECK(scaleHandles(t.view(),RigScene(t.view()),6,40).empty() && !scaleHandles(t.view(),RigScene(t.view()),5,40).empty());
+    CHECK(refusal(start({})).contains("Select nodes") && refusal(start({9})).contains("Select nodes"));
+    CHECK(refusal(start({1,2},RigGesture::Kind::Rotate)).contains("Select one node"));
+    auto entry=t.json();
+    entry["nodes"][5]["scale"]=Json::array({0.000001,1});
+    t.set(entry.dump());
+    CHECK(refusal(start({6})).contains("almost 0"));
+    entry["nodes"][5]["scale"]=Json::array({0.01,1});
+    t.set(entry.dump());
+    CHECK(start({6}).has_value());
+    entry["nodes"][1]["parent"]="missing";
+    t.set(entry.dump());
+    CHECK(refusal(start({4})).contains("no usable place"));
+}
+SCHUIMM_TEST(Rigs_RotateAndScaleOnTheCanvas)
+{
+    // 0 base (not uniform, mirrored), 1 art, 2 bare
+    const std::string written=R"({"version":1,"nodes":[
+        {"name":"base","rotation":20,"scale":[2,-0.5]},
+        {"name":"art","parent":"base","position":[10,0],"rotation":370,"flip_y":true,"scale":[-1.5,2],"sprite":{"image":"Art/prop.png","pivot":[10,20]}},
+        {"name":"bare","parent":"art","position":[3,3],"scale":[1,1]}]})";
+    Puppet t(written);
+    using Kind=RigGesture::Kind;
+    auto start=[&](int node,Kind kind,Vec2 from,const RigHandle& handle={}) {
+        const auto view=t.view();
+        return *RigGesture::start(view,RigScene(view),{node},kind,from,handle);
+    };
+    auto parentAt=[&](int node,Vec2 local) { const auto view=t.view(); return RigScene(view).world(*view.nodes[std::size_t(node)].above)->apply(local); };
+    auto turn=[&](int node,double from,double to,bool steady=false) {
+        const auto centre=t.view().nodes[std::size_t(node)].rest.position;
+        auto on=[&](double degrees) { const auto a=float(degrees*3.14159265358979/180); return parentAt(node,centre+Vec2{std::cos(a),std::sin(a)}*25); };
+        auto gesture=start(node,Kind::Rotate,on(from));
+        for (double a=from;std::abs(a-to)>30;a+=a<to ? 30 : -30) gesture.drag(on(a));
+        gesture.drag(on(to),0,steady);
+        auto next=t.edit();
+        REQUIRE(gesture.write(next));
+        REQUIRE(next.commit(t.s()));
+        const auto entry=t.node(node);
+        if (gesture.changed()) REQUIRE(t.s().undo());
+        CHECK(t.doc->text==written);
+        CHECK(entry["position"]==t.node(node)["position"] && entry["scale"]==t.node(node)["scale"]);
+        return entry.contains("rotation") ? entry["rotation"].get<double>() : 0;
+    };
+    // In the space of the parent, from the written rotation. Whole turns are kept and can be added.
+    CHECK(turn(1,10,55)==415 && turn(1,170,200)==400 && turn(1,0,-400)==-30 && turn(2,0,750)==750);
+    CHECK(turn(1,0,40,true)==405 && turn(1,0,.01)==370);
+    {
+        auto gesture=start(1,Kind::Rotate,parentAt(1,{20,0}));
+        gesture.drag(parentAt(1,{10,0})); // On the origin there is no direction.
+        CHECK(!gesture.changed());
+    }
+
+    // The handle that is dragged stays under the pointer, and the origin where it is.
+    auto handles=[&](int node) { const auto view=t.view(); return scaleHandles(view,RigScene(view),node,40); };
+    const auto find=[&](int node,bool x,bool y,std::size_t nth=0) {
+        for (const auto& h : handles(node)) if (h.x==x && h.y==y && nth--==0) return h;
+        REQUIRE(false);
+        return RigHandle{};
+    };
+    // The pivot is on the bottom edge, so that side cannot be dragged, but its corners can.
+    CHECK(handles(1).size()==7 && handles(2).size()==3);
+    {
+        const auto quad=*RigScene(t.view()).outline(1);
+        for (const auto& h : handles(1)) if (h.x && h.y) CHECK(std::ranges::any_of(quad,[&](Vec2 corner) { return close(corner,h.point,.001); }));
+        for (const auto& h : handles(2)) if (h.x!=h.y) CHECK(std::abs(length(h.point-originOf(t,2))-40)<.01);
+    }
+    for (const int node : {1,2}) for (const bool x : {true,false}) {
+        const auto h=find(node,x,!x);
+        const auto origin=originOf(t,node);
+        // Along its own axis, half as far again. Then through the origin: mirrored.
+        for (const float times : {1.5f,-1.f}) {
+            const auto before=t.node(node);
+            CHECK(dragged(t,start(node,Kind::Scale,h.point,h),origin+(h.point-origin)*times));
+            const auto now=t.node(node);
+            CHECK(std::abs(now["scale"][x ? 0 : 1].get<double>()-before["scale"][x ? 0 : 1].get<double>()*double(times))<.002);
+            CHECK(now["scale"][x ? 1 : 0]==before["scale"][x ? 1 : 0] && now["position"]==before["position"]);
+            CHECK(close(originOf(t,node),origin,.001));
+            REQUIRE(t.s().undo());
+        }
+    }
+    for (const bool corner : {true,false}) {
+        // A corner keeps the proportions, and a side does with Shift.
+        const auto h=find(1,true,corner);
+        const auto origin=originOf(t,1);
+        CHECK(dragged(t,start(1,Kind::Scale,h.point,h),origin+(h.point-origin)*2,0,!corner));
+        CHECK(t.node(1)["scale"]==(Json::array({-3,4})));
+        REQUIRE(t.s().undo());
+    }
+    {
+        // Within what the game accepts, however far it goes.
+        const auto h=find(1,true,false);
+        CHECK(dragged(t,start(1,Kind::Scale,h.point,h),originOf(t,1)+(h.point-originOf(t,1))*1e6f));
+        CHECK(std::abs(t.node(1)["scale"][0].get<double>())==animation::maxNodeScale);
+        REQUIRE(t.s().undo());
+    }
+    // A scale of 0 can be dragged open again, also by a corner.
+    auto entry=t.json();
+    entry["nodes"][1]["scale"]=Json::array({0,0});
+    t.set(entry.dump());
+    for (const bool corner : {true,false}) {
+        const auto h=find(1,true,corner);
+        CHECK(close(h.point,originOf(t,1),.001));
+        auto gesture=start(1,Kind::Scale,h.point,h);
+        gesture.drag(h.point+Vec2{9,4});
+        const auto scale=gesture.values().at(1).scale;
+        CHECK(scale.x!=0 && (scale.y!=0)==corner);
+    }
+    CHECK(scaleHandles(t.view(),RigScene(t.view()),9,40).empty() && scaleHandles(t.view(),RigScene(t.view()),2,40).empty());
+}
+
 // The rig of the demo, which has many clips, in the DevKit and in the game.
 SCHUIMM_TEST(Rigs_TheDemo)
 {

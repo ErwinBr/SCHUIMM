@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <numbers>
 #include <numeric>
 #include <ranges>
 
@@ -376,7 +377,12 @@ RigScene::RigScene(const RigView& view) : places(view.nodes.size(),-1)
     rig=std::move(preview.rig);
     nodes=std::move(preview.nodes);
     for (std::size_t i=0;i<nodes.size();++i) places[std::size_t(nodes[i])]=int(i);
+    evaluate();
+}
+void RigScene::evaluate()
+{
     pose.evaluate(rig,{});
+    drawn.clear();
     for (const auto i : pose.drawOrder()) {
         const auto& node=pose.nodes()[i];
         drawn.push_back({nodes[i],node.local.sprite,pose.spriteTransform(i),node.opacity,node.tint});
@@ -405,6 +411,16 @@ std::optional<std::array<Vec2,4>> RigScene::outline(int node) const
     const auto* at=evaluated(node);
     if (!at || !at->valid || !at->local.sprite) return {};
     return quadOf(*at->local.sprite,pose.spriteTransform(std::size_t(places[std::size_t(node)])));
+}
+std::optional<Transform2D> RigScene::world(int node) const
+{
+    const auto* at=evaluated(node);
+    return at && at->valid ? std::optional(at->world) : std::nullopt;
+}
+void RigScene::place(const std::map<int,animation::NodeValues>& values)
+{
+    for (const auto& [node,value] : values) if (evaluated(node)) rig.nodes[std::size_t(places[std::size_t(node)])].rest=value;
+    evaluate();
 }
 std::string RigScene::absence(int node) const
 {
@@ -473,6 +489,183 @@ void toggleMark(Indices& marked,const Indices& chosen)
 {
     const bool clear=markOf(marked,chosen)==1;
     for (int i : chosen) if (clear) marked.erase(i); else marked.insert(i);
+}
+
+// --- Dragging -------------------------------------------------------------------------------
+namespace {
+constexpr int scaleDigits=3, turnDigits=1;
+constexpr double steadyTurn=15; // Degrees.
+double rounded(double value,int digits)
+{
+    const double unit=std::pow(10.0,digits);
+    return std::round(value*unit)/unit;
+}
+// A value that hardly differs from the written one stays as it is.
+float settled(float before,double now,int digits)
+{
+    return std::abs(now-double(before))<std::pow(10.0,-digits)/2 ? before : float(rounded(now,digits));
+}
+Transform2D turnOf(const animation::NodeValues& values)
+{
+    animation::NodeValues only;
+    only.rotation=values.rotation;
+    return animation::nodeLocalTransform(only);
+}
+Vec2 mirrorOf(const animation::NodeValues& values) { return {values.flipX ? -1.f : 1.f,values.flipY ? -1.f : 1.f}; }
+std::optional<Transform2D> parentWorld(const RigView& view,const RigScene& scene,int node)
+{
+    const auto above=view.nodes[std::size_t(node)].above;
+    return above ? scene.world(*above) : std::optional(Transform2D{});
+}
+// From the rig into the parent. With a larger factor the pointer could not hit a value any more.
+std::optional<Transform2D> usableInverse(const Transform2D& parent)
+{
+    constexpr float most=10000;
+    const auto out=parent.inverse();
+    if (!out || std::max({std::abs(out->a),std::abs(out->b),std::abs(out->c),std::abs(out->d)})>most) return std::nullopt;
+    return *out;
+}
+} // namespace
+std::vector<RigHandle> scaleHandles(const RigView& view,const RigScene& scene,int node,float reach)
+{
+    std::vector<RigHandle> out;
+    if (node<0 || std::size_t(node)>=view.nodes.size() || !scene.origin(node)) return out;
+    const auto& entry=view.nodes[std::size_t(node)];
+    const auto parent=parentWorld(view,scene,node);
+    if (!parent || !usableInverse(*parent)) return out;
+    const auto axes=*parent*animation::nodeLocalTransform({.position=entry.rest.position,.rotation=entry.rest.rotation});
+    const auto scale=entry.rest.scale,mirror=mirrorOf(entry.rest);
+    constexpr float least=.001f; // Of an arm that can be dragged.
+    auto add=[&](Vec2 unit,Vec2 arm,int x,int y) {
+        const bool useX=x && std::abs(unit.x)>least,useY=y && std::abs(unit.y)>least;
+        if (!useX && !useY) return; // A corner works with one of them.
+        out.push_back({axes.apply(arm),arm,unit,x!=0,y!=0});
+    };
+    if (const auto& art=entry.drawing) {
+        const Vec2 size{float(art->source.width),float(art->source.height)};
+        for (int y=-1;y<=1;++y) for (int x=-1;x<=1;++x) if (x || y) {
+            const Vec2 corner{size.x*float(x+1)*.5f-art->pivot.x,size.y*float(y+1)*.5f-art->pivot.y};
+            const Vec2 unit{corner.x*mirror.x,corner.y*mirror.y};
+            add(unit,{unit.x*scale.x,unit.y*scale.y},x,y);
+        }
+        return out;
+    }
+    const auto along=[&](Vec2 direction) { const double n=length(axes.applyVector(direction)); return n>1e-6 ? float(double(reach)/n) : 0.f; };
+    const Vec2 arm{along({1,0}),along({0,1})};
+    const Vec2 unit{scale.x!=0 ? arm.x/scale.x : arm.x,scale.y!=0 ? arm.y/scale.y : arm.y};
+    add(unit,{arm.x,0},1,0);
+    add(unit,{0,arm.y},0,1);
+    if (arm.x>0 && arm.y>0) add(unit,arm,1,1);
+    return out;
+}
+Result<RigGesture> RigGesture::start(const RigView& view,const RigScene& scene,const Indices& nodes,Kind kind,Vec2 from,const RigHandle& handle)
+{
+    auto refuse=[](const std::string& why) { return makeError(ErrorCode::InvalidArgument,why); };
+    if (nodes.empty()) return refuse("Select nodes first.");
+    if (kind!=Kind::Move && nodes.size()!=1) return refuse("Select one node to rotate or scale it.");
+    RigGesture out;
+    out.what=kind;
+    out.from=from;
+    out.handle=handle;
+    for (const int i : nodes) {
+        if (i<0 || std::size_t(i)>=view.nodes.size()) return refuse("Select nodes first.");
+        const auto& node=view.nodes[std::size_t(i)];
+        bool carried=false;
+        for (auto above=node.above;above && !carried;above=view.nodes[std::size_t(*above)].above) carried=nodes.contains(*above);
+        if (carried) continue;
+        const auto origin=scene.origin(i);
+        const auto parent=parentWorld(view,scene,i);
+        if (!origin || !parent) return refuse(node.title()+" has no usable place. Change it in Properties first.");
+        const auto inverse=usableInverse(*parent);
+        if (!inverse)
+            return refuse(node.title()+" cannot be dragged, because the scale above it is 0 or almost 0. Use Properties.");
+        // More decimals below a parent that enlarges.
+        const double large=double(std::max({std::abs(parent->a),std::abs(parent->b),std::abs(parent->c),std::abs(parent->d),1.f}));
+        if (out.subjects.empty()) out.anchor=*origin;
+        out.subjects.push_back({i,node.rest,node.rest,*inverse,2+int(std::ceil(std::log10(large)))});
+    }
+    if (kind==Kind::Rotate) {
+        const auto& s=out.subjects.front();
+        const auto arm=s.toParent.apply(from)-s.before.position;
+        out.angle=std::atan2(double(arm.y),double(arm.x));
+    }
+    return out;
+}
+void RigGesture::drag(Vec2 to,int spacing,bool steady)
+{
+    if (subjects.empty()) return;
+    if (what==Kind::Move) {
+        auto by=to-from;
+        if (spacing>0 && by!=Vec2{}) by=Viewport::snap(anchor+by,spacing)-anchor;
+        for (auto& s : subjects) {
+            const auto local=s.toParent.applyVector(by);
+            s.now.position={settled(s.before.position.x,double(s.before.position.x)+double(local.x),s.digits),
+                            settled(s.before.position.y,double(s.before.position.y)+double(local.y),s.digits)};
+        }
+        return;
+    }
+    auto& s=subjects.front();
+    if (what==Kind::Rotate) {
+        const auto arm=s.toParent.apply(to)-s.before.position;
+        if (length(arm)<1e-4) return; // No direction.
+        const double next=std::atan2(double(arm.y),double(arm.x));
+        // The short way from the last place, so that it can go round more than once.
+        turned+=std::remainder(next-angle,2*std::numbers::pi)*180/std::numbers::pi;
+        angle=next;
+        double target=double(s.before.rotation)+turned;
+        if (steady) target=std::round(target/steadyTurn)*steadyTurn;
+        s.now.rotation=settled(s.before.rotation,std::clamp(target,-animation::maxNodeRotation,animation::maxNodeRotation),turnDigits);
+        return;
+    }
+    // What the parent and the own rotation do is taken back, and only the scale is left.
+    const auto back=turnOf(s.before).inverse();
+    if (!back) return;
+    const auto by=back->applyVector(s.toParent.applyVector(to-from));
+    const auto before=s.before.scale;
+    double x=double(before.x),y=double(before.y);
+    const double squared=(handle.x ? double(handle.arm.x)*double(handle.arm.x) : 0)+(handle.y ? double(handle.arm.y)*double(handle.arm.y) : 0);
+    if (((handle.x && handle.y) || steady) && squared>1e-6) {
+        const double dot=(handle.x ? double(handle.arm.x)*double(by.x) : 0)+(handle.y ? double(handle.arm.y)*double(by.y) : 0);
+        const double limit=animation::maxNodeScale/std::max({std::abs(x),std::abs(y),1e-9});
+        const double factor=std::clamp(1+dot/squared,-limit,limit);
+        x*=factor;
+        y*=factor;
+    } else {
+        auto grow=[](double value,float unit,float by_) { return std::abs(unit)>.001f ? value+double(by_)/double(unit) : value; };
+        if (handle.x) x=std::clamp(grow(x,handle.unit.x,by.x),-animation::maxNodeScale,animation::maxNodeScale);
+        if (handle.y) y=std::clamp(grow(y,handle.unit.y,by.y),-animation::maxNodeScale,animation::maxNodeScale);
+    }
+    s.now.scale={settled(before.x,x,scaleDigits),settled(before.y,y,scaleDigits)};
+}
+bool RigGesture::changed() const { return std::ranges::any_of(subjects,[](const auto& s) { return s.now!=s.before; }); }
+std::map<int,animation::NodeValues> RigGesture::values() const
+{
+    std::map<int,animation::NodeValues> out;
+    for (const auto& s : subjects) out[s.node]=s.now;
+    return out;
+}
+std::map<int,animation::NodeValues> RigGesture::original() const
+{
+    std::map<int,animation::NodeValues> out;
+    for (const auto& s : subjects) out[s.node]=s.before;
+    return out;
+}
+Status RigGesture::write(RigEdit& edit) const
+{
+    for (const auto& s : subjects) {
+        auto set=[&](NodeProperty property,float before,float now,int digits,std::optional<std::size_t> part)->Status {
+            if (before==now) return {};
+            const double value=rounded(double(now),digits);
+            return edit.set({s.node},property,value==std::floor(value) ? Json(std::int64_t(value)) : Json(value),part);
+        };
+        for (const auto& done : {set(NodeProperty::Position,s.before.position.x,s.now.position.x,s.digits,0),
+                                 set(NodeProperty::Position,s.before.position.y,s.now.position.y,s.digits,1),
+                                 set(NodeProperty::Rotation,s.before.rotation,s.now.rotation,turnDigits,{}),
+                                 set(NodeProperty::Scale,s.before.scale.x,s.now.scale.x,scaleDigits,0),
+                                 set(NodeProperty::Scale,s.before.scale.y,s.now.scale.y,scaleDigits,1)})
+            if (!done) return done;
+    }
+    return {};
 }
 
 // --- Editing --------------------------------------------------------------------------------

@@ -17,7 +17,7 @@ The canvas shows the rest pose: the rig as the game draws it while no clip moves
 | --- | --- |
 | Select a node | Click its artwork or its mark, a small diamond at the point where it is attached. A selected node has a solid mark and an outline. |
 | Reach what lies behind | Alt/Option-click again, or select it in Project Explorer. Transparent pixels of artwork are not clickable. |
-| Select several nodes | Cmd/Ctrl-click them, or drag a rectangle from an empty place. Cmd/Ctrl-drag adds to the selection. Cmd/Ctrl-A selects all. |
+| Select several nodes | Cmd/Ctrl-click them, or drag a rectangle from an empty place (not in the **Rotate** tool while one node is selected). Cmd/Ctrl-drag adds to the selection. Cmd/Ctrl-A selects all. |
 | Select nothing | Click an empty place or press Escape. |
 | Move the view | Zoom with the mouse wheel or by pinching, drag with the middle button or use the **Pan** tool. **Fit** shows the whole rig. |
 | Hide the marks | Turn off **Nodes**. Lines connect each node with its parent. |
@@ -25,6 +25,20 @@ The canvas shows the rest pose: the rig as the game draws it while no clip moves
 | Get a node out of the way | In Project Explorer, click its eye to hide it or its padlock to lock it, with everything below it. A dash means that some nodes below it are hidden or locked. The icons on **Nodes** are for all of them. |
 
 A hidden node is not drawn. A hidden or locked node cannot be clicked on the canvas, and a locked one cannot be changed or deleted. Select it in Project Explorer to see its values. This belongs to the open tab: it is not saved, has no undo step and changes nothing in the game. To hide a node in the game, use **Visible** in Properties.
+
+### Move, rotate and scale
+
+| To | Do this |
+| --- | --- |
+| Move nodes | In the **Select and Move** tool, drag one of the selected nodes, or press the arrow keys. Everything attached to them comes along. |
+| Move to a grid | Turn on **Snap**. **Spacing...** sets the distance and **Grid** shows the lines, which start at the origin of the rig. The first selected node lands on a line and the others keep their distance. An arrow key then moves by one step of the grid. Hold Shift to do the opposite of **Snap**. |
+| Rotate a node | In the **Rotate** tool, drag around the node. Farther away is more precise. Hold Shift for steps of 15 degrees. Going round more than once adds whole turns. |
+| Scale a node | Drag a square on a side to change one direction, or on a corner to keep the proportions. With Shift a side keeps the proportions too. Past the node itself the artwork is mirrored. Small artwork, and a node without artwork, only have their squares in the **Scale** tool. |
+| Stop halfway | Press Escape. Nothing has changed. |
+
+A node turns and scales around the point where it is attached, which is the pivot of its artwork. A drag changes the same values that Properties shows, relative to the parent, and is one step for Undo. Properties also takes exact values.
+
+A node cannot be dragged when a scale above it is 0 or almost 0, since no place on the canvas then belongs to it. The line below the canvas tells so. Type the values in Properties, or change that scale first.
 
 The line below the canvas tells why a selected node cannot be seen, for example because its scale is 0. When a part of the rig needs repair, that node and everything below it are left out and the rest stays visible.
 

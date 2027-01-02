@@ -81,6 +81,9 @@ public:
     std::optional<std::array<Vec2,4>> outline(int node) const;
     // Why the canvas does not show the artwork, or the place, of a node. Empty when it does.
     std::string absence(int node) const;
+    std::optional<Transform2D> world(int node) const; // Node -> rig, when it has an origin.
+    // Shows other rest values for some nodes, during a drag.
+    void place(const std::map<int,animation::NodeValues>&);
     RectF bounds() const; // Everything that is drawn, every node and the origin of the rig.
 
     struct Filter {
@@ -95,6 +98,7 @@ public:
     Indices within(Vec2 a,Vec2 b,const Filter&) const; // Also what is only partly inside.
 private:
     const animation::EvaluatedNode* evaluated(int node) const;
+    void evaluate();
     animation::Rig rig;
     animation::Pose pose;
     std::vector<int> nodes;  // Of the rig -> of the view.
@@ -168,4 +172,40 @@ private:
 };
 // The nodes and everything below them.
 Indices branchOf(const RigView&,const Indices&);
+
+// What to drag to scale a node about its origin. In the space of the parent, before the node's own rotation:
+struct RigHandle {
+    Vec2 point;    // In the rig.
+    Vec2 arm;      // From the origin of the node to the handle.
+    Vec2 unit;     // How far the handle moves when the scale grows by 1.
+    bool x=false, y=false; // Both keep the proportions.
+};
+// Around the artwork, or `reach` from the origin of a node without any. None lies on the origin itself,
+// where it could not change anything. Empty when the node cannot be dragged.
+std::vector<RigHandle> scaleHandles(const RigView&,const RigScene&,int node,float reach);
+
+// A move, rotation or scaling with the pointer. It works on the rest values themselves, in the space of the
+// parent, and never takes an evaluated transform apart. Nothing is written before `write`.
+class RigGesture {
+public:
+    enum class Kind { Move, Rotate, Scale };
+    // Fails when the place of a node, or the inverse of its parent, cannot be used. The message tells which.
+    // Move: nodes below another chosen node come along with it. The other kinds are for one node.
+    static Result<RigGesture> start(const RigView&,const RigScene&,const Indices& nodes,Kind,Vec2 from,const RigHandle& = {});
+    // `spacing`: a moved node snaps to multiples of it in the rig (0: no snapping), and the others keep
+    // their distance. `steady`: turns by steps, or keeps the proportions.
+    void drag(Vec2 to,int spacing=0,bool steady=false);
+    Kind kind() const { return what; }
+    bool changed() const;
+    std::map<int,animation::NodeValues> values() const;   // For the preview.
+    std::map<int,animation::NodeValues> original() const; // To take it back.
+    Status write(RigEdit&) const; // Only what changed.
+private:
+    struct Subject { int node=0; animation::NodeValues before, now; Transform2D toParent; int digits=2; };
+    Kind what=Kind::Move;
+    std::vector<Subject> subjects;
+    RigHandle handle;
+    Vec2 from{}, anchor{};    // In the rig: where it started, and the origin of the first node.
+    double angle=0, turned=0; // The last direction of the pointer and the sum of all turns.
+};
 } // namespace schuimm::editor::visual

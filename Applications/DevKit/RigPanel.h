@@ -1,6 +1,7 @@
 #pragma once
 #include "Canvas.h"
 #include "DesignView.h"
+#include "Editor/Preferences.h"
 #include "Editor/Rigs.h"
 #include "ToolRow.h"
 #include <map>
@@ -20,7 +21,7 @@ public:
     using Session = schuimm::editor::Session;
     using Keys = visual::Keys;
     RigPanel(wxWindow* parent, Session& owner, std::shared_ptr<Document> doc,
-             std::function<void()> changed, std::function<void()> picked);
+             schuimm::editor::VisualPreferences& settings, std::function<void()> changed, std::function<void()> picked);
     ~RigPanel() override;
     void sync(bool readOnly) override;
     void suspend() override;
@@ -50,13 +51,15 @@ public:
     Commands commands(); // For the selection.
     bool smoke(int& stage);
     bool smokeCanvas(int& stage);
+    bool smokeGestures();
 private:
     using Indices = visual::Indices;
     using Json = schuimm::json::Json;
     using Vec2 = schuimm::Vec2;
     struct Selection { Keys keys; std::string primary; };
-    enum class Tool { Select, Pan };
-    enum class Drag { None, Pan, Marquee };
+    enum class Tool { Move, Scale, Rotate, Pan };
+    enum class Drag { None, Pan, Marquee, Edit };
+    using Motion = visual::RigGesture::Kind;
     bool editable() const { return !readOnly_ && view_.readable; } // Whatever is selected.
     Indices flagged(const std::string& key) const; // The nodes that the eye and lock of a row are about.
 
@@ -72,6 +75,10 @@ private:
     void motion(wxMouseEvent& event);
     void up();
     void key(wxKeyEvent& event);
+    void hover(Vec2 cursor);
+    std::vector<visual::RigHandle> handles() const; // That can be dragged now.
+    void begin(Motion kind, const visual::RigHandle& handle = {});
+    void nudge(Vec2 by);
     wxString artworkNote(const visual::RigNodeView& node) const;
     void artworkProblems(const std::function<void(const std::string&)>& add) const;
     void refresh();
@@ -126,18 +133,23 @@ private:
     visual::Viewport camera_;
     bool fit_ = true, origin_ = true, nodes_ = true, failed_ = false, suspended_ = false;
     std::string failure_;
-    Tool tool_ = Tool::Select;
+    Tool tool_ = Tool::Move;
     Drag drag_ = Drag::None;
     bool additive_ = false;
     Vec2 grabbed_{}, start_{}, pointer_{}; // On the canvas, and in the rig.
+    std::optional<visual::RigGesture> gesture_; // Shown by the scene, and written when the button goes up.
+    std::string refusal_, notice_;  // Why there is none, and what the status line says about it.
+    bool moved_ = false;            // A click is no drag.
+    std::optional<visual::RigHandle> hot_;
+    schuimm::editor::VisualPreferences& settings_;
     std::size_t drawn_ = 0;                // Parts that reached the canvas. For the smoke test.
 
     wxWindow* canvas_ = nullptr;
     wxStaticText* status_ = nullptr;
     wxBoxSizer* bar_ = nullptr;
     wxButton* moreView_ = nullptr;
-    std::array<wxBitmapToggleButton*,2> tools_{};
-    wxToggleButton *originButton_ = nullptr, *nodesButton_ = nullptr;
+    std::array<wxBitmapToggleButton*,4> tools_{};
+    wxToggleButton *originButton_ = nullptr, *nodesButton_ = nullptr, *gridButton_ = nullptr, *snapButton_ = nullptr;
     wxTimer poll_{this};
     std::unique_ptr<ActionRow> actions_;
 };

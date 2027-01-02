@@ -160,6 +160,8 @@ VisualPanel owns the temporary sample and playback options. The existing texture
 
 [RigPanel](../../Applications/DevKit/RigPanel.h) is the design view, with its canvas in [RigCanvas.cpp](../../Applications/DevKit/RigCanvas.cpp). `RigScene` is what the canvas shows: `previewRig` evaluated by the runtime's `Pose`, with drawing order, transforms, opacity and tint taken from it. It also measures and picks. Picking maps the point back with the checked inverse of each transform, so artwork without a size is never hit, and asks the canvas whether a pixel is solid. Without a working canvas the nodes can still be edited.
 
+`RigGesture` is a drag: it starts from the written rest values, maps the pointer into the space of the parent with a checked inverse, and never takes an evaluated transform apart. It refuses a parent without a usable inverse. `RigScene::place` shows its values during the drag, and `RigGesture::write` puts only what changed in one `RigEdit`. The panel drops the gesture when the document, the selection or the right to edit changes, so a drag never reaches another revision.
+
 The eye and padlock are marks on node numbers in the panel (`markOf`, `toggleMark`). They follow their nodes with `followRig`, and never reach the document. A locked node refuses commands and Properties through `canModifyEntries`.
 
 The panel calls `RigEdit::commit` without a `ClipResolution`, so a change that needs a decision about a clip is refused and the message names the clip. An unfinished rig is reported in Problems as information, next to the error of the runtime decoder. The questions about spritesheets are shared with the animation editor ([ArtworkDialog](../../Applications/DevKit/ArtworkDialog.h)).

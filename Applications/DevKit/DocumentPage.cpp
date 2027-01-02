@@ -76,7 +76,7 @@ DocumentPage::DocumentPage(wxWindow* parent, Session& owner, std::shared_ptr<Doc
         auto edited = [this] { sync(); changed_(); };
         if (kind == Kind::Sheet) visual = new SheetPanel(pages_,owner,doc,edited,picked);
         else if (kind == Kind::Animation) visual = new AnimationPanel(pages_,owner,doc,edited,picked);
-        else if (kind == Kind::Rig) visual = new RigPanel(pages_,owner,doc,edited,picked);
+        else if (kind == Kind::Rig) visual = new RigPanel(pages_,owner,doc,prefs.visual,edited,picked);
         else if (visual::visualDocument(kind) || visual::definition(kind))
             visual = new VisualPanel(pages_,owner,doc,prefs.visual,visual::readScene,edited,picked);
         if (visual) {

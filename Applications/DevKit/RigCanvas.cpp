@@ -1,10 +1,14 @@
-// The canvas of the rig editor: drawing, view controls and selection with the pointer.
+// The canvas of the rig editor: drawing, view controls, selection and dragging with the pointer.
 #include "Artwork.h"
 #include "RigPanel.h"
+#include <numbers>
+#include <wx/numdlg.h>
 
 namespace kit {
 namespace {
-constexpr float marginPixels=24, markPixels=4, grabPixels=7;
+constexpr float marginPixels=24, markPixels=4, grabPixels=7, handlePixels=4, armPixels=48;
+// The pointer has to go this far to drag. Smaller artwork has no handles in the Move tool: they would cover it.
+constexpr float dragPixels=3, roomyPixels=28;
 // A diamond, so that it is no resize handle. Solid when selected: the two colours can be the same.
 void nodeMark(Renderer2D& r, Vec2 at, float half, Color c, bool solid)
 {
@@ -16,9 +20,9 @@ void nodeMark(Renderer2D& r, Vec2 at, float half, Color c, bool solid)
 } // namespace
 
 RigPanel::RigPanel(wxWindow* parent, Session& owner, std::shared_ptr<Document> doc,
-                   std::function<void()> changed, std::function<void()> picked)
+                   VisualPreferences& settings, std::function<void()> changed, std::function<void()> picked)
     : DesignView(parent), art_(std::make_shared<Artwork>()), owner_(owner), doc_(std::move(doc)),
-      changed_(std::move(changed)), picked_(std::move(picked)), sheets_(std::make_shared<SheetStore>())
+      changed_(std::move(changed)), picked_(std::move(picked)), sheets_(std::make_shared<SheetStore>()), settings_(settings)
 {
     SetSizer(new wxBoxSizer(wxVERTICAL));
     controls();
@@ -83,6 +87,10 @@ void RigPanel::suspend()
 void RigPanel::cancel()
 {
     drag_=Drag::None;
+    if (gesture_) {
+        scene_.place(gesture_->original());
+        gesture_.reset();
+    }
     if (canvas_ && canvas_->HasCapture()) canvas_->ReleaseMouse();
     if (canvas_) canvas_->Refresh(false);
 }
@@ -97,8 +105,10 @@ void RigPanel::controls()
         return b;
     };
     auto* fitButton=button("Fit","Fit the whole rig",[this] { fit_=true; fitView(); });
-    static constexpr const char* names[]{"Select","Pan"};
-    static constexpr const char* icons[]{"M5 3L19 11L12 13L9 20Z",
+    static constexpr const char* names[]{"Select and Move","Scale","Rotate","Pan"};
+    static constexpr const char* icons[]{"M12 2V22 M2 12H22 M8 6L12 2L16 6 M8 18L12 22L16 18 M6 8L2 12L6 16 M18 8L22 12L18 16",
+        "M3 14H10V21H3Z M12 12L21 3 M14 3H21V10 M3 10V3H9 M14 21H21V15",
+        "M5 8A9 9 0 1 1 4 16 M4 2V9H11 M11 12H13",
         "M6 13V6Q8 3 10 6V12V4Q12 1 14 4V12V6Q16 3 18 6V13V9Q22 6 22 11V16L18 22H9L2 13Q1 9 6 13Z"};
     for (std::size_t i=0;i<tools_.size();++i) {
         tools_[i]=iconToggle(this,names[i],icons[i],*fitButton);
@@ -128,6 +138,12 @@ void RigPanel::controls()
     };
     originButton_=toggle("Origin","Show the point that stands on the position of the actor",origin_);
     nodesButton_=toggle("Nodes","Show the point where every node is attached, with a line to its parent. Click a point to select the node.",nodes_);
+    gridButton_=toggle("Grid","Show a grid that starts at the origin of the rig",settings_.grid);
+    snapButton_=toggle("Snap","Move nodes to the lines of the grid. Hold Shift to do the opposite.",settings_.snap);
+    place(button("Spacing...","Set grid and snap spacing",[this] {
+        const auto n=wxGetNumberFromUser("Grid and snap spacing in rig pixels","Pixels","Grid",settings_.spacing,1,4096,this);
+        if (n>0) settings_.spacing=int(n);
+    }));
     moreView_=compactButton(this,"...","More view controls");
     moreView_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
         wxMenu popup;
@@ -212,6 +228,12 @@ Status RigPanel::draw(Renderer2D& r)
         r.drawSprite(image);
         ++drawn_;
     }
+    if (settings_.grid) {
+        const auto a=camera.apply({});
+        const float step=camera_.gridStep(settings_.spacing,dip(10))*camera_.zoom;
+        for (float x=std::fmod(a.x,step);x<camera_.extent.x;x+=step) line(r,{x,0},{x,camera_.extent.y},1,ink(Role::Grid,.68f));
+        for (float y=std::fmod(a.y,step);y<camera_.extent.y;y+=step) line(r,{0,y},{camera_.extent.x,y},1,ink(Role::Grid,.68f));
+    }
     if (origin_) pivotMarker(r,camera.apply({}),dip(14),dip(1.5f),false); // Also visible around the mark of a root.
 
     const auto picked=chosen();
@@ -237,6 +259,11 @@ Status RigPanel::draw(Renderer2D& r)
     for (const bool chosenOnes : {false,true}) for (const auto& node : view_.nodes)
         if (picked.contains(node.index)==chosenOnes && (nodes_ || chosenOnes))
             if (const auto place=at(node.index)) nodeMark(r,*place,dip(chosenOnes ? markPixels+1 : markPixels),ink(role(node)),chosenOnes);
+    if (gesture_ && moved_ && gesture_->kind()==Motion::Rotate) if (const auto centre=at(*picked.begin())) {
+        line(r,*centre,camera.apply(pointer_),dip(3),ink(Role::Canvas));
+        line(r,*centre,camera.apply(pointer_),dip(1),ink(Role::Selection));
+    }
+    for (const auto& h : handles()) handleBox(r,camera.apply(h.point),dip(handlePixels),dip(1),ink(Role::Selection));
     if (drag_==Drag::Marquee) {
         const auto a=camera.apply(start_),b=camera.apply(pointer_);
         outline(r,{a,Vec2{b.x,a.y},b,Vec2{a.x,b.y}},dip(1),ink(Role::Selection));
@@ -270,6 +297,7 @@ void RigPanel::bindInput()
     canvas_->Bind(wxEVT_LEFT_DOWN,&RigPanel::down,this);
     canvas_->Bind(wxEVT_MIDDLE_DOWN,&RigPanel::down,this);
     canvas_->Bind(wxEVT_MOTION,&RigPanel::motion,this);
+    canvas_->Bind(wxEVT_LEAVE_WINDOW,[this](wxMouseEvent& e) { if (drag_==Drag::None) hot_.reset(); e.Skip(); });
     for (const auto& type : {wxEVT_LEFT_UP,wxEVT_MIDDLE_UP}) canvas_->Bind(type,[this](wxMouseEvent& e) { motion(e); up(); });
     canvas_->Bind(wxEVT_KEY_DOWN,&RigPanel::key,this);
     canvas_->Bind(wxEVT_KILL_FOCUS,[this](wxFocusEvent& e) { cancel(); e.Skip(); });
@@ -288,6 +316,48 @@ void RigPanel::bindInput()
         refresh();
     });
 }
+std::vector<RigHandle> RigPanel::handles() const
+{
+    const auto* node=single();
+    if (!node || gesture_ || !canModifyEntries() || hidden_.contains(node->index) || (tool_!=Tool::Move && tool_!=Tool::Scale)) return {};
+    if (tool_==Tool::Move) {
+        const auto quad=scene_.outline(node->index);
+        const auto least=double(dip(roomyPixels)/camera_.zoom);
+        if (!quad || length((*quad)[1]-(*quad)[0])<least || length((*quad)[3]-(*quad)[0])<least) return {};
+    }
+    return scaleHandles(view_,scene_,node->index,dip(armPixels)/camera_.zoom);
+}
+void RigPanel::hover(Vec2 cursor)
+{
+    hot_.reset();
+    wxStockCursor shape=tool_==Tool::Pan ? wxCURSOR_HAND : tool_==Tool::Rotate && single() && canModifyEntries() ? wxCURSOR_CROSS : wxCURSOR_ARROW;
+    const auto camera=camera_.view();
+    double nearest=double(dip(grabPixels));
+    for (const auto& h : handles()) if (const double d=length(camera.apply(h.point)-cursor); d<=nearest) { nearest=d; hot_=h; }
+    if (hot_) {
+        // Away from the node, whatever turns and mirrors it.
+        const auto d=hot_->point-scene_.origin(single()->index).value_or(Vec2{});
+        constexpr wxStockCursor cursors[]{wxCURSOR_SIZEWE,wxCURSOR_SIZENWSE,wxCURSOR_SIZENS,wxCURSOR_SIZENESW};
+        shape=cursors[(int(std::round(std::atan2(d.y,d.x)*4/std::numbers::pi_v<float>))+4)%4];
+    }
+    canvas_->SetCursor(wxCursor(shape));
+}
+// What cannot be dragged still takes the click, and tells why when it is dragged.
+void RigPanel::begin(Motion kind, const RigHandle& handle)
+{
+    auto made=RigGesture::start(view_,scene_,chosen(),kind,start_,handle);
+    refusal_=made ? std::string{} : made.error().message;
+    if (made) gesture_=std::move(*made);
+    drag_=Drag::Edit;
+    canvas_->CaptureMouse();
+}
+void RigPanel::nudge(Vec2 by)
+{
+    auto made=RigGesture::start(view_,scene_,chosen(),Motion::Move,{});
+    if (!made) { notice_=made.error().message; showStatus(); return; }
+    made->drag(by);
+    if (made->changed()) apply([&](RigEdit& next) { return made->write(next); });
+}
 void RigPanel::down(wxMouseEvent& event)
 {
     canvas_->SetFocus();
@@ -295,44 +365,86 @@ void RigPanel::down(wxMouseEvent& event)
     if (failed_ || drag_!=Drag::None || !cursor || shown_!=sourceRevision(doc_->text)) return;
     grabbed_=*cursor;
     start_=pointer_=camera_.document(*cursor);
-    if (event.MiddleDown() || tool_==Tool::Pan) drag_=Drag::Pan;
-    else {
-        additive_=event.CmdDown();
-        const auto hits=scene_.pick(start_,filter());
-        if (!hits.empty()) {
-            std::size_t n=0;
-            // What lies behind the selected one.
-            if (event.AltDown()) for (std::size_t i=0;i<hits.size();++i)
-                if (selected_.contains(visual::nodeKey(hits[i]))) { n=(i+1)%hits.size(); break; }
-            const auto key=visual::nodeKey(hits[n]);
-            // Only nodes are selected together.
-            Keys next=additive_ && !chosen().empty() ? selected_ : Keys{};
-            if (!next.erase(key)) next.insert(key);
-            choose(std::move(next),key);
-            return;
-        }
-        drag_=Drag::Marquee;
+    moved_=false;
+    notice_.clear();
+    if (event.MiddleDown() || tool_==Tool::Pan) {
+        drag_=Drag::Pan;
+        canvas_->CaptureMouse();
+        return;
     }
-    canvas_->CaptureMouse();
+    additive_=event.CmdDown();
+    const bool plain=!additive_ && !event.AltDown();
+    const auto hits=scene_.pick(start_,filter());
+    const auto before=chosen();
+    hover(*cursor);
+    if (plain && canModifyEntries() && !before.empty()) {
+        const bool onSelection=std::ranges::any_of(hits,[&](int i) { return before.contains(i); });
+        if (hot_) { begin(Motion::Scale,*hot_); return; }
+        // What is selected can be dragged behind other artwork too. A click still selects what is in front.
+        if (tool_==Tool::Move && onSelection) { begin(Motion::Move); return; }
+        // Far from a small node it turns more precisely.
+        if (tool_==Tool::Rotate && before.size()==1 && (onSelection || hits.empty())) { begin(Motion::Rotate); return; }
+    }
+    if (hits.empty()) {
+        drag_=Drag::Marquee;
+        canvas_->CaptureMouse();
+        return;
+    }
+    std::size_t n=0;
+    // What lies behind the selected one.
+    if (event.AltDown()) for (std::size_t i=0;i<hits.size();++i)
+        if (before.contains(hits[i])) { n=(i+1)%hits.size(); break; }
+    const auto key=visual::nodeKey(hits[n]);
+    // Only nodes are selected together.
+    Keys next=additive_ && !before.empty() ? selected_ : Keys{};
+    if (!next.erase(key)) next.insert(key);
+    choose(std::move(next),key);
+    if (plain && canModifyEntries() && (tool_==Tool::Move || tool_==Tool::Rotate)) begin(tool_==Tool::Move ? Motion::Move : Motion::Rotate);
 }
 void RigPanel::motion(wxMouseEvent& event)
 {
-    canvas_->SetCursor(wxCursor(tool_==Tool::Pan ? wxCURSOR_HAND : wxCURSOR_ARROW));
-    if (drag_==Drag::None) return;
     const auto cursor=canvasPoint(*canvas_,event.GetPosition());
-    if (!cursor) { cancel(); return; }
+    if (drag_==Drag::None) { if (cursor) hover(*cursor); return; }
+    if (!cursor || (drag_!=Drag::Pan && shown_!=sourceRevision(doc_->text))) { cancel(); return; }
     if (drag_==Drag::Pan) {
         if (*cursor==grabbed_) return;
         fit_=false;
         camera_.pan(*cursor-grabbed_);
         grabbed_=*cursor;
-    } else pointer_=camera_.document(*cursor);
+    } else {
+        pointer_=camera_.document(*cursor);
+        if (drag_==Drag::Edit) {
+            if (!moved_ && length(*cursor-grabbed_)<double(dip(dragPixels))) return;
+            moved_=true;
+            if (gesture_) {
+                gesture_->drag(pointer_,settings_.snap!=event.ShiftDown() ? settings_.spacing : 0,event.ShiftDown());
+                scene_.place(gesture_->values());
+            } else notice_=refusal_;
+            showStatus();
+        }
+    }
     canvas_->Refresh(false);
 }
 void RigPanel::up()
 {
     const auto drag=drag_;
+    const auto gesture=gesture_;
+    const bool handle=hot_.has_value();
     cancel();
+    if (drag==Drag::Edit) {
+        if (moved_) {
+            if (gesture && gesture->changed()) {
+                fit_=false; // What was just dragged stays under the pointer.
+                apply([&](RigEdit& next) { return gesture->write(next); });
+            }
+        } else if (!handle) {
+            const auto hits=scene_.pick(start_,filter());
+            const Keys next=hits.empty() ? Keys{} : Keys{visual::nodeKey(hits.front())};
+            if (next!=selected_) choose(next);
+        }
+        showStatus();
+        return;
+    }
     if (drag!=Drag::Marquee) return;
     Keys next=additive_ && !chosen().empty() ? selected_ : Keys{};
     if (pointer_!=start_) for (int i : scene_.within(start_,pointer_,filter())) next.insert(visual::nodeKey(i));
@@ -340,9 +452,18 @@ void RigPanel::up()
 }
 void RigPanel::key(wxKeyEvent& event)
 {
-    if (event.GetKeyCode()==WXK_ESCAPE) {
-        if (drag_!=Drag::None) cancel();
+    const auto k=event.GetKeyCode();
+    if (k==WXK_ESCAPE) {
+        if (drag_!=Drag::None) { cancel(); showStatus(); }
         else choose({});
-    } else if (drag_!=Drag::None || !treeKey(event.GetKeyCode(),event.CmdDown())) event.Skip();
+        return;
+    }
+    if (drag_!=Drag::None) { event.Skip(); return; }
+    const Vec2 way{k==WXK_LEFT ? -1.f : k==WXK_RIGHT ? 1.f : 0.f,k==WXK_UP ? -1.f : k==WXK_DOWN ? 1.f : 0.f};
+    if (way!=Vec2{} && !event.CmdDown() && !event.AltDown() && !chosen().empty()) {
+        if (canModifyEntries()) nudge(way*(settings_.snap!=event.ShiftDown() ? float(settings_.spacing) : 1.f));
+        return;
+    }
+    if (!treeKey(k,event.CmdDown())) event.Skip();
 }
 } // namespace kit
