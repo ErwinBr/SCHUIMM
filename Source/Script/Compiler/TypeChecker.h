@@ -64,6 +64,18 @@ struct ExternalSymbol {
     std::string origin;                   // For messages: what declares it, e.g. "actor 'hero' (Rooms/Hall.room.json)".
 };
 
+// Why no external symbol can have a name, whatever the other symbols are called.
+enum class ExternalNameIssue : std::uint8_t {
+    None,
+    Reserved, // Not an identifier, a keyword, or a type or function built into the language.
+    Function, // A function of a native interface.
+    Enum,     // An enum of a native interface.
+};
+// The rule checkTypes() applies to `externals`, for tools that choose or accept such names.
+// `interfaces` are the native interfaces besides the core one, as in CompileOptions.
+[[nodiscard]] ExternalNameIssue checkExternalName(const std::string& name,
+                                                  std::span<const NativeInterface* const> interfaces = {});
+
 // Where a variable lives: in the function's frame, in the behaviour instance the function runs
 // for, in the game session, or with the host (an external symbol).
 enum class VariableStorage : std::uint8_t {

@@ -399,6 +399,8 @@ Status Session::duplicate(const std::string& from, const std::string& to, const 
     const auto& tree = index_.at(from).saved;
     if (!tree.id.empty()) {
         if (!isValidIdentifier(id)) return invalid("Choose a valid new identifier.");
+        if (namesEntity(classify(to), "/id"))
+            if (auto problem = entityNameProblem(id); !problem.empty()) return invalid(problem);
         for (const auto& [key, item] : index_)
             if (item.kind == classify(to) && model(key).id == id) return invalid("Identifier in use: " + id);
         for (const auto& f : tree.fields)

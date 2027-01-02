@@ -24,6 +24,13 @@ std::string initialSource(Kind kind, const std::string& id);
 std::string quote(const std::string& value);
 bool within(std::string_view path, std::string_view folder);
 Status portablePath(std::string_view relative);
+// Whether scripts name an entity by this identifier field of a resource: a room, item, interface,
+// or a placed layer, object or actor. Other identifiers, such as those of areas and actor
+// resources, may use any name.
+bool namesEntity(Kind kind, std::string_view pointer);
+// Why the game compiler would refuse the identifier of such an entity, for the designer. Empty if
+// the name can be used. It does not look for other entities with the same name.
+std::string entityNameProblem(const std::string& id);
 
 enum class Value { Object, Array, String, Number, Boolean, Null };
 struct Field {

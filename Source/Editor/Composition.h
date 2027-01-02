@@ -15,7 +15,9 @@ class Composition {
 public:
     Composition(const Session&, const std::shared_ptr<Document>&, const Selection&);
     const Clipboard& copy() const { return entries; }
-    std::string unique(const std::string& collection, std::string base) const;
+    // An identifier for a new element: the file name of its artwork or actor, or a neutral name
+    // without one. Scripts can use it, and nothing else in the game has it.
+    std::string suggest(const Session&, const std::string& collection, Form form, const std::string& source = {}) const;
     Result<Keys> apply(Session&, Operation, Clipboard additions = {}, const json::Json& changes = {}) const;
 private:
     std::weak_ptr<Document> document;
@@ -24,6 +26,5 @@ private:
     Selection selection;
     json::Json root;
     Clipboard entries;
-    Keys reserved;
 };
 } // namespace schuimm::editor::visual

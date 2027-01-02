@@ -6,9 +6,17 @@ Design supports [rooms](#compose-a-room), [interfaces](#compose-an-interface), [
 
 1. Import artwork with **Import Files** in File Explorer. Keep animation, sheet, rig and actor dependencies at the paths used by their definitions. To use text, declare a font under **Fonts** in Project Explorer.
 2. Right-click a room and choose **Add Room Element**, right-click **Layers**, **Objects** or **Actors**, or select one of those folders and use the second toolbar row in Design. Choose a type and the corresponding asset. A background is an ordinary layer. For an animation choose a clip. The editor creates a logical animation called `idle` and uses it as the initial animation.
-3. Enter a unique identifier and an anchor position. Layers and objects share IDs. Actors use a separate namespace and can share an actor resource. Position, facing and initial animation belong to the placement. Editing them leaves the actor resource unchanged.
+3. Check the [identifier](#identifiers) and the anchor position. Several actors can share an actor resource. Position, facing and initial animation belong to the placement. Editing them leaves the actor resource unchanged.
 4. In the workspace **Properties** pane, expand **Transform** for position, scale, rotation and static pivot. Edit tint and opacity under **Appearance**. Set **Depth** or remove the override to return to automatic ordering. **Block picking** on a layer affects gameplay. Layers have no interaction handlers.
 5. Save, reopen and playtest to check the composed room in the game camera.
+
+### Identifiers
+
+Scripts name rooms, items, interfaces and every placed actor, object and layer directly, so each needs an identifier of its own in the whole game. The editor suggests the file name of the actor or artwork: `dummy.actor.json` gives `dummy`. Without artwork it suggests `text`, `new_object` or `new_layer`. A suggestion gets a number if the name is in use in another room, interface, item or global script, or if the script language needs it: `dummy_2`.
+
+An actor that visits several rooms, such as the player's character, keeps one identity by having the same identifier and actor resource in each room. Enter its existing identifier instead of the suggested one. See [authored identifiers](../Scripting/Language.md#38-authored-identifiers).
+
+The editor refuses reserved words such as `actor`, `object` or `image`, and the names of built-in functions and enums. The dialog stays open with an explanation, and Properties keeps the old identifier. The same applies to new and duplicated rooms, items and interfaces. Areas, actor resources, fonts, sounds and cursors can have any identifier, because scripts do not use those as names. The JSON view accepts what you type, and the next build reports a reserved name.
 
 ### Drop onto Design
 

@@ -275,6 +275,8 @@ Status DefinitionEdit::commit(Session& owner,const std::map<std::string,Json>& r
         owner.documents().at(path)!=doc || !doc->model.supported || doc->missing || doc->conflict || !root.is_object())
         return reject("Resource changed. Refresh and retry.");
     const auto previous=roomSource(doc->text);
+    if (const auto id=stringAt(root,"id"); namesEntity(classify(path),"/id") && !id.empty() && id!=stringAt(previous,"id"))
+        if (auto problem=entityNameProblem(id); !problem.empty()) return reject(problem);
     if (auto result=checkDefinition(owner,path,root); !result) {
         if (checkDefinition(owner,path,previous) || !validRepair(owner,path,previous,root)) return result;
     }

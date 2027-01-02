@@ -154,6 +154,13 @@ Status Session::property(const std::string& path, std::size_t field, Change acti
 {
     auto updated = changeField(source(path), model(path), field, action, value, key);
     if (!updated) return std::unexpected(updated.error());
+    const auto& target = model(path).fields[field];
+    if (action == Change::Set && namesEntity(classify(path), target.pointer)) {
+        const auto id = json::Json::parse(value);
+        if (id.is_string() && fieldValue(target, source(path)) != id.get<std::string>())
+            if (auto problem = entityNameProblem(id.get<std::string>()); !problem.empty())
+                return makeError(ErrorCode::InvalidArgument, std::move(problem));
+    }
     return edit(path, std::move(*updated));
 }
 

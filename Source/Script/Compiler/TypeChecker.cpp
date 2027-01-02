@@ -63,6 +63,12 @@ std::optional<Intrinsic> intrinsicFromName(std::string_view name) noexcept
     return std::nullopt;
 }
 
+// Names of types and of functions built into the language: no declaration may use them.
+bool isReservedName(const std::string& name)
+{
+    return intrinsicFromName(name) || typeFromName(name) || name == "range" || name == "array";
+}
+
 SourceRange noRange()
 {
     SourceRange range;
@@ -77,6 +83,23 @@ bool isEqualityType(Type type) noexcept
 }
 
 } // namespace
+
+ExternalNameIssue checkExternalName(const std::string& name, std::span<const NativeInterface* const> interfaces)
+{
+    if (!isIdentifierText(name) || isReservedName(name)) return ExternalNameIssue::Reserved;
+    const auto declaredBy = [&](const NativeInterface& interface) {
+        const auto named = [&](const auto& declaration) { return declaration.name == name; };
+        if (std::ranges::any_of(interface.functions, named)) return ExternalNameIssue::Function;
+        if (std::ranges::any_of(interface.enums, named)) return ExternalNameIssue::Enum;
+        return ExternalNameIssue::None;
+    };
+    auto issue = declaredBy(coreInterface());
+    for (const NativeInterface* interface : interfaces) {
+        if (issue != ExternalNameIssue::None) break;
+        if (interface != nullptr) issue = declaredBy(*interface);
+    }
+    return issue;
+}
 
 class TypeCheckerImpl {
 public:
@@ -119,11 +142,6 @@ private:
     void warning(const SourceRange& range, std::string message, std::vector<std::string> notes = {})
     {
         diagnostics_.report(Severity::Warning, DiagnosticPhase::Semantic, range, std::move(message), std::move(notes));
-    }
-
-    [[nodiscard]] bool isReservedName(const std::string& name) const
-    {
-        return intrinsicFromName(name) || typeFromName(name) || name == "range" || name == "array";
     }
 
     [[nodiscard]] bool isReservedVariableName(const std::string& name) const
@@ -285,7 +303,8 @@ private:
                                         toString(symbol.type), "'."));
                 continue;
             }
-            if (!isIdentifierText(name) || isReservedVariableName(name) || isReservedName(name) || name == "self") {
+            const ExternalNameIssue issue = checkExternalName(name, interfaces_);
+            if (issue == ExternalNameIssue::Reserved) {
                 error(noRange(), concat("'", name, "'", origin, " cannot be used as a script identifier."),
                       {"An identifier starts with a letter or '_', continues with letters, digits and '_', and is "
                        "not a keyword or built-in name. Rename the entity."});
@@ -298,9 +317,9 @@ private:
                               ". Every authored identifier must be unique in the game.")});
                 continue;
             }
-            if (symbols_.count(name) != 0 || enumNames_.count(name) != 0) {
+            if (issue != ExternalNameIssue::None) {
                 error(noRange(), concat("The identifier '", name, "'", origin, " is the name of a built-in ",
-                                        symbols_.count(name) != 0 ? "function" : "enum", "."),
+                                        issue == ExternalNameIssue::Function ? "function" : "enum", "."),
                       {"Rename the entity."});
                 continue;
             }

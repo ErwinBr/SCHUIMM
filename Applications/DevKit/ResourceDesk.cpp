@@ -4,6 +4,7 @@
 #include "SheetDialogs.h"
 #include "VisualPanel.h"
 #include "Properties.h"
+#include "Fields.h"
 #include "RigDialogs.h"
 #include <wx/choicdlg.h>
 #include "Platform/FileSystem/FileSystem.h"
@@ -78,6 +79,18 @@ wxString users(const Session& session, const std::string& name)
 bool confirm(wxWindow* parent, const wxString& message)
 {
     return wxMessageBox(message, "Confirm Project Change", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, parent) == wxYES;
+}
+
+std::string newIdentifier(wxWindow* parent, const Session& session, Kind kind, const wxString& label, const wxString& title)
+{
+    return askIdentifier(parent, label, title, {}, [&](const std::string& id) -> std::string {
+        if (namesEntity(kind, "/id"))
+            if (auto problem = entityNameProblem(id); !problem.empty()) return problem;
+        if (!isValidIdentifier(id)) return "Use a letter or underscore followed by letters, digits or underscores.";
+        for (const auto& key : session.choices(kind))
+            if (session.model(key).id == id) return "Identifier already used by " + key;
+        return {};
+    });
 }
 } // namespace
 
@@ -939,16 +952,8 @@ void ResourceDesk::operation(int id)
         }
         std::string identifier;
         if (kind <= Kind::Interface) {
-            identifier = utf8(wxGetTextFromUser("Script identifier", "New Resource", "", this));
+            identifier = newIdentifier(this, *session_, kind, "Script identifier", "New Resource");
             if (identifier.empty()) return;
-            if (!isValidIdentifier(identifier)) {
-                wxMessageBox("Use a letter or underscore followed by letters, digits or underscores.", "Invalid Identifier");
-                return;
-            }
-            for (const auto& key : session_->choices(kind)) if (session_->model(key).id == identifier) {
-                wxMessageBox("Identifier already used by " + text(key), "New Resource");
-                return;
-            }
         }
         auto contents = initialSource(kind, identifier);
         if (kind==Kind::Actor || kind==Kind::Item || kind==Kind::Interface || kind==Kind::Room) {
@@ -1002,7 +1007,7 @@ void ResourceDesk::operation(int id)
         if (dest.empty()) return;
         std::string identifier;
         if (!file.saved.id.empty()) {
-            identifier = utf8(wxGetTextFromUser("New identifier", "Duplicate", "", this));
+            identifier = newIdentifier(this, *session_, file.kind, "New identifier", "Duplicate");
             if (identifier.empty()) return;
         }
         if (saveAffected(name, false) && report(session_->duplicate(name, dest, identifier))) select(dest);
@@ -1614,6 +1619,25 @@ bool kit::ResourceDesk::compositionSmoke(int& stage)
                 fields_->GetPropertyByName("flip_x") || !fields_->ChangePropertyValue("x",wxVariant(wxString("-2.5"))) ||
                 !page->doc->modified() || !session_->undo() || !session_->redo() || !session_->undo()) return false;
             update();
+            // Properties refuses a name of the script language before it asks to confirm a rename.
+            struct Refusals final : wxModalDialogHook {
+                int shown = 0;
+                int Enter(wxDialog* dialog) override
+                {
+                    auto* warning = dynamic_cast<wxMessageDialog*>(dialog);
+                    if (warning && warning->GetMessage().Contains("'object' is a reserved word")) ++shown;
+                    return wxID_NO;
+                }
+            } refusals;
+            refusals.Register();
+            for (const auto& target : {first,Target{path,{}}}) {
+                choose(project_,project_.rows.at(target));
+                if (!fields_->GetPropertyByName("id")) return false;
+                fields_->ChangePropertyValue("id",wxVariant(wxString("object")));
+                update();
+            }
+            refusals.Unregister();
+            if (refusals.shown!=2 || page->doc->text!=before) return false;
             choose(project_,project_.rows.at({path,"/objects/1/hit_area"}));
             if (!fields_->GetPropertyByName("hit_area/p1/0") ||
                 !fields_->ChangePropertyValue("hit_area/p1/0",wxVariant(wxString("145"))) ||

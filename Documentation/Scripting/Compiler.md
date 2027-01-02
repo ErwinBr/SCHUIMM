@@ -119,7 +119,8 @@ Across all sources of the program (see [Project compilation](#project-compilatio
    of a game, [Language.md §3.8](Language.md#38-authored-identifiers)): a name, a reference type
    and an origin for messages. A symbol that is not a valid identifier, reuses a keyword,
    built-in name, native or engine enum, repeats another symbol or has no reference type is an
-   error without a source position. The compiler knows no adventure names: the game build
+   error without a source position. `checkExternalName()` applies the rules for the name alone,
+   for tools that choose or accept identifiers (the DevKit). The compiler knows no adventure names: the game build
    supplies the symbols, and a script compiled on its own has none.
 2. Declare the script's enums. A name already used by an interface, function, other enum or
    external symbol is an error, as are duplicate members and empty enums.

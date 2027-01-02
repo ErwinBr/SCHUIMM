@@ -139,10 +139,13 @@ void VisualPanel::addElement(std::string group, Form form, std::string source, s
             value["default_animation"] = "idle";
         } else value[actor ? "actor" : "sprite"] = source;
     }
-    const auto id = transaction.unique(group,actor ? "actor" : group == "/layers" ? "layer" : "object");
+    const auto id = transaction.suggest(owner_,group,form,source);
     value["id"] = id;
     FormDialog dialog(this,actor ? "Place actor" : group == "/layers" ? "New scenery layer" : "New object");
     dialog.input("id","Identifier",id);
+    dialog.problem = [](const Json& edits) {
+        return edits.contains("id") ? entityNameProblem(valueOf(edits.at("id"))) : std::string{};
+    };
     dialog.input("x","Position X",valueOf(position.x),true);
     dialog.input("y","Position Y",valueOf(position.y),true);
     if (actor) {
@@ -243,8 +246,11 @@ void VisualPanel::perform(Action action)
     if (action == Action::Rename) {
         if (entries.size() != 1) return;
         auto id = valueOf(field(first,"id"));
-        auto next = utf8(wxGetTextFromUser("New identifier. Check scripts for references to the old ID.\nScripts will stay unchanged.",
-                                          "Rename room element",text(id),this));
+        // Leaving a name that an older project already has is no rename.
+        auto next = askIdentifier(this,"New identifier. Check scripts for references to the old ID.\nScripts will stay unchanged.",
+                                  "Rename room element",id,[&](const std::string& name) {
+                                      return name == id ? std::string{} : entityNameProblem(name);
+                                  });
         if (!next.empty() && next != id && !readOnly_) publish(transaction.apply(owner_,Operation::Update,{},{{"id",next}}));
         return;
     }
@@ -432,6 +438,8 @@ VisualPanel::ChangeField VisualPanel::definitionFields(wxPropertyGrid& grid)
         if (readOnly_ || !readers.contains(key)) return;
         auto v=readers.at(key)(raw);
         if (v.is_discarded()) return warn(this,"Enter a finite value.");
+        if (key=="id" && namesEntity(classify(doc_->path),"/id"))
+            if (auto problem=entityNameProblem(valueOf(v)); !problem.empty()) return warn(this,problem);
         if ((key=="id" || key=="reference" || key=="rig" || key=="animation") &&
             wxMessageBox("This change may affect placements, mappings or scripts. Continue?","Edit resource",wxYES_NO|wxNO_DEFAULT,this)!=wxYES) return;
         try {
@@ -722,6 +730,7 @@ VisualPanel::ChangeField VisualPanel::inspect(wxPropertyGrid& grid)
             finish();
             return;
         }
+        if (key == "id") if (auto problem = entityNameProblem(valueOf(value)); !problem.empty()) { warn(this,problem); return; }
         if (key == "id" && wxMessageBox("Rename this element? Check script references separately.",
             "Rename room element",wxYES_NO | wxNO_DEFAULT,this) != wxYES) return;
         auto changes = Json::object();
@@ -831,6 +840,7 @@ VisualPanel::ChangeField VisualPanel::interfaceFields(wxPropertyGrid& grid)
             position[key=="sceneX" ? 0 : 1]=value.is_null() ? Json(0) : value;
             applySetting(edit.interfaceProperty(owner_,"position",position));
         } else {
+            if (key=="id") if (auto problem=entityNameProblem(valueOf(value)); !problem.empty()) { warn(this,problem); return; }
             if (key=="id" && wxMessageBox("Rename this interface? Check script references.","Interface",
                 wxYES_NO|wxNO_DEFAULT,this)!=wxYES) return;
             applySetting(edit.interfaceProperty(owner_,key,value));

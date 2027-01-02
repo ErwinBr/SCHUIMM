@@ -1800,7 +1800,7 @@ SCHUIMM_TEST(Editor_InterfaceComposition)
     animatedLayer.value["id"]="blade";
     auto sprite=layer;
     sprite.collection="/objects";
-    sprite.value["id"]="image";
+    sprite.value["id"]="picture";
     EntryData marker{"/objects",{{"id","empty"},{"position",{5,8}}}};
     auto create=[&](Clipboard values){return Composition(s,doc,{}).apply(s,Operation::Create,std::move(values));};
     CHECK(!create({{"/actors",{{"id","actor"},{"position",{1,1}}}}}));
@@ -1818,7 +1818,7 @@ SCHUIMM_TEST(Editor_InterfaceComposition)
     scene=readScene(s,file);
     const auto order=scene.order();
     REQUIRE(order.size()==5);
-    CHECK(order.front()->id=="empty" && order[1]->id=="panel" && order[2]->id=="image");
+    CHECK(order.front()->id=="empty" && order[1]->id=="panel" && order[2]->id=="picture");
     CHECK(order[3]->id=="blade" && order[4]->id=="fan");
     REQUIRE(order[3]->appearance && order[4]->appearance);
     CHECK(!order[3]->capabilities.pivot && order[4]->capabilities.flip);
