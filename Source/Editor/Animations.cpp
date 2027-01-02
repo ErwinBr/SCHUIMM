@@ -326,11 +326,6 @@ RoomTree animationTree(const Animation& view)
     for (const auto& alias : view.aliases) add(NodeKind::AnimationAlias,alias.key,animationAliases,alias.name,!alias.defect.empty());
     return tree;
 }
-std::string freeAlias(const Animation& view,const std::string& sheet)
-{
-    return freeName(aliasFrom(sheet),[&](const auto& name){return std::ranges::contains(view.aliases,name,&ArtworkAlias::name);});
-}
-
 Animation readAnimation(const Session& owner,const std::string& path,SheetStore& store)
 {
     Trace trace;

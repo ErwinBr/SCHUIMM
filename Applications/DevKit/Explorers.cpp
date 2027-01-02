@@ -429,10 +429,11 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
         wxMenu menu;
         contextMenu(menu);
         const auto kind = classify(selected_.path);
-        if (&side == &project_ && (visual::visualDocument(kind) || kind==Kind::Sheet || kind==Kind::Animation)) {
+        if (&side == &project_ && (visual::visualDocument(kind) || kind==Kind::Sheet || kind==Kind::Animation || kind==Kind::Rig)) {
             menu.AppendSeparator();
             if (selected_.property.empty()) {
                 auto* command = menu.Append(wxID_ANY,kind==Kind::Sheet ? "Spritesheet Actions..." : kind==Kind::Animation ? "Animation Actions..." :
+                    kind==Kind::Rig ? "Rig Actions..." :
                     kind==Kind::Interface ? "Interface Actions..." : "Add Room Element...");
                 menu.Bind(wxEVT_MENU,[this,name=selected_.path](wxCommandEvent&) {
                     if (auto* current = show(name); current && current->visual) {
@@ -550,9 +551,9 @@ bool ResourceDesk::inProject(const std::string& path) const
     const auto it=session_->index().find(path);
     if (it==session_->index().end() || it->second.kind>Kind::Script) return false;
     const auto kind=it->second.kind;
-    // Spritesheets and animations are made before anything uses them, so they are always listed. A
+    // Spritesheets, animations and rigs are made before anything uses them, so they are always listed. A
     // new actor or item is listed while it is open.
-    return it->second.reachable || kind==Kind::Sheet || kind==Kind::Animation ||
+    return it->second.reachable || kind==Kind::Sheet || kind==Kind::Animation || kind==Kind::Rig ||
         ((kind==Kind::Actor || kind==Kind::Item) && session_->documents().contains(path));
 }
 bool ResourceDesk::roomChild() const
@@ -765,7 +766,19 @@ void ResourceDesk::rebuild(Explorer& side)
             // The state of these rows also depends on images and spritesheets.
             if (kind==Kind::Sheet) nodes=visual::sheetTree(visual::readSheet(*session_,name));
             else if (kind==Kind::Animation) nodes=visual::animationTree(visual::readAnimation(*session_,name,sheets_));
-            else if (previousTrees.contains(name) && previousRevisions.at(name)==roomRevisions_.at(name))
+            else if (kind==Kind::Rig) {
+                nodes=visual::rigTree(visual::readRig(*session_,name,sheets_));
+                // Nodes are numbered, so an open branch follows its name when others come or go.
+                if (const auto before=previousTrees.find(name); before!=previousTrees.end() && previousRevisions.at(name)!=roomRevisions_.at(name)) {
+                    const auto places=visual::followRig(before->second,nodes);
+                    std::set<Target> open;
+                    for (const auto& target : side.expanded) {
+                        if (target.path!=name || !before->second.lookup.contains(target.property)) open.insert(target);
+                        else if (const auto now=places.find(target.property); now!=places.end()) open.insert({name,now->second});
+                    }
+                    side.expanded=std::move(open);
+                }
+            } else if (previousTrees.contains(name) && previousRevisions.at(name)==roomRevisions_.at(name))
                 nodes=std::move(previousTrees.at(name));
             else if (visual::definition(kind)) nodes=visual::definitionTree(visual::roomSource(session_->source(name)),kind);
             else nodes=visual::roomTree(visual::roomSource(session_->source(name)),kind==Kind::Interface);
@@ -784,7 +797,7 @@ void ResourceDesk::rebuild(Explorer& side)
                 ensureRoom();
                 auto parent=node.parent.empty() ? resource : side.rows.at({name,node.parent});
                 const Target target{name,node.key};
-                const auto item=add(parent,target,node.label+(!node.malformed ? "" : kind==Kind::Sheet || kind==Kind::Animation ? " (needs repair)" : " (invalid coordinates)"),node.kind==visual::NodeKind::Collection ? 0 : 1,
+                const auto item=add(parent,target,node.label+(!node.malformed ? "" : kind==Kind::Sheet || kind==Kind::Animation || kind==Kind::Rig ? " (needs repair)" : " (invalid coordinates)"),node.kind==visual::NodeKind::Collection ? 0 : 1,
                                     name+" / "+node.label);
                 if (nodes.points.contains(node.key) && !nodes.points.at(node.key).empty()) {
                     tree->SetItemHasChildren(item);

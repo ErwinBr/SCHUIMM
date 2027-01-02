@@ -252,6 +252,63 @@ SCHUIMM_TEST(Rigs_NamesAndParents)
     CHECK(names(t.view())==(List{"root","arm<torso","torso<leg","head<torso","hat<head","leg"}));
 }
 
+SCHUIMM_TEST(Rigs_ExplorerRows)
+{
+    Puppet t;
+    auto rows=[](const RoomTree& tree) {
+        List out;
+        for (const auto& row : tree.rows) out.push_back(row.key+" "+row.label+(row.parent.empty() ? "" : "<"+row.parent)+(row.malformed ? "!" : ""));
+        return out;
+    };
+    const auto tree=rigTree(t.view());
+    CHECK(rows(tree)==(List{"/spritesheets Spritesheets","/spritesheets/p p</spritesheets","/nodes Nodes","/nodes/0 root</nodes","/nodes/2 torso</nodes/0",
+        "/nodes/1 arm</nodes/2","/nodes/3 head</nodes/2","/nodes/4 hat</nodes/3","/nodes/5 leg</nodes"}));
+    const auto node=tree.find("/nodes/4"),alias=tree.find("/spritesheets/p");
+    CHECK(node->kind==NodeKind::RigNode && node->renameable() && node->deletable() && alias->kind==NodeKind::RigAlias && alias->renameable() && alias->deletable());
+    CHECK(hasChildren(Kind::Rig) && freeAlias(t.view().aliases,"Art/p.sprites.json")=="p_2");
+
+    // After an edit every row is where its name is.
+    auto after=[&](const std::function<void(Json&)>& change) {
+        auto root=t.json();
+        change(root);
+        t.set(root.dump());
+        const auto out=followRig(tree,rigTree(t.view()));
+        REQUIRE(t.s().undo());
+        return out;
+    };
+    auto at=[](const std::map<std::string,std::string>& places,const std::string& key) { const auto it=places.find(key); return it==places.end() ? std::string("gone") : it->second; };
+    const auto same=after([](Json& root) { root["nodes"][2]["rotation"]=5; });
+    CHECK(same.size()==tree.rows.size() && std::ranges::all_of(same,[](const auto& place) { return place.first==place.second; }));
+    const auto renamed=after([](Json& root) { root["nodes"][3]["name"]="skull"; root["nodes"][4]["parent"]="skull"; root["spritesheets"]={{"q",sheetPath}}; });
+    CHECK(at(renamed,"/nodes/3")=="/nodes/3" && at(renamed,"/nodes/4")=="/nodes/4" && at(renamed,"/spritesheets/p")=="/spritesheets/q");
+    const auto fewer=after([](Json& root) { root["nodes"].erase(1); });
+    CHECK(at(fewer,"/nodes/1")=="gone" && at(fewer,"/nodes/2")=="/nodes/1" && at(fewer,"/nodes/5")=="/nodes/4");
+    const auto moved=after([](Json& root) { std::swap(root["nodes"][1],root["nodes"][4]); });
+    CHECK(at(moved,"/nodes/1")=="/nodes/4" && at(moved,"/nodes/4")=="/nodes/1" && at(moved,"/nodes/0")=="/nodes/0");
+    // A name that is there twice, or that nobody gave, tells nothing.
+    const auto twice=after([](Json& root) { root["nodes"].erase(0); root["nodes"][4]["name"]="head"; });
+    CHECK(at(twice,"/nodes/3")=="gone" && at(twice,"/nodes/2")=="/nodes/1");
+    auto root=t.json();
+    for (int i : {1,5}) root["nodes"][std::size_t(i)].erase("name");
+    t.set(root.dump());
+    const auto unnamed=rigTree(t.view());
+    root["nodes"].erase(0);
+    t.set(root.dump());
+    const auto later=followRig(unnamed,rigTree(t.view()));
+    CHECK(at(later,"/nodes/1")=="gone" && at(later,"/nodes/5")=="gone" && at(later,"/nodes/3")=="/nodes/2");
+    // Nodes in a cycle or with an unknown parent are rows too, each of them once.
+    t.set(R"({"version":1,"nodes":[{"name":"a","parent":"c"},{"name":"b","parent":"a"},{"name":"c","parent":"b"},{"name":"d","parent":"c"},
+        {"name":"e","parent":"lost"},{"name":"f","parent":"e"},7]})");
+    CHECK(rows(rigTree(t.view()))==(List{"/nodes Nodes","/nodes/0 a</nodes!","/nodes/1 b</nodes!","/nodes/2 c</nodes!","/nodes/3 d</nodes/2",
+        "/nodes/4 e</nodes!","/nodes/5 f</nodes/4","/nodes/6 Node 7</nodes!"}));
+    // Any depth.
+    Json deep=Json::array();
+    for (int i=0;i<3000;++i) deep.push_back(i ? Json{{"name","n"+std::to_string(i)},{"parent","n"+std::to_string(i-1)}} : Json{{"name","n0"}});
+    t.set(Json{{"version",1},{"nodes",deep}}.dump());
+    const auto long_=rigTree(t.view());
+    CHECK(long_.rows.size()==3001 && long_.rows.back().key=="/nodes/2999");
+}
+
 SCHUIMM_TEST(Rigs_Duplicates)
 {
     Puppet t;
@@ -340,6 +397,22 @@ SCHUIMM_TEST(Rigs_RestValues)
     CHECK(!t.tried([](auto& e){return e.set({2},NodeProperty::Scale,1001,1);}).empty());
     CHECK(!t.tried([](auto& e){return e.set({2},NodeProperty::Rotation,1,0);}).empty());
     CHECK(!t.tried([](auto& e){return e.set({},NodeProperty::Rotation,1);}).empty());
+}
+
+SCHUIMM_TEST(Rigs_ResetComponents)
+{
+    Puppet t;
+    using Property=NodeProperty;
+    // One component goes back to its default, the property with the last one.
+    CHECK_EQ(t.apply([](auto& e){return e.reset({1,2},Property::Position,0);}),std::string{});
+    CHECK(t.node(1)["position"]==Json::array({0,-23}) && t.node(2)["position"]==Json::array({0,-14.5}));
+    CHECK_EQ(t.apply([](auto& e){return e.reset({1},Property::Position,1);}),std::string{});
+    CHECK(!t.node(1).contains("position"));
+    CHECK_EQ(t.apply([](auto& e){return e.reset({0,2},Property::Scale,1);}),std::string{});
+    CHECK(!t.node(0).contains("scale") && t.node(2)["scale"]==Json::array({2,1}));
+    CHECK_EQ(t.apply([](auto& e){return e.reset({2},Property::Scale);}),std::string{});
+    CHECK(!t.node(2).contains("scale"));
+    CHECK(!t.tried([](auto& e){return e.reset({2},Property::Rotation,0);}).empty() && !t.tried([](auto& e){return e.reset({2},Property::Scale,2);}).empty());
 }
 
 SCHUIMM_TEST(Rigs_Artwork)

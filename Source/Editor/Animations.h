@@ -68,8 +68,6 @@ std::vector<std::string> eventNames(const Animation&);
 std::vector<animation::ClipEvent> playedEvents(const ClipView&);
 // Explorer rows: the clips, then the spritesheets by alias.
 RoomTree animationTree(const Animation&);
-// An unused alias for a spritesheet, made from its file name.
-std::string freeAlias(const Animation&,const std::string& sheet);
 Animation readAnimation(const Session&,const std::string& path,SheetStore&);
 // What the game makes of `text`, with the editor's unsaved spritesheets.
 Result<animation::AnimationResource> decodeAnimation(const Session&,const std::string& path,std::string_view text);

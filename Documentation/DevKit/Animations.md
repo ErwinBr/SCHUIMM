@@ -219,6 +219,6 @@ These work while the canvas or the timeline has the focus. Cmd is Ctrl on Window
 - Settings of the preview, the onion skin and **Events Follow** are forgotten when you close the document.
 - The preview keeps a limited amount of artwork in memory. An image that is too large for it is reported and not drawn.
 - Script text that builds the name of a clip in parts cannot be found.
-- Rigs and keyframe clips are edited as Properties or JSON until [later parts](Milestone8.md) of Milestone 8.
+- Keyframe clips are edited as Properties or JSON until a [later part](Milestone8.md) of Milestone 8. [Rigs](Rigs.md) have their own editor.
 
 The code is described in [Architecture](Architecture.md#sprite-animation-editing).

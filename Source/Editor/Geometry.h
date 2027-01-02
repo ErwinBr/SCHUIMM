@@ -58,7 +58,7 @@ std::string memberName(ShapeKind);
 enum class NodeKind { Environment, Camera, Perspective, Lighting, Linear, Texture, Light,
                       Collection, Element, Geometry, Point, ScalePoint,
                       SheetPage, SheetGrid, SheetCell, SheetSprite,
-                      AnimationClip, AnimationAlias };
+                      AnimationClip, AnimationAlias, RigNode, RigAlias };
 inline constexpr auto sheetPages="/pages";
 inline constexpr auto sheetGrids="/grids";
 inline constexpr auto sheetSprites="/sprites";

@@ -539,7 +539,7 @@ RectI resized(RectI r,int gripX,int gripY,int dx,int dy,Extent2D image)
     return {left,top,right-left,bottom-top};
 }
 
-bool hasChildren(Kind kind) { return kind==Kind::Sheet || kind==Kind::Animation || definition(kind) || visualDocument(kind); }
+bool hasChildren(Kind kind) { return kind==Kind::Sheet || kind==Kind::Animation || kind==Kind::Rig || definition(kind) || visualDocument(kind); }
 RoomTree sheetTree(const Sheet& sheet)
 {
     RoomTree tree;

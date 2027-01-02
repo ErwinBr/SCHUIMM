@@ -1,8 +1,10 @@
 #include "ArtworkDialog.h"
 #include "Design.h"
+#include "Properties.h"
 #include "Thumbnails.h"
 #include <algorithm>
 #include <cmath>
+#include <wx/choicdlg.h>
 #include <wx/choice.h>
 #include <wx/srchctrl.h>
 #include <wx/vlbox.h>
@@ -153,5 +155,43 @@ std::optional<ChosenArtwork> chooseArtwork(wxWindow* parent, const Session& owne
         result.items.push_back(choice->art.image.empty() ? choice->art : wholeImage(owner,choice->art.image,fractions[std::max(0,pivot->GetSelection())]));
     }
     return result;
+}
+
+std::optional<NewSheet> askSheet(wxWindow* parent, const Session& owner, const SheetWords& words,
+                                 const std::vector<ArtworkAlias>& aliases, const std::string& sheet)
+{
+    NewSheet out{sheet,{}};
+    if (sheet.empty()) {
+        const auto choices=owner.choices(Kind::Sheet);
+        if (choices.empty()) {
+            wxMessageBox("This project has no spritesheets yet. Create one with New Resource first.",words.title,wxOK | wxICON_WARNING,parent);
+            return {};
+        }
+        const auto picked=pickResource(parent,choices,"Add Spritesheet");
+        if (!picked) return {};
+        out.path=*picked;
+    }
+    const auto used=std::ranges::find(aliases,out.path,&ArtworkAlias::path);
+    if (used!=aliases.end() && wxMessageBox(wxString("This ")+words.resource+" already uses this spritesheet as "+text(used->name)+
+            ". Add it again under another name?",words.title,wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION,parent)!=wxYES) out.existing=used->key;
+    return out;
+}
+std::optional<std::string> askReplacement(wxWindow* parent, const SheetWords& words, const std::vector<ArtworkAlias>& aliases, const ArtworkAlias& alias)
+{
+    wxArrayString names, paths;
+    for (const auto& other : aliases) if (other.name!=alias.name) {
+        names.Add(text(other.name));
+        paths.Add(text(other.name+"   "+other.path));
+    }
+    const auto used=alias.uses==1 ? wxString("One ")+words.one+" uses " : wxString::Format("%zu %s use ",alias.uses,words.many);
+    if (names.empty()) {
+        wxMessageBox(used+text(alias.name)+". Add the spritesheet that replaces it first, or remove these "+words.many+".","Remove Spritesheet",
+                     wxOK | wxICON_WARNING,parent);
+        return {};
+    }
+    const int chosen=wxGetSingleChoiceIndex(used+text(alias.name)+". Choose the spritesheet that replaces it.\n"
+        "It must have sprites with the same names.","Remove Spritesheet",paths,parent);
+    if (chosen<0) return {};
+    return utf8(names[std::size_t(chosen)]);
 }
 } // namespace kit

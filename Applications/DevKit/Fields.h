@@ -14,6 +14,7 @@ namespace kit {
 using schuimm::json::Json;
 using Options = std::vector<std::string>;
 std::string fallback(const std::string& key);
+inline std::string counted(std::size_t n, const char* one, const char* many) { return std::to_string(n)+" "+(n==1 ? one : many); }
 bool colourKey(const std::string& key);
 wxString selectColour(wxWindow* parent, wxString value, bool alpha);
 std::optional<std::string> chooseOne(wxWindow* parent, const wxString& label, const Options& options);

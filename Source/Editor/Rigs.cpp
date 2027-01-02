@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <numeric>
+#include <ranges>
 
 namespace schuimm::editor::visual {
 using json::Json;
@@ -258,6 +259,78 @@ Indices branchOf(const RigView& view,const Indices& chosen)
     }
     return out;
 }
+RoomTree rigTree(const RigView& view)
+{
+    RoomTree tree;
+    auto add=[&](NodeKind kind,const std::string& key,const std::string& parent,const std::string& label,bool bad) {
+        tree.lookup.emplace(key,tree.rows.size());
+        RoomNode node{kind,key,parent,key,label};
+        node.malformed=bad;
+        tree.rows.push_back(std::move(node));
+    };
+    if (!view.aliases.empty()) {
+        add(NodeKind::Collection,artworkAliases,"","Spritesheets",false);
+        for (const auto& alias : view.aliases) add(NodeKind::RigAlias,alias.key,artworkAliases,alias.name,!alias.defect.empty());
+    }
+    add(NodeKind::Collection,rigNodes,"","Nodes",false);
+    // Parents come first, whatever their place in the file. No recursion: a broken rig can be any depth.
+    std::vector<std::vector<int>> below(view.nodes.size());
+    std::vector<int> next;
+    for (const auto& node : std::views::reverse(view.nodes)) (node.above ? below[std::size_t(*node.above)] : next).push_back(node.index);
+    while (!next.empty()) {
+        const auto& node=view.nodes[std::size_t(next.back())];
+        next.pop_back();
+        add(NodeKind::RigNode,node.key,node.above ? nodeKey(*node.above) : rigNodes,node.title(),!node.defect.empty());
+        const auto& children=below[std::size_t(node.index)];
+        next.insert(next.end(),children.begin(),children.end());
+    }
+    return tree;
+}
+std::map<std::string,std::string> followRig(const RoomTree& before,const RoomTree& after)
+{
+    struct Rows {
+        std::map<std::string,const RoomNode*> byKey;
+        std::map<std::string,std::pair<int,const RoomNode*>> byName; // Only names that somebody gave.
+        Rows(const RoomTree& tree,NodeKind kind)
+        {
+            for (const auto& row : tree.rows) if (row.kind==kind) {
+                byKey.emplace(row.key,&row);
+                if (!json::isValidIdentifier(row.label)) continue;
+                auto& entry=byName[row.label];
+                ++entry.first;
+                entry.second=&row;
+            }
+        }
+        const RoomNode* only(const std::string& name) const
+        {
+            const auto it=byName.find(name);
+            return it==byName.end() || it->second.first!=1 ? nullptr : it->second.second;
+        }
+    };
+    std::map<std::string,std::string> out;
+    for (const auto& row : before.rows) if (row.kind==NodeKind::Collection && after.lookup.contains(row.key)) out.emplace(row.key,row.key);
+    const Rows was(before,NodeKind::RigNode),is(after,NodeKind::RigNode);
+    std::size_t differ=0;
+    if (was.byKey.size()==is.byKey.size()) for (const auto& [key,row] : was.byKey) {
+        const auto same=is.byKey.find(key);
+        differ+=same==is.byKey.end() || same->second->label!=row->label;
+    }
+    for (const auto& [key,row] : was.byKey) {
+        if (was.byKey.size()==is.byKey.size() && differ<=1) { out.emplace(key,key); continue; }
+        const auto* now=was.only(row->label) ? is.only(row->label) : nullptr;
+        if (now) out.emplace(key,now->key);
+    }
+    // The key of a spritesheet has its name.
+    std::set<std::string> fresh;
+    std::vector<std::string> gone;
+    for (const auto& row : after.rows) if (row.kind==NodeKind::RigAlias) fresh.insert(row.key);
+    for (const auto& row : before.rows) if (row.kind==NodeKind::RigAlias) {
+        if (fresh.erase(row.key)) out.emplace(row.key,row.key);
+        else gone.push_back(row.key);
+    }
+    if (gone.size()==1 && fresh.size()==1) out.emplace(gone.front(),*fresh.begin());
+    return out;
+}
 RigView readRig(const Session& owner,const std::string& path,SheetStore& store)
 {
     Trace trace;
@@ -505,13 +578,23 @@ Status RigEdit::set(const Indices& chosen,NodeProperty property,const Json& valu
     }
     return {};
 }
-Status RigEdit::reset(const Indices& chosen,NodeProperty property)
+Status RigEdit::reset(const Indices& chosen,NodeProperty property,std::optional<std::size_t> part)
 {
     if (chosen.empty()) return reject("Select nodes first.");
     if (property==NodeProperty::Sprite) return clearArtwork(chosen);
     auto nodes=list(chosen);
     if (!nodes) return std::unexpected(nodes.error());
-    for (int i : chosen) (**nodes)[std::size_t(i)].erase(animation::nodePropertyName(property));
+    const char* name=animation::nodePropertyName(property);
+    const auto normal=defaultOf(property);
+    if (part && (!vector(property) || *part>1)) return reject("Choose a property of a node.");
+    for (int i : chosen) {
+        Json& entry=(**nodes)[std::size_t(i)];
+        if (part && member(entry,name)) {
+            patch(entry[name],2,*part,normal[*part]);
+            if (entry[name]!=normal) continue;
+        }
+        entry.erase(name);
+    }
     return {};
 }
 // The drawn sequence is by draw order, then by declaration. The node has to come directly past its

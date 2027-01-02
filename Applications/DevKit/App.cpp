@@ -497,10 +497,11 @@ private:
             if (done) finish(closeProject());
             return;
         }
-        if (mode_ == "--test-sheet" || mode_ == "--test-animation") {
+        if (mode_ == "--test-sheet" || mode_ == "--test-animation" || mode_ == "--test-rig") {
             if (++ticks_ == 1 && !createTestProject()) return finish(false);
             bool done = false;
-            if (ticks_ > 100 || !(mode_ == "--test-sheet" ? desk_->sheetSmoke(stage_,done) : desk_->animationSmoke(stage_,done))) {
+            if (ticks_ > 100 || !(mode_ == "--test-sheet" ? desk_->sheetSmoke(stage_,done) :
+                                  mode_ == "--test-rig" ? desk_->rigSmoke(stage_,done) : desk_->animationSmoke(stage_,done))) {
                 std::fprintf(stderr,"Workflow %s failed at stage %d\n",utf8(mode_).c_str(),stage_);
                 exitCode_ = 1;
                 timer_.Stop();

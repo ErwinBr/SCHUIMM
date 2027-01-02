@@ -14,7 +14,6 @@ constexpr float marginPixels = 24, handlePixels = 4, grabPixels = 7;
 constexpr Vec2 bottomCentre{.5f,1};
 std::string number(float value) { return utf8(wxString::Format("%g",double(value))); }
 int nearest(float value) { return int(std::lround(std::clamp(value,-1e6f,1e6f))); }
-std::string counted(std::size_t n, const char* one, const char* many) { return std::to_string(n)+" "+(n==1 ? one : many); }
 wxString lengthOf(const ClipView& clip)
 {
     return text(counted(clip.length,"timeline frame","timeline frames")+(clip.fps ? ", "+secondsText(clip.length,*clip.fps) : ""));
@@ -1189,7 +1188,7 @@ void AnimationPanel::removeEntry()
         const auto name=entry->name;
         std::string replacement;
         if (entry->uses) {
-            const auto chosen=askReplacement(this,view_,*entry);
+            const auto chosen=askReplacement(this,exposureWords,view_.aliases,*entry);
             if (!chosen) return;
             replacement=*chosen;
         }
@@ -1200,20 +1199,11 @@ void AnimationPanel::removeEntry()
 void AnimationPanel::addSheet(std::string sheet)
 {
     if (!canModifyEntries()) return;
-    if (sheet.empty()) {
-        const auto choices=owner_.choices(Kind::Sheet);
-        if (choices.empty()) { warn("This project has no spritesheets yet. Create one with New Resource first."); return; }
-        const auto picked=pickResource(this,choices,"Add Spritesheet");
-        if (!picked) return;
-        sheet=*picked;
-    }
-    const auto used=std::ranges::find(view_.aliases,sheet,&ArtworkAlias::path);
-    if (used!=view_.aliases.end() && wxMessageBox("This animation already uses this spritesheet as "+text(used->name)+
-            ". Add it again under another name?",clipWords.title,wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION,this)!=wxYES) {
-        choose({used->key});
-        return;
-    }
-    const auto name=freeAlias(view_,sheet);
+    const auto wanted=askSheet(this,owner_,exposureWords,view_.aliases,sheet);
+    if (!wanted) return;
+    if (!wanted->existing.empty()) { choose({wanted->existing}); return; }
+    sheet=wanted->path;
+    const auto name=freeAlias(view_.aliases,sheet);
     apply([&](AnimationEdit& edit) { return edit.addAlias(name,sheet); },Keys{std::string(animationAliases)+"/"+name});
 }
 void AnimationPanel::replaceSheet()

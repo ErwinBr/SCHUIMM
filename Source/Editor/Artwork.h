@@ -150,6 +150,7 @@ bool mayUseSheet(const json::Json& part,const std::string& name);
 bool usesSheet(const json::Json& entry,const std::string& name);
 Status setPivot(json::Json& entry,std::optional<float> x,std::optional<float> y);
 std::string aliasFrom(const std::string& sheet); // An identifier made from a file name.
+std::string freeAlias(const std::vector<ArtworkAlias>& taken,const std::string& sheet); // The same, unused.
 Extent2D imageSize(const Session&,const std::string& image); // Empty when it cannot be read.
 // Runtime decoders with the editor's unsaved spritesheets.
 using SheetSource=std::function<Result<std::shared_ptr<const animation::SpriteSheet>>(const AssetPath&)>;

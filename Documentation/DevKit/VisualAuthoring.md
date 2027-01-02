@@ -1,6 +1,6 @@
 # Visual authoring in the DevKit
 
-Design supports [rooms](#compose-a-room), [interfaces](#compose-an-interface), [actors and items](#configure-actors-and-inventory-items) [media](#inspect-media), [spritesheets](Spritesheets.md) and [animations](Animations.md). Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
+Design supports [rooms](#compose-a-room), [interfaces](#compose-an-interface), [actors and items](#configure-actors-and-inventory-items) [media](#inspect-media), [spritesheets](Spritesheets.md), [animations](Animations.md) and [rigs](Rigs.md). Open a room under **Rooms** in Project Explorer. A bare project gives you an empty room. A Starter Adventure includes artwork, animation and an actor you can place immediately.
 
 ## Compose a room
 

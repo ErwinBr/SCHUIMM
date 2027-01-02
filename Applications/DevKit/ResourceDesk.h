@@ -2,6 +2,7 @@
 #include "DocumentPage.h"
 #include "Editor/Animations.h"
 #include "Editor/Build.h"
+#include "Editor/Rigs.h"
 #include <wx/fswatcher.h>
 #include <wx/notebook.h>
 #include <wx/srchctrl.h>
@@ -27,6 +28,7 @@ public:
     bool designSmoke(int& stage, bool failure, bool& done);
     bool sheetSmoke(int& stage, bool& done);
     bool animationSmoke(int& stage, bool& done);
+    bool rigSmoke(int& stage, bool& done);
     bool buildSmoke(int& stage, bool actor, bool compileOnly, bool& done);
     bool command(int id);
     bool release();

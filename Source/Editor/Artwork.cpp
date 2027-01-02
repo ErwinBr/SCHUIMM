@@ -139,6 +139,10 @@ std::string aliasFrom(const std::string& sheet)
     for (char& c : name) if (!json::isValidIdentifier("_"+std::string(1,c))) c='_';
     return name.empty() ? "sheet" : json::isValidIdentifier(name) ? name : "_"+name;
 }
+std::string freeAlias(const std::vector<ArtworkAlias>& taken,const std::string& sheet)
+{
+    return freeName(aliasFrom(sheet),[&](const auto& name){return std::ranges::contains(taken,name,&ArtworkAlias::name);});
+}
 
 // --- Projection -----------------------------------------------------------------------------
 void ArtworkProjector::add(const std::string& key,const std::string& scope,const std::string& id,std::string message,bool artwork)

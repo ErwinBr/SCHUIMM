@@ -250,7 +250,7 @@ SCHUIMM_TEST(Animations_ExplorerRows)
     const auto clip=tree.find("/clips/walk"),alias=tree.find("/spritesheets/face");
     CHECK(clip->kind==NodeKind::AnimationClip && clip->renameable() && clip->deletable() && clip->parent.empty());
     CHECK(alias->kind==NodeKind::AnimationAlias && alias->renameable() && alias->deletable() && alias->parent=="/spritesheets");
-    CHECK(freeAlias(t.view(),bodySheet)=="body_2" && freeAlias(t.view(),"Art/Big Cat.sprites.json")=="Big_Cat");
+    CHECK(freeAlias(t.view().aliases,bodySheet)=="body_2" && freeAlias(t.view().aliases,"Art/Big Cat.sprites.json")=="Big_Cat");
     // A problem marks the clip and the spritesheet it belongs to, and nothing else.
     auto root=t.json();
     root["clips"]["walk"]["frames"][0]["hold"]=0;

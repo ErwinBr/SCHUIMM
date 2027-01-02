@@ -3,7 +3,6 @@
 #include "Editor/Resources.h"
 #include "Resource/ResourceName.h"
 #include <wx/checkbox.h>
-#include <wx/choicdlg.h>
 #include <wx/combobox.h>
 #include <wx/msgdlg.h>
 
@@ -55,25 +54,6 @@ std::optional<NewClip> askClip(wxWindow* parent, const Animation& view)
     name->SelectAll();
     if (dialog.ShowModal()!=wxID_OK || !read()) return {};
     return result;
-}
-
-std::optional<std::string> askReplacement(wxWindow* parent, const Animation& view, const ArtworkAlias& alias)
-{
-    wxArrayString names, paths;
-    for (const auto& other : view.aliases) if (other.name!=alias.name) {
-        names.Add(text(other.name));
-        paths.Add(text(other.name+"   "+other.path));
-    }
-    const auto used=alias.uses==1 ? wxString("One exposure uses ") : wxString::Format("%zu exposures use ",alias.uses);
-    if (names.empty()) {
-        wxMessageBox(used+text(alias.name)+". Add the spritesheet that replaces it first, or remove these exposures.","Remove Spritesheet",
-                     wxOK | wxICON_WARNING,parent);
-        return {};
-    }
-    const int chosen=wxGetSingleChoiceIndex(used+text(alias.name)+". Choose the spritesheet that replaces it.\n"
-        "It must have sprites with the same names.","Remove Spritesheet",paths,parent);
-    if (chosen<0) return {};
-    return utf8(names[std::size_t(chosen)]);
 }
 
 std::optional<NewEvent> askEvent(wxWindow* parent, const Animation& view, const EventRules& rules, NewEvent initial, bool rename)

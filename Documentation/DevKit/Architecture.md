@@ -154,7 +154,11 @@ VisualPanel owns the temporary sample and playback options. The existing texture
 
 `previewRig` turns the projection into a runtime `Rig` for `Pose::evaluate`. For a correct rig it equals the result of the decoder. Otherwise it leaves out the nodes whose place is unknown, with everything below them. The editor has no transformation mathematics of its own.
 
-`RigEdit` holds one authored change. Nodes never change places in the file, because their order decides between equal draw orders. New nodes and copies come at the end. Reparenting writes the parent and nothing else. `bringForward` and `sendBackward` move a node past its neighbour in the drawing order and change as few draw orders as possible. Deleting a node with children needs a decision about them. `renamed()` and `removed()` tell which names keyframe clips may miss. No command in the DevKit uses it yet.
+`RigEdit` holds one authored change. Nodes never change places in the file, because their order decides between equal draw orders. New nodes and copies come at the end. Reparenting writes the parent and nothing else. `bringForward` and `sendBackward` move a node past its neighbour in the drawing order and change as few draw orders as possible. Deleting a node with children needs a decision about them. `renamed()` and `removed()` tell which names keyframe clips may miss.
+
+`rigTree` has the rows of Project Explorer. Nodes are numbered by their place in the file, so `followRig` tells where each row is after the text changed. A node follows its name, or its place when it is the only one with another name. The selection and the open branches use it. Undo and redo bring back the selection that was made in the same text.
+
+[RigPanel](../../Applications/DevKit/RigPanel.h) is the design view. It has the commands and Properties, and no canvas yet. It calls `RigEdit::commit` without a `ClipResolution`, so a change that needs a decision about a clip is refused and the message names the clip. An unfinished rig is reported in Problems as information, next to the error of the runtime decoder. The questions about spritesheets are shared with the animation editor ([ArtworkDialog](../../Applications/DevKit/ArtworkDialog.h)).
 
 ### Keyframe clips of a rig
 

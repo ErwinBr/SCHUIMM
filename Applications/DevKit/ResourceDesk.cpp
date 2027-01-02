@@ -4,6 +4,7 @@
 #include "SheetDialogs.h"
 #include "VisualPanel.h"
 #include "Properties.h"
+#include "RigDialogs.h"
 #include <wx/choicdlg.h>
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
@@ -960,6 +961,10 @@ void ResourceDesk::operation(int id)
             contents=*initial;
         } else if (kind == Kind::Animation) {
             auto initial=createAnimation(this);
+            if (!initial) return;
+            contents=*initial;
+        } else if (kind == Kind::Rig) {
+            auto initial=createRig(this);
             if (!initial) return;
             contents=*initial;
         } else if (kind != Kind::Script) {

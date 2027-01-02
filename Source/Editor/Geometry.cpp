@@ -137,12 +137,13 @@ bool RoomNode::deletable() const
     return kind==NodeKind::Element || kind==NodeKind::Geometry || kind==NodeKind::Light ||
            kind==NodeKind::Linear || kind==NodeKind::Texture || kind==NodeKind::Point || kind==NodeKind::ScalePoint ||
            kind==NodeKind::SheetPage || kind==NodeKind::SheetGrid || kind==NodeKind::SheetCell || kind==NodeKind::SheetSprite ||
-           kind==NodeKind::AnimationClip || kind==NodeKind::AnimationAlias;
+           kind==NodeKind::AnimationClip || kind==NodeKind::AnimationAlias || kind==NodeKind::RigNode || kind==NodeKind::RigAlias;
 }
 bool RoomNode::renameable() const
 {
     return kind==NodeKind::Light || kind==NodeKind::Element || kind==NodeKind::SheetPage || kind==NodeKind::SheetCell ||
-           kind==NodeKind::SheetSprite || kind==NodeKind::AnimationClip || kind==NodeKind::AnimationAlias;
+           kind==NodeKind::SheetSprite || kind==NodeKind::AnimationClip || kind==NodeKind::AnimationAlias ||
+           kind==NodeKind::RigNode || kind==NodeKind::RigAlias;
 }
 std::string pointKey(const std::string& parent,std::size_t index)
 {

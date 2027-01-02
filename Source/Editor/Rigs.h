@@ -37,6 +37,12 @@ struct RigView {
 };
 inline constexpr auto rigNodes="/nodes";
 std::string nodeKey(int index);
+// Explorer rows: the spritesheets by alias, then the hierarchy.
+RoomTree rigTree(const RigView&);
+// Where the rows of a rig are after its text changed, by edits, undo or in another program: old key ->
+// new key. Nodes follow their name, or their place when only one of them has another name. What is not
+// in here is gone.
+std::map<std::string,std::string> followRig(const RoomTree& before,const RoomTree& after);
 RigView readRig(const Session&,const std::string& path,SheetStore&);
 // What the game makes of `text`, with the editor's unsaved spritesheets.
 Result<animation::Rig> decodeRigSource(const Session&,const std::string& path,std::string_view text);
@@ -73,7 +79,9 @@ public:
 
     // Any rest value but the sprite, as JSON. `part`: one component of the position or scale.
     Status set(const Indices&,animation::NodeProperty,const json::Json& value,std::optional<std::size_t> part={});
-    Status reset(const Indices&,animation::NodeProperty); // To the default, by leaving it out.
+    // To the default, by leaving it out. One component goes back on its own, and the property goes when the
+    // other one is the default too.
+    Status reset(const Indices&,animation::NodeProperty,std::optional<std::size_t> part={});
     // One place in the drawing order, past the next node with artwork. Changes as few nodes as possible and
     // returns how many. Nothing happens at the end.
     Result<int> bringForward(int node) { return arrange(node,true); }
