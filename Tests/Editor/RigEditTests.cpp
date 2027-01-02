@@ -162,6 +162,14 @@ SCHUIMM_TEST(Rigs_ShowWhatTheGameShows)
         mine.evaluate(preview.rig,{});
         game.evaluate(*rig,{});
         CHECK(std::ranges::equal(mine.drawOrder(),game.drawOrder()) && mine.bounds()==game.bounds());
+        const RigScene scene(view);
+        REQUIRE(scene.parts().size()==game.drawOrder().size());
+        for (std::size_t k=0;k<scene.parts().size();++k) {
+            const auto& part=scene.parts()[k];
+            const auto i=game.drawOrder()[k];
+            CHECK(part.node==int(i) && *part.sprite==*rig->nodes[i].restSprite && part.transform==game.spriteTransform(i) &&
+                  part.opacity==game.nodes()[i].opacity && part.tint==game.nodes()[i].tint);
+        }
         for (std::size_t i=0;i<rig->nodes.size();++i) CHECK(preview.nodes[i]==int(i) && mine.nodes()[i].world==game.nodes()[i].world && mine.nodes()[i].valid==game.nodes()[i].valid);
     };
     agree();
@@ -191,6 +199,80 @@ SCHUIMM_TEST(Rigs_ShowWhatTheGameShows)
         t.set(Json{{"version",1},{"spritesheets",{{"p",sheetPath}}},{"nodes",nodes}}.dump());
         agree();
     }
+}
+
+SCHUIMM_TEST(Rigs_Canvas)
+{
+    // 0 root, 1 arm, 2 torso, 3 head, 4 hat, 5 leg
+    Puppet t(R"({"version":1,"spritesheets":{"p":"Actors/Puppet/puppet.sprites.json"},"nodes":[
+        {"name":"root"},
+        {"name":"arm","parent":"torso","position":[4,-8],"rotation":90,"draw_order":-1,"sprite":{"image":"Art/small.png","pivot":[0,0]}},
+        {"name":"torso","parent":"root","scale":[2,1],"opacity":0.5,"tint":"#FF8000","sprite":{"image":"Art/small.png","pivot":[3,6]}},
+        {"name":"head","parent":"torso","position":[0,-20],"rotation":45,"opacity":0.5,"sprite":{"image":"Art/small.png","pivot":[3,3]}},
+        {"name":"hat","parent":"head","visible":false,"sprite":{"image":"Art/small.png"}},
+        {"name":"leg","position":[40,0],"scale":[0,1],"sprite":{"image":"Art/small.png"}}]})");
+    using Order=std::vector<int>;
+    RigScene scene(t.view());
+    auto parts=[&] { Order out; for (const auto& part : scene.parts()) out.push_back(part.node); return out; };
+    CHECK(parts()==(Order{1,2,3,5}));
+    CHECK(scene.parts()[2].opacity==.25f && scene.parts()[2].tint==scene.parts()[1].tint && scene.parts()[1].tint[2]==0);
+    CHECK(scene.origin(1)==(Vec2{8,-8}) && scene.origin(0)==Vec2{} && !scene.origin(6) && !scene.origin(-1));
+    // A quarter turn is exact, and the parent is twice as wide.
+    CHECK(scene.outline(1)==(std::array<Vec2,4>{Vec2{8,-8},Vec2{8,-2},Vec2{-4,-2},Vec2{-4,-8}}));
+    CHECK(scene.outline(4) && !scene.outline(0));
+    CHECK(scene.absence(1).empty() && scene.absence(0).empty() && scene.absence(4)=="Not visible in the game." && scene.absence(5).contains("scale of 0"));
+    const auto all=scene.bounds();
+    CHECK(all.x<-8 && all.y<-22 && all.x+all.width==40 && all.y+all.height==6);
+
+    RigScene::Filter filter;
+    filter.origins=false;
+    // Front to back, through the real transforms: the corner of a sheared head is not part of it.
+    CHECK(scene.pick({1,-3},filter)==(Order{2,1}) && scene.pick({0,-20},filter)==(Order{3}) && scene.pick({5.5f,-23.5f},filter).empty());
+    CHECK(scene.pick({40,3},filter).empty() && scene.pick({500,500},filter).empty());
+    filter.skipped={2};
+    CHECK(scene.pick({1,-3},filter)==(Order{1}));
+    filter.skipped.clear();
+    std::vector<Vec2> asked;
+    filter.solid=[&](const auto& sprite,Vec2 p) { asked.push_back(p); return sprite.pivot.y!=6; };
+    CHECK(scene.pick({1,-3},filter)==(Order{1}) && asked.front()==(Vec2{3.5f,3}));
+    filter.solid={};
+    // Nodes: the nearest one, and first what has no artwork when they are in one place.
+    filter.origins=true;
+    filter.reach=2;
+    CHECK(scene.pick({0,1},filter)==(Order{0,2}) && scene.pick({39,0},filter)==(Order{5}));
+    CHECK(scene.pick({0,-20.5f},filter)==(Order{4,3})); // The hat is not visible, but its node can be reached.
+    filter.skipped={0,4};
+    CHECK(scene.pick({0,1},filter)==(Order{2}));
+    filter.skipped.clear();
+    CHECK(scene.within({30,-5},{50,5},filter)==Indices{5} && scene.within({50,5},{30,-5},filter)==Indices{5});
+    CHECK(scene.within({-100,-100},{100,100},filter)==(Indices{0,1,2,3,4,5}));
+    filter.origins=false;
+    CHECK(scene.within({5,-24},{9,-23},filter).empty() && scene.within({-100,-100},{100,100},filter)==(Indices{1,2,3}));
+
+    // What stands in the way of one node does not hide the others.
+    auto next=t.json();
+    next["nodes"][3]["parent"]="neck";
+    next["nodes"][2]["visible"]=false;
+    next["nodes"][5]["scale"]=Json::array({1000,1000});
+    next["nodes"][5]["position"]=Json::array({1048576,0});
+    t.set(next.dump());
+    scene=RigScene(t.view()); // Parts still point into its own rig.
+    CHECK(parts().empty() && !scene.origin(3) && !scene.origin(4) && scene.origin(2) && scene.origin(5));
+    CHECK(scene.absence(3).contains("repaired") && scene.absence(4).contains("repaired") && scene.absence(5).contains("far away"));
+    CHECK(scene.absence(1)=="Not visible in the game, because of torso.");
+    next["nodes"][2].erase("visible");
+    t.set(next.dump());
+    scene=RigScene(t.view());
+    CHECK(parts()==(Order{1,2}) && scene.parts()[0].sprite->image.string()=="Art/small.png");
+    CHECK(RigScene{}.parts().empty() && RigScene{}.bounds()==RectF{} && !RigScene{}.outline(0));
+
+    Indices marked;
+    toggleMark(marked,{1,2});
+    CHECK(markOf(marked,{1,2})==1 && markOf(marked,{1,2,3})==2 && markOf(marked,{3})==0 && markOf(marked,{})==0);
+    toggleMark(marked,{1,2,3});
+    CHECK(marked==(Indices{1,2,3}));
+    toggleMark(marked,{1,2,3});
+    CHECK(marked.empty());
 }
 
 // The rig of the demo, which has many clips, in the DevKit and in the game.

@@ -74,12 +74,13 @@ std::array<Vec2,4> Element::corners() const
     const auto t = artworkTransform();
     return {t.apply(offset), t.apply(offset+Vec2{size.x,0}), t.apply(offset+size), t.apply(offset+Vec2{0,size.y})};
 }
-bool Element::intersects(Vec2 a, Vec2 b) const
+bool Element::intersects(Vec2 a, Vec2 b) const { return quadIntersects(corners(),a,b); }
+bool quadIntersects(const std::array<Vec2,4>& quad, Vec2 a, Vec2 b)
 {
-    const auto quad = corners();
     const std::array<Vec2,4> box{a, {a.x,b.y}, b, {b.x,a.y}};
-    // Separating axes of the two rectangles.
-    for (auto axis : {Vec2{1,0}, Vec2{0,1}, quad[1]-quad[0], quad[3]-quad[0]}) {
+    // Separating axes: the normals of the sides. A sheared side is not the normal of the other one.
+    auto normal = [](Vec2 side) { return Vec2{-side.y,side.x}; };
+    for (auto axis : {Vec2{1,0}, Vec2{0,1}, normal(quad[1]-quad[0]), normal(quad[3]-quad[0])}) {
         auto project = [axis](Vec2 p) { return dot(axis,p); };
         auto q = std::ranges::minmax(quad, {}, project);
         auto r = std::ranges::minmax(box, {}, project);

@@ -77,7 +77,7 @@ bool RigPanel::smoke(int& stage)
         const auto* node=view_.named(of);
         return node && node->above ? view_.nodes[std::size_t(*node->above)].name : std::string{};
     };
-    if (view_.incomplete.empty() || hint_->GetLabelText()!=text(view_.incomplete)) return failure(__LINE__);
+    if (view_.incomplete.empty() || status_->GetLabelText()!=text(view_.incomplete)) return failure(__LINE__);
     Answers answers;
     // The first node is called root, and every name has a suggestion.
     if (!action("Add Root Node...") || answers.suggested!="root" || name()!="root") return failure(__LINE__);
@@ -125,6 +125,144 @@ bool RigPanel::smoke(int& stage)
     if (!action("Remove...") || answers.title!="Remove Spritesheet" || !answers.message.Contains("2 nodes") || view_.aliases.size()!=1) return failure(__LINE__);
     if (!treeKey(WXK_F2,false) || !selectAll() || chosen().size()!=4 || !actions_->reachable()) return failure(__LINE__);
     if (!decodeRigSource(owner_,doc_->path,doc_->text)) return failure(__LINE__);
+    ++stage;
+    return true;
+}
+
+// Real pointer events on the drawn canvas. 0 root, 1 torso, 2 head, 3 hat. Only torso and head have artwork.
+bool RigPanel::smokeCanvas(int& stage)
+{
+    auto failure=[&](int at) {
+        std::fprintf(stderr,"Rig canvas failed at line %d, %s, %s, %zu drawn\n",at,utf8(status_->GetLabel()).c_str(),primary_.c_str(),drawn_);
+        return false;
+    };
+    if (failed_) return failure(__LINE__);
+    verifyCanvasFrame(*canvas_);
+    auto at=[&](const char* name) { const auto* node=view_.named(name); return node ? node->index : -1; };
+    if (view_.nodes[2].rest.position==Vec2{}) {
+        auto next=roomSource(doc_->text);
+        next["nodes"][2]["position"]=Json::array({0,-16});
+        next["nodes"][3]["position"]=Json::array({20,-16});
+        if (!owner_.edit(doc_->path,next.dump(2))) return failure(__LINE__);
+        sync(false);
+        choose({});
+        return true;
+    }
+    if (drawn_!=2) return true; // The image is still loading.
+    auto redraw=[&] { canvas_->Refresh(false); canvas_->Update(); verifyCanvasFrame(*canvas_); };
+    auto send=[&](wxEventType type, Vec2 point, bool command=false, bool alt=false) {
+        const auto v=camera_.view().apply(point);
+        const auto scale=canvas_->GetContentScaleFactor();
+        wxMouseEvent e(type);
+        e.SetEventObject(canvas_);
+        e.SetPosition({wxRound(double(v.x)/scale),wxRound(double(v.y)/scale)});
+        e.SetControlDown(command);
+        e.SetAltDown(alt);
+        canvas_->GetEventHandler()->ProcessEvent(e);
+    };
+    auto drag=[&](Vec2 from, Vec2 to, bool command=false, wxEventType press=wxEVT_LEFT_DOWN, wxEventType release=wxEVT_LEFT_UP) {
+        send(press,from,command);
+        send(wxEVT_MOTION,to,command);
+        send(release,to,command);
+    };
+    auto click=[&](Vec2 point, bool command=false, bool alt=false) { send(wxEVT_LEFT_DOWN,point,command,alt); send(wxEVT_LEFT_UP,point,command,alt); };
+    const auto text=doc_->text;
+    const auto revision=owner_.revision();
+    // A solid pixel of the head, and a transparent one next to it.
+    const Vec2 face{-2.5f,-23.5f}, gapInFace{1.5f,-23.5f};
+    click(face);
+    if (chosen()!=Indices{at("head")}) return failure(__LINE__);
+    click(gapInFace);
+    if (!selected_.empty()) return failure(__LINE__);
+    // A node without artwork has its mark. Two in one place take turns.
+    const Vec2 hat{20,-32};
+    click(hat);
+    if (chosen()!=Indices{at("hat")}) return failure(__LINE__);
+    click({});
+    if (chosen()!=Indices{at("root")}) return failure(__LINE__);
+    click({},false,true);
+    if (chosen()!=Indices{at("torso")}) return failure(__LINE__);
+    click(face,true);
+    if (chosen()!=Indices{at("torso"),at("head")} || primary_!=visual::nodeKey(at("head"))) return failure(__LINE__);
+    click(face,true);
+    if (chosen()!=Indices{at("torso")}) return failure(__LINE__);
+    const auto area=scene_.bounds();
+    const Vec2 low{area.x-1,area.y-1}, high{area.x+area.width+1,area.y+area.height+1};
+    drag(low,high);
+    if (chosen().size()!=4) return failure(__LINE__);
+    drag({18,-34},high+Vec2{0,-30},true); // Around nothing but the hat, which is selected already.
+    if (chosen().size()!=4) return failure(__LINE__);
+    // Without the marks only artwork is left.
+    nodes_=false;
+    drag(low,high);
+    if (chosen()!=Indices{at("torso"),at("head")}) return failure(__LINE__);
+    nodes_=true;
+    // Locked and hidden nodes are out of reach, with everything below them.
+    toggleFlag("/nodes/2",true);
+    click(face);
+    if (!selected_.empty() || flag("/nodes/3",true)!=1 || flag("/nodes/0",true)!=2 || flag("/nodes",true)!=2 || flag("/nodes/1",false)!=0 ||
+        flag("/spritesheets",true)!=-1) return failure(__LINE__);
+    select("/nodes/2");
+    if (canModifyEntries() || !treeKey(WXK_DELETE,false) || !status_->GetLabelText().Contains("Locked")) return failure(__LINE__);
+    for (const auto& command : commands()) if (command.enabled!=(command.section=="new" || command.label=="Edit Sprite")) return failure(__LINE__);
+    {
+        // Nor can it go with the node that it is attached to.
+        select("/nodes/1");
+        for (const int answer : {wxID_YES,wxID_NO}) { // Delete All and Keep Them.
+            Answers answers;
+            answers.answer=answer;
+            removeNodes();
+            if (!answers.message.Contains("head is locked") || doc_->text!=text) return failure(__LINE__);
+        }
+    }
+    toggleFlag("/nodes/2",true);
+    select("/nodes/2");
+    if (!canModifyEntries() || !locked_.empty()) return failure(__LINE__);
+    toggleFlag("/nodes/2",false);
+    redraw();
+    click(face);
+    if (drawn_!=1 || !selected_.empty()) return failure(__LINE__);
+    toggleFlag("/nodes",false);
+    redraw();
+    if (drawn_!=0 || flag("/nodes",false)!=1) return failure(__LINE__);
+    toggleFlag("/nodes",false);
+    redraw();
+    if (drawn_!=2 || !hidden_.empty()) return failure(__LINE__);
+    // The view: a drag with the middle button or the Pan tool. An edit leaves it alone.
+    if (!fit_) return failure(__LINE__);
+    const auto centre=camera_.center;
+    drag({},{5,0},false,wxEVT_MIDDLE_DOWN,wxEVT_MIDDLE_UP);
+    if (fit_ || camera_.center.x>=centre.x) return failure(__LINE__);
+    const auto panned=camera_.center;
+    tool_=Tool::Pan;
+    drag(face,face+Vec2{5,0});
+    if (camera_.center.x>=panned.x || !selected_.empty()) return failure(__LINE__);
+    tool_=Tool::Select;
+    fit_=true;
+    fitView();
+    // None of this is an edit.
+    if (doc_->text!=text || owner_.revision()!=revision) return failure(__LINE__);
+    toggleFlag("/nodes/3",true);
+    toggleFlag("/nodes/3",false);
+    choose({"/nodes/3"});
+    auto next=roomSource(text);
+    next["nodes"].erase(0);
+    next["nodes"][0].erase("parent");
+    next["nodes"][0]["position"]=Json::array({1,-1});
+    if (!owner_.edit(doc_->path,next.dump(2))) return failure(__LINE__);
+    sync(false);
+    if (locked_!=Indices{2} || hidden_!=Indices{2} || camera_.center!=centre || !owner_.undo()) return failure(__LINE__);
+    sync(false);
+    if (locked_!=Indices{3} || hidden_!=Indices{3} || chosen()!=Indices{3}) return failure(__LINE__);
+    toggleFlag("/nodes",true);
+    toggleFlag("/nodes",true);
+    toggleFlag("/nodes",false);
+    toggleFlag("/nodes",false);
+    wxKeyEvent escape(wxEVT_KEY_DOWN);
+    escape.m_keyCode=WXK_ESCAPE;
+    key(escape);
+    if (!locked_.empty() || !hidden_.empty() || !selected_.empty() || !owner_.undo()) return failure(__LINE__); // The places of this test.
+    sync(false);
     ++stage;
     return true;
 }
@@ -194,6 +332,27 @@ bool ResourceDesk::rigSmoke(int& stage, bool& done)
     }
     if (!panel) return fail(__LINE__);
     if (stage==1) {
+        if (!panel->smokeCanvas(stage)) return false;
+        if (stage==1) return true;
+        refresh();
+        // The eye and the lock of a row in Project Explorer.
+        auto* tree=project_.tree;
+        const auto item=project_.rows.at({file,"/nodes/1"});
+        tree->EnsureVisible(item);
+        wxRect bounds;
+        if (!tree->GetBoundingRect(item,bounds,true) || !row("/nodes/1") || !fields_->IsEnabled()) return fail(__LINE__);
+        auto at=flags_->ScreenToClient(tree->ClientToScreen(wxPoint(0,bounds.y+bounds.height/2)));
+        for (const bool lock : {true,false}) {
+            at.x=flags_->GetClientSize().x*(lock ? 3 : 1)/4;
+            flagRows(nullptr,at,true);
+            if (panel->flag("/nodes/1",lock)!=1 || panel->flag("/nodes/1",!lock)!=0 || fields_->IsEnabled()==lock) return fail(__LINE__);
+            flagRows(nullptr,at,true);
+            if (panel->flag("/nodes/1",lock)!=0 || !fields_->IsEnabled()) return fail(__LINE__);
+        }
+        if (page->doc->modified()) return fail(__LINE__);
+        return true;
+    }
+    if (stage==2) {
         // Properties show the defaults and write only what changes.
         const auto text=page->doc->text;
         if (!row("/nodes/2")) return fail(__LINE__);
@@ -248,7 +407,7 @@ bool ResourceDesk::rigSmoke(int& stage, bool& done)
         ++stage;
         return true;
     }
-    if (stage==2) {
+    if (stage==3) {
         // A name reaches the clip that animates the node. A node that is animated cannot just go.
         const auto clip=roomSource(R"({"version":1,"fps":12,"length":6,"loop":true,"tracks":[{"node":"head","property":"rotation","keys":[{"frame":0,"value":0},{"frame":3,"value":20}]}]})");
         const Json actor{{"version",1},{"id","puppet"},{"rig",file},{"animations",{{"idle",{{"any",{{"clip",clipFile}}}}}}},{"default_animation","idle"}};

@@ -370,6 +370,111 @@ RigPreview previewRig(const RigView& view)
     return out;
 }
 
+RigScene::RigScene(const RigView& view) : places(view.nodes.size(),-1)
+{
+    auto preview=previewRig(view);
+    rig=std::move(preview.rig);
+    nodes=std::move(preview.nodes);
+    for (std::size_t i=0;i<nodes.size();++i) places[std::size_t(nodes[i])]=int(i);
+    pose.evaluate(rig,{});
+    for (const auto i : pose.drawOrder()) {
+        const auto& node=pose.nodes()[i];
+        drawn.push_back({nodes[i],node.local.sprite,pose.spriteTransform(i),node.opacity,node.tint});
+    }
+}
+const animation::EvaluatedNode* RigScene::evaluated(int node) const
+{
+    if (node<0 || std::size_t(node)>=places.size() || places[std::size_t(node)]<0) return nullptr;
+    return &pose.nodes()[std::size_t(places[std::size_t(node)])];
+}
+std::optional<Vec2> RigScene::origin(int node) const
+{
+    const auto* at=evaluated(node);
+    if (!at || !at->valid) return {};
+    return Vec2{at->world.tx,at->world.ty};
+}
+namespace {
+std::array<Vec2,4> quadOf(const animation::SpriteDefinition& sprite,const Transform2D& place)
+{
+    const float w=float(sprite.source.width),h=float(sprite.source.height);
+    return {place.apply({}),place.apply({w,0}),place.apply({w,h}),place.apply({0,h})};
+}
+} // namespace
+std::optional<std::array<Vec2,4>> RigScene::outline(int node) const
+{
+    const auto* at=evaluated(node);
+    if (!at || !at->valid || !at->local.sprite) return {};
+    return quadOf(*at->local.sprite,pose.spriteTransform(std::size_t(places[std::size_t(node)])));
+}
+std::string RigScene::absence(int node) const
+{
+    const auto* at=evaluated(node);
+    if (!at) return "Not on the canvas until its place, or that of a node above it, is repaired.";
+    if (!at->valid) return "Too large or too far away for the game.";
+    if (!at->local.sprite) return {};
+    if (!at->visible) {
+        std::optional<std::size_t> i=std::size_t(places[std::size_t(node)]);
+        while (i && pose.nodes()[*i].local.visible) i=rig.nodes[*i].parent;
+        return !i || places[std::size_t(node)]==int(*i) ? "Not visible in the game." : "Not visible in the game, because of "+rig.nodes[*i].name+".";
+    }
+    if (at->opacity<=0) return "Fully transparent.";
+    if (std::ranges::find(drawn,node,&Part::node)==drawn.end()) return "Too large or too far away for the game.";
+    return at->world.determinant()==0 ? "Without a size, because of a scale of 0." : "";
+}
+RectF RigScene::bounds() const
+{
+    Vec2 low{},high{};
+    auto include=[&](Vec2 p) {
+        low={std::min(low.x,p.x),std::min(low.y,p.y)};
+        high={std::max(high.x,p.x),std::max(high.y,p.y)};
+    };
+    for (const auto& node : pose.nodes()) if (node.valid) include({node.world.tx,node.world.ty});
+    if (const auto art=pose.bounds()) { include({art->x,art->y}); include({art->x+art->width,art->y+art->height}); }
+    return {low.x,low.y,high.x-low.x,high.y-low.y};
+}
+std::vector<int> RigScene::pick(Vec2 point,const Filter& filter) const
+{
+    struct Near { double distance; bool artwork; int depth, node; };
+    std::vector<Near> close;
+    if (filter.origins) for (const int node : nodes) if (const auto at=origin(node); at && !filter.skipped.contains(node))
+        if (const double d=length(*at-point); d<=double(filter.reach)) {
+            const auto i=std::size_t(places[std::size_t(node)]);
+            close.push_back({d,rig.nodes[i].restSprite.has_value(),-int(rig.nodes[i].depth),node});
+        }
+    // Of nodes in one place, first the one that cannot be picked by its artwork, and a child before its parent.
+    std::ranges::stable_sort(close,{},[](const Near& n) { return std::tuple(n.distance,n.artwork,n.depth); });
+    std::vector<int> out;
+    for (const auto& hit : close) out.push_back(hit.node);
+    for (auto part=drawn.rbegin();part!=drawn.rend();++part) {
+        if (filter.skipped.contains(part->node) || std::ranges::contains(out,part->node)) continue;
+        const auto back=part->transform.inverse(); // None for artwork without a size.
+        const auto p=back ? back->applyChecked(point) : std::nullopt;
+        if (!p || p->x<0 || p->y<0 || p->x>=float(part->sprite->source.width) || p->y>=float(part->sprite->source.height)) continue;
+        if (!filter.solid || filter.solid(*part->sprite,*p)) out.push_back(part->node);
+    }
+    return out;
+}
+Indices RigScene::within(Vec2 a,Vec2 b,const Filter& filter) const
+{
+    Indices out;
+    const Vec2 low{std::min(a.x,b.x),std::min(a.y,b.y)},high{std::max(a.x,b.x),std::max(a.y,b.y)};
+    for (const auto& part : drawn)
+        if (!filter.skipped.contains(part.node) && part.transform.determinant()!=0 && quadIntersects(quadOf(*part.sprite,part.transform),low,high)) out.insert(part.node);
+    if (filter.origins) for (const int node : nodes)
+        if (const auto at=origin(node); at && !filter.skipped.contains(node) && at->x>=low.x && at->x<=high.x && at->y>=low.y && at->y<=high.y) out.insert(node);
+    return out;
+}
+int markOf(const Indices& marked,const Indices& chosen)
+{
+    const auto count=std::ranges::count_if(chosen,[&](int i) { return marked.contains(i); });
+    return !count ? 0 : std::size_t(count)==chosen.size() ? 1 : 2;
+}
+void toggleMark(Indices& marked,const Indices& chosen)
+{
+    const bool clear=markOf(marked,chosen)==1;
+    for (int i : chosen) if (clear) marked.erase(i); else marked.insert(i);
+}
+
 // --- Editing --------------------------------------------------------------------------------
 RigEdit::RigEdit(const Session& s,std::shared_ptr<Document> d,std::shared_ptr<SheetStore> sheets)
     : ArtworkEdit(s,std::move(d),std::move(sheets),"Nodes")

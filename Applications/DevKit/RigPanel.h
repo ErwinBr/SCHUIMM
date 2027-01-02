@@ -1,14 +1,19 @@
 #pragma once
+#include "Canvas.h"
 #include "DesignView.h"
 #include "Editor/Rigs.h"
 #include "ToolRow.h"
 #include <map>
+#include <array>
 #include <optional>
+#include <wx/timer.h>
 
 namespace kit {
+struct Artwork;
 struct Inspector;
-// The design view of a rig. Its nodes are rows of Project Explorer and are edited in Properties. Every
-// authored change is one RigEdit. The view never touches the document.
+// The design view of a rig: its rest pose on a canvas, as the game shows it. Its nodes are rows of Project
+// Explorer and are edited in Properties. Every authored change is one RigEdit. The view never touches the
+// document. What is hidden or locked belongs to this view only. RigCanvas.cpp has the canvas.
 class RigPanel final : public DesignView {
 public:
     using Document = schuimm::editor::Document;
@@ -16,10 +21,11 @@ public:
     using Keys = visual::Keys;
     RigPanel(wxWindow* parent, Session& owner, std::shared_ptr<Document> doc,
              std::function<void()> changed, std::function<void()> picked);
+    ~RigPanel() override;
     void sync(bool readOnly) override;
-    void suspend() override {}
-    void resume() override { refresh(); }
-    void cancel() override {}
+    void suspend() override;
+    void resume() override;
+    void cancel() override;
     void select(const std::string& key, bool toggle = false) override;
     const Keys& selected() const override { return selected_; }
     std::string primary() const override { return primary_; }
@@ -29,21 +35,45 @@ public:
     ChangeField inspect(wxPropertyGrid& grid) override;
     std::uint64_t revision() const override { return generation_; }
     wxString properties() const override;
-    bool canModifyEntries() const override { return !readOnly_ && view_.readable; }
+    // Also without a canvas: the nodes stay in Project Explorer.
+    bool canModifyEntries() const override { return editable() && !visual::markOf(locked_,chosen()); }
+    int flag(const std::string& key, bool lock) const override;
+    void toggleFlag(const std::string& key, bool lock) override;
     bool describesResource() const override { return true; }
     bool ownsFocus() const override;
     bool selectAll() override;
     void menu(wxMenu& target, std::string group = {}) override;
     bool drop(const std::string& path, wxPoint screen, std::uint64_t revision) override;
     std::vector<schuimm::editor::Problem> diagnostics() const override;
-    bool unavailable() const override { return false; }
+    bool unavailable() const override { return failed_; }
     // Native smoke test.
     Commands commands(); // For the selection.
     bool smoke(int& stage);
+    bool smokeCanvas(int& stage);
 private:
     using Indices = visual::Indices;
     using Json = schuimm::json::Json;
+    using Vec2 = schuimm::Vec2;
     struct Selection { Keys keys; std::string primary; };
+    enum class Tool { Select, Pan };
+    enum class Drag { None, Pan, Marquee };
+    bool editable() const { return !readOnly_ && view_.readable; } // Whatever is selected.
+    Indices flagged(const std::string& key) const; // The nodes that the eye and lock of a row are about.
+
+    void controls();
+    void bindInput();
+    void onShow(wxShowEvent& event);
+    void layoutRows();
+    float dip(float value) const;
+    void fitView();
+    schuimm::Status draw(schuimm::Renderer2D& r);
+    visual::RigScene::Filter filter() const; // What the pointer can reach.
+    void down(wxMouseEvent& event);
+    void motion(wxMouseEvent& event);
+    void up();
+    void key(wxKeyEvent& event);
+    wxString artworkNote(const visual::RigNodeView& node) const;
+    void artworkProblems(const std::function<void(const std::string&)>& add) const;
     void refresh();
     void showStatus();
     wxString describe(const std::string& key) const;
@@ -77,19 +107,38 @@ private:
     bool changeArtwork(const visual::RigNodeView& node, const std::string& name, const Json& value);
     void warn(const std::string& message);
 
+    std::shared_ptr<Artwork> art_;
     Session& owner_;
     std::shared_ptr<Document> doc_;
     std::function<void()> changed_, picked_;
     std::shared_ptr<visual::SheetStore> sheets_;
     visual::RigView view_;
+    visual::RigScene scene_;
     visual::RoomTree tree_;
     Keys selected_;
     std::string primary_; // The one that was selected last.
     std::map<std::uint64_t,Selection> past_; // By the text that it was made in, so that undo brings it back.
+    Indices hidden_, locked_; // Nodes, in this view only.
     std::map<std::string,std::uint64_t> inputs_;
     std::uint64_t shown_ = 0, synced_ = 0, generation_ = 0;
     bool readOnly_ = false, applying_ = false;
-    wxStaticText *hint_ = nullptr, *status_ = nullptr;
+
+    visual::Viewport camera_;
+    bool fit_ = true, origin_ = true, nodes_ = true, failed_ = false, suspended_ = false;
+    std::string failure_;
+    Tool tool_ = Tool::Select;
+    Drag drag_ = Drag::None;
+    bool additive_ = false;
+    Vec2 grabbed_{}, start_{}, pointer_{}; // On the canvas, and in the rig.
+    std::size_t drawn_ = 0;                // Parts that reached the canvas. For the smoke test.
+
+    wxWindow* canvas_ = nullptr;
+    wxStaticText* status_ = nullptr;
+    wxBoxSizer* bar_ = nullptr;
+    wxButton* moreView_ = nullptr;
+    std::array<wxBitmapToggleButton*,2> tools_{};
+    wxToggleButton *originButton_ = nullptr, *nodesButton_ = nullptr;
+    wxTimer poll_{this};
     std::unique_ptr<ActionRow> actions_;
 };
 } // namespace kit

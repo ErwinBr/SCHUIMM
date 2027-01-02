@@ -1,6 +1,6 @@
 # Rig editor
 
-A rig (`.rig.json`) is a puppet made of nodes. Each node has a place relative to its parent, and can show a sprite. Keyframe clips move the nodes by their name. Open a rig from Project Explorer to edit it in Design. The editor is part of [Milestone 8](Milestone8.md) and not finished: nodes are edited in Project Explorer and Properties. The canvas follows. The [format](../Architecture/Rigs.md) has the details of every value.
+A rig (`.rig.json`) is a puppet made of nodes. Each node has a place relative to its parent, and can show a sprite. Keyframe clips move the nodes by their name. Open a rig from Project Explorer to edit it in Design. The editor is part of [Milestone 8](Milestone8.md) and not finished: the canvas shows and selects nodes, and they are changed in Project Explorer and Properties. Moving, rotating and scaling them on the canvas follows. The [format](../Architecture/Rigs.md) has the details of every value.
 
 ## Create a rig
 
@@ -8,6 +8,25 @@ A rig (`.rig.json`) is a puppet made of nodes. Each node has a place relative to
 2. Add a first node named `root`, or continue without one.
 
 A rig without nodes is unfinished: you can edit, save and reopen it. Problems and Properties tell what is missing. Building a game that uses it requires a finished rig.
+
+## The canvas
+
+The canvas shows the rest pose: the rig as the game draws it while no clip moves it.
+
+| To | Do this |
+| --- | --- |
+| Select a node | Click its artwork or its mark, a small diamond at the point where it is attached. A selected node has a solid mark and an outline. |
+| Reach what lies behind | Alt/Option-click again, or select it in Project Explorer. Transparent pixels of artwork are not clickable. |
+| Select several nodes | Cmd/Ctrl-click them, or drag a rectangle from an empty place. Cmd/Ctrl-drag adds to the selection. Cmd/Ctrl-A selects all. |
+| Select nothing | Click an empty place or press Escape. |
+| Move the view | Zoom with the mouse wheel or by pinching, drag with the middle button or use the **Pan** tool. **Fit** shows the whole rig. |
+| Hide the marks | Turn off **Nodes**. Lines connect each node with its parent. |
+| Find the position of the actor | The red cross of **Origin**. |
+| Get a node out of the way | In Project Explorer, click its eye to hide it or its padlock to lock it, with everything below it. A dash means that some nodes below it are hidden or locked. The icons on **Nodes** are for all of them. |
+
+A hidden node is not drawn. A hidden or locked node cannot be clicked on the canvas, and a locked one cannot be changed or deleted. Select it in Project Explorer to see its values. This belongs to the open tab: it is not saved, has no undo step and changes nothing in the game. To hide a node in the game, use **Visible** in Properties.
+
+The line below the canvas tells why a selected node cannot be seen, for example because its scale is 0. When a part of the rig needs repair, that node and everything below it are left out and the rest stays visible.
 
 ## Nodes
 

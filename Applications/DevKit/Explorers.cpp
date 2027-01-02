@@ -269,7 +269,7 @@ void ResourceDesk::flagRows(wxDC* dc, wxPoint point, bool click)
         const auto& key = row->target.property;
         const auto group = key.starts_with(visual::walks) ? visual::walks : key.substr(0,key.find('/',1));
         if (group != "/layers" && group != "/actors" && group != "/objects" &&
-            group != visual::regions && group != visual::walks) continue;
+            group != visual::regions && group != visual::walks && group != visual::rigNodes) continue;
         if (key == group && !tree->ItemHasChildren(item)) continue;
         if (key!=group && key.find('/',group.size()+1)!=std::string::npos) continue;
         DesignView* visual = nullptr;

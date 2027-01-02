@@ -158,7 +158,11 @@ VisualPanel owns the temporary sample and playback options. The existing texture
 
 `rigTree` has the rows of Project Explorer. Nodes are numbered by their place in the file, so `followRig` tells where each row is after the text changed. A node follows its name, or its place when it is the only one with another name. The selection and the open branches use it. Undo and redo bring back the selection that was made in the same text.
 
-[RigPanel](../../Applications/DevKit/RigPanel.h) is the design view. It has the commands and Properties, and no canvas yet. It calls `RigEdit::commit` without a `ClipResolution`, so a change that needs a decision about a clip is refused and the message names the clip. An unfinished rig is reported in Problems as information, next to the error of the runtime decoder. The questions about spritesheets are shared with the animation editor ([ArtworkDialog](../../Applications/DevKit/ArtworkDialog.h)).
+[RigPanel](../../Applications/DevKit/RigPanel.h) is the design view, with its canvas in [RigCanvas.cpp](../../Applications/DevKit/RigCanvas.cpp). `RigScene` is what the canvas shows: `previewRig` evaluated by the runtime's `Pose`, with drawing order, transforms, opacity and tint taken from it. It also measures and picks. Picking maps the point back with the checked inverse of each transform, so artwork without a size is never hit, and asks the canvas whether a pixel is solid. Without a working canvas the nodes can still be edited.
+
+The eye and padlock are marks on node numbers in the panel (`markOf`, `toggleMark`). They follow their nodes with `followRig`, and never reach the document. A locked node refuses commands and Properties through `canModifyEntries`.
+
+The panel calls `RigEdit::commit` without a `ClipResolution`, so a change that needs a decision about a clip is refused and the message names the clip. An unfinished rig is reported in Problems as information, next to the error of the runtime decoder. The questions about spritesheets are shared with the animation editor ([ArtworkDialog](../../Applications/DevKit/ArtworkDialog.h)).
 
 ### Keyframe clips of a rig
 

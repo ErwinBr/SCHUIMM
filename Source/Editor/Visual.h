@@ -77,6 +77,9 @@ struct Element {
     bool intersects(Vec2 a, Vec2 b) const;
 };
 
+// Whether a parallelogram, such as transformed artwork, touches the rectangle between two corners.
+bool quadIntersects(const std::array<Vec2,4>& quad, Vec2 a, Vec2 b);
+
 struct Collection { const char* pointer; const char* title; std::size_t limit; };
 std::span<const Collection> roomCollections();
 using Keys = std::set<std::string>;

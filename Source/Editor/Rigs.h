@@ -3,6 +3,7 @@
 #include "Editor/Artwork.h"
 #include "Editor/ClipEvents.h"
 #include "Editor/RigClips.h"
+#include <functional>
 
 namespace schuimm::editor::visual {
 // The design projection of a rig. Like Sheet and Animation, it reads whatever is usable and its keys are
@@ -55,6 +56,55 @@ struct RigPreview {
     std::vector<int> nodes; // For every node of `rig`, its index in the view.
 };
 RigPreview previewRig(const RigView&);
+
+// The rest pose on the canvas, evaluated by the runtime. Nodes are indices of the view and places are in
+// rig pixels. Nothing in here is ever written to a resource.
+class RigScene {
+public:
+    struct Part { // Artwork that the game draws.
+        int node=0;
+        const animation::SpriteDefinition* sprite=nullptr;
+        Transform2D transform; // Sprite pixels -> rig.
+        float opacity=1;
+        animation::TintColor tint=animation::whiteTintColor;
+    };
+    RigScene()=default;
+    explicit RigScene(const RigView&);
+    RigScene(const RigScene&)=delete; // Parts and the pose point into the rig.
+    RigScene& operator=(const RigScene&)=delete;
+    RigScene(RigScene&&)=default;
+    RigScene& operator=(RigScene&&)=default;
+    const std::vector<Part>& parts() const { return drawn; } // Back to front.
+    // Empty when the place is unknown or beyond the limits of the runtime.
+    std::optional<Vec2> origin(int node) const;
+    // The corners of its artwork, also while the game does not show it.
+    std::optional<std::array<Vec2,4>> outline(int node) const;
+    // Why the canvas does not show the artwork, or the place, of a node. Empty when it does.
+    std::string absence(int node) const;
+    RectF bounds() const; // Everything that is drawn, every node and the origin of the rig.
+
+    struct Filter {
+        Indices skipped;    // Hidden or locked in the editor.
+        bool origins=true;  // Whether the nodes themselves can be picked too. Artwork always can.
+        float reach=0;      // How far from its origin a node is picked.
+        // Whether a pixel of a sprite is solid. Without it, all of its rectangle is.
+        std::function<bool(const animation::SpriteDefinition&,Vec2)> solid;
+    };
+    // What is at a point, the best choice first: the nearest node, then the artwork from front to back.
+    std::vector<int> pick(Vec2 point,const Filter&) const;
+    Indices within(Vec2 a,Vec2 b,const Filter&) const; // Also what is only partly inside.
+private:
+    const animation::EvaluatedNode* evaluated(int node) const;
+    animation::Rig rig;
+    animation::Pose pose;
+    std::vector<int> nodes;  // Of the rig -> of the view.
+    std::vector<int> places; // Of the view -> of the rig, or -1.
+    std::vector<Part> drawn;
+};
+// An editor-only mark, such as hidden, on nodes and everything below them: whether none (0), all (1) or
+// some (2) of them have it. Toggling sets it everywhere, unless they all have it.
+int markOf(const Indices& marked,const Indices& nodes);
+void toggleMark(Indices& marked,const Indices& nodes);
 
 // What happens to the children of a deleted node that are not deleted themselves.
 enum class Children { Refuse, Delete, Attach }; // Attach: to the parent of the deleted node.

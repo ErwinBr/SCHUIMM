@@ -51,31 +51,6 @@ std::string writtenAt(const Json& entry, const RestField& field)
 Json plain(double n) { return n==std::floor(n) && std::abs(n)<1e15 ? Json(std::int64_t(n)) : Json(n); }
 } // namespace
 
-RigPanel::RigPanel(wxWindow* parent, Session& owner, std::shared_ptr<Document> doc,
-                   std::function<void()> changed, std::function<void()> picked)
-    : DesignView(parent), owner_(owner), doc_(std::move(doc)), changed_(std::move(changed)), picked_(std::move(picked)),
-      sheets_(std::make_shared<SheetStore>())
-{
-    auto* layout=new wxBoxSizer(wxVERTICAL);
-    actions_=std::make_unique<ActionRow>(this,[this] { refresh(); });
-    layout->Add(actions_->sizer(),0,wxEXPAND | wxBOTTOM,FromDIP(gap/2));
-    hint_=new wxStaticText(this,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE);
-    hint_->SetMinSize({-1,hint_->GetTextExtent("A").y*4}); // Also for lines that wrap in a narrow window.
-    layout->AddStretchSpacer();
-    layout->Add(hint_,0,wxEXPAND | wxALL,FromDIP(margin));
-    layout->AddStretchSpacer();
-    status_=new wxStaticText(this,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,wxST_ELLIPSIZE_END);
-    layout->Add(status_,0,wxALL | wxEXPAND,FromDIP(gap));
-    SetSizer(layout);
-    Bind(wxEVT_SIZE,[this](wxSizeEvent& event) { event.Skip(); actions_->fit(GetClientSize().x); });
-    Bind(wxEVT_CONTEXT_MENU,[this](wxContextMenuEvent&) {
-        wxMenu popup;
-        menu(popup);
-        PopupMenu(&popup);
-        refresh();
-    });
-    sync(false);
-}
 bool RigPanel::ownsFocus() const
 {
     for (const wxWindow* window=wxWindow::FindFocus();window;window=window->GetParent()) if (window==this) return true;
@@ -154,10 +129,32 @@ RigPanel::Selection RigPanel::followed(const RoomTree& next) const
     if (!out.keys.contains(out.primary)) out.primary=out.keys.empty() ? "" : *out.keys.begin();
     return out;
 }
+
+// --- Hide and lock --------------------------------------------------------------------------
+Indices RigPanel::flagged(const std::string& key) const
+{
+    if (const auto* node=view_.node(key)) return branchOf(view_,{node->index});
+    Indices all;
+    if (key==rigNodes) for (const auto& node : view_.nodes) all.insert(all.end(),node.index);
+    return all;
+}
+int RigPanel::flag(const std::string& key, bool lock) const
+{
+    const auto nodes=flagged(key);
+    return nodes.empty() ? -1 : markOf(lock ? locked_ : hidden_,nodes);
+}
+void RigPanel::toggleFlag(const std::string& key, bool lock)
+{
+    cancel();
+    toggleMark(lock ? locked_ : hidden_,flagged(key));
+    refresh();
+}
+
 void RigPanel::sync(bool readOnly)
 {
     readOnly_=readOnly || doc_->missing || doc_->conflict || !doc_->model.supported;
     const auto revision=sourceRevision(doc_->text);
+    if (revision!=shown_) cancel();
     if (revision!=shown_ || synced_!=owner_.revision()) {
         auto inputs=previewInputs(owner_,doc_->path);
         synced_=owner_.revision();
@@ -174,11 +171,23 @@ void RigPanel::sync(bool readOnly)
                 auto next=!applying_ && before!=past_.end() ? before->second : followed(tree);
                 selected_=std::move(next.keys);
                 primary_=std::move(next.primary);
+                const auto places=followRig(tree_,tree);
+                for (auto* marks : {&hidden_,&locked_}) {
+                    Indices moved;
+                    for (int i : *marks) if (const auto it=places.find(visual::nodeKey(i)); it!=places.end())
+                        if (const auto* node=view.node(it->second)) moved.insert(node->index);
+                    *marks=std::move(moved);
+                }
             }
+            scene_=RigScene(view);
             view_=std::move(view);
             tree_=std::move(tree);
             shown_=revision;
             ++generation_;
+            // An edit does not move the view, unless something would fall outside it.
+            const auto area=scene_.bounds();
+            const auto a=camera_.view().apply({area.x,area.y}),b=camera_.view().apply({area.x+area.width,area.y+area.height});
+            if (fit_ && (a.x<0 || a.y<0 || b.x>camera_.extent.x || b.y>camera_.extent.y)) fitView();
         }
     }
     refresh();
@@ -194,6 +203,10 @@ wxString RigPanel::describe(const std::string& key) const
         auto out=text(node->title())+(node->above ? "    Attached to "+text(view_.nodes[std::size_t(*node->above)].title()) : wxString());
         if (const auto below=view_.children(node->index).size()) out+=text("    "+counted(below,"child","children"));
         if (node->drawing) out+="    Shows "+text(node->ArtworkView::title());
+        if (const auto why=scene_.absence(node->index); !why.empty() && node->defect.empty()) out+="    "+text(why);
+        out+=artworkNote(*node);
+        if (hidden_.contains(node->index)) out+="    Hidden in Design.";
+        if (locked_.contains(node->index)) out+="    Locked.";
         return out+problem(node->defect);
     }
     if (key==artworkAliases) return "The spritesheets that the nodes of this rig use.";
@@ -202,13 +215,14 @@ wxString RigPanel::describe(const std::string& key) const
 void RigPanel::showStatus()
 {
     const auto count=chosen().size();
-    const auto out=!view_.readable ? wxString() : count>1 ? wxString::Format("%zu nodes",count) : describe(primary_);
+    wxString out;
+    if (failed_) out=text("Canvas unavailable. "+failure_+" The nodes can still be edited in Project Explorer and Properties.");
+    else if (!view_.readable) out="Repair this rig in JSON.";
+    else if (count>1) out=wxString::Format("%zu nodes",count);
+    else if (primary_.empty() && view_.nodes.empty())
+        out=text(view_.incomplete.empty() ? view_.issues.empty() ? "" : view_.issues.front().message : view_.incomplete);
+    else out=describe(primary_);
     if (status_->GetLabelText()!=out) status_->SetLabelText(out);
-    wxString hint;
-    if (!view_.readable) hint="Repair this rig in JSON.";
-    else if (view_.nodes.empty()) hint=text(view_.incomplete.empty() ? view_.issues.empty() ? "" : view_.issues.front().message : view_.incomplete);
-    else hint="Select nodes in Project Explorer, and change them here and in Properties.\nCmd/Ctrl-click selects several nodes.";
-    if (hint_->GetLabelText()!=hint) { hint_->SetLabelText(hint); Layout(); }
 }
 wxString RigPanel::properties() const
 {
@@ -217,11 +231,15 @@ wxString RigPanel::properties() const
 }
 void RigPanel::refresh()
 {
-    if (!status_) return;
+    if (!canvas_ || !status_) return;
+    for (std::size_t i=0;i<tools_.size();++i) tools_[i]->SetValue(tool_==Tool(i));
+    originButton_->SetValue(origin_);
+    nodesButton_->SetValue(nodes_);
     if (actions_->show(commands(),[this](const Command&) {
-            return wxString(readOnly_ ? "Document is read-only" : "Unavailable for this selection");
-        })) { actions_->fit(GetClientSize().x); Layout(); }
+            return wxString(readOnly_ ? "Document is read-only" : markOf(locked_,chosen()) ? "Unlock the node first" : "Unavailable for this selection");
+        })) layoutRows();
     showStatus();
+    canvas_->Refresh(false);
 }
 std::vector<Problem> RigPanel::diagnostics() const
 {
@@ -233,6 +251,8 @@ std::vector<Problem> RigPanel::diagnostics() const
         out.push_back(std::move(p));
     };
     for (const auto& issue : view_.issues) add(issue.message,issue.key,Severity::Error);
+    if (failed_) add(failure_,{},Severity::Warning);
+    artworkProblems([&](const std::string& message) { add(message,{},Severity::Warning); });
     // Not wrong, only not ready for the game yet.
     if (!view_.incomplete.empty()) add("Unfinished. "+view_.incomplete,{},Severity::Info);
     return out;
@@ -245,7 +265,7 @@ void RigPanel::warn(const std::string& message)
 }
 bool RigPanel::apply(const Change& change)
 {
-    if (!canModifyEntries()) return false;
+    if (!editable()) return false;
     auto next=begin();
     if (auto done=change(next); !done) { warn(done.error().message); return false; }
     if (auto done=next.commit(owner_); !done) {
@@ -280,7 +300,7 @@ bool RigPanel::place(const std::function<Result<Indices>(RigEdit&)>& change)
 }
 void RigPanel::addNode(std::optional<int> parent)
 {
-    if (!canModifyEntries()) return;
+    if (!editable()) return;
     // The name that it would get by itself. The first node is usually called root.
     auto suggestion=begin();
     const auto made=suggestion.add(parent,view_.nodes.empty() ? "root" : "");
@@ -350,6 +370,14 @@ void RigPanel::removeNodes()
         if (!wanted) return;
         rule=*wanted;
     }
+    // A locked node goes, or gets another parent, only when somebody unlocks it.
+    Indices touched;
+    if (rule==Children::Delete) touched=branchOf(view_,nodes);
+    else for (int i : nodes) for (int child : view_.children(i)) touched.insert(child);
+    for (int i : touched) if (locked_.contains(i)) {
+        warn(view_.nodes[std::size_t(i)].title()+" is locked. Unlock it in Project Explorer first.");
+        return;
+    }
     apply([&](RigEdit& next) { return next.remove(nodes,rule); });
 }
 void RigPanel::chooseSprite()
@@ -372,7 +400,7 @@ void RigPanel::openSprite()
 }
 void RigPanel::addSheet(const std::string& sheet)
 {
-    if (!canModifyEntries()) return;
+    if (!editable()) return;
     const auto wanted=askSheet(this,owner_,nodeWords,view_.aliases,sheet);
     if (!wanted) return;
     if (!wanted->existing.empty()) { choose({wanted->existing}); return; }
@@ -392,7 +420,7 @@ Commands RigPanel::commands()
     Commands out;
     const bool writable=canModifyEntries();
     auto add=[&](const wxString& label,const wxString& section,std::function<void()> run) {
-        out.push_back({label,std::move(run),writable,section});
+        out.push_back({label,std::move(run),section=="new" ? editable() : writable,section});
     };
     const auto picked=chosen();
     if (!picked.empty()) {
@@ -441,7 +469,7 @@ bool RigPanel::treeKey(int key, bool command)
 bool RigPanel::drop(const std::string& path, wxPoint screen, std::uint64_t revision)
 {
     if (!IsShownOnScreen() || !GetClientRect().Contains(ScreenToClient(screen)) || classify(path)!=Kind::Sheet) return false;
-    if (!canModifyEntries() || revision!=owner_.revision()) warn("Drop unavailable. Refresh the project and try again.");
+    if (!editable() || revision!=owner_.revision()) warn("Drop unavailable. Refresh the project and try again.");
     else addSheet(path);
     return true;
 }
@@ -576,6 +604,7 @@ bool RigPanel::changeNodes(const std::string& name, const Json& value)
 {
     const auto picked=chosen();
     if (picked.empty()) return false;
+    if (!canModifyEntries()) return true;
     const auto word=value.is_string() ? value.get<std::string>() : std::string{};
     if (const auto field=std::ranges::find(restFields,name,&RestField::name); field!=std::end(restFields)) {
         const auto part=field->part<0 ? std::optional<std::size_t>{} : std::size_t(field->part);
