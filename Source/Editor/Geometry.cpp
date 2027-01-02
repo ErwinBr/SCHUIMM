@@ -552,6 +552,8 @@ Status RoomEdit::interfaceProperty(Session& owner,const std::string& name,const 
     static const Keys fields{"id","script","position","visible","modal","persistent","order","pauseable"};
     if (classify(path)!=Kind::Interface || !root.is_object() || !fields.contains(name) || (name=="id" && value.is_null()))
         return invalid("Unsupported interface property.");
+    if (name=="id" && value.is_string() && (!root.contains("id") || root.at("id")!=value))
+        if (auto problem=entityNameProblem(value.get<std::string>()); !problem.empty()) return invalid(problem);
     Json next=root,probe={{"version",1},{"id","preview"}};
     if (value.is_null()) next.erase(name);
     else next[name]=probe[name]=value;

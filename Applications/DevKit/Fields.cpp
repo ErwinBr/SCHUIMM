@@ -1,11 +1,22 @@
 #include "Fields.h"
 #include <wx/choicdlg.h>
 #include <wx/colordlg.h>
+#include <wx/textdlg.h>
 
 namespace kit {
 void fieldWarning(wxWindow* parent, const std::string& message)
 {
     wxMessageBox(text(message),"Design",wxOK | wxICON_WARNING,parent);
+}
+std::string askIdentifier(wxWindow* parent, const wxString& label, const wxString& title, std::string initial,
+                          const std::function<std::string(const std::string&)>& problem)
+{
+    for (;;) {
+        initial = utf8(wxGetTextFromUser(label,title,text(initial),parent));
+        const auto objection = initial.empty() ? std::string{} : problem(initial);
+        if (objection.empty()) return initial;
+        wxMessageBox(text(objection),title,wxOK | wxICON_WARNING,parent);
+    }
 }
 std::string fallback(const std::string& key)
 {

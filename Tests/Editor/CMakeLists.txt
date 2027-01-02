@@ -1,4 +1,4 @@
-schuimm_add_test(EditorTests SOURCES EditorTests.cpp ResourceTests.cpp SheetTests.cpp AnimationEditTests.cpp RigEditTests.cpp BuildTests.cpp LIBRARIES Schuimm::Editor Schuimm::ResourceJson LABELS unit)
+schuimm_add_test(EditorTests SOURCES EditorTests.cpp ResourceTests.cpp SheetTests.cpp AnimationEditTests.cpp RigEditTests.cpp NameTests.cpp BuildTests.cpp LIBRARIES Schuimm::Editor Schuimm::ResourceJson Schuimm::GameBuild LABELS unit)
 target_compile_definitions(EditorTests PRIVATE
     EDITOR_TEST_ROOT="${CMAKE_CURRENT_BINARY_DIR}"
     ACTOR_ROOT="${PROJECT_SOURCE_DIR}/Applications/ActorDemo")

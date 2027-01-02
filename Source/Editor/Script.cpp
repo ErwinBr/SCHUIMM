@@ -1,11 +1,14 @@
 #include "Editor/Resources.h"
 
 #include "Adventure/AdventureInterface.h"
+#include "Core/Common/Identifier.h"
 #include "Core/Text/Utf8.h"
 #include "Resource/AssetPath.h"
 #include "Script/Compiler/Lexer.h"
+#include "Script/Compiler/TypeChecker.h"
 
 #include <algorithm>
+#include <array>
 #include <set>
 
 namespace schuimm::editor {
@@ -105,6 +108,33 @@ std::string signatures(std::string_view name)
     const auto& calls = vocabulary().calls;
     const auto it = calls.find(name);
     return it == calls.end() ? std::string{} : it->second;
+}
+
+bool namesEntity(Kind kind, std::string_view pointer)
+{
+    if (kind != Kind::Room && kind != Kind::Item && kind != Kind::Interface) return false;
+    if (pointer == "/id") return true;
+    if (kind == Kind::Item || !pointer.ends_with("/id")) return false;
+    pointer.remove_suffix(3);
+    const auto group = pointer.substr(0, pointer.rfind('/'));
+    return group == "/layers" || group == "/objects" || (kind == Kind::Room && group == "/actors");
+}
+
+std::string entityNameProblem(const std::string& id)
+{
+    if (!isValidIdentifier(id)) return "Start the identifier with a letter or underscore. Use letters, digits and underscores.";
+    const std::array<const script::NativeInterface*, 1> interfaces{&adventure::adventureInterface()};
+    const auto used = [&](const char* what) {
+        return "'" + id + "' is " + what + " in the script language, so nothing in the game can have that name. "
+               "Choose another identifier.";
+    };
+    switch (script::checkExternalName(id, interfaces)) {
+        case script::ExternalNameIssue::None: break;
+        case script::ExternalNameIssue::Reserved: return used("a reserved word");
+        case script::ExternalNameIssue::Function: return used("a built-in function");
+        case script::ExternalNameIssue::Enum: return used("a built-in enum");
+    }
+    return {};
 }
 
 std::vector<std::string> suggestions(const ScriptInfo& info, std::string_view prefix)

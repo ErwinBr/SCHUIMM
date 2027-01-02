@@ -3,6 +3,7 @@
 #include "Resource/Json/JsonDecoder.h"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <optional>
 #include <wx/propgrid/advprops.h>
@@ -19,6 +20,9 @@ bool colourKey(const std::string& key);
 wxString selectColour(wxWindow* parent, wxString value, bool alpha);
 std::optional<std::string> chooseOne(wxWindow* parent, const wxString& label, const Options& options);
 void fieldWarning(wxWindow* parent, const std::string& message);
+// Asks for an identifier until `problem` has no objection. Empty if the designer cancels.
+std::string askIdentifier(wxWindow* parent, const wxString& label, const wxString& title, std::string initial,
+                          const std::function<std::string(const std::string&)>& problem);
 
 class ColourField final : public wxStringProperty {
     bool alpha_;
@@ -105,6 +109,8 @@ class FormDialog final : public wxDialog {
     std::vector<std::function<bool(Json&)>> fields;
 public:
     std::map<std::string,std::string> defaults;
+    // An objection to the changed values keeps the dialog open.
+    std::function<std::string(const Json&)> problem;
     FormDialog(wxWindow* parent, const wxString& title)
         : wxDialog(parent,wxID_ANY,title,wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
     {
@@ -179,8 +185,13 @@ public:
         CentreOnParent();
         while (ShowModal() == wxID_OK) {
             Json values = Json::object();
-            if (std::ranges::all_of(fields,[&](auto& read) { return read(values); })) return values;
-            fieldWarning(this,"Enter finite numeric values.");
+            if (!std::ranges::all_of(fields,[&](auto& read) { return read(values); })) {
+                fieldWarning(this,"Enter finite numeric values.");
+                continue;
+            }
+            const auto objection = problem ? problem(values) : std::string{};
+            if (objection.empty()) return values;
+            fieldWarning(this,objection);
         }
         return {};
     }

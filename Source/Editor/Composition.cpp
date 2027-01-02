@@ -1,4 +1,5 @@
 #include "Editor/Composition.h"
+#include "Editor/Artwork.h"
 #include "Editor/Inventory.h"
 #include "Room/ObjectAnimation.h"
 #include <algorithm>
@@ -177,9 +178,6 @@ Composition::Composition(const Session& owner, const std::shared_ptr<Document>& 
     auto parsed = json::Decoder(path).parse(std::as_bytes(std::span(doc->text)));
     if (!parsed || !parsed->is_object()) return;
     root = std::move(*parsed);
-    if (classify(path)==Kind::Interface && selection.selected.empty()) {
-        reserveIdentifiers(owner,reserved);
-    }
     for (const auto& field : doc->model.fields) {
         if (!selection.selected.contains(field.pointer)) continue;
         auto group = field.pointer.substr(0,field.pointer.rfind('/'));
@@ -187,11 +185,23 @@ Composition::Composition(const Session& owner, const std::shared_ptr<Document>& 
             entries.push_back({group,root.at(Json::json_pointer(field.pointer))});
     }
 }
-std::string Composition::unique(const std::string& collection, std::string base) const
+std::string Composition::suggest(const Session& owner, const std::string& collection, Form form, const std::string& source) const
 {
-    auto used=identifiers(root,collection);
-    used.insert(reserved.begin(),reserved.end());
-    return unused(used,base);
+    Keys used;
+    reserveIdentifiers(owner,used);
+    // The document itself may not be registered with the game yet.
+    used.merge(identifiers(root,"/objects"));
+    used.merge(identifiers(root,"/actors"));
+    used.insert(owner.model(path).id);
+    // A script that declares the same name at its top level does not compile either.
+    for (const auto& [file,entry] : owner.index()) {
+        if (!entry.reachable || entry.kind!=Kind::Script) continue;
+        for (const auto& symbol : inspectScript(file,owner.source(file)).outline)
+            if (symbol.parent<0 && (symbol.kind=="func" || symbol.kind=="var" || symbol.kind=="enum")) used.insert(symbol.name);
+    }
+    const auto base = !source.empty() ? aliasFrom(source) : form==Form::Text ? "text" :
+                      collection=="/layers" ? "new_layer" : "new_object";
+    return freeName(base,[&](const auto& name){return used.contains(name) || !entityNameProblem(name).empty();});
 }
 
 Result<Keys> Composition::apply(Session& owner, Operation op, Clipboard additions, const Json& changes) const
@@ -265,8 +275,11 @@ Result<Keys> Composition::apply(Session& owner, Operation op, Clipboard addition
                     }
                 }
             }
-            if (checkId && (!original || !original->contains("id") || original->at("id") != id))
+            if (checkId && (!original || !original->contains("id") || original->at("id") != id)) {
+                if (auto problem = entityNameProblem(id); !problem.empty())
+                    return makeError(ErrorCode::InvalidArgument,std::move(problem));
                 if (!used.insert(id).second) return makeError(ErrorCode::InvalidArgument,"Identifier already used: " + id);
+            }
             auto status = original ? checkUpdate(resources,owner,key,*original,value,changes)
                                    : check(resources,owner,key,value);
             if (!status) return status;

@@ -21,6 +21,8 @@ A tolerant walk over the tokens derives outline and fold levels. The UI debounce
 updates and the session reuses analysis for unchanged content. Completion and
 signature help read the keyword table and the core and adventure interface
 declarations once. No game session, VM initialisation or compiler invocation is needed.
+`entityNameProblem` asks the compiler library's `checkExternalName` whether an
+identifier can be used, so the reserved names are listed only in the compiler.
 
 Problems carry a severity, origin, asset path and message. JSON pointers identify
 resource fields. Source locations use one-based lines and UTF-8 byte columns with

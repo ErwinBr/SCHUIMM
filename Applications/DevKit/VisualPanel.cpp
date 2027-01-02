@@ -1059,8 +1059,20 @@ bool kit::VisualPanel::smoke(int& stage)
         // Exercise the real drop mapping and transaction with modal answers.
         struct DropAnswers final : wxModalDialogHook {
             int answer = wxID_CANCEL;
+            wxString suggested, entered;
+            int refused = 0;
             int Enter(wxDialog* dialog) override
             {
+                if (dialog->GetTitle() == "Design") { ++refused; entered = "backdrop"; return wxID_OK; }
+                if (dialog->GetTitle() == "New scenery layer" && answer == wxID_OK) {
+                    // The identifier is the first field. The dialog stays open until it can be used.
+                    for (auto* child : dialog->GetChildren()) for (auto* part : child->GetChildren())
+                        if (auto* box = dynamic_cast<wxTextCtrl*>(part)) {
+                            if (suggested.empty()) suggested = box->GetValue();
+                            if (!entered.empty()) box->SetValue(entered);
+                            return answer;
+                        }
+                }
                 if (dialog->GetTitle() == "Scene composition" || dialog->GetTitle() == "New scenery layer") return answer;
                 return wxID_CANCEL;
             }
@@ -1079,8 +1091,13 @@ bool kit::VisualPanel::smoke(int& stage)
                 answers.answer = wxID_CANCEL;
                 if (!drop("Design.png",point,owner_.revision()) || doc_->modified()) return failure(__LINE__);
                 answers.answer = wxID_OK;
+                answers.suggested.clear();
+                answers.entered = factor > 1 ? "layer" : "";
+                answers.refused = 0;
                 if (!drop("Design.png",point,owner_.revision()) || !doc_->modified()) return failure(__LINE__);
                 const auto* layer = scene_.find("/layers/1");
+                if (answers.suggested != "Design" || answers.refused != int(factor > 1) ||
+                    !layer || layer->id != (factor > 1 ? "backdrop" : "Design")) return failure(__LINE__);
                 if (!layer || layer->pointer != primary() || length(layer->placement.position-Vec2{60,40}) > 2)
                     return failure(__LINE__);
                 toggleFlag("/layers/1",false);
