@@ -137,9 +137,9 @@ public:
     // other one is the default too.
     Status reset(const Indices&,animation::NodeProperty,std::optional<std::size_t> part={});
     // One place in the drawing order, past the next node with artwork. Changes as few nodes as possible and
-    // returns how many. Nothing happens at the end.
-    Result<int> bringForward(int node) { return arrange(node,true); }
-    Result<int> sendBackward(int node) { return arrange(node,false); }
+    // returns how many. Nothing happens at the end. Refuses when a `locked` node would have to change.
+    Result<int> bringForward(int node,const Indices& locked={}) { return arrange(node,true,locked); }
+    Result<int> sendBackward(int node,const Indices& locked={}) { return arrange(node,false,locked); }
 
     Status setArtwork(const Indices&,const Artwork2D&);
     Status clearArtwork(const Indices&);
@@ -168,10 +168,16 @@ private:
     Result<json::Json*> list(const Indices& = {}); // Checks that these are nodes that can be edited.
     Result<json::Json*> standalone(int node);
     json::Json* origin(int node); // The same node in `expected`.
-    Result<int> arrange(int node,bool forward);
+    Result<int> arrange(int node,bool forward,const Indices& locked);
 };
 // The nodes and everything below them.
 Indices branchOf(const RigView&,const Indices&);
+// The node with artwork that is drawn directly after this one, or before it. Empty at the end.
+std::optional<int> drawnNext(const RigView&,int node,bool after);
+// What the nodes can be attached to: every node with a name of its own that is not below them.
+Indices parentsFor(const RigView&,const Indices&);
+// The position that puts a new node at this point of the rig. Empty when the parent has no usable place.
+std::optional<Vec2> positionUnder(const RigView&,const RigScene&,std::optional<int> parent,Vec2 point);
 
 // What to drag to scale a node about its origin. In the space of the parent, before the node's own rotation:
 struct RigHandle {

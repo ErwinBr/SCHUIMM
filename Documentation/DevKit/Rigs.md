@@ -1,6 +1,6 @@
 # Rig editor
 
-A rig (`.rig.json`) is a puppet made of nodes. Each node has a place relative to its parent, and can show a sprite. Keyframe clips move the nodes by their name. Open a rig from Project Explorer to edit it in Design. The editor is part of [Milestone 8](Milestone8.md) and not finished: the canvas shows and selects nodes, and they are changed in Project Explorer and Properties. Moving, rotating and scaling them on the canvas follows. The [format](../Architecture/Rigs.md) has the details of every value.
+A rig (`.rig.json`) is a puppet made of nodes. Each node has a place relative to its parent, and can show a sprite. Keyframe clips move the nodes by their name. Open a rig from Project Explorer to edit it in Design. The editor is part of [Milestone 8](Milestone8.md) and not finished: questions about keyframe clips that several actors share follow. The [format](../Architecture/Rigs.md) has the details of every value.
 
 ## Create a rig
 
@@ -42,22 +42,38 @@ A node cannot be dragged when a scale above it is 0 or almost 0, since no place 
 
 The line below the canvas tells why a selected node cannot be seen, for example because its scale is 0. When a part of the rig needs repair, that node and everything below it are left out and the rest stays visible.
 
+### Drop artwork
+
+Drag a PNG image or a spritesheet from Project Explorer or File Explorer onto the canvas. With a spritesheet you choose one of its sprites. Then you choose what it is for:
+
+| Dropped on | Choices |
+| --- | --- |
+| A node | Replace its artwork, attach a new node to it, or add a new root node. |
+| An empty place, with one node selected | Attach a new node to the selected one, or add a new root node. |
+| An empty place, with nothing selected | It becomes a new root node. |
+
+The pivot of the artwork lands at the pointer. That is the bottom centre of a PNG image. **Snap** works as for a move. A new node gets its name from the artwork. A node that gets other artwork keeps its name, place and other values.
+
 ## Nodes
 
-Project Explorer shows the spritesheets of the rig and, under **Nodes**, each node below its parent. A rig can have several root nodes. Cmd/Ctrl-click selects several nodes. A node with a problem has **(needs repair)** behind its name.
+Project Explorer shows the spritesheets of the rig and, under **Nodes**, each node below its parent. A rig can have several root nodes. Cmd/Ctrl-click selects several nodes. A node with a problem has **(needs repair)** behind its name. Artwork with a draw order other than 0 has that number there too, such as `arm (-1)`.
 
 | To | Do this |
 | --- | --- |
 | Add a node | Select its parent and choose **Add Child Node...**, or choose **Add Root Node...**. |
+| Add a node that shows something | **Add Child with Artwork...** and **Add Root with Artwork...** ask for the artwork first. The name comes from the artwork. |
 | Rename | Press F2, choose **Rename...** or change **Name** in Properties. Its children stay attached. |
 | Copy | **Duplicate** (Cmd/Ctrl-D) copies the selected nodes. **Duplicate Branch** also copies everything below them. Copies get names such as `arm_2`. Clips do not move them. |
-| Attach to another node | Choose the **Parent** in Properties. Everything below the node comes along. |
+| Attach to another node | Drag its row in Project Explorer onto the other node, or onto **Nodes** to make it a root node. **Attach To...** and **Parent** in Properties do the same, also for several nodes. Everything below the node comes along. |
 | Delete | Press Delete or choose **Delete...**. If other nodes are attached to it, you choose whether they go too or stay. |
-| Change the artwork | **Choose Artwork...** offers the sprites of a spritesheet and the PNG images of the project. |
+| Change the artwork | **Choose Artwork...** offers the sprites of a spritesheet and the PNG images of the project. **Remove Artwork** keeps the node. |
+| Change what is in front | **Bring Forward** draws the node after the next artwork, **Send Backward** before the previous one. |
 
 The commands are above the view, and in the context menu of Project Explorer. Undo and redo also bring the selection back.
 
-A node keeps its own values when it gets another parent, so it may move on the screen.
+A node keeps its own values when it gets another parent, so it may move on the screen. A node cannot be attached to itself or to something below it.
+
+What is in front does not depend on the hierarchy: an arm can be drawn behind the body that it is attached to. **Bring Forward** and **Send Backward** change the draw order of as few nodes as possible, often only the selected one. The line below the canvas names the artwork that was passed, which may be somewhere else in the rig. A locked node keeps its draw order.
 
 ## Properties
 
@@ -74,7 +90,7 @@ A node keeps its own values when it gets another parent, so it may move on the s
 
 A grey value, or one marked **Default**, is not in the file. Clear a field to go back to the default. With several nodes selected, Properties shows the values that they share, and a change applies to all of them. A wrong value is shown as it is written, so that you can repair it.
 
-Sprites of a spritesheet have their rectangle and pivot there. **Edit Sprite** opens it. A PNG image that is used directly has its own rectangle and pivot in the rig.
+Sprites of a spritesheet have their rectangle and pivot there. **Edit Sprite** opens it. A change there is for every rig, animation and other resource that uses the sprite. A PNG image that is used directly has its own rectangle and pivot in the rig.
 
 ## Keyframe clips
 

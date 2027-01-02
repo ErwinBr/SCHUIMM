@@ -176,16 +176,31 @@ void ResourceDesk::createExplorers()
     });
     project_.tree->Bind(wxEVT_TREE_BEGIN_DRAG,[this](wxTreeEvent& e) {
         dragged_.clear();
+        draggedRow_.clear();
         if (!session_ || busy_ || build_->locked() || !e.GetItem().IsOk()) return;
         auto* row = static_cast<Row*>(project_.tree->GetItemData(e.GetItem()));
-        if (!row || !row->target.property.empty() || row->target.path.empty()) return;
+        if (!row || row->target.path.empty()) return;
+        if (!row->target.property.empty()) {
+            auto* page = active();
+            if (!page || !page->designing() || page->doc->path != row->target.path ||
+                roomRevisions_[row->target.path] != sourceRevision(page->doc->text) || !page->visual->carries(row->target.property)) return;
+            draggedRow_ = row->target.property;
+        }
         dragged_ = row->target.path;
         dragRevision_ = session_->revision();
         e.Allow();
     });
     project_.tree->Bind(wxEVT_TREE_END_DRAG,[this](wxTreeEvent& e) {
         auto file = std::exchange(dragged_,{});
+        const auto part = std::exchange(draggedRow_,{});
         auto* page = active();
+        if (!part.empty()) {
+            auto* row = e.GetItem().IsOk() ? static_cast<Row*>(project_.tree->GetItemData(e.GetItem())) : nullptr;
+            if (!session_ || busy_ || build_->locked() || !page || !page->designing() || page->doc->path != file ||
+                !row || row->target.path != file || row->target.property.empty() || dragRevision_ != session_->revision()) return;
+            page->visual->carry(part,std::string(row->target.property)); // The rows are made again.
+            return;
+        }
         if (session_ && !busy_ && !build_->locked() && !file.empty() && page && page->designing())
             page->visual->drop(file,project_.tree->ClientToScreen(e.GetPoint()),dragRevision_);
     });
@@ -730,7 +745,7 @@ void ResourceDesk::rebuild(Explorer& side)
     if (session_ && physical && !filter.empty()) {
         for (const auto& [name, entry] : session_->index()) {
             if (!text(name).Lower().Contains(filter)) continue;
-            for (auto dir = path::parent(name); !dir.empty() && parents.insert(dir).second; dir = path::parent(dir)) {}
+            for (auto dir = path::parent(name); dir != "." && parents.insert(dir).second; dir = path::parent(dir)) {}
         }
     }
     if (session_) for (const auto& [name, entry] : session_->index()) {
@@ -797,7 +812,7 @@ void ResourceDesk::rebuild(Explorer& side)
                 ensureRoom();
                 auto parent=node.parent.empty() ? resource : side.rows.at({name,node.parent});
                 const Target target{name,node.key};
-                const auto item=add(parent,target,node.label+(!node.malformed ? "" : kind==Kind::Sheet || kind==Kind::Animation || kind==Kind::Rig ? " (needs repair)" : " (invalid coordinates)"),node.kind==visual::NodeKind::Collection ? 0 : 1,
+                const auto item=add(parent,target,node.label+(node.note.empty() ? "" : "  "+node.note)+(!node.malformed ? "" : kind==Kind::Sheet || kind==Kind::Animation || kind==Kind::Rig ? " (needs repair)" : " (invalid coordinates)"),node.kind==visual::NodeKind::Collection ? 0 : 1,
                                     name+" / "+node.label);
                 if (nodes.points.contains(node.key) && !nodes.points.at(node.key).empty()) {
                     tree->SetItemHasChildren(item);

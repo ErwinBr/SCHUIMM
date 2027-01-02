@@ -149,7 +149,7 @@ private:
     std::unique_ptr<wxFileSystemWatcher> watcher_;
     std::vector<schuimm::editor::Relocation> hints_;
     std::vector<std::string> watched_;
-    std::string dragged_;
+    std::string dragged_, draggedRow_; // A resource, and the part of it when that is what moves.
     std::uint64_t dragRevision_ = 0;
     std::shared_ptr<RoomClipboard> roomClipboard_;
     std::vector<std::string> dirty_;

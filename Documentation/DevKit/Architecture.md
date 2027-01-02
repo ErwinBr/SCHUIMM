@@ -162,6 +162,8 @@ VisualPanel owns the temporary sample and playback options. The existing texture
 
 `RigGesture` is a drag: it starts from the written rest values, maps the pointer into the space of the parent with a checked inverse, and never takes an evaluated transform apart. It refuses a parent without a usable inverse. `RigScene::place` shows its values during the drag, and `RigGesture::write` puts only what changed in one `RigEdit`. The panel drops the gesture when the document, the selection or the right to edit changes, so a drag never reaches another revision.
 
+A row of Project Explorer can be dropped on another row of the same resource when its view says so (`DesignView::carries` and `carry`). The rig panel uses it for another parent, which changes only the parent reference. `RigEdit::bringForward` and `sendBackward` never reorder the `nodes` array. They take the locked nodes, leave those alone when there is another way, and refuse otherwise. `RoomNode::note` is text behind the label of a row that is not part of its name.
+
 The eye and padlock are marks on node numbers in the panel (`markOf`, `toggleMark`). They follow their nodes with `followRig`, and never reach the document. A locked node refuses commands and Properties through `canModifyEntries`.
 
 The panel calls `RigEdit::commit` without a `ClipResolution`, so a change that needs a decision about a clip is refused and the message names the clip. An unfinished rig is reported in Problems as information, next to the error of the runtime decoder. The questions about spritesheets are shared with the animation editor ([ArtworkDialog](../../Applications/DevKit/ArtworkDialog.h)).

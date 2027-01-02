@@ -1192,6 +1192,8 @@ bool ResourceDesk::smoke()
     const Target roomKey{rooms.front(), {}};
     if (project_.tree->GetItemText(project_.rows.at(roomKey)) != "start" ||
         files_.tree->GetItemText(files_.rows.at(roomKey)) != "Start.room.json") return false;
+    files_.filter->SetValue("start.room");
+    if (!files_.rows.contains(roomKey) || !files_.rows.contains({"Rooms", {}}) || files_.rows.contains({session_->project().game, {}})) return false;
     files_.filter->SetValue("notpresent");
     if (files_.rows.contains(roomKey) || !project_.rows.contains(roomKey)) return false;
     project_.filter->SetValue("start");

@@ -66,13 +66,13 @@ private:
 } // namespace
 
 std::optional<ChosenArtwork> chooseArtwork(wxWindow* parent, const Session& owner, SheetStore& sheets, const std::string& start,
-                                           const std::vector<std::string>& preferred, bool several)
+                                           const std::vector<std::string>& preferred, bool several, const wxString& title)
 {
     std::vector<std::string> sources;
     for (const auto& sheet : preferred) if (!std::ranges::contains(sources,sheet) && sheets.find(owner,sheet)) sources.push_back(sheet);
     for (const auto& sheet : owner.choices(Kind::Sheet)) if (!std::ranges::contains(sources,sheet)) sources.push_back(sheet);
     sources.emplace_back(); // The PNG images.
-    wxDialog dialog(parent,wxID_ANY,several ? "Add Artwork" : "Replace Artwork",wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+    wxDialog dialog(parent,wxID_ANY,!title.empty() ? title : several ? wxString("Add Artwork") : wxString("Replace Artwork"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
     auto* layout=new wxBoxSizer(wxVERTICAL);
     const int pad=dialog.FromDIP(margin);
     auto* fields=new wxFlexGridSizer(2,dialog.FromDIP(gap),pad);

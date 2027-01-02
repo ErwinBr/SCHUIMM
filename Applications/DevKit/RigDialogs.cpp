@@ -1,6 +1,8 @@
 #include "RigDialogs.h"
 #include "Design.h"
 #include "Editor/Resources.h"
+#include <algorithm>
+#include <wx/choicdlg.h>
 #include <wx/msgdlg.h>
 #include <wx/textdlg.h>
 
@@ -33,6 +35,23 @@ std::optional<Children> askChildren(wxWindow* parent, const std::string& removed
     if (answer==wxID_YES) return Children::Delete;
     if (answer==wxID_NO) return Children::Attach;
     return {};
+}
+std::optional<std::size_t> askOne(wxWindow* parent, const wxString& title, const wxString& question, const std::vector<std::string>& options,
+                                  std::size_t initial)
+{
+    wxArrayString labels;
+    for (const auto& option : options) labels.Add(text(option));
+    wxSingleChoiceDialog dialog(parent,question,title,labels);
+    dialog.SetSelection(int(initial));
+    // The native size cuts off everything longer than the title.
+    int wide=0;
+    for (const auto& label : labels) wide=std::max(wide,dialog.GetTextExtent(label).x);
+    const auto size=dialog.GetSize();
+    dialog.SetSize(std::clamp(wide+dialog.FromDIP(100),std::max(size.x,dialog.FromDIP(320)),std::max(size.x,dialog.FromDIP(640))),
+                   size.y+std::min(int(options.size()),8)*dialog.GetCharHeight());
+    dialog.CentreOnParent();
+    if (options.empty() || dialog.ShowModal()!=wxID_OK || dialog.GetSelection()<0) return {};
+    return std::size_t(dialog.GetSelection());
 }
 std::optional<std::string> createRig(wxWindow* parent)
 {

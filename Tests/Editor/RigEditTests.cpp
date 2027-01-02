@@ -754,6 +754,25 @@ SCHUIMM_TEST(Rigs_DrawOrder)
     REQUIRE(t.s().undo());
     CHECK(t.edit().bringForward(4)==0 && t.edit().sendBackward(0)==0 && !t.edit().bringForward(2));
 
+    // The next one in the drawing order, for the commands.
+    {
+        const auto view=t.view();
+        CHECK(drawnNext(view,0,true)==1 && drawnNext(view,1,true)==3 && drawnNext(view,3,false)==1 && drawnNext(view,4,false)==3);
+        CHECK(!drawnNext(view,0,false) && !drawnNext(view,4,true) && !drawnNext(view,2,true) && !drawnNext(view,9,true));
+        const auto tree=rigTree(view);
+        CHECK(tree.find("/nodes/4")->note=="(4)" && tree.find("/nodes/4")->label=="d" && tree.find("/nodes/0")->note.empty());
+    }
+    // A locked node keeps its draw order. Another way is taken when there is one.
+    const auto before=t.json();
+    CHECK_EQ(t.apply([](auto& e){return done(e.sendBackward(1,{0}));}),std::string{});
+    CHECK(t.drawn()==(List{"b","a","c","d"}) && t.node(0)==before["nodes"][0]);
+    REQUIRE(t.s().undo());
+    CHECK_EQ(t.apply([](auto& e){return done(e.sendBackward(1,{1}));}),std::string{});
+    CHECK(t.drawn()==(List{"b","a","c","d"}) && t.node(1)==before["nodes"][1]);
+    REQUIRE(t.s().undo());
+    CHECK(t.tried([](auto& e){return done(e.sendBackward(1,{0,1,3,4}));}).contains("is locked"));
+    CHECK(t.json()==before);
+
     std::mt19937 random(3);
     for (int round=0;round<300;++round) {
         auto nodes=Json::array();
@@ -777,6 +796,43 @@ SCHUIMM_TEST(Rigs_DrawOrder)
         }
         CHECK(differ==changed && moves==(changed>0));
     }
+}
+
+// Another parent changes one thing in the file, and a dropped node is where the pointer was.
+SCHUIMM_TEST(Rigs_AttachAndPlace)
+{
+    Puppet t;
+    const auto before=t.json();
+    const auto view=t.view();
+    CHECK(parentsFor(view,{2})==(Indices{0,5}) && parentsFor(view,{4,5})==(Indices{0,1,2,3}) && parentsFor(view,{0})==Indices{5});
+    CHECK_EQ(t.apply([](auto& e){return e.reparent({3},0);}),std::string{});
+    auto expected=before;
+    expected["nodes"][3]["parent"]="root";
+    CHECK(t.json()==expected);
+    CHECK_EQ(t.apply([](auto& e){return e.reparent({3},std::nullopt);}),std::string{});
+    expected["nodes"][3].erase("parent");
+    CHECK(t.json()==expected && t.runtime());
+    REQUIRE(t.s().undo());
+    REQUIRE(t.s().undo());
+    CHECK(t.json()==before);
+
+    // Below turned, mirrored and stretched parents.
+    const RigScene scene(view);
+    for (const auto parent : std::vector<std::optional<int>>{std::nullopt,0,1,2,3,4}) {
+        const Vec2 wanted{12.25f,-31};
+        const auto at=positionUnder(view,scene,parent,wanted);
+        REQUIRE(at.has_value());
+        int made=-1;
+        CHECK_EQ(t.apply([&](auto& e)->Status {
+            const auto node=e.add(parent,{},wholeImage(t.s(),"Art/small.png",{.5f,.5f}));
+            if (!node) return std::unexpected(node.error());
+            made=*node;
+            return e.set({made},NodeProperty::Position,Json::array({double(at->x),double(at->y)}));
+        }),std::string{});
+        CHECK(close(originOf(t,made),wanted,.05) && t.node(made)["name"]=="small");
+        REQUIRE(t.s().undo());
+    }
+    CHECK(!positionUnder(view,scene,5,{1,1}) && !positionUnder(view,scene,99,{1,1})); // The leg has no width.
 }
 
 SCHUIMM_TEST(Rigs_Limits)

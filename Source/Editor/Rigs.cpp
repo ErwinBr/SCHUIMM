@@ -282,6 +282,7 @@ RoomTree rigTree(const RigView& view)
         const auto& node=view.nodes[std::size_t(next.back())];
         next.pop_back();
         add(NodeKind::RigNode,node.key,node.above ? nodeKey(*node.above) : rigNodes,node.title(),!node.defect.empty());
+        if (node.artwork && node.rest.drawOrder) tree.rows.back().note="("+std::to_string(node.rest.drawOrder)+")";
         const auto& children=below[std::size_t(node.index)];
         next.insert(next.end(),children.begin(),children.end());
     }
@@ -491,6 +492,24 @@ void toggleMark(Indices& marked,const Indices& chosen)
     for (int i : chosen) if (clear) marked.erase(i); else marked.insert(i);
 }
 
+std::optional<int> drawnNext(const RigView& view,int node,bool after)
+{
+    std::vector<int> drawn;
+    for (const auto& entry : view.nodes) if (entry.artwork) drawn.push_back(entry.index);
+    std::ranges::stable_sort(drawn,{},[&](int i) { return view.nodes[std::size_t(i)].rest.drawOrder; });
+    const auto at=std::ranges::find(drawn,node)-drawn.begin(),other=after ? at+1 : at-1;
+    if (at==std::ssize(drawn) || other<0 || other==std::ssize(drawn)) return std::nullopt;
+    return drawn[std::size_t(other)];
+}
+Indices parentsFor(const RigView& view,const Indices& nodes)
+{
+    Indices out;
+    const auto below=branchOf(view,nodes);
+    for (const auto& node : view.nodes)
+        if (!below.contains(node.index) && json::isValidIdentifier(node.name) && view.named(node.name)==&node) out.insert(node.index);
+    return out;
+}
+
 // --- Dragging -------------------------------------------------------------------------------
 namespace {
 constexpr int scaleDigits=3, turnDigits=1;
@@ -526,6 +545,14 @@ std::optional<Transform2D> usableInverse(const Transform2D& parent)
     return *out;
 }
 } // namespace
+std::optional<Vec2> positionUnder(const RigView& view,const RigScene& scene,std::optional<int> parent,Vec2 point)
+{
+    const auto world=parent ? scene.world(*parent) : std::optional(Transform2D{});
+    const auto inverse=world ? usableInverse(*world) : std::nullopt;
+    if (!inverse || (parent && std::size_t(*parent)>=view.nodes.size())) return std::nullopt;
+    const auto at=inverse->apply(point);
+    return Vec2{settled(0,double(at.x),2),settled(0,double(at.y),2)};
+}
 std::vector<RigHandle> scaleHandles(const RigView& view,const RigScene& scene,int node,float reach)
 {
     std::vector<RigHandle> out;
@@ -897,7 +924,7 @@ Status RigEdit::reset(const Indices& chosen,NodeProperty property,std::optional<
 }
 // The drawn sequence is by draw order, then by declaration. The node has to come directly past its
 // neighbour. Either it moves and pushes what is in its way, or the neighbour moves to its other side.
-Result<int> RigEdit::arrange(int node,bool forward)
+Result<int> RigEdit::arrange(int node,bool forward,const Indices& locked)
 {
     auto nodes=list({node});
     if (!nodes) return std::unexpected(nodes.error());
@@ -932,7 +959,12 @@ Result<int> RigEdit::arrange(int node,bool forward)
     };
     const int step=forward ? 1 : -1;
     const auto own=pushed(other,step),neighbour=pushed(at,-step);
-    const auto& best=neighbour.size()<own.size() ? neighbour : own;
+    auto free=[&](const auto& changes) { return std::ranges::none_of(changes,[&](const auto& entry) { return locked.contains(entry.first); }); };
+    if (!free(own) && !free(neighbour)) {
+        const auto held=std::ranges::find_if(own,[&](const auto& entry) { return locked.contains(entry.first); });
+        return reject("'"+nameOf((**nodes)[std::size_t(held->first)])+"' is locked, and its draw order would have to change. Unlock it first.");
+    }
+    const auto& best=free(neighbour) && (!free(own) || neighbour.size()<own.size()) ? neighbour : own;
     for (const auto& [index,order] : best) {
         if (std::abs(order)>animation::maxDrawOrder) return reject("There is no draw order left on that side.");
         if (!std::ranges::find(drawn,index,&Place::index)->good) return reject("Repair the draw order of '"+nameOf((**nodes)[std::size_t(index)])+"' first.");

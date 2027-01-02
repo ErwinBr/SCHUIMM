@@ -68,6 +68,9 @@ public:
     virtual bool selectAll() { return false; }
     virtual void menu(wxMenu& target, std::string group = {}) = 0;
     virtual bool drop(const std::string& path, wxPoint screen, std::uint64_t revision) = 0;
+    // Rows of the resource itself that can be dragged onto another one of its rows in Project Explorer.
+    virtual bool carries(const std::string&) const { return false; }
+    virtual void carry(const std::string& key, const std::string& target) { (void)key; (void)target; }
     virtual std::vector<schuimm::editor::Problem> diagnostics() const = 0;
     virtual bool unavailable() const = 0;
 };

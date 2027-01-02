@@ -72,6 +72,7 @@ struct RoomNode {
     std::optional<ShapeKind> shape{};
     int index=-1;
     bool malformed=false;
+    std::string note{}; // Shown behind the label, and no part of the name.
     bool deletable() const;
     bool renameable() const;
 };

@@ -45,6 +45,8 @@ public:
     bool selectAll() override;
     void menu(wxMenu& target, std::string group = {}) override;
     bool drop(const std::string& path, wxPoint screen, std::uint64_t revision) override;
+    bool carries(const std::string& key) const override { return canModifyEntries() && view_.node(key); }
+    void carry(const std::string& key, const std::string& target) override;
     std::vector<schuimm::editor::Problem> diagnostics() const override;
     bool unavailable() const override { return failed_; }
     // Native smoke test.
@@ -52,6 +54,7 @@ public:
     bool smoke(int& stage);
     bool smokeCanvas(int& stage);
     bool smokeGestures();
+    bool smokeStructure();
 private:
     using Indices = visual::Indices;
     using Json = schuimm::json::Json;
@@ -97,6 +100,13 @@ private:
     bool place(const std::function<schuimm::Result<Indices>(visual::RigEdit&)>& change); // Selects the nodes that it returns.
     visual::RigEdit begin() const { return {owner_,doc_,sheets_}; }
     void addNode(std::optional<int> parent);
+    std::optional<visual::Artwork2D> askArtwork(const std::string& start, const wxString& title) const;
+    void addWithArtwork(std::optional<int> parent);
+    void addAt(std::optional<int> parent, const visual::Artwork2D& artwork, std::optional<Vec2> point);
+    void dropArtwork(const std::string& path, Vec2 point);
+    void attachTo();
+    void attach(const Indices& nodes, std::optional<int> parent);
+    void arrange(bool forward);
     void renameEntry();
     bool rename(const std::string& key, const std::string& next);
     void duplicate(bool branches);

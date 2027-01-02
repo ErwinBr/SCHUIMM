@@ -48,6 +48,8 @@ std::string writtenAt(const Json& entry, const RestField& field)
     return i<value->size() && !(*value)[i].is_null() ? asText((*value)[i]) : std::string{};
 }
 // Whole numbers are written without a fraction.
+// Of a position that fits the pointer, without the noise of a float.
+double hundredths(float value) { return std::round(double(value)*100)/100; }
 Json plain(double n) { return n==std::floor(n) && std::abs(n)<1e15 ? Json(std::int64_t(n)) : Json(n); }
 } // namespace
 
@@ -395,15 +397,113 @@ void RigPanel::removeNodes()
     }
     apply([&](RigEdit& next) { return next.remove(nodes,rule); });
 }
+std::optional<Artwork2D> RigPanel::askArtwork(const std::string& start, const wxString& title) const
+{
+    std::vector<std::string> used;
+    for (const auto& entry : view_.aliases) used.push_back(entry.path);
+    const auto artwork=chooseArtwork(const_cast<RigPanel*>(this),owner_,*sheets_,start,used,false,title);
+    return artwork && !artwork->items.empty() ? std::optional(artwork->items.front()) : std::nullopt;
+}
 void RigPanel::chooseSprite()
 {
     const auto nodes=chosen();
     if (!canModifyEntries() || nodes.empty()) return;
-    std::vector<std::string> used;
-    for (const auto& entry : view_.aliases) used.push_back(entry.path);
     const auto& first=view_.nodes[std::size_t(*nodes.begin())];
-    const auto artwork=chooseArtwork(this,owner_,*sheets_,first.standalone() ? first.image : first.sheet,used,false);
-    if (artwork && !artwork->items.empty()) apply([&](RigEdit& next) { return next.setArtwork(nodes,artwork->items.front()); });
+    if (const auto artwork=askArtwork(first.standalone() ? first.image : first.sheet,{}))
+        apply([&](RigEdit& next) { return next.setArtwork(nodes,*artwork); });
+}
+// The node gets its name from the artwork. Without a point it is where its parent is.
+void RigPanel::addAt(std::optional<int> parent, const Artwork2D& artwork, std::optional<Vec2> point)
+{
+    const auto at=point ? positionUnder(view_,scene_,parent,*point) : std::nullopt;
+    place([&](RigEdit& next)->Result<Indices> {
+        const auto node=next.add(parent,{},artwork);
+        if (!node) return std::unexpected(node.error());
+        if (at) if (auto done=next.set({*node},NodeProperty::Position,Json::array({plain(hundredths(at->x)),plain(hundredths(at->y))})); !done)
+            return std::unexpected(done.error());
+        return Indices{*node};
+    });
+}
+void RigPanel::addWithArtwork(std::optional<int> parent)
+{
+    if (!editable()) return;
+    if (const auto artwork=askArtwork(view_.aliases.empty() ? std::string{} : view_.aliases.front().path,"Choose Artwork")) addAt(parent,*artwork,{});
+}
+void RigPanel::dropArtwork(const std::string& path, Vec2 point)
+{
+    const auto revision=owner_.revision();
+    const auto hits=scene_.pick(point,filter());
+    if (settings_.snap!=wxGetKeyState(WXK_SHIFT)) point=Viewport::snap(point,settings_.spacing);
+    const auto artwork=classify(path)==Kind::Image ? std::optional(wholeImage(owner_,path,bottomCentre)) : askArtwork(path,"Choose Artwork");
+    if (!artwork) return;
+    const auto* selected=single();
+    const auto* node=!hits.empty() ? &view_.nodes[std::size_t(hits.front())] :
+        selected && !locked_.contains(selected->index) && !hidden_.contains(selected->index) ? selected : nullptr;
+    enum class Use { Replace, Child, Root };
+    auto use=Use::Root;
+    if (node) {
+        std::vector<Use> uses{Use::Child,Use::Root};
+        std::vector<std::string> labels{"A new node attached to "+node->title(),"A new root node"};
+        if (!hits.empty()) {
+            uses.insert(uses.begin(),Use::Replace);
+            labels.insert(labels.begin(),(node->artwork ? "Replace the artwork of " : "The artwork of ")+node->title());
+        }
+        const auto wanted=askOne(this,"Drop Artwork","Use this artwork for",labels);
+        if (!wanted) return;
+        use=uses[*wanted];
+    }
+    if (revision!=owner_.revision() || !editable()) { warn("The project changed. Drop the artwork again."); return; }
+    if (use==Use::Replace) {
+        const Indices only{node->index};
+        if (apply([&](RigEdit& next) { return next.setArtwork(only,*artwork); })) chooseNodes(only);
+    } else addAt(use==Use::Child ? std::optional(node->index) : std::nullopt,*artwork,point);
+}
+void RigPanel::attach(const Indices& nodes, std::optional<int> parent)
+{
+    if (!editable() || nodes.empty()) return;
+    if (!apply([&](RigEdit& next) { return next.reparent(nodes,parent); })) return;
+    chooseNodes(nodes); // Nobody moves in the file.
+}
+void RigPanel::attachTo()
+{
+    const auto nodes=chosen();
+    if (!canModifyEntries() || nodes.empty()) return;
+    const auto& first=view_.nodes[std::size_t(*nodes.begin())];
+    std::vector<std::string> labels{"Nothing (a root node)"};
+    std::vector<std::optional<int>> parents{std::nullopt};
+    std::size_t now=0;
+    for (int i : parentsFor(view_,nodes)) {
+        if (first.above==i) now=parents.size();
+        parents.emplace_back(i);
+        labels.push_back(view_.nodes[std::size_t(i)].name);
+    }
+    if (const auto wanted=askOne(this,"Attach To",nodes.size()==1 ? "Attach "+text(first.title())+" to" : wxString::Format("Attach %zu nodes to",nodes.size()),labels,now))
+        attach(nodes,parents[*wanted]);
+}
+void RigPanel::carry(const std::string& key, const std::string& target)
+{
+    const auto* node=view_.node(key);
+    const auto* parent=view_.node(target);
+    if (!node || (!parent && target!=rigNodes) || node==parent || shown_!=sourceRevision(doc_->text)) return;
+    // Dropped where it is: nothing happens.
+    if (parent ? node->above==parent->index : !node->above && node->defect.empty()) return;
+    if (locked_.contains(node->index)) { warn(node->title()+" is locked. Unlock it in Project Explorer first."); return; }
+    const auto together=chosen();
+    attach(together.contains(node->index) && !markOf(locked_,together) ? together : Indices{node->index},parent ? std::optional(parent->index) : std::nullopt);
+}
+void RigPanel::arrange(bool forward)
+{
+    const auto* node=single();
+    const auto past=node && canModifyEntries() ? drawnNext(view_,node->index,forward) : std::nullopt;
+    if (!past) return;
+    const auto said=node->title()+" is now drawn "+(forward ? "in front of " : "behind ")+view_.nodes[std::size_t(*past)].title()+".";
+    const auto at=node->index;
+    if (!apply([&](RigEdit& next)->Status {
+            const auto done=forward ? next.bringForward(at,locked_) : next.sendBackward(at,locked_);
+            return done ? Status{} : std::unexpected(done.error());
+        })) return;
+    notice_=said; // They need not overlap.
+    showStatus();
 }
 void RigPanel::openSprite()
 {
@@ -442,12 +542,19 @@ Commands RigPanel::commands()
         const auto* one=single();
         add("Add Child Node...","add",[this] { if (const auto* node=single()) addNode(node->index); });
         out.back().enabled=writable && one;
+        add("Add Child with Artwork...","add",[this] { if (const auto* node=single()) addWithArtwork(node->index); });
+        out.back().enabled=writable && one;
         add("Choose Artwork...","artwork",[this] { chooseSprite(); });
         if (one && !one->sheet.empty()) out.push_back({"Edit Sprite",[this] { openSprite(); },owner_.index().contains(one->sheet),"artwork"});
         if (std::ranges::any_of(picked,[&](int i) { return view_.nodes[std::size_t(i)].artwork; }))
             add("Remove Artwork","artwork",[this] { apply([&](RigEdit& next) { return next.clearArtwork(chosen()); }); });
+        if (one && one->artwork) for (const bool forward : {true,false}) {
+            add(forward ? "Bring Forward" : "Send Backward","order",[this,forward] { arrange(forward); });
+            out.back().enabled=writable && drawnNext(view_,one->index,forward);
+        }
         add("Rename...","entry",[this] { renameEntry(); });
         out.back().enabled=writable && one;
+        add("Attach To...","entry",[this] { attachTo(); });
         add("Duplicate","entry",[this] { duplicate(false); });
         if (branchOf(view_,picked).size()>picked.size()) add("Duplicate Branch","entry",[this] { duplicate(true); });
         add("Delete...","entry",[this] { removeNodes(); });
@@ -460,6 +567,7 @@ Commands RigPanel::commands()
         add("Remove...","entry",[this] { removeEntry(); });
     }
     add("Add Root Node...","new",[this] { addNode({}); });
+    add("Add Root with Artwork...","new",[this] { addWithArtwork({}); });
     add("Add Spritesheet...","new",[this] { addSheet(); });
     return out;
 }
@@ -483,9 +591,16 @@ bool RigPanel::treeKey(int key, bool command)
 }
 bool RigPanel::drop(const std::string& path, wxPoint screen, std::uint64_t revision)
 {
-    if (!IsShownOnScreen() || !GetClientRect().Contains(ScreenToClient(screen)) || classify(path)!=Kind::Sheet) return false;
-    if (!editable() || revision!=owner_.revision()) warn("Drop unavailable. Refresh the project and try again.");
-    else addSheet(path);
+    if (!IsShownOnScreen() || !GetClientRect().Contains(ScreenToClient(screen))) return false;
+    const auto kind=classify(path);
+    const auto local=canvas_->ScreenToClient(screen);
+    const bool over=canvas_->GetClientRect().Contains(local);
+    const auto cursor=over && !failed_ ? canvasPoint(*canvas_,local) : std::nullopt;
+    if (!over && kind!=Kind::Sheet) return false;
+    if (kind!=Kind::Sheet && kind!=Kind::Image) warn("Drop a spritesheet or a PNG image.");
+    else if (!editable() || revision!=owner_.revision() || !owner_.index().contains(path)) warn("Drop unavailable. Refresh the project and try again.");
+    else if (cursor) { cancel(); dropArtwork(path,camera_.document(*cursor)); }
+    else if (kind==Kind::Sheet) addSheet(path); // Without a canvas there is no place for a node.
     return true;
 }
 
@@ -507,10 +622,8 @@ void RigPanel::inspectNodes(Inspector& form, const Fixed& fixed, const Indices& 
     form.defaults["name"]="Missing";
     if (one) form.input("name","Name",wordAt(first.index,"name"));
     // A node cannot be attached to something that is attached to it.
-    const auto below=branchOf(view_,picked);
     Options parents;
-    for (const auto& node : view_.nodes)
-        if (!below.contains(node.index) && json::isValidIdentifier(node.name) && view_.named(node.name)==&node) parents.push_back(node.name);
+    for (int i : parentsFor(view_,picked)) parents.push_back(view_.nodes[std::size_t(i)].name);
     const auto parent=wordAt(first.index,"parent");
     const bool different=std::ranges::any_of(picked,[&](int i) { return wordAt(i,"parent")!=parent; });
     form.defaults["parent"]="None";
@@ -554,6 +667,7 @@ void RigPanel::inspectArtwork(Inspector& form, const Fixed& fixed, const RigNode
             const auto& d=*node.drawing;
             fixed("area","Rectangle",wxString::Format("%d, %d    %d x %d",d.source.x,d.source.y,d.source.width,d.source.height));
             fixed("pivot","Pivot",text(number(d.pivot.x)+", "+number(d.pivot.y)));
+            fixed("shared","Change these","With Edit Sprite, for every use");
         }
         return;
     }

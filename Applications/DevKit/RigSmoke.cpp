@@ -3,6 +3,8 @@
 #include "RigDialogs.h"
 #include "RigPanel.h"
 #include "SmokeTools.h"
+#include <wx/choicdlg.h>
+#include <wx/listbox.h>
 #include <wx/propgrid/propgrid.h>
 #include <wx/vlbox.h>
 
@@ -18,7 +20,8 @@ struct Answers final : wxModalDialogHook {
     int answer=wxID_OK, seen=0;
     wxString title, message, suggested;
     std::vector<wxString> names; // One for each question, the last one for all that follow.
-    int sprite=0;
+    int sprite=0, choice=0;
+    wxArrayString options; // Of the last list.
     Answers() { Register(); }
     ~Answers() override { Unregister(); }
     int Enter(wxDialog* dialog) override
@@ -31,6 +34,12 @@ struct Answers final : wxModalDialogHook {
             if (names.empty()) return answer;
             entry->SetValue(names.front());
             if (names.size()>1) names.erase(names.begin());
+            return answer;
+        }
+        if (auto* list=dynamic_cast<wxSingleChoiceDialog*>(dialog)) {
+            options.clear();
+            for (auto* child : list->GetChildren()) if (auto* box=dynamic_cast<wxListBox*>(child)) options=box->GetStrings();
+            list->SetSelection(choice);
             return answer;
         }
         if (title=="Replace Artwork" || title=="Add Artwork" || title=="Choose Artwork") {
@@ -261,7 +270,7 @@ bool RigPanel::smokeCanvas(int& stage)
     wxKeyEvent escape(wxEVT_KEY_DOWN);
     escape.m_keyCode=WXK_ESCAPE;
     key(escape);
-    if (!locked_.empty() || !hidden_.empty() || !selected_.empty() || !smokeGestures()) return failure(__LINE__);
+    if (!locked_.empty() || !hidden_.empty() || !selected_.empty() || !smokeGestures() || !smokeStructure()) return failure(__LINE__);
     if (!owner_.undo()) return failure(__LINE__); // The places of this test.
     sync(false);
     ++stage;
@@ -387,6 +396,96 @@ bool RigPanel::smokeGestures()
     press(WXK_LEFT);
     if (doc_->text!=text || !handles().empty()) return failure(__LINE__);
     toggleFlag("/nodes/2",true);
+    settings_=saved;
+    choose({});
+    fit_=true;
+    fitView();
+    return true;
+}
+
+// Artwork from the explorers, another parent and the drawing order. Everything is undone.
+bool RigPanel::smokeStructure()
+{
+    auto failure=[&](int at) {
+        std::fprintf(stderr,"Rig structure failed at line %d, %s, %s\n%s\n",at,utf8(status_->GetLabel()).c_str(),primary_.c_str(),doc_->text.c_str());
+        return false;
+    };
+    const auto text=doc_->text;
+    auto undone=[&] { if (!owner_.undo()) return false; sync(false); return doc_->text==text; };
+    auto action=[&](const wxString& title) {
+        for (const auto& command : commands()) if (command.label==title) { if (command.enabled) command.run(); return command.enabled; }
+        return false;
+    };
+    const double slack=1.5/double(camera_.zoom)+.01; // The pointer is on whole points.
+    auto dropAt=[&](const std::string& path, Vec2 point) {
+        const auto v=camera_.view().apply(point);
+        const auto scale=canvas_->GetContentScaleFactor();
+        return drop(path,canvas_->ClientToScreen(wxPoint(wxRound(double(v.x)/scale),wxRound(double(v.y)/scale))),owner_.revision());
+    };
+    const auto saved=settings_;
+    settings_.snap=false;
+    Answers answers;
+    answers.answer=wxID_CANCEL;
+    const Vec2 face{-2.5f,-23.5f}, empty{-16,-30};
+    if (!scene_.pick(empty,filter()).empty()) return failure(__LINE__);
+    // On nothing, with nothing selected: a root node, without a question. Its pivot is where it fell.
+    choose({});
+    if (!dropAt("Art/Body.png",empty) || answers.seen || view_.nodes.size()!=5 || view_.nodes[4].above || chosen()!=Indices{4} || view_.nodes[4].image!="Art/Body.png" ||
+        length(*scene_.origin(4)-empty)>slack || !undone()) return failure(__LINE__);
+    settings_.snap=true;
+    settings_.spacing=16;
+    if (!dropAt("Art/Body.png",empty) || view_.nodes[4].rest.position!=Vec2{-16,-32} || !undone()) return failure(__LINE__);
+    settings_.snap=false;
+    // With a node selected it can be attached to it.
+    choose({"/nodes/3"});
+    if (!dropAt("Art/Body.png",empty) || answers.title!="Drop Artwork" || answers.options.size()!=2 || !answers.options[0].Contains("hat") || doc_->text!=text) return failure(__LINE__);
+    answers.answer=wxID_OK;
+    if (!dropAt("Art/Body.png",empty) || view_.nodes[4].above!=3 || length(*scene_.origin(4)-empty)>slack || !undone()) return failure(__LINE__);
+    // On a node: its artwork, and nothing else about it. A spritesheet asks for the sprite.
+    answers.sprite=1;
+    if (!dropAt(sheetFile,face) || answers.options.size()!=3 || !answers.options[0].Contains("Replace the artwork of head")) return failure(__LINE__);
+    {
+        auto expected=roomSource(text),now=roomSource(doc_->text);
+        if (now["nodes"][2]["sprite"]["sprite"]!="face" || chosen()!=Indices{2}) return failure(__LINE__);
+        for (auto* json : {&expected,&now}) (*json)["nodes"][2].erase("sprite");
+        if (now!=expected || (doc_->text!=text && !undone())) return failure(__LINE__);
+    }
+    // What is locked or wrong is left alone.
+    toggleFlag("/nodes/2",true);
+    answers.choice=0;
+    choose({});
+    const int asked=answers.seen;
+    if (!dropAt("Art/Body.png",face) || answers.seen!=asked || view_.nodes.size()!=5 || !undone()) return failure(__LINE__);
+    toggleFlag("/nodes/2",true);
+    if (!dropAt("Art/Puppet.rig.json",face) || answers.seen!=asked+1 || doc_->text!=text) return failure(__LINE__);
+    if (drop("Art/Body.png",ClientToScreen(wxPoint(-50,-50)),owner_.revision())) return failure(__LINE__);
+    // The same with commands.
+    choose({"/nodes/2"});
+    if (!action("Add Child with Artwork...") || view_.nodes.size()!=5 || view_.nodes[4].above!=2 || view_.nodes[4].sprite!="face" || !undone()) return failure(__LINE__);
+    choose({});
+    if (!action("Add Root with Artwork...") || view_.nodes.size()!=5 || view_.nodes[4].above || !undone()) return failure(__LINE__);
+    // Another parent: only that changes, whatever the node looks like then.
+    choose({"/nodes/3"});
+    answers.choice=1;
+    if (!action("Attach To...") || answers.title!="Attach To" || answers.options.size()!=4 || answers.options[1]!="root" || view_.nodes[3].above!=0 || chosen()!=Indices{3}) return failure(__LINE__);
+    {
+        auto expected=roomSource(text);
+        expected["nodes"][3]["parent"]="root";
+        if (roomSource(doc_->text)!=expected || !undone() || chosen()!=Indices{3}) return failure(__LINE__);
+    }
+    choose({"/nodes/2","/nodes/3"});
+    answers.choice=0;
+    if (!action("Attach To...") || view_.nodes[2].above || view_.nodes[3].above!=2 || !undone()) return failure(__LINE__); // The hat stays on the head.
+    // The drawing order has nothing to do with the hierarchy.
+    choose({"/nodes/2"});
+    if (action("Bring Forward") || !action("Send Backward") || view_.nodes[2].above!=1 || scene_.parts().front().node!=2 ||
+        !status_->GetLabelText().Contains("head is now drawn behind torso") || action("Send Backward") || !action("Bring Forward") || scene_.parts().front().node!=1) return failure(__LINE__);
+    if (!owner_.undo() || !undone()) return failure(__LINE__);
+    toggleFlag("/nodes/2",true);
+    if (action("Send Backward") || action("Attach To...") || doc_->text!=text) return failure(__LINE__);
+    toggleFlag("/nodes/2",true);
+    choose({"/nodes/3"});
+    for (const auto& command : commands()) if (command.section=="order") return failure(__LINE__); // It draws nothing.
     settings_=saved;
     choose({});
     fit_=true;
@@ -520,6 +619,39 @@ bool ResourceDesk::rigSmoke(int& stage, bool& done)
         if (!set("sprite",option("sprite","face")) || read(file)["nodes"][2]["sprite"]["sprite"]!="face" || !session_->undo() || !session_->undo() || !session_->undo())
             return fail(__LINE__);
         refresh();
+        {
+            // A row of Project Explorer can be dropped on another one.
+            const auto whole=page->doc->text;
+            auto carry=[&](const char* from, const char* to) {
+                wxTreeEvent start(wxEVT_TREE_BEGIN_DRAG,project_.tree,project_.rows.at({file,from}));
+                start.Veto();
+                project_.tree->GetEventHandler()->ProcessEvent(start);
+                if (!start.IsAllowed()) return false;
+                wxTreeEvent end(wxEVT_TREE_END_DRAG,project_.tree,to ? project_.rows.at({file,to}) : wxTreeItemId());
+                project_.tree->GetEventHandler()->ProcessEvent(end);
+                refresh();
+                return true;
+            };
+            auto parent=[&](int node) { return read(file)["nodes"][std::size_t(node)].value("parent",std::string{}); };
+            if (!carry("/nodes/3","/nodes/0") || parent(3)!="root" || panel->primary()!="/nodes/3" ||
+                project_.tree->GetItemParent(project_.rows.at({file,"/nodes/3"}))!=project_.rows.at({file,"/nodes/0"})) return fail(__LINE__);
+            if (!carry("/nodes/3","/nodes") || !parent(3).empty() || !session_->undo() || !session_->undo() || page->doc->text!=whole) return fail(__LINE__);
+            refresh();
+            // Nothing happens where it is, on itself or on something else. Below itself it cannot go.
+            for (const char* to : {"/nodes/2","/nodes/3","/spritesheets"}) if (!carry("/nodes/3",to) || page->doc->text!=whole) return fail(__LINE__);
+            if (!carry("/nodes/3",nullptr) || page->doc->text!=whole || carry("/nodes","/nodes/3") || carry("/spritesheets/body","/nodes/3")) return fail(__LINE__);
+            Answers answers;
+            if (!carry("/nodes/1","/nodes/3") || answers.seen!=1 || !answers.message.Contains("cannot be attached") || page->doc->text!=whole) return fail(__LINE__);
+            panel->toggleFlag("/nodes/3",true);
+            row("/nodes/3");
+            if (carry("/nodes/3","/nodes/0") || page->doc->text!=whole) return fail(__LINE__);
+            panel->toggleFlag("/nodes/3",true);
+        }
+        // The draw order stands behind the name.
+        if (!row("/nodes/2") || !set("draw_order",wxVariant("-3"))) return fail(__LINE__);
+        refresh();
+        if (label("/nodes/2")!="head  (-3)" || !session_->undo()) return fail(__LINE__);
+        refresh();
         // Several nodes show what they share.
         if (!row("/nodes/1") || !set("x",wxVariant("5"))) return fail(__LINE__);
         refresh();
@@ -554,6 +686,7 @@ bool ResourceDesk::rigSmoke(int& stage, bool& done)
             if (!row("/nodes/2") || !page->visual->treeKey(WXK_DELETE,false) || !answers.message.Contains(clipFile) || page->doc->text!=text) return fail(__LINE__);
         }
         // An open branch stays open when the nodes before it go.
+        project_.expanded.erase({file,"/nodes/3"}); // Opened for a child that it had before.
         project_.expanded.insert({file,"/nodes/2"});
         auto next=read(file);
         const auto whole=next.dump(2);

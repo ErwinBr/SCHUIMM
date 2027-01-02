@@ -14,7 +14,8 @@ struct ChosenArtwork {
 // `start` is the spritesheet or image to begin with, `preferred` the spritesheets to list first.
 std::optional<ChosenArtwork> chooseArtwork(wxWindow* parent, const schuimm::editor::Session& owner,
                                            schuimm::editor::visual::SheetStore& sheets, const std::string& start,
-                                           const std::vector<std::string>& preferred, bool several);
+                                           const std::vector<std::string>& preferred, bool several,
+                                           const wxString& title = {});
 
 // The words for a resource that refers to spritesheets by a local name, and for its parts that have artwork.
 struct SheetWords { const char *title, *resource, *one, *many; };
