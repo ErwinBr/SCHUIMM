@@ -795,6 +795,26 @@ bool ResourceDesk::rigSmoke(int& stage, bool& done)
         page->design();
         if (!session_->saveAll() || session_->severity(file)==Severity::Error) return fail(__LINE__);
         const auto saved=session_->source(file);
+        // Artwork that another program changes is noticed, and the rig stays as it is.
+        panel=dynamic_cast<RigPanel*>(page->visual);
+        const auto image=session_->absolute("Art/Body.png");
+        for (const auto& [size,right] : {std::pair{8,false},std::pair{32,true}}) {
+            if (!writeImage(image,size,size/2,200) || !session_->refresh()) return fail(__LINE__);
+            refresh();
+            if (panel->diagnostics().empty()!=right || page->doc->text!=saved || page->doc->modified()) return fail(__LINE__);
+        }
+        const auto other=saved+"\n\n";
+        // With two versions of the rig nothing can be changed, until one of them is chosen.
+        if (!row("/nodes/2") || !panel->canModifyEntries() || !session_->edit(file,saved+"\n") ||
+            !fs::writeFileAtomically(session_->absolute(file),std::as_bytes(std::span(other))) || !session_->refresh()) return fail(__LINE__);
+        refresh();
+        if (!page->doc->conflict || panel->canModifyEntries() || fields_->IsEnabled()) return fail(__LINE__);
+        page->visual->treeKey(WXK_DELETE,false);
+        panel->select("/nodes/1");
+        if (panel->primary()!="/nodes/1" || page->doc->text!=saved+"\n") return fail(__LINE__);
+        if (!session_->resolve(file,true) || !session_->edit(file,saved) || !session_->saveAll()) return fail(__LINE__);
+        refresh();
+        if (!row("/nodes/2") || !panel->canModifyEntries() || !fields_->IsEnabled()) return fail(__LINE__);
         if (!closePages(true)) return fail(__LINE__);
         refresh();
         choose(project_,project_.rows.at({file,"/nodes/3"}));

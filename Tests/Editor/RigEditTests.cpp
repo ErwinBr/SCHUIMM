@@ -1,6 +1,11 @@
 // Rig editing in the editor core: the projection of unfinished and broken rigs, its agreement with the
 // runtime, and every RigEdit operation.
 #include "Editor/Rigs.h"
+#include "Animation/AnimationPlayer.h"
+#include "Animation/AnimationRecords.h"
+#include "Animation/KeyframeClipBinary.h"
+#include "Animation/KeyframeClipLoader.h"
+#include "Editor/Build.h"
 #include "Core/Image/Image.h"
 #include "Platform/FileSystem/FileSystem.h"
 #include "Platform/FileSystem/Path.h"
@@ -9,6 +14,7 @@
 
 #include <chrono>
 #include <random>
+#include <thread>
 
 using namespace schuimm;
 using namespace schuimm::editor;
@@ -1319,3 +1325,190 @@ SCHUIMM_TEST(RigClips_TheDemo)
     }
     CHECK(clips>10);
 }
+
+// Images and spritesheets belong to other editors and programs. What they change shows here too.
+SCHUIMM_TEST(Rigs_ArtworkThatChangesElsewhere)
+{
+    Puppet t;
+    const auto before=t.doc->text;
+    REQUIRE(t.view().issues.empty());
+    const auto pivot=[&] { return t.view().nodes[1].drawing->pivot; };
+    CHECK(pivot()==(Vec2{-3.5f,15}));
+    // An unsaved spritesheet counts at once, and so does undoing it.
+    REQUIRE(t.s().open(sheetPath));
+    auto sheet=roomSource(t.s().source(sheetPath));
+    sheet["grids"][0]["pivots"]["arm"]=Json::array({2,3});
+    REQUIRE(t.s().edit(sheetPath,sheet.dump(1)));
+    CHECK(pivot()==(Vec2{2,3}) && t.runtime()->nodes[1].restSprite->pivot==(Vec2{2,3}));
+    sheet["grids"][0]["names"]=Json::array({"sleeve","torso"});
+    sheet["grids"][0].erase("pivots");
+    REQUIRE(t.s().edit(sheetPath,sheet.dump(1)));
+    CHECK(!t.view().nodes[1].drawing && t.view().issues.size()==1 && t.view().issues[0].key=="/nodes/1" && !t.runtime());
+    REQUIRE(t.s().undo());
+    REQUIRE(t.s().undo());
+    CHECK(pivot()==(Vec2{-3.5f,15}) && t.view().issues.empty());
+    // An image that is too small now, and one that is gone. The hat reads a part of it, the head all.
+    const auto disk=path::join(t.project->assetRoot(),"Art/prop.png");
+    t.put("Art/prop.png",*encodePng(*Image::create({8,8})));
+    REQUIRE(t.s().refresh());
+    auto view=t.view();
+    CHECK(view.nodes[3].drawing && view.nodes[3].drawing->source==(RectI{0,0,8,8}) && !view.nodes[4].drawing && view.issues.size()==2 &&
+          std::ranges::all_of(view.issues,[](const auto& issue) { return issue.key=="/nodes/4"; }));
+    REQUIRE(fs::remove(disk));
+    REQUIRE(t.s().refresh());
+    view=t.view();
+    CHECK(!view.nodes[3].drawing && !view.nodes[4].drawing && view.issues.size()==2);
+    // The rest of the rig can be edited meanwhile, and nothing was written for it.
+    CHECK(t.doc->text==before);
+    CHECK_EQ(t.tried([](auto& e){return e.set({3},NodeProperty::Rotation,5);}),std::string{});
+    t.put("Art/prop.png",*encodePng(*Image::create({30,20})));
+    REQUIRE(t.s().refresh());
+    CHECK(t.view().issues.empty() && t.runtime().has_value());
+}
+
+#ifdef TEST_COMPILER
+// The acceptance workflow of the rig editor, from an empty rig to the files of the built game.
+SCHUIMM_TEST(Rigs_BuildPlaysWhatTheEditorShows)
+{
+    Puppet t(initialSource(Kind::Rig,""));
+    const auto start=t.doc->text;
+    // A root without artwork, and a body from two texture pages and an image of its own.
+    const auto sprite=[](const char* name) { return Artwork2D{sheetPath,name,{},{},{}}; };
+    CHECK_EQ(t.apply([](auto& e){return done(e.add({},"root"));}),std::string{});
+    CHECK_EQ(t.apply([&](auto& e){return done(e.add(0,"",sprite("torso")));}),std::string{});
+    CHECK_EQ(t.apply([&](auto& e){return done(e.add(1,"",sprite("arm")));}),std::string{});
+    CHECK_EQ(t.apply([&](auto& e){return done(e.add(1,"head",wholeImage(t.s(),"Art/prop.png",{.5f,1})));}),std::string{});
+    CHECK_EQ(t.apply([&](auto& e){return done(e.add(0,"cloak",sprite("turn")));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.setSource(3,RectI{1,2,20,16});}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.setPivot({3},9.5f,14.f);}),std::string{});
+    REQUIRE(t.view().issues.empty() && t.view().incomplete.empty());
+
+    // Placed, turned and scaled on the canvas, and a few values in Properties.
+    const auto gesture=[&](int node,RigGesture::Kind kind,Vec2 from,const RigHandle& handle={}) {
+        const auto view=t.view();
+        auto made=RigGesture::start(view,RigScene(view),{node},kind,from,handle);
+        REQUIRE(made.has_value());
+        return std::move(*made);
+    };
+    using Kind2=RigGesture::Kind;
+    CHECK(dragged(t,gesture(1,Kind2::Move,{0,0}),{0,-20}));
+    CHECK(dragged(t,gesture(3,Kind2::Move,{0,0}),{1,-17}));
+    CHECK(dragged(t,gesture(2,Kind2::Move,{0,0}),{-7,-12}));
+    const auto shoulder=originOf(t,2);
+    CHECK(dragged(t,gesture(2,Kind2::Rotate,shoulder+Vec2{10,0}),shoulder+Vec2{8,6}));
+    {
+        const auto view=t.view();
+        const auto handles=scaleHandles(view,RigScene(view),4,20);
+        const auto wide=std::ranges::find_if(handles,[](const RigHandle& h) { return h.x && !h.y; });
+        REQUIRE(wide!=handles.end());
+        const auto origin=originOf(t,4);
+        CHECK(dragged(t,gesture(4,Kind2::Scale,wide->point,*wide),origin+(wide->point-origin)*1.5f));
+    }
+    CHECK(t.view().nodes[2].rest.rotation>30 && t.view().nodes[4].rest.scale.x>1.4f && t.view().nodes[4].rest.scale.y==1);
+    CHECK_EQ(t.apply([](auto& e){return e.set({4},NodeProperty::Tint,"#8040C0");}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.set({1},NodeProperty::Opacity,.75);}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.set({1},NodeProperty::Scale,-1,0);}),std::string{});
+
+    // In front and behind, whatever they are attached to.
+    CHECK(t.drawn()==(List{"torso","arm","head","cloak"}));
+    for (int i=0;i<3;++i) CHECK_EQ(t.apply([](auto& e){return done(e.sendBackward(4));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return done(e.sendBackward(2));}),std::string{});
+    CHECK(t.drawn()==(List{"cloak","arm","torso","head"}) && t.view().nodes[2].parent=="torso");
+    // Another parent, with the same values and place in the order. Then a second arm.
+    const auto held=t.node(4);
+    CHECK_EQ(t.apply([](auto& e){return e.reparent({4},1);}),std::string{});
+    auto moved=held;
+    moved["parent"]="torso";
+    CHECK(t.node(4)==moved && t.drawn()==(List{"cloak","arm","torso","head"}));
+    CHECK_EQ(t.apply([](auto& e){return done(e.duplicate({1},true));}),std::string{});
+    CHECK(t.view().nodes.size()==9 && t.view().children(5).size()==3);
+    CHECK_EQ(t.apply([](auto& e){return e.remove({5},Children::Delete);}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return done(e.duplicate({2},true));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.set({5},NodeProperty::Position,6,0);}),std::string{});
+    CHECK(t.view().nodes.back().name=="arm_2" && t.view().nodes.back().parent=="torso");
+
+    // An actor in the room gets the rig and a clip, which an actor with another rig plays too.
+    const auto animation="{ \"idle\": { \"any\": "+played(nod)+" } }";
+    t.put(nod,R"({"version":1,"fps":12,"length":8,"loop":true,"tracks":[
+        {"node":"head","property":"rotation","keyframes":[{"frame":0,"value":0},{"frame":4,"value":25}]},
+        {"node":"torso","property":"position","keyframes":[{"frame":0,"value":[0,-20]},{"frame":6,"value":[3,-18]}]},
+        {"node":"cloak","property":"visible","keyframes":[{"frame":0,"value":true},{"frame":5,"value":false}]}]})");
+    t.put(rigB,R"({"version":1,"nodes":[{"name":"torso"},{"name":"head"},{"name":"cloak"}]})");
+    t.put(actorA,actorOf("a",rigPath,animation));
+    t.put(actorB,actorOf("b",rigB,animation));
+    REQUIRE(t.s().refresh());
+    std::string room;
+    for (const auto& [file,entry] : t.s().index()) if (entry.kind==Kind::Room) room=file;
+    REQUIRE(t.s().open(room));
+    auto scene=roomSource(t.s().source(room));
+    for (const auto& [id,file] : {std::pair{"a",actorA},std::pair{"b",actorB}}) scene["actors"].push_back({{"id",id},{"actor",file},{"position",{20,20}}});
+    REQUIRE(t.s().edit(room,scene.dump(2)));
+    const auto shared=t.s().source(nod);
+    auto rename=t.edit();
+    REQUIRE(rename.rename(3,"face"));
+    CHECK(rename.affected(t.s()).find(nod)->standing==AffectedClip::Shared);
+    const auto copy=copyOfClip(t.s(),nod,rigPath);
+    REQUIRE(rename.commit(t.s(),{.copies={{nod,copy}}}));
+    CHECK(t.s().source(nod)==shared && roomSource(t.s().source(actorA))["animations"]["idle"]["any"]["clip"]==copy);
+
+    // All the way back and forth again.
+    const auto finished=t.doc->text;
+    int steps=0;
+    while (t.doc->text!=start && steps<100) { REQUIRE(t.s().undo()); ++steps; }
+    CHECK(steps>20 && t.view().nodes.empty() && !t.s().index().contains(copy));
+    for (;steps;--steps) REQUIRE(t.s().redo());
+    CHECK(t.doc->text==finished && t.s().index().contains(copy));
+
+    // Saved, and opened by somebody else.
+    REQUIRE(t.s().saveAll());
+    t.doc.reset();
+    t.store=std::make_shared<SheetStore>();
+    t.session.emplace(*t.project,path::join(t.base,"Recovery2"));
+    REQUIRE(t.s().refresh());
+    t.doc=*t.s().open(rigPath);
+    REQUIRE(t.doc->text==finished);
+    const auto shown=t.view();
+    REQUIRE(shown.issues.empty() && shown.incomplete.empty());
+
+    Build job(t.s(),{TEST_COMPILER,""},path::join(t.base,"Data"));
+    REQUIRE(t.s().startScan(true));
+    REQUIRE(job.start(Operation::Build));
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(60);
+    while (job.active() && std::chrono::steady_clock::now()<until) {
+        job.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    REQUIRE(job.state()==State::Succeeded);
+    const auto output=[&](const char* file) {
+        auto bytes=fs::readFile(path::join(path::parent(job.archive()),std::string("CompiledAssets/Output/Actors/Puppet/")+file));
+        REQUIRE(bytes);
+        return *bytes;
+    };
+    const auto rig=animation::decodeRigRecord(output("puppet.rigb"),"puppet");
+    auto clip=animation::decodeKeyframeClipBinary(output("Nod_puppet.clipb"),"nod");
+    REQUIRE(rig && clip);
+    // The canvas shows exactly what the game draws in the rest pose.
+    animation::Pose game;
+    game.evaluate(*rig,{});
+    const RigScene canvas(shown);
+    REQUIRE(canvas.parts().size()==game.drawOrder().size() && game.drawOrder().size()==5);
+    std::set<std::string> images;
+    for (std::size_t k=0;k<canvas.parts().size();++k) {
+        const auto& part=canvas.parts()[k];
+        const auto i=game.drawOrder()[k];
+        const auto& entry=rig->nodes[i];
+        CHECK(shown.nodes[std::size_t(part.node)].name==entry.name && *part.sprite==*entry.restSprite && part.transform==game.spriteTransform(i) &&
+              part.opacity==game.nodes()[i].opacity && part.tint==game.nodes()[i].tint);
+        images.insert(part.sprite->image.string());
+    }
+    CHECK(images==(std::set<std::string>{"Art/body.png","Art/extra.png","Art/prop.png"}));
+    CHECK(rig->nodes[3].restSprite->source==(RectI{1,2,20,16}) && rig->nodes[3].restSprite->pivot==(Vec2{9.5f,14}));
+    // And the copied clip moves the renamed node.
+    const auto bound=animation::bindClip(*rig,std::make_shared<animation::KeyframeClip>(std::move(*clip)),"puppet","nod");
+    REQUIRE(bound);
+    const auto rest=game.nodes()[3].world;
+    const animation::PoseContribution now{&*bound,3*animation::timelineUnitsPerFrame};
+    game.evaluate(*rig,std::span(&now,1));
+    CHECK(game.nodes()[3].world!=rest && game.nodes()[3].local.rotation>10 && game.drawOrder().size()==5);
+}
+#endif

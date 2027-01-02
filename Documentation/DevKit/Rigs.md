@@ -4,10 +4,25 @@ A rig (`.rig.json`) is a puppet made of nodes. Each node has a place relative to
 
 ## Create a rig
 
-1. Choose **New Resource...**, then **Rigs**, and enter a file name.
+1. Choose **New Resource...**, then **Rigs**, and enter a file name. The folder must exist. Make one with **New Folder...** first.
 2. Add a first node named `root`, or continue without one.
 
 A rig without nodes is unfinished: you can edit, save and reopen it. Problems and Properties tell what is missing. Building a game that uses it requires a finished rig.
+
+### Make a figure
+
+1. Import the PNG images in File Explorer. To cut several parts out of one image, make a [spritesheet](Spritesheets.md) first. The pivot of each sprite is the point where that part is attached: the shoulder of an arm, the neck of a head.
+2. Select `root` and choose **Add Child with Artwork...** for the body. Select the body and add the head and arms in the same way, or drop their artwork on it.
+3. Drag each part to its place. Turn and scale it where needed.
+4. Put an arm behind the body with **Send Backward**.
+5. Choose **Save All**.
+
+### Use it in the game
+
+1. Choose **New Resource...**, then **Actors**, and choose **Rig** as the initial appearance. Choose the rig, a keyframe clip and a name for the animation. For an existing actor, set the rig and clips in its [definition](VisualAuthoring.md#configure-actors-and-inventory-items).
+2. Add the actor to a room, and run the game.
+
+An actor with a rig needs at least one keyframe clip, and the rig needs every node that its clips move. Keyframe clips are made in Properties or JSON until a [later part](Milestone8.md) of Milestone 8.
 
 ## The canvas
 
@@ -92,6 +107,20 @@ A grey value, or one marked **Default**, is not in the file. Clear a field to go
 
 Sprites of a spritesheet have their rectangle and pivot there. **Edit Sprite** opens it. A change there is for every rig, animation and other resource that uses the sprite. A PNG image that is used directly has its own rectangle and pivot in the rig.
 
+## Spritesheets of the rig
+
+A rig refers to each spritesheet by a short name of its own. Choosing or dropping artwork adds the spritesheet by itself. Select it in Project Explorer for these commands:
+
+| To | Do this |
+| --- | --- |
+| Add one before you need it | **Add Spritesheet...** |
+| Change its name in this rig | **Rename...**. The nodes follow. |
+| Take the same sprites from another file | **Use Another...**. The sprites must have the same names there. |
+| Remove it | **Remove...**. When nodes use it, you choose the spritesheet that replaces it. |
+| Edit it | **Open Spritesheet** |
+
+When you rename a sprite in the spritesheet editor, the rigs that use it follow.
+
 ## Keyframe clips
 
 A clip refers to nodes by name. When you rename a node, the clips that only actors with this rig play follow without a question. The **Keyframe Clips** dialog opens when there is something to decide:
@@ -107,5 +136,45 @@ With **Cancel** nothing changes. When an answer is not possible, DevKit says why
 The rig, the clips, the copies and the actors are one undo step. A copy is written to disk at once and Undo removes it. Use **Save All** for the other changes. Scripts never change.
 
 If a clip or actor contains errors and may use the node, DevKit asks whether to go on without it. Files that were changed by another program have to be resolved first.
+
+## Repair a rig
+
+A rig with errors stays editable as long as its JSON can be read. Problems lists what is wrong, and a double-click selects the node. You can repair one value while others are still wrong, in any order. The editor refuses a change that adds a new error, also when another node already has the same one. Sometimes a repair reveals another problem. Problems then shows what is left.
+
+| Problem | Repair |
+| --- | --- |
+| A value cannot be used | Properties shows it as it is written. Type another one, or clear the field for the default. |
+| The parent does not exist, or nodes are attached to each other in a circle | Choose another **Parent**. |
+| Two nodes have the same name, or a name is missing | Change **Name**. Children belong to the first node with that name. |
+| The spritesheet, sprite or image is missing | **Choose Artwork...**, or bring the file back. |
+| A rectangle lies outside an image that has become smaller | Change **Source X** and the other source fields. |
+
+Artwork that changes in another tab or program shows at once. When another program changes the rig itself while you have unsaved changes, the rig cannot be edited until you choose one of the versions.
+
+## Keyboard shortcuts
+
+These work while the canvas has the focus. Cmd is Ctrl on Windows and Linux. F2, Delete and Cmd-D also work on the nodes in Project Explorer.
+
+| Key | Effect |
+| --- | --- |
+| Arrow keys | Move the selected nodes one pixel, or one step of the grid with **Snap** |
+| Shift with an arrow key | The opposite of **Snap** |
+| F2 | Rename |
+| Delete | Delete the nodes, or remove the spritesheet |
+| Cmd-D | Duplicate |
+| Cmd-A | Select all nodes |
+| Escape | Stop a drag, or select nothing |
+
+## Limitations
+
+- The canvas shows the rest pose only. Play the animations in the definition of an actor, or run the game.
+- A rig has at most 1024 nodes, 64 levels deep.
+- A node that gets another parent keeps its values. There is no option that keeps its place on the canvas.
+- A node turns around the pivot of its artwork. It has no pivot of its own.
+- Several nodes can be moved together, but are turned and scaled one at a time. To turn a group, attach the nodes to one node and turn that.
+- Nodes cannot be copied from one rig to another.
+- What is hidden or locked is forgotten when you close the document.
+- Rigs have no bending artwork, constraints or inverse kinematics.
+- Scripts are not changed when a node, clip or sprite gets another name.
 
 The code is described in [Architecture](Architecture.md#rig-editing).

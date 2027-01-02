@@ -833,3 +833,7 @@ Run the [DevKit definition checks](../DevKit/Testing.md#definition-checks) along
 ### Milestone 8 spritesheet editor
 
 Run the [spritesheet checks](../DevKit/Testing.md#spritesheet-checks) on a copy of ActorDemo.
+
+### Milestone 8 rig editor
+
+Run the [rig checks](../DevKit/Testing.md#rig-checks) on a copy of ActorDemo.

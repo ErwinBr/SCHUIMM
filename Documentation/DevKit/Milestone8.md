@@ -8,7 +8,7 @@ This page is a summary with the status of each part. The [complete specification
 | --- | --- | --- |
 | I | Animation Foundations and Spritesheet Editor | Complete ([guide](Spritesheets.md)) |
 | II | Traditional Sprite Animation Editor | Complete ([guide](Animations.md)) |
-| III | Rig Editor | In progress ([guide](Rigs.md)): editing core, keyframe clip safety, Project Explorer, Properties, the canvas with selection, moving, rotating and scaling, artwork by drag and drop, hierarchy, draw order and the dialog for keyframe clips. The acceptance test follows |
+| III | Rig Editor | Complete ([guide](Rigs.md)) |
 | IV | Keyframe Animation Editor | Planned |
 | V | Integration and Advanced Workflows | Planned |
 
@@ -50,6 +50,14 @@ Agreed terms and behaviour for Part II:
 - Reparenting that preserves local transforms only.
 - Integrated hierarchy and draw-order management.
 - No separate draw-order view.
+
+Agreed terms and behaviour for Part III:
+
+- The rest pose is what the game draws while no clip plays. The runtime's pose evaluation supplies every place on the canvas.
+- Nodes keep their order in the file. Bring Forward and Send Backward change as few draw orders as possible.
+- Hiding and locking belong to the open tab. The `visible` value of a node belongs to the game.
+- A clip belongs to a rig only through the actors that play it. Shared clips are copied for the edited rig, and clips without an actor need a decision.
+- A rename or deletion, with its clips, copies and actors, is one undo step.
 
 ## Part IV — Keyframe Animation Editor
 
