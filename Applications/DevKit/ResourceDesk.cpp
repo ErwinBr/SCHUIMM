@@ -716,12 +716,20 @@ bool ResourceDesk::resourceAvailable(int id) const
     switch (id) {
         case Register: case Unregister:
             return !registration(file.kind).empty() && file.registered == (id == Unregister);
-        case Rename: case MoveResource: case Delete: return inFiles() && !within(session_->project().game, name);
+        case Rename: case MoveResource: case Delete: return !within(session_->project().game, name);
         case Duplicate: return file.kind != Kind::Folder;
         case External: return inFiles() && file.kind != Kind::Folder;
         case Reveal: return true;
         default: return false;
     }
+}
+
+bool ResourceDesk::fileKey(int key)
+{
+    const int id = key == WXK_F2 ? int(Rename) : key == WXK_DELETE || key == WXK_BACK ? int(Delete) : 0;
+    if (!id || !resourceAvailable(id)) return false;
+    command(id);
+    return true;
 }
 
 void ResourceDesk::updateResourceMenu(wxUpdateUIEvent& event)
@@ -994,8 +1002,14 @@ void ResourceDesk::operation(int id)
         }
         if (saveAffected(name, false) && report(session_->duplicate(name, dest, identifier))) select(dest);
     } else if (id == Rename || id == MoveResource) {
-        auto dest = utf8(wxGetTextFromUser(id == Rename ? "New filename" : "New asset path", "Move Resource",
+        auto dest = utf8(wxGetTextFromUser(id == Rename ? "New filename" : "New asset path", id == Rename ? "Rename" : "Move Resource",
                                            text(id == Rename ? path::fileName(name) : name), this));
+        // A name without an ending keeps the old one, which tells the type of the resource.
+        if (id == Rename && !dest.empty() && file.kind != Kind::Folder && dest.find('.') == std::string::npos) {
+            const auto old = path::fileName(name);
+            const auto ending = suffix(file.kind);
+            dest += !ending.empty() && old.ends_with(ending) ? ending : old.substr(std::min(old.rfind('.'), old.size()));
+        }
         if (!dest.empty()) moveFile(name, id == Rename ? join(path::parent(name), dest) : dest);
     }
 }
@@ -1168,7 +1182,8 @@ bool ResourceDesk::smoke()
     if (!wxGetTopLevelParent(this)->GetEventHandler()->ProcessEvent(unregisterRoom) ||
         !unregisterRoom.GetSetEnabled() || !unregisterRoom.GetEnabled()) return false;
     if (logical.FindItem(NewFolder) || logical.FindItem(ImportFolder) || logical.FindItem(Register) ||
-        !logical.FindItem(Unregister) || !logical.FindItem(PhysicalView)) return false;
+        !logical.FindItem(Unregister) || !logical.FindItem(PhysicalView) || !logical.FindItem(Rename) ||
+        !logical.FindItem(MoveResource) || !logical.FindItem(Delete)) return false;
     const Target roomKey{rooms.front(), {}};
     if (project_.tree->GetItemText(project_.rows.at(roomKey)) != "start" ||
         files_.tree->GetItemText(files_.rows.at(roomKey)) != "Start.room.json") return false;

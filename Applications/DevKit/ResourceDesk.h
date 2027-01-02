@@ -122,6 +122,7 @@ private:
     void revealIn(Explorer& side);
     bool inProject(const std::string& path) const; // Has a row in Project Explorer.
     bool inFiles() const { return source_ == &files_; }
+    bool fileKey(int key); // F2 and Delete on the row of a whole file, in either tree.
     void revealEdits();
     void openEntry();
     void openAsset(const std::string&);

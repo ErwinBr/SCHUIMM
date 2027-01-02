@@ -204,7 +204,14 @@ private:
     json::Json expected; // `before` with the edit's structural changes: what may stay broken.
     std::map<std::string,std::string> moved; // Renamed clips.
     std::vector<DisplacedEvent> displaced_;
-    Result<Indices> insertNew(const std::string& clip,int at,std::vector<json::Json> items);
+    // For every exposure of a clip: its index in `expected`, or -1 when it is new. A copy has the
+    // origin of its original. A clip that is not here has its exposures where they were. So a problem
+    // may stay with its own exposure and its copies, and never comes to another one.
+    std::map<std::string,std::vector<int>> origins;
+    std::vector<int>& originsOf(const std::string& clip);
+    void copyOrigins(const std::string& clip,const std::string& next);
+    // `copied`: the index of the original of every item, -1 for others.
+    Result<Indices> insertNew(const std::string& clip,int at,std::vector<json::Json> items,const std::vector<int>& copied={});
     // Events follow or keep their frame. `from` has the old index of every exposure, -1 for new ones.
     void rearranged(const std::string& clip,const std::vector<std::uint64_t>& holds,const std::vector<int>& from);
     Result<EventRules> rules(const std::string& clip);

@@ -469,14 +469,15 @@ wxWindow* ResourceDesk::createSection(Explorer& side)
             if (auto* row=static_cast<Row*>(project_.tree->GetItemData(e.GetItem()))) expandPoints(row->target);
             e.Skip();
         });
-        tree->Bind(wxEVT_CHAR_HOOK,[this](wxKeyEvent& e) {
-            auto* page=active();
-            if (roomChild() && page && page->designing() && visualOwner_.lock()==page->doc &&
-                !busy_ && !build_->locked() && roomRevisions_[selected_.path]==sourceRevision(page->doc->text) &&
-                page->visual->nodeKey()==selected_.property && page->visual->treeKey(e.GetKeyCode(),e.CmdDown())) return;
-            e.Skip();
-        });
     }
+    tree->Bind(wxEVT_CHAR_HOOK,[this,&side](wxKeyEvent& e) {
+        auto* page=active();
+        if (&side==&project_ && roomChild() && page && page->designing() && visualOwner_.lock()==page->doc &&
+            !busy_ && !build_->locked() && roomRevisions_[selected_.path]==sourceRevision(page->doc->text) &&
+            page->visual->nodeKey()==selected_.property && page->visual->treeKey(e.GetKeyCode(),e.CmdDown())) return;
+        if (source_==&side && !e.HasAnyModifiers() && fileKey(e.GetKeyCode())) return;
+        e.Skip();
+    });
     tree->Bind(wxEVT_TREE_ITEM_EXPANDED, expansion);
     tree->Bind(wxEVT_TREE_ITEM_COLLAPSED, expansion);
     return panel;

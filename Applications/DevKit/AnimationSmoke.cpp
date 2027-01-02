@@ -31,7 +31,7 @@ struct Answers final : wxModalDialogHook {
         ++seen;
         title=dialog->GetTitle();
         if (auto* box=dynamic_cast<wxMessageDialog*>(dialog)) message=box->GetMessage();
-        if (auto* entry=dynamic_cast<wxTextEntryDialog*>(dialog)) { entry->SetValue(name); return answer; }
+        if (auto* entry=dynamic_cast<wxTextEntryDialog*>(dialog)) { entry->SetValue(name); return answer==wxID_YES ? int(wxID_OK) : answer; }
         if (title=="New Clip") {
             std::vector<wxTextCtrl*> fields;
             for (auto* child : dialog->GetChildren()) if (auto* field=dynamic_cast<wxTextCtrl*>(child)) fields.push_back(field);
@@ -950,6 +950,24 @@ bool ResourceDesk::animationSmoke(int& stage, bool& done)
         if (!closePages(true)) return fail(__LINE__);
         page=show(file);
         if (!page || !page->designing() || page->doc->text!=saved || page->doc->modified() || !closePages(true)) return fail(__LINE__);
+        {
+            // The whole animation is renamed and deleted from Project Explorer. A name without an ending keeps the type.
+            Answers answers;
+            answers.answer=wxID_YES;
+            answers.name="Renamed";
+            select(file);
+            const auto renamed=file.substr(0,file.rfind('/')+1)+"Renamed.anim.json";
+            if (inFiles() || !fileKey(WXK_F2) || session_->index().contains(file) || !session_->index().contains(renamed) ||
+                inFiles() || selection()!=renamed || session_->source(startRoom).find(renamed)==std::string::npos) return fail(__LINE__);
+            if (!fileKey(WXK_DELETE) || session_->index().contains(renamed)) return fail(__LINE__);
+            if (!session_->undo() || !session_->index().contains(renamed) || !session_->undo() || session_->source(file)!=saved) return fail(__LINE__);
+            // On a clip these keys never reach the file.
+            update();
+            const Target clip{file,"/clips/"+roomSource(saved)["clips"].begin().key()};
+            if (!project_.rows.contains(clip)) return fail(__LINE__);
+            choose(project_,project_.rows.at(clip));
+            if (selected_!=clip || fileKey(WXK_DELETE) || !session_->index().contains(file) || !closePages(true)) return fail(__LINE__);
+        }
         ++stage;
     }
     for (const auto* name : {"Art/Body.png","Art/Face.png",bodySheet.c_str(),faceSheet.c_str(),file.c_str(),"Art"})

@@ -836,6 +836,108 @@ SCHUIMM_TEST(Animations_SpritesheetNamesInMalformedClips)
     }
 }
 
+// Another spritesheet under the same name changes what such references show.
+SCHUIMM_TEST(Animations_ReassignedSpritesheetsInMalformedClips)
+{
+    const std::string other="Actors/Hero/other.sprites.json";
+    Hero t(typical,{{other,R"({"version":1,"pages":{"p":"Art/body.png"},"grids":[{"page":"p","origin":[0,0],"cell_size":[16,16],"columns":2,"rows":1,"pivot":[0,0],"names":["walk_1","walk_2"]}]})"}});
+    auto root=t.json();
+    root["clips"]["odd"]={{"fps",9},{"loop",true},{"frames",Json::array({{{"sheet",{"body"}},{"sprite","walk_1"}}})}};
+    t.set(root.dump(2));
+    const auto text=t.doc->text;
+    CHECK(t.apply([&](auto& e){return e.setAlias("body",other);}).contains("/clips/odd/frames/0"));
+    CHECK(t.doc->text==text);
+    CHECK_EQ(t.apply([](auto& e){return e.setAlias("body",bodySheet);}),std::string{}); // The same one.
+    CHECK(t.apply([&](auto& e){return e.setAlias("face",other);}).contains("smile")); // Not hidden, but wrong.
+    // Nor may a rename give them a spritesheet that they did not have.
+    root["clips"]["odd"]["frames"][0]["sheet"]=Json::array({"head"});
+    t.set(root.dump(2));
+    CHECK(t.apply([](auto& e){return e.renameAlias("face","head");}).contains("/clips/odd/frames/0"));
+    CHECK_EQ(t.apply([&](auto& e){return e.setAlias("body",other);}),std::string{});
+    // A missing spritesheet can always be replaced.
+    for (const Json& missing : {Json("Actors/Hero/gone.sprites.json"),Json(5)}) {
+        root["clips"]["odd"]["frames"][0]["sheet"]=Json::array({"body"});
+        root["spritesheets"]["body"]=missing;
+        t.set(root.dump(2));
+        CHECK_EQ(t.apply([&](auto& e){return e.setAlias("body",other);}),std::string{});
+        CHECK(t.view().clip("walk")->exposures[0].drawing.has_value());
+    }
+}
+
+// An exposure keeps its own problems, and never passes them on to one that had none.
+SCHUIMM_TEST(Animations_ProblemsStayWithTheirExposure)
+{
+    const std::string broken=R"({"version":1,"spritesheets":{"body":"Actors/Hero/body.sprites.json"},"clips":{"c":{"fps":9,"loop":true,"frames":[
+        {"image":"Art/prop.png","source":[0,0,40,20]},{"image":"Art/prop.png","source":[0,0,30,20]},{"image":"Art/prop.png","source":[0,0,40,20]}]},
+        "d":{"fps":9,"loop":true,"frames":[{"image":"Art/prop.png"}]}}})";
+    Hero t(broken);
+    const auto issues=[&] {
+        std::vector<std::string> out;
+        for (const auto& issue : t.view().issues) out.push_back(issue.key.substr(std::string("/clips/").size()));
+        return out;
+    };
+    const auto wide=[](AnimationEdit& e,int i) { return e.setComponent("c",i,2,40); };
+    using Change=std::function<Status(AnimationEdit&)>;
+    REQUIRE(issues()==(Names_{"c/frames/0","c/frames/2"}));
+    // The same wrong rectangle in a good exposure is a new problem, also when one of the others is
+    // repaired, or goes away, in the same change.
+    for (const Change& change : std::vector<Change>{
+        [&](auto& e){return wide(e,1);},
+        [&](auto& e){if (auto done=e.setComponent("c",0,2,30); !done) return done; return wide(e,1);},
+        [&](auto& e){if (auto done=e.remove("c",{0}); !done) return done; return wide(e,0);},
+        [&](auto& e){if (auto moved=e.move("c",{1},0); !moved) return done(moved); return wide(e,0);},
+        [&](auto& e){if (auto copies=e.duplicate("c",{1}); !copies) return done(copies); return wide(e,2);},
+        [&](auto& e){if (auto placed=e.insert("c",1,{{{},{},"Art/prop.png",RectI{0,0,30,20},{}}}); !placed) return done(placed); return wide(e,1);},
+        [&](auto& e){return done(e.insert("c",0,{{{},{},"Art/prop.png",RectI{0,0,40,20},{}}}));},
+        [&](auto& e){if (auto copy=e.duplicateClip("d","e"); !copy) return copy; return e.setComponent("e",0,2,40);},
+        [&](auto& e){if (auto gone=e.removeClip("c"); !gone) return gone; if (auto copy=e.duplicateClip("d","c"); !copy) return copy; return e.setComponent("c",0,2,40);}})
+        CHECK(t.apply(change,{true,{},false}).contains("outside"));
+    CHECK(t.doc->text==broken);
+
+    // What was wrong may move, be copied on purpose and be left for later.
+    const auto accept=[&](const Change& change,const Names_& left) {
+        CHECK_EQ(t.apply(change,{true,{},false}),std::string{});
+        CHECK(issues()==left);
+        REQUIRE(t.s().undo());
+        CHECK(t.doc->text==broken);
+    };
+    accept([](auto& e){return done(e.move("c",{0},2));},{"c/frames/1","c/frames/2"});
+    accept([](auto& e){return done(e.move("c",{0,2},2));},{"c/frames/1","c/frames/2"});
+    accept([](auto& e){return done(e.duplicate("c",{0,1}));},{"c/frames/0","c/frames/2","c/frames/4"});
+    accept([](auto& e){return e.remove("c",{0});},{"c/frames/1"});
+    accept([](auto& e){return e.setHold("c",{0},4);},{"c/frames/0","c/frames/2"});
+    accept([](auto& e){if (auto held=e.setHold("c",{0},4); !held) return held; return done(e.split("c",2));},{"c/frames/0","c/frames/1","c/frames/3"});
+    accept([](auto& e){return e.duplicateClip("c","e");},{"c/frames/0","c/frames/2","e/frames/0","e/frames/2"});
+    accept([](auto& e){if (auto moved=e.move("c",{0},2); !moved) return done(moved); if (auto copy=e.duplicateClip("c","e"); !copy) return copy; return e.renameClip("c","f");},
+           {"e/frames/1","e/frames/2","f/frames/1","f/frames/2"});
+    accept([](auto& e){if (auto moved=e.move("c",{0},2); !moved) return done(moved); return e.setComponent("c",1,2,35);},{"c/frames/1","c/frames/2"}); // Less wrong.
+    // Another image for a moved exposure may leave its own rectangle outside.
+    accept([](auto& e){if (auto moved=e.move("c",{0},2); !moved) return done(moved); return e.setImage("c",{1},"Art/face.png");},{"c/frames/1","c/frames/1","c/frames/2"});
+
+    // Paste copies an exposure of the same clip. Elsewhere it would be a new problem.
+    const auto copied=copyExposures(t.s(),animPath,"c",{0});
+    REQUIRE(copied.has_value());
+    accept([&](auto& e){return done(e.paste("c",1,*copied));},{"c/frames/0","c/frames/1","c/frames/3"});
+    CHECK(t.apply([&](auto& e){return done(e.paste("d",0,*copied));}).contains("outside"));
+}
+
+// The problem of an event is known by its frame and name, which every edit of an event checks.
+SCHUIMM_TEST(Animations_ProblemsOfEventsDoNotSpread)
+{
+    Hero t(R"({"version":1,"clips":{"c":{"fps":9,"loop":false,"frames":[{"image":"Art/prop.png","hold":4}],"events":[
+        {"frame":9,"event":"late"},{"frame":1,"event":"late"},{"frame":2,"event":"not ok"},{"frame":3,"event":"ok"}]}}})");
+    const auto text=t.doc->text;
+    REQUIRE(t.view().issues.size()==2);
+    CHECK(!t.apply([](auto& e){return done(e.setEventFrame("c",{1},9));}).empty());
+    CHECK(!t.apply([](auto& e){return done(e.moveEvents("c",{1},8));}).empty());
+    CHECK(!t.apply([](auto& e){return e.renameEvents("c",{3},"not ok");}).empty());
+    CHECK(!t.apply([](auto& e){return done(e.addEvent("c",9,"late"));}).empty());
+    CHECK(!t.apply([](auto& e){return done(e.duplicateEvents("c",{1},9));}).empty());
+    CHECK(t.doc->text==text);
+    CHECK_EQ(t.apply([](auto& e){return done(e.duplicateEvents("c",{2},1));}),std::string{}); // On purpose.
+    CHECK(t.view().issues.size()==3);
+}
+
 // Any two problems can be repaired in either order, each in its own change.
 SCHUIMM_TEST(Animations_TwoProblemsInEitherOrder)
 {
@@ -1361,6 +1463,79 @@ SCHUIMM_TEST(Animations_PreviewEvents)
     p.update({4,1,false,{{1,"early"},{2,"c"}}});
     CHECK(p.playing() && p.passed().empty() && p.frame()==1);
     CHECK_EQ(run(second),std::string("c"));
+}
+
+// Reaching the last frame is not the end of the preview. Putting the playhead there is a wish to see
+// the clip again.
+SCHUIMM_TEST(Animations_PreviewResumesOnTheLastFrame)
+{
+    using animation::timelineUnitsPerFrame;
+    constexpr auto second=animation::flicksPerSecond;
+    PreviewPlayback p;
+    const auto passed=[&] { std::string out; for (const auto& e : p.passed()) out+=e.event.name; return out; };
+    p.reset({4,1,false,{{0,"a"},{3,"d"},{4,"end"}}});
+    for (const std::uint64_t into : {std::uint64_t{0},std::uint64_t{1},second/2}) { // Exactly on the frame, and within it.
+        p.restart();
+        p.advance(3*second+into);
+        p.pause();
+        CHECK(p.frame()==3 && !p.playing());
+        p.play();
+        CHECK(p.frame()==3 && p.playing());
+        p.advance(second-into-1);
+        CHECK(p.playing());
+        p.advance(1);
+        CHECK(!p.playing() && p.position()==4*timelineUnitsPerFrame);
+        CHECK_EQ(passed(),std::string("adend")); // Each once.
+        p.play(); // Finished.
+        CHECK(p.frame()==0 && p.playing());
+    }
+    for (const std::uint64_t at : {3,0}) { // Put there, also after a pause there.
+        p.restart();
+        p.advance(3*second);
+        p.pause();
+        p.seek(at);
+        p.play();
+        CHECK(p.frame()==0 && p.playing());
+    }
+    // One frame: its start is also its last frame.
+    p.reset({1,1,false,{{0,"a"}}});
+    p.play();
+    p.advance(1);
+    p.pause();
+    p.play();
+    CHECK_EQ(passed(),std::string("a"));
+    p.advance(second-1);
+    CHECK(!p.playing() && passed()=="a");
+    // The last frame of a part, also of one frame.
+    p.reset({10,1,false});
+    for (const std::uint64_t start : {3,5}) {
+        p.setRange(PreviewPlayback::Range{start,6});
+        p.restart();
+        p.advance((5-start)*second+second/4);
+        p.pause();
+        const auto at=p.position();
+        p.play();
+        CHECK(p.playing() && p.position()==at);
+        p.pause();
+        p.advance(second);
+        p.seek(5);
+        p.play();
+        CHECK(p.frame()==start && p.playing());
+    }
+    // A part that ends where the preview was paused. The playhead was not put there.
+    p.reset({10,1,false});
+    p.play();
+    p.advance(4*second);
+    p.pause();
+    p.endHere();
+    p.play();
+    CHECK(p.frame()==4 && p.playing());
+    // A clip that became shorter shows its last frame. There is nothing left to go on with.
+    p.pause();
+    p.update({3,1,false});
+    CHECK(p.frame()==2);
+    p.play();
+    CHECK(p.frame()==0 && p.playing());
 }
 
 SCHUIMM_TEST(Animations_PreviewRange)

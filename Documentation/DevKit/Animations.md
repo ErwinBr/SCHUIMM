@@ -17,6 +17,8 @@ A sprite animation (`.anim.json`) has one or more clips, such as `idle` and `wal
 
 No artwork is needed yet. An animation without clips, or with an empty clip, is unfinished: you can edit, save and reopen it, and Problems tells what is missing. Building requires a finished animation.
 
+To rename or remove the whole animation, select it in either explorer and press F2 or Delete, or use its context menu. Game resources that use it follow a rename. Nothing replaces a deleted animation there, so check the list in the question first.
+
 ## Clips
 
 Each clip is a row under its animation in Project Explorer. Select the row, or use the list above the canvas, to show a clip. The canvas draws it with its pivot on the red origin marker. **Fit** uses the size of all drawings of the clip, so the view does not jump from one to the next. Drag to move the view. The wheel zooms.
@@ -62,7 +64,7 @@ The preview plays the clip on the canvas with the same timing as the game. It co
 
 In a narrow window some of these are in the **...** menu. The blue bar in the ruler shows the part that plays. When it repeats, playback goes from its last frame directly to its first. If you start outside this part, playback begins at its first frame. The part consists of frame numbers. It does not move along when you insert exposures before it. Another clip starts with its own **Loop** setting and without a part.
 
-If a preview that does not repeat reaches the end, it stays on the last frame. Playing again starts from the beginning. The preview pauses when you hide the document, edit an image, add an event or click an exposure or event. A clip without a usable FPS or without exposures cannot play.
+If a preview that does not repeat reaches the end, it stays on the last frame. Playing again starts from the beginning, also after you put the playhead on the last frame yourself. After a pause the preview always goes on where it was. The preview pauses when you hide the document, edit an image, add an event or click an exposure or event. A clip without a usable FPS or without exposures cannot play.
 
 ## Onion skin
 
@@ -181,7 +183,7 @@ Choose **Run** to see it. The game shows the same drawings on the same pivots, w
 
 Every dialog, drag or changed field is one undo step. The playhead, preview, onion skin, zoom and selection never change the animation. Design, Properties and JSON show the same text, and fields that the editor does not know are kept.
 
-An animation with errors stays editable as long as its JSON can be read. You can repair one value while others are still wrong, in any order. Properties shows a value that cannot be used as it is written. An exposure whose artwork is missing keeps its place and hold, so that you can choose other artwork. The editor refuses a change that adds a new error. Sometimes a repair reveals another problem. Problems then shows what is left.
+An animation with errors stays editable as long as its JSON can be read. You can repair one value while others are still wrong, in any order. Properties shows a value that cannot be used as it is written. An exposure whose artwork is missing keeps its place and hold, so that you can choose other artwork. The editor refuses a change that adds a new error, also when another exposure already has the same one. You can move or duplicate an exposure with errors. Sometimes a repair reveals another problem. Problems then shows what is left.
 
 ## Keyboard shortcuts
 

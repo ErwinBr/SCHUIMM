@@ -37,8 +37,9 @@ public:
     bool playable() const;
     const Timing& timing() const { return timing_; }
 
-    // From the playhead. From the start of the range when the playhead is outside it, or was put on
-    // the last frame of a preview that does not repeat.
+    // From the playhead. From the start of the range when the preview has finished, when the playhead
+    // is outside the range, or when it was put on the last frame of a preview that does not repeat.
+    // After pause() it always goes on, also on the last frame.
     void play();
     void pause();
     void stop(); // And back to the start of the range.
@@ -81,5 +82,6 @@ private:
     std::deque<Passed> passed_;
     std::uint64_t offset_=0; // Where the player's clip starts.
     std::uint64_t still_=0;  // The playhead while the player is stopped.
+    bool placed_=false;      // Whether the playhead was put where it is. It did not get there by playing.
 };
 } // namespace schuimm::editor::visual

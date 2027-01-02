@@ -9,6 +9,7 @@ void PreviewPlayback::reset(const Timing& timing)
 {
     player_.stop();
     still_=0;
+    placed_=false;
     loop_.reset();
     range_.reset();
     passed_.clear();
@@ -22,7 +23,7 @@ void PreviewPlayback::update(const Timing& timing)
     const auto now=frame();
     if (timing.events!=timing_.events) passed_.clear();
     timing_=timing;
-    if (timing_.length<=now) { player_.stop(); still_=timing_.length ? timing_.length-1 : 0; }
+    if (timing_.length<=now) { player_.stop(); still_=timing_.length ? timing_.length-1 : 0; placed_=true; }
     setRange(range_);
 }
 bool PreviewPlayback::playable() const
@@ -95,8 +96,9 @@ void PreviewPlayback::play()
     const auto [start,end]=range();
     const auto now=frame();
     if (player_.status()==PlaybackStatus::Finished || now<start || now>=end ||
-        (!loop() && position()==(end-1)*timelineUnitsPerFrame)) { restart(); return; }
+        (!loop() && placed_ && now==end-1)) { restart(); return; }
     if (player_.status()==PlaybackStatus::Stopped) seek(now);
+    placed_=false;
     player_.resume();
 }
 void PreviewPlayback::pause() { player_.pause(); }
@@ -105,16 +107,19 @@ void PreviewPlayback::stop()
     player_.stop();
     passed_.clear();
     still_=range().start;
+    placed_=false;
 }
 void PreviewPlayback::restart()
 {
     passed_.clear();
+    placed_=false;
     player_.restart();
 }
 void PreviewPlayback::seek(std::uint64_t frame)
 {
     passed_.clear();
     still_=timing_.length ? std::min(frame,timing_.length-1) : 0;
+    placed_=true;
     const auto [start,end]=range();
     if (!clip_.isValid() || still_<start || still_>=end) place(PlaybackStatus::Stopped,0,0,false);
     else place(PlaybackStatus::Paused,(still_-start)*timelineUnitsPerFrame,0,still_==start);

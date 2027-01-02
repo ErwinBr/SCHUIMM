@@ -15,6 +15,12 @@ constexpr int maxExposures=int(animation::maxFramesPerClip);
 std::string at(const std::string& parent,const std::string& name) { return parent+"/"+pointerToken(name); }
 std::string at(const std::string& parent,std::size_t index) { return parent+"/"+std::to_string(index); }
 std::string count(std::size_t n) { return std::to_string(n); }
+std::vector<int> numbered(std::size_t size)
+{
+    std::vector<int> out(size);
+    std::iota(out.begin(),out.end(),0);
+    return out;
+}
 
 const Entry* imageEntry(const Session& owner,const std::string& path)
 {
@@ -27,9 +33,10 @@ Extent2D imageSize(const Session& owner,const std::string& path)
     return entry && entry->issue.empty() ? entry->dimensions : Extent2D{};
 }
 
-// What a commit needs to know about a problem, besides its text. `id` describes the problem by its
-// content, because exposures and events move. `slot` is the place: an edit of one value does not
-// move it.
+// What a commit needs to know about a problem, besides its text. `id` has the entry and its wrong
+// content, `slot` the entry and the property: an edit of one value does not change it. The entry of an
+// event problem is its clip. Everything that decides whether an event is wrong is in its id, so an event
+// that was good never gets the id of a broken one.
 struct Trace {
     struct Extent { Reach reach; int limit=0; };
     std::set<std::string> ids, slots, unresolved; // `unresolved`: exposures whose artwork is unknown.
@@ -131,7 +138,7 @@ struct Projector {
         if (!sheet) return;
         const auto* found=sheet->named(e.sprite);
         if (!found) {
-            add(e.key,e.key.substr(0,e.key.rfind("/frames/")),"missing="+e.alias+"/"+e.sprite,
+            add(e.key,e.key,"missing="+e.alias+"/"+e.sprite,
                 "Spritesheet '"+e.alias+"' ("+e.sheet+") has no sprite '"+e.sprite+"'.",true);
             e.defect=out.issues.back().message;
             return;
@@ -180,15 +187,15 @@ struct Projector {
         }
         if (asset && !size.isEmpty() && fits) e.drawing=animation::SpriteDefinition{std::move(*asset),area,e.pivot};
     }
-    void exposure(const Json& entry,const std::string& clip,Exposure& e)
+    void exposure(const Json& entry,Exposure& e)
     {
         auto issue=[&](const std::string& id,std::string message) {
             if (e.defect.empty()) e.defect=message;
-            add(e.key,clip,id,std::move(message));
+            add(e.key,e.key,id,std::move(message));
         };
         if (!entry.is_object()) { issue("frame="+entry.dump(),"An exposure must be an object."); return; }
         const auto before=out.issues.size();
-        known(e.key,clip,entry,{"sheet","sprite","image","source","pivot","hold"});
+        known(e.key,e.key,entry,{"sheet","sprite","image","source","pivot","hold"});
         if (out.issues.size()>before) e.defect=out.issues[before].message;
         const bool named=entry.contains("sheet") || entry.contains("sprite");
         const bool direct=entry.contains("image") || entry.contains("source") || entry.contains("pivot");
@@ -273,7 +280,7 @@ struct Projector {
                 e.key=at(view.key+"/frames",i);
                 e.index=int(i);
                 e.start=view.length;
-                exposure((*frames)[i],view.key,e);
+                exposure((*frames)[i],e);
                 view.length+=e.hold;
                 view.exposures.push_back(std::move(e));
             }
@@ -310,17 +317,18 @@ struct Projector {
         return std::move(out);
     }
 };
-// Whether an edit may leave this problem: it was there, or a repair made it visible.
-bool tolerated(const Trace& before,const Trace& now,const Trace::Issue& issue)
+// Whether an edit may leave this problem: it was there, or a repair made it visible. `old` is the same
+// problem under the key that its entry had before the edit.
+bool tolerated(const Trace& before,const Trace::Issue& old,const Trace& now,const Trace::Issue& issue)
 {
-    if (before.ids.contains(issue.id)) {
-        const auto was=before.amounts.find(issue.id),is=now.amounts.find(issue.id);
+    if (before.ids.contains(old.id)) {
+        const auto was=before.amounts.find(old.id),is=now.amounts.find(issue.id);
         return was==before.amounts.end() || is==now.amounts.end() || is->second<=was->second;
     }
     // Components of an array that was unusable as a whole.
-    if (issue.slot.ends_with(']') && before.slots.contains(issue.slot.substr(0,issue.slot.rfind('[')))) return true;
-    if (issue.artwork) return before.unresolved.contains(issue.key);
-    const auto was=before.extents.find(issue.slot),is=now.extents.find(issue.slot);
+    if (old.slot.ends_with(']') && before.slots.contains(old.slot.substr(0,old.slot.rfind('[')))) return true;
+    if (issue.artwork) return before.unresolved.contains(old.key);
+    const auto was=before.extents.find(old.slot),is=now.extents.find(issue.slot);
     if (was==before.extents.end() || is==now.extents.end()) return false;
     if (was->second.reach.end()>was->second.limit && is->second.reach.end()<=was->second.reach.end()) return true;
     return was->second.reach.reveals(is->second.reach,is->second.limit);
@@ -674,6 +682,17 @@ Result<Json*> AnimationEdit::standalone(const std::string& clip,int index)
         return reject("The rectangle and pivot belong to the spritesheet. Edit the sprite there.");
     return &entry;
 }
+std::vector<int>& AnimationEdit::originsOf(const std::string& clip)
+{
+    const auto [it,added]=origins.try_emplace(clip);
+    if (added) it->second=numbered(root["clips"][clip]["frames"].size());
+    return it->second;
+}
+void AnimationEdit::copyOrigins(const std::string& clip,const std::string& next)
+{
+    if (const auto it=origins.find(clip); it!=origins.end()) origins[next]=std::vector(it->second);
+    else origins.erase(next);
+}
 Status AnimationEdit::checkSheet(const std::string& sheet) const
 {
     if (!store->find(*owner,sheet)) return reject("Choose a spritesheet of this project.");
@@ -707,6 +726,8 @@ Status AnimationEdit::renameClip(const std::string& name,const std::string& next
         (*value)["clips"].erase(name);
         (*value)["clips"][next]=std::move(clip);
     }
+    copyOrigins(name,next);
+    origins.erase(name);
     for (auto& [old,now] : moved) if (now==name) { now=next; return {}; }
     if (before["clips"].contains(name)) moved.emplace(name,next); // A new clip under an old name has no references.
     return {};
@@ -722,12 +743,14 @@ Status AnimationEdit::duplicateClip(const std::string& name,const std::string& n
         auto copy=(*value)["clips"][name];
         (*value)["clips"][next]=std::move(copy);
     }
+    copyOrigins(name,next);
     return {};
 }
 Status AnimationEdit::removeClip(const std::string& name)
 {
     if (!member(root,"clips") || !root["clips"].is_object() || !root["clips"].contains(name)) return reject("Select a clip.");
     root["clips"].erase(name);
+    origins.erase(name);
     std::erase_if(moved,[&](const auto& entry) { return entry.second==name; }); // Its old name is what disappears.
     return {};
 }
@@ -759,12 +782,6 @@ std::vector<std::uint64_t> holdsOf(const Json& list)
 {
     std::vector<std::uint64_t> out;
     for (const auto& entry : list) out.push_back(std::uint64_t(entry.is_object() ? integer(member(entry,"hold"),1,maxHold).value_or(1) : 1));
-    return out;
-}
-std::vector<int> numbered(std::size_t count)
-{
-    std::vector<int> out(count);
-    std::iota(out.begin(),out.end(),0);
     return out;
 }
 std::vector<int> without(std::vector<int> order,const Indices& chosen)
@@ -928,7 +945,7 @@ Status AnimationEdit::renameAlias(const std::string& name,const std::string& nex
     if (name==next) return {};
     if (!json::isValidIdentifier(next)) return reject(std::string("Choose a spritesheet name. ")+identifierHint);
     if (table->contains(next)) return reject("This animation already has a spritesheet named '"+next+"'.");
-    if (const auto place=hiddenUse(root,name); !place.empty()) return hidden(place,name);
+    for (const auto& changed : {name,next}) if (const auto place=hiddenUse(root,changed); !place.empty()) return hidden(place,changed);
     for (Json* value : {&root,&expected}) {
         if (!member(*value,"spritesheets") || !(*value)["spritesheets"].is_object() || !(*value)["spritesheets"].contains(name)) continue;
         // A reference to the new name had no spritesheet. It would silently get this one.
@@ -947,6 +964,12 @@ Status AnimationEdit::setAlias(const std::string& name,const std::string& sheet)
     const Json* table=member(root,"spritesheets");
     if (!table || !table->is_object() || !table->contains(name)) return reject("Select a spritesheet of this animation.");
     if (auto known=checkSheet(sheet); !known) return known;
+    // A name without an existing spritesheet has nothing to lose: this repairs it. Otherwise nobody
+    // would see that exposures which cannot be read get other artwork.
+    const Json& old=table->at(name);
+    const auto current=old.is_string() ? assetPath(old.get<std::string>()) : std::string{};
+    if (current!=assetPath(sheet) && store->find(*owner,current))
+        if (const auto place=hiddenUse(root,name); !place.empty()) return hidden(place,name);
     root["spritesheets"][name]=sheet;
     return {};
 }
@@ -1008,13 +1031,18 @@ Status writeHold(Json& entry,int hold)
     return {};
 }
 } // namespace
-Result<Indices> AnimationEdit::insertNew(const std::string& clip,int at,std::vector<Json> items)
+Result<Indices> AnimationEdit::insertNew(const std::string& clip,int at,std::vector<Json> items,const std::vector<int>& copied)
 {
     auto list=exposures(clip);
     if (!list) return std::unexpected(list.error());
     const auto holds=holdsOf(**list);
+    auto known=originsOf(clip);
+    std::vector<int> fresh;
+    for (std::size_t i=0;i<items.size();++i) fresh.push_back(i<copied.size() && copied[i]>=0 ? known[std::size_t(copied[i])] : -1);
     auto placed=insertAt(**list,at,std::move(items));
     if (!placed) return placed;
+    known.insert(known.begin()+at,fresh.begin(),fresh.end());
+    origins[clip]=std::move(known);
     auto from=numbered(holds.size());
     from.insert(from.begin()+at,placed->size(),-1);
     rearranged(clip,holds,from);
@@ -1036,7 +1064,11 @@ Result<Indices> AnimationEdit::insert(const std::string& clip,int at,const std::
 }
 Result<Indices> AnimationEdit::paste(const std::string& clip,int at,const ExposureClipboard& copied)
 {
+    const auto list=exposures(clip);
+    if (!list) return std::unexpected(list.error());
+    const Json& present=**list;
     std::vector<Json> items;
+    std::vector<int> same;
     for (const auto& item : copied.items) {
         auto entry=item.entry;
         if (!item.sheet.empty()) {
@@ -1044,9 +1076,12 @@ Result<Indices> AnimationEdit::paste(const std::string& clip,int at,const Exposu
             if (!name) return std::unexpected(name.error());
             entry["sheet"]=*name;
         }
+        // The copy of an exposure of this clip may have the problems of the original.
+        const auto original=std::ranges::find(present,entry);
+        same.push_back(original==present.end() ? -1 : int(original-present.begin()));
         items.push_back(std::move(entry));
     }
-    return insertNew(clip,at,std::move(items));
+    return insertNew(clip,at,std::move(items),same);
 }
 Status AnimationEdit::replaceArtwork(const std::string& clip,const Indices& chosen,const Artwork2D& art)
 {
@@ -1066,6 +1101,7 @@ Result<Indices> AnimationEdit::move(const std::string& clip,const Indices& chose
     std::vector<Json> items;
     for (int i : chosen) items.push_back((**list)[std::size_t(i)]);
     const auto holds=holdsOf(**list);
+    const auto known=originsOf(clip);
     for (auto i=chosen.rbegin();i!=chosen.rend();++i) {
         (*list)->erase(std::size_t(*i));
         if (*i<to) --to;
@@ -1074,6 +1110,9 @@ Result<Indices> AnimationEdit::move(const std::string& clip,const Indices& chose
     if (!placed) return placed;
     auto from=without(numbered(holds.size()),chosen);
     from.insert(from.begin()+to,chosen.begin(),chosen.end());
+    auto& now=origins[clip];
+    now.clear();
+    for (int i : from) now.push_back(known[std::size_t(i)]);
     rearranged(clip,holds,from);
     return placed;
 }
@@ -1084,7 +1123,7 @@ Result<Indices> AnimationEdit::duplicate(const std::string& clip,const Indices& 
     if (chosen.empty()) return reject("Select exposures first.");
     std::vector<Json> items;
     for (int i : chosen) items.push_back((**list)[std::size_t(i)]);
-    return insertNew(clip,*chosen.rbegin()+1,std::move(items));
+    return insertNew(clip,*chosen.rbegin()+1,std::move(items),{chosen.begin(),chosen.end()});
 }
 Status AnimationEdit::remove(const std::string& clip,const Indices& chosen)
 {
@@ -1092,7 +1131,8 @@ Status AnimationEdit::remove(const std::string& clip,const Indices& chosen)
     if (!list) return std::unexpected(list.error());
     if (chosen.empty()) return reject("Select exposures first.");
     const auto holds=holdsOf(**list);
-    for (auto i=chosen.rbegin();i!=chosen.rend();++i) (*list)->erase(std::size_t(*i));
+    auto& known=originsOf(clip);
+    for (auto i=chosen.rbegin();i!=chosen.rend();++i) { (*list)->erase(std::size_t(*i)); known.erase(known.begin()+*i); }
     rearranged(clip,holds,without(numbered(holds.size()),chosen));
     return {};
 }
@@ -1123,6 +1163,8 @@ Result<Indices> AnimationEdit::split(const std::string& clip,std::uint32_t frame
         auto rest=entry;
         if (auto done=writeHold(entry,first); !done) return std::unexpected(done.error());
         if (auto done=writeHold(rest,hold-first); !done) return std::unexpected(done.error());
+        auto& known=originsOf(clip);
+        known.insert(known.begin()+std::ptrdiff_t(i)+1,known[i]);
         (*list)->insert((*list)->begin()+std::ptrdiff_t(i)+1,std::move(rest));
         return Indices{int(i),int(i)+1};
     }
@@ -1138,7 +1180,9 @@ Status AnimationEdit::setImage(const std::string& clip,const Indices& chosen,con
         if (!entry) return std::unexpected(entry.error());
         (**entry)["image"]=image;
         // A smaller image may leave the rectangle outside. It stays, to be repaired.
-        const Json::json_pointer place(at(clipKey(clip)+"/frames",std::size_t(i)));
+        const int from=originsOf(clip)[std::size_t(i)];
+        if (from<0) continue;
+        const Json::json_pointer place(at(clipKey(clip)+"/frames",std::size_t(from)));
         if (expected.contains(place) && expected[place].is_object()) expected[place]["image"]=image;
     }
     return {};
@@ -1245,7 +1289,19 @@ Status AnimationEdit::commit(Session& s,const NameResolution& how) const
     Trace was,is;
     (void)Projector{s,*store,was}.read(expected);
     const auto view=Projector{s,*store,is}.read(root);
-    for (const auto& issue : is.issues) if (!tolerated(was,is,issue)) return reject(issue.message);
+    for (const auto& issue : is.issues) {
+        auto old=issue;
+        if (const auto* exposure=view.exposure(issue.key)) {
+            const auto* clip=view.owner(issue.key);
+            if (const auto it=origins.find(clip->name); it!=origins.end()) {
+                const int from=it->second[std::size_t(exposure->index)];
+                if (from<0) return reject(issue.message); // It is new.
+                old.key=at(clip->key+"/frames",std::size_t(from));
+                for (auto* text : {&old.id,&old.slot}) text->replace(0,issue.key.size(),old.key);
+            }
+        }
+        if (!tolerated(was,old,is,issue)) return reject(issue.message);
+    }
     auto edited=editedSource(*doc,root);
     if (!edited) return std::unexpected(edited.error());
     // Nothing is known to be wrong, so the runtime has to agree once the resource is finished.

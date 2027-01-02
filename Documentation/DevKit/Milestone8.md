@@ -59,6 +59,7 @@ Agreed terms and behaviour for Part II:
 - Temporary pose editing.
 - Onion skinning and animation events.
 - No automatic closing-pose or loop generation.
+- To decide: how the preview shows the exact pose at the end of a clip. The shared playhead stops at the last timeline frame, which is right for exposures.
 
 ## Part V — Integration and Advanced Workflows
 

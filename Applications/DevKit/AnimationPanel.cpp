@@ -431,18 +431,24 @@ bool AnimationPanel::navigateGeometry(const std::string& pointer)
 // entry that is new when its own is the only one that is gone.
 Keys AnimationPanel::reconciled(const Animation& next) const
 {
-    auto follow=[](const auto& before,const auto& after,const std::string& key) -> std::string {
-        const auto old=std::ranges::find_if(before,[&](const auto& e) { return e.key==key; });
-        if (old==before.end()) return {};
-        auto missing=[](const auto& from,const auto& in) {
-            std::vector<std::string> out;
-            for (const auto& e : from) if (!std::ranges::any_of(in,[&](const auto& o) { return o.name==e.name; })) out.push_back(e.key);
-            return out;
-        };
-        const auto gone=missing(before,after);
-        if (!std::ranges::contains(gone,key)) return key;
-        const auto fresh=missing(after,before);
-        return gone.size()==1 && fresh.size()==1 ? fresh.front() : std::string{};
+    // Old key -> new key, for what stayed and for a single rename. Keys contain the names.
+    auto successors=[](const auto& before,const auto& after) {
+        std::map<std::string,std::string,std::less<>> out;
+        Keys fresh;
+        for (const auto& e : after) fresh.insert(e.key);
+        std::vector<std::string> gone;
+        for (const auto& e : before) {
+            if (fresh.erase(e.key)) out.emplace(e.key,e.key);
+            else gone.push_back(e.key);
+        }
+        if (gone.size()==1 && fresh.size()==1) out.emplace(gone.front(),*fresh.begin());
+        return out;
+    };
+    if (selected_.empty()) return {};
+    const auto clips=successors(view_.clips,next.clips),aliases=successors(view_.aliases,next.aliases);
+    auto follow=[](const auto& all,const std::string& key) {
+        const auto it=all.find(key);
+        return it==all.end() ? std::string{} : it->second;
     };
     Keys out;
     for (const auto& key : selected_) {
@@ -450,7 +456,7 @@ Keys AnimationPanel::reconciled(const Animation& next) const
         if (const auto* exposure=view_.exposure(key)) {
             // Exposures have no names. Their places only mean something while none came or went.
             const auto* old=view_.owner(key);
-            const auto now=follow(view_.clips,next.clips,old->key);
+            const auto now=follow(clips,old->key);
             const auto* same=now.empty() ? nullptr : next.owner(now);
             if (!same) continue;
             if (same->exposures.size()==old->exposures.size()) out.insert(same->exposures[std::size_t(exposure->index)].key);
@@ -459,14 +465,14 @@ Keys AnimationPanel::reconciled(const Animation& next) const
         }
         if (const auto* event=view_.event(key)) { // As exposures.
             const auto* old=view_.owner(key);
-            const auto now=follow(view_.clips,next.clips,old->key);
+            const auto now=follow(clips,old->key);
             const auto* same=now.empty() ? nullptr : next.owner(now);
             if (!same) continue;
             if (same->events.size()!=old->events.size()) return {same->key};
             out.insert(same->events[std::size_t(event->index)].key);
             continue;
         }
-        for (const auto& now : {follow(view_.clips,next.clips,key),follow(view_.aliases,next.aliases,key)})
+        for (const auto& now : {follow(clips,key),follow(aliases,key)})
             if (!now.empty()) out.insert(now);
     }
     return out;
