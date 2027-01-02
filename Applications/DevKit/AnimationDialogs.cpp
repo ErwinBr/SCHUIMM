@@ -57,7 +57,7 @@ std::optional<NewClip> askClip(wxWindow* parent, const Animation& view)
     return result;
 }
 
-std::optional<std::string> askReplacement(wxWindow* parent, const Animation& view, const AnimationAlias& alias)
+std::optional<std::string> askReplacement(wxWindow* parent, const Animation& view, const ArtworkAlias& alias)
 {
     wxArrayString names, paths;
     for (const auto& other : view.aliases) if (other.name!=alias.name) {

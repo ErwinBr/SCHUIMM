@@ -76,7 +76,7 @@ private:
     float dip(float value) const;
 
     const visual::ClipView* clip() const { return view_.clip(clip_); } // The one on the canvas.
-    const visual::AnimationAlias* alias(const std::string& key) const;
+    const visual::ArtworkAlias* alias(const std::string& key) const;
     void choose(Keys keys); // Selects, shows the clip and tells the desk.
     void follow();          // Shows the clip of the selection.
     void showSelection();   // And brings the playhead to a selected exposure.

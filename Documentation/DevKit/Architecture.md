@@ -144,9 +144,21 @@ Editor Core's DefinitionView projects the current actor, item or game declaratio
 
 VisualPanel owns the temporary sample and playback options. The existing texture and font workers verify input fingerprints. RecordingPreview owns a separate audio device on a worker, streams Vorbis and decodes bounded WAV data. Suspending the panel releases the worker and device. Closing a tab leaves no audio controls attached to the player process.
 
+## Artwork references
+
+[Artwork](../../Source/Editor/Artwork.h) has what sprite animations and rigs share: local names of spritesheets, and artwork that is either a named sprite or an image with a rectangle and pivot. `ArtworkProjector` is the base of the projections. It checks every property on its own with the readers of the runtime and reports what is wrong. `ArtworkEdit` is the base of the edits. It owns the snapshot, the spritesheet names and the changes of one artwork entry. `Trace` and `tolerated` decide which problems an edit may leave. A problem belongs to an entry, and each edit knows where its entries came from.
+
+## Rig editing
+
+[Rigs](../../Source/Editor/Rigs.h) is the Editor Core part of the rig editor. `readRig` projects a document into nodes in declaration order. A node is addressed by its place in the file, because a broken rig may have nodes without a name or with the same name. A name that occurs twice means its first node, as it does for its children. Nodes in a cycle and nodes with an unknown parent have no `above`, so every walk through the hierarchy ends.
+
+`previewRig` turns the projection into a runtime `Rig` for `Pose::evaluate`. For a correct rig it equals the result of the decoder. Otherwise it leaves out the nodes whose place is unknown, with everything below them. The editor has no transformation mathematics of its own.
+
+`RigEdit` holds one authored change. Nodes never change places in the file, because their order decides between equal draw orders. New nodes and copies come at the end. Reparenting writes the parent and nothing else. `bringForward` and `sendBackward` move a node past its neighbour in the drawing order and change as few draw orders as possible. Deleting a node with children needs a decision about them. `renamed()` and `removed()` tell which names keyframe clips may miss. The commit changes only the rig. It does not check clips yet, so no command in the DevKit uses it.
+
 ## Sprite animation editing
 
-[Animations](../../Source/Editor/Animations.h) is the Editor Core part of the sprite animation editor. `readAnimation` projects a document into spritesheet aliases, clips, exposures and events, including documents that are unfinished or broken. Each exposure has the drawing that the game shows, or none when its artwork is missing. `SheetStore` keeps the projected spritesheets until their text or images change.
+[Animations](../../Source/Editor/Animations.h) is the Editor Core part of the sprite animation editor. `readAnimation` projects a document into spritesheet aliases, clips, exposures and events, including documents that are unfinished or broken. Each exposure has the drawing that the game shows, or none when its artwork is missing. `SheetStore` (in Artwork) keeps the projected spritesheets until their text or images change.
 
 `AnimationEdit` holds one authored change on a snapshot, like `SheetEdit`. Its commit compares the problems before and after the change. Exposures move, so the edit keeps the origin of each one. A problem may stay with its own exposure and with the copies that the designer makes of it (duplicate, split, or paste in the same clip), and never comes to another one. A problem of an event is recognised by its frame and name instead. That is enough, because every edit of an event checks the values that it writes. A repair may make other problems visible, such as an unknown sprite once its spritesheet is found. The runtime decoder checks every finished resource before it is published.
 

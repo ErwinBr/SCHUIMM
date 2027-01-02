@@ -1,7 +1,5 @@
 #include "Editor/Animations.h"
 #include "Animation/AnimationResourceLoader.h"
-#include "Animation/SpriteSheetLoader.h"
-#include "Resource/ResourceName.h"
 #include <algorithm>
 #include <charconv>
 #include <numeric>
@@ -22,63 +20,11 @@ std::vector<int> numbered(std::size_t size)
     return out;
 }
 
-const Entry* imageEntry(const Session& owner,const std::string& path)
-{
-    const auto it=owner.index().find(assetPath(path));
-    return it==owner.index().end() || it->second.kind!=Kind::Image ? nullptr : &it->second;
-}
-Extent2D imageSize(const Session& owner,const std::string& path)
-{
-    const auto* entry=imageEntry(owner,path);
-    return entry && entry->issue.empty() ? entry->dimensions : Extent2D{};
-}
-
-// What a commit needs to know about a problem, besides its text. `id` has the entry and its wrong
-// content, `slot` the entry and the property: an edit of one value does not change it. The entry of an
-// event problem is its clip. Everything that decides whether an event is wrong is in its id, so an event
-// that was good never gets the id of a broken one.
-struct Trace {
-    struct Extent { Reach reach; int limit=0; };
-    std::set<std::string> ids, slots, unresolved; // `unresolved`: exposures whose artwork is unknown.
-    std::map<std::string,std::uint64_t> amounts;  // Limits, by id.
-    std::map<std::string,Extent> extents;         // By slot.
-    struct Issue { std::string id, slot, key; bool artwork=false; std::string message; };
-    std::vector<Issue> issues;
-};
-
 // Reads the document and checks every property on its own, with the readers of the runtime.
-struct Projector {
-    const Session& owner;
-    SheetStore& store;
-    Trace& trace;
-    Animation out{};
-    std::map<std::string,std::pair<std::string,std::shared_ptr<const Sheet>>,std::less<>> aliases{};
-    std::map<std::string,std::size_t,std::less<>> aliasIndex{};
+struct Projection { Animation out; }; // Exists before the base that fills it.
+struct Projector : Projection, ArtworkProjector {
+    Projector(const Session& session,SheetStore& sheets,Trace& log) : ArtworkProjector(session,sheets,log,out.aliases,out.issues,out.malformed) {}
 
-    void add(const std::string& key,const std::string& scope,const std::string& id,std::string message,bool artwork=false)
-    {
-        Trace::Issue issue{scope+":"+id,key+":"+id.substr(0,id.find('=')),key,artwork,message};
-        trace.ids.insert(issue.id);
-        trace.slots.insert(issue.slot);
-        trace.issues.push_back(std::move(issue));
-        out.issues.push_back({key,scope+":"+id,std::move(message)});
-    }
-    void limit(const std::string& key,const std::string& id,std::uint64_t amount,std::uint64_t most,std::string message)
-    {
-        if (amount<=most) return;
-        trace.amounts[key+":"+id]=amount;
-        add(key,key,id,std::move(message));
-    }
-    void known(const std::string& key,const std::string& scope,const Json& entry,std::initializer_list<std::string_view> names)
-    {
-        for (const auto& item : entry.items())
-            if (std::ranges::find(names,std::string_view(item.key()))==names.end())
-                add(key,scope,"unknown-"+item.key(),item.key()+": unknown property");
-    }
-    void unusable(const std::string& pointer,const Json* value)
-    {
-        out.malformed[pointer]={value ? ValuePart{ValuePart::Invalid,value->is_string() ? value->get<std::string>() : value->dump()} : ValuePart{}};
-    }
     std::optional<int> whole(const std::string& key,const std::string& scope,const Json& entry,const char* field,int minimum,int maximum)
     {
         const Json* value=member(entry,field);
@@ -90,103 +36,6 @@ struct Projector {
         return {};
     }
 
-    void readAliases(const Json& root)
-    {
-        const Json* table=member(root,"spritesheets");
-        if (!table) return;
-        if (!table->is_object()) { add("","","spritesheets","spritesheets: expected an object."); return; }
-        for (const auto& [name,value] : table->items()) {
-            AnimationAlias alias{at(animationAliases,name),name,value.is_string() ? assetPath(value.get<std::string>()) : "",{},0};
-            auto issue=[&](const std::string& id,const std::string& message) {
-                add(alias.key,alias.key,id,message);
-                if (alias.defect.empty()) alias.defect=message;
-            };
-            if (!json::isValidIdentifier(name)) issue("name","Invalid spritesheet name '"+name+"'. "+identifierHint);
-            std::shared_ptr<const Sheet> sheet;
-            std::optional<AssetPath> asset;
-            if (auto status=reader().readAssetPath(value,"spritesheet",asset); !status) issue("path="+value.dump(),reason(status.error()));
-            else if (classify(alias.path)!=Kind::Sheet) issue("path="+value.dump(),"Expected a file ending in .sprites.json, found "+alias.path+".");
-            else if (sheet=store.find(owner,alias.path); !sheet) issue("path="+value.dump(),"Missing spritesheet "+alias.path+".");
-            else if (!sheet->readable) { issue("path="+value.dump(),"Spritesheet "+alias.path+" cannot be read. Repair its JSON first."); sheet=nullptr; }
-            else if (!sheet->issues.empty()) issue("sheet="+value.dump(),"Spritesheet "+alias.path+" has problems: "+sheet->issues.front().message);
-            else if (!sheet->incomplete.empty()) issue("sheet="+value.dump(),"Spritesheet "+alias.path+" is unfinished.");
-            aliasIndex.emplace(name,out.aliases.size());
-            aliases.emplace(name,std::pair{alias.path,std::move(sheet)});
-            out.aliases.push_back(std::move(alias));
-        }
-    }
-    void sheetSprite(const Json& entry,Exposure& e,const std::function<void(const std::string&,std::string)>& issue)
-    {
-        const Json* alias=member(entry,"sheet");
-        const Json* sprite=member(entry,"sprite");
-        std::string name;
-        const Sheet* sheet=nullptr;
-        if (!alias) issue("sheet=","sheet: missing required property");
-        else if (auto status=reader().readString(*alias,"sheet",name); !status) issue("sheet="+alias->dump(),reason(status.error()));
-        else {
-            e.alias=name;
-            if (const auto it=aliases.find(name); it==aliases.end()) issue("sheet="+alias->dump(),"Unknown spritesheet '"+name+"'.");
-            else {
-                e.sheet=it->second.first;
-                sheet=it->second.second.get();
-                ++out.aliases[aliasIndex.find(name)->second].uses;
-            }
-        }
-        if (!sheet) trace.unresolved.insert(e.key);
-        if (!sprite) { issue("sprite=","sprite: missing required property"); return; }
-        if (auto status=reader().readString(*sprite,"sprite",e.sprite); !status) { issue("sprite="+sprite->dump(),reason(status.error())); return; }
-        if (!sheet) return;
-        const auto* found=sheet->named(e.sprite);
-        if (!found) {
-            add(e.key,e.key,"missing="+e.alias+"/"+e.sprite,
-                "Spritesheet '"+e.alias+"' ("+e.sheet+") has no sprite '"+e.sprite+"'.",true);
-            e.defect=out.issues.back().message;
-            return;
-        }
-        const auto* page=sheet->page(found->page);
-        auto asset=page ? AssetPath::parse(page->image) : Result<AssetPath>(makeError(ErrorCode::NotFound,""));
-        if (found->source && asset && !page->size.isEmpty() && found->defect.empty())
-            e.drawing=animation::SpriteDefinition{std::move(*asset),*found->source,found->pivot};
-    }
-    void imageSprite(const Json& entry,Exposure& e,const std::function<void(const std::string&,std::string)>& issue)
-    {
-        const Json* image=member(entry,"image");
-        std::optional<AssetPath> asset;
-        Extent2D size;
-        if (!image) issue("image=","image: missing required property");
-        else {
-            if (image->is_string()) e.image=assetPath(image->get<std::string>());
-            if (auto status=reader().readAssetPath(*image,"image",asset); !status) issue("image="+image->dump(),reason(status.error()));
-            else if (size=imageSize(owner,e.image); size.isEmpty())
-                issue("image="+image->dump(),(imageEntry(owner,e.image) ? "Unreadable image " : "Missing image ")+e.image+".");
-        }
-        const Json* source=member(entry,"source");
-        const Json* pivot=member(entry,"pivot");
-        e.source=rectangle(source);
-        e.pivot=pointAt(pivot,{});
-        check("pivot",pivot,pivotValue,issue);
-        if (!sound(pivot,pivotValue)) out.malformed[e.key+"/pivot"]=partsOf(pivot,pivotValue);
-        RectI area{0,0,size.width,size.height};
-        bool fits=true;
-        if (source) {
-            const auto r=check("source",source,sourceValue,issue);
-            if (!sound(source,sourceValue)) out.malformed[e.key+"/source"]=partsOf(source,sourceValue);
-            for (int axis=0;axis<2 && !size.isEmpty();++axis) {
-                const int most=axis ? size.height : size.width;
-                const Reach reach{r[std::size_t(axis)],r[std::size_t(axis)+2]};
-                const std::string id=axis ? "extent-y" : "extent-x";
-                trace.extents[e.key+":"+id]={reach,most};
-                if (reach.end()<=most) continue;
-                issue(id+"="+source->dump()+e.image,std::string("source: the rectangle reaches ")+(axis ? "y " : "x ")+std::to_string(reach.end())+
-                    ", outside "+e.image+" ("+std::to_string(size.width)+"x"+std::to_string(size.height)+")");
-                fits=false;
-            }
-            const auto whole=rectangle(source);
-            fits=fits && whole;
-            if (whole) area=*whole;
-        }
-        if (asset && !size.isEmpty() && fits) e.drawing=animation::SpriteDefinition{std::move(*asset),area,e.pivot};
-    }
     void exposure(const Json& entry,Exposure& e)
     {
         auto issue=[&](const std::string& id,std::string message) {
@@ -197,13 +46,8 @@ struct Projector {
         const auto before=out.issues.size();
         known(e.key,e.key,entry,{"sheet","sprite","image","source","pivot","hold"});
         if (out.issues.size()>before) e.defect=out.issues[before].message;
-        const bool named=entry.contains("sheet") || entry.contains("sprite");
-        const bool direct=entry.contains("image") || entry.contains("source") || entry.contains("pivot");
-        if (named==direct) issue("artwork="+std::string(named ? "both" : "none"),named ?
-            "An exposure uses either a spritesheet sprite or an image, not both." : "This exposure has no artwork.");
-        if (named) sheetSprite(entry,e,issue);
-        else if (direct) imageSprite(entry,e,issue);
-        if (named && direct) e.drawing.reset();
+        const auto wrong=artwork(entry,e.key,e.key,e);
+        if (e.defect.empty()) e.defect=wrong;
         if (const Json* hold=member(entry,"hold")) {
             int n=1;
             if (auto status=reader().readInteger(*hold,"hold",1,maxHold,n); !status) {
@@ -214,6 +58,8 @@ struct Projector {
             e.hold=std::uint32_t(n);
         }
     }
+    // The scope of an event problem is its clip, because events move. Everything that decides whether an
+    // event is wrong is in the id, so an event that was good never gets the id of a broken one.
     void events(const Json& clip,ClipView& view)
     {
         const Json* list=member(clip,"events");
@@ -317,22 +163,6 @@ struct Projector {
         return std::move(out);
     }
 };
-// Whether an edit may leave this problem: it was there, or a repair made it visible. `old` is the same
-// problem under the key that its entry had before the edit.
-bool tolerated(const Trace& before,const Trace::Issue& old,const Trace& now,const Trace::Issue& issue)
-{
-    if (before.ids.contains(old.id)) {
-        const auto was=before.amounts.find(old.id),is=now.amounts.find(issue.id);
-        return was==before.amounts.end() || is==now.amounts.end() || is->second<=was->second;
-    }
-    // Components of an array that was unusable as a whole.
-    if (old.slot.ends_with(']') && before.slots.contains(old.slot.substr(0,old.slot.rfind('[')))) return true;
-    if (issue.artwork) return before.unresolved.contains(old.key);
-    const auto was=before.extents.find(old.slot),is=now.extents.find(issue.slot);
-    if (was==before.extents.end() || is==now.extents.end()) return false;
-    if (was->second.reach.end()>was->second.limit && is->second.reach.end()<=was->second.reach.end()) return true;
-    return was->second.reach.reveals(is->second.reach,is->second.limit);
-}
 void readReferences(ReferenceReader& in)
 {
     using enum ReferenceReader::Alias;
@@ -387,138 +217,18 @@ void readReferences(ReferenceReader& in)
     }
     in.stray("clip");
 }
-std::string aliasFrom(const std::string& sheet)
-{
-    auto name=sheet.substr(sheet.rfind('/')+1);
-    name=name.substr(0,name.find('.'));
-    for (char& c : name) if (!json::isValidIdentifier("_"+std::string(1,c))) c='_';
-    return name.empty() ? "sheet" : json::isValidIdentifier(name) ? name : "_"+name;
-}
-bool usesAlias(const Json& entry,const std::string& name) { return entry.is_object() && stringAt(entry,"sheet")==name; }
 void eachFrame(Json& root,const std::function<void(Json&)>& visit)
 {
     if (!member(root,"clips") || !root["clips"].is_object()) return;
     for (auto& clip : root["clips"]) if (member(clip,"frames") && clip["frames"].is_array()) for (auto& frame : clip["frames"]) visit(frame);
 }
-// The first part with an unexpected structure that may refer to this spritesheet name. Changing the
-// name would leave that reference behind, unseen.
-std::string hiddenUse(const Json& root,const std::string& name)
-{
-    const Json* clips=member(root,"clips");
-    if (!clips) return {};
-    const std::function<bool(const Json&)> spells=[&](const Json& part)->bool {
-        if (part.is_string()) return part.get_ref<const std::string&>()==name;
-        return part.is_structured() && std::ranges::any_of(part,[&](const auto& entry) { return spells(entry); });
-    };
-    const std::function<bool(const Json&)> refers=[&](const Json& part)->bool {
-        if (const auto* sheet=member(part,"sheet"); sheet && spells(*sheet)) return true;
-        return part.is_structured() && std::ranges::any_of(part,[&](const auto& entry) { return refers(entry); });
-    };
-    if (!clips->is_object()) return refers(*clips) ? animationClips : std::string{};
-    for (const auto& [clip,value] : clips->items()) {
-        const auto key=at(animationClips,clip);
-        if (!value.is_object()) { if (refers(value)) return key; continue; }
-        for (const auto& [field,part] : value.items()) {
-            if (field!="frames" || !part.is_array()) { if (refers(part)) return at(key,field); continue; }
-            for (std::size_t i=0;i<part.size();++i)
-                if (!usesAlias(part[i],name) && refers(part[i])) return at(at(key,"frames"),i);
-        }
-    }
-    return {};
-}
-std::unexpected<Error> hidden(const std::string& place,const std::string& name)
-{
-    return reject("Exposures in "+place+" may use '"+name+"', but cannot be read. Repair them in JSON first.");
-}
 } // namespace
-
-std::shared_ptr<const Sheet> SheetStore::find(const Session& owner,const std::string& path)
-{
-    const auto entry=owner.index().find(path);
-    if (entry==owner.index().end() || entry->second.kind!=Kind::Sheet) return {};
-    auto& kept=sheets[path];
-    const auto revision=sourceRevision(owner.source(path));
-    const auto current=[&] {
-        if (!kept.sheet || kept.revision!=revision) return false;
-        return std::ranges::all_of(kept.sheet->pages,[&](const SheetPage& page) {
-            const auto* image=imageEntry(owner,page.image);
-            return page.size==(image ? image->dimensions : Extent2D{});
-        });
-    };
-    if (!current()) kept={revision,std::make_shared<const Sheet>(readSheet(owner,path))};
-    return kept.sheet;
-}
-namespace {
-// "walk_2" before "walk_10".
-bool counts(std::string_view a,std::string_view b)
-{
-    auto digit=[](char c) { return c>='0' && c<='9'; };
-    std::size_t i=0,j=0;
-    while (i<a.size() && j<b.size()) {
-        if (!digit(a[i]) || !digit(b[j])) {
-            if (a[i]!=b[j]) return static_cast<unsigned char>(a[i])<static_cast<unsigned char>(b[j]);
-            ++i;
-            ++j;
-            continue;
-        }
-        auto number=[&](std::string_view text,std::size_t& at) {
-            while (at<text.size() && text[at]=='0') ++at;
-            const auto from=at;
-            while (at<text.size() && digit(text[at])) ++at;
-            return text.substr(from,at-from);
-        };
-        const auto n=number(a,i),m=number(b,j);
-        if (n.size()!=m.size()) return n.size()<m.size();
-        if (n!=m) return n<m;
-    }
-    if (a.size()-i!=b.size()-j) return a.size()-i<b.size()-j;
-    return a<b; // Only leading zeros differ.
-}
-} // namespace
-std::vector<ArtworkChoice> artworkChoices(const Session& owner,SheetStore& store,const std::string& sheet)
-{
-    std::vector<ArtworkChoice> out;
-    if (sheet.empty()) {
-        auto images=owner.choices(Kind::Image);
-        std::ranges::sort(images,counts);
-        for (auto& image : images) {
-            ArtworkChoice choice{image,wholeImage(owner,image,{}),{}};
-            const auto size=imageSize(owner,image);
-            if (auto asset=AssetPath::parse(image); asset && !size.isEmpty())
-                choice.drawing=animation::SpriteDefinition{std::move(*asset),{0,0,size.width,size.height},{}};
-            out.push_back(std::move(choice));
-        }
-        return out;
-    }
-    const auto view=store.find(owner,sheet);
-    if (!view) return out;
-    auto sprites=view->sprites; // Cells in grid order, then the sprites that were drawn by hand.
-    const auto manual=std::ranges::find_if(sprites,[](const auto& s){return s.grid<0;});
-    std::stable_sort(manual,sprites.end(),[](const auto& a,const auto& b){return counts(a.name,b.name);});
-    for (const auto& sprite : sprites) {
-        ArtworkChoice choice{sprite.name,{},{}};
-        choice.art.sheet=sheet;
-        choice.art.sprite=sprite.name;
-        const auto* page=view->page(sprite.page);
-        if (sprite.source && sprite.defect.empty() && page && !page->size.isEmpty())
-            if (auto asset=AssetPath::parse(page->image)) choice.drawing=animation::SpriteDefinition{std::move(*asset),*sprite.source,sprite.pivot};
-        out.push_back(std::move(choice));
-    }
-    return out;
-}
-Artwork2D wholeImage(const Session& owner,const std::string& image,Vec2 fraction)
-{
-    const auto size=imageSize(owner,image);
-    Artwork2D out;
-    out.image=image;
-    out.pivot={float(size.width)*fraction.x,float(size.height)*fraction.y};
-    return out;
-}
 std::string Exposure::title() const
 {
-    if (!sprite.empty()) return sprite;
-    return image.empty() ? "Exposure "+std::to_string(index+1) : image.substr(image.rfind('/')+1);
+    const auto shown=ArtworkView::title();
+    return shown.empty() ? "Exposure "+std::to_string(index+1) : shown;
 }
+
 const Exposure* ClipView::at(std::uint64_t frame) const
 {
     if (exposures.empty()) return nullptr;
@@ -618,44 +328,44 @@ RoomTree animationTree(const Animation& view)
 }
 std::string freeAlias(const Animation& view,const std::string& sheet)
 {
-    return freeName(aliasFrom(sheet),[&](const auto& name){return std::ranges::contains(view.aliases,name,&AnimationAlias::name);});
+    return freeName(aliasFrom(sheet),[&](const auto& name){return std::ranges::contains(view.aliases,name,&ArtworkAlias::name);});
 }
 
 Animation readAnimation(const Session& owner,const std::string& path,SheetStore& store)
 {
     Trace trace;
-    return Projector{owner,store,trace}.read(roomSource(owner.source(path)));
+    return Projector(owner,store,trace).read(roomSource(owner.source(path)));
 }
 Result<animation::AnimationResource> decodeAnimation(const Session& owner,const std::string& path,std::string_view text)
 {
-    const animation::ImageSizeFunction image=[&](const AssetPath& p)->Result<Extent2D> {
-        const auto size=imageSize(owner,p.string());
-        if (size.isEmpty()) return makeError(ErrorCode::InvalidData,"Missing or unreadable image "+p.string());
-        return size;
-    };
-    return animation::decodeAnimationResource(std::as_bytes(std::span(text)),path,image,
-        [&](const AssetPath& p)->Result<std::shared_ptr<const animation::SpriteSheet>> {
-            auto sheet=animation::decodeSpriteSheet(std::as_bytes(std::span(owner.source(p.string()))),p.view(),image);
-            if (!sheet) return std::unexpected(sheet.error());
-            return std::make_shared<const animation::SpriteSheet>(std::move(*sheet));
-        });
+    return animation::decodeAnimationResource(std::as_bytes(std::span(text)),path,imageSource(owner),sheetSource(owner));
 }
 NameUses clipUses(const Session& owner,const std::string& path,const Names& names)
 {
     return {findReferences(owner,path,names,{Kind::Actor,Kind::Room,Kind::Interface,Kind::Item,Kind::Game},readReferences),
             spelledInScripts(owner,names)};
 }
-std::string freeName(const std::string& base,const std::function<bool(const std::string&)>& taken)
-{
-    if (!taken(base)) return base;
-    for (int i=2;;++i) if (auto name=base+"_"+std::to_string(i); !taken(name)) return name;
-}
 
 // --- Editing --------------------------------------------------------------------------------
 AnimationEdit::AnimationEdit(const Session& s,std::shared_ptr<Document> d,std::shared_ptr<SheetStore> sheets)
-    : root(roomSource(d->text)),doc(std::move(d)),store(sheets ? std::move(sheets) : std::make_shared<SheetStore>()),path(doc->path),
-      revision(s.revision()),owner(&s),before(root),expected(root) {}
-
+    : ArtworkEdit(s,std::move(d),std::move(sheets),"Exposures") {}
+void AnimationEdit::eachArtwork(Json& value,const std::function<void(Json&)>& visit) const { eachFrame(value,visit); }
+std::string AnimationEdit::hiddenUse(const std::string& name) const
+{
+    const Json* clips=member(root,"clips");
+    if (!clips) return {};
+    if (!clips->is_object()) return mayUseSheet(*clips,name) ? animationClips : std::string{};
+    for (const auto& [clip,value] : clips->items()) {
+        const auto key=at(animationClips,clip);
+        if (!value.is_object()) { if (mayUseSheet(value,name)) return key; continue; }
+        for (const auto& [field,part] : value.items()) {
+            if (field!="frames" || !part.is_array()) { if (mayUseSheet(part,name)) return at(key,field); continue; }
+            for (std::size_t i=0;i<part.size();++i)
+                if (!usesSheet(part[i],name) && mayUseSheet(part[i],name)) return at(at(key,"frames"),i);
+        }
+    }
+    return {};
+}
 Result<Json*> AnimationEdit::clipAt(const std::string& name)
 {
     if (!member(root,"clips") || !root["clips"].is_object() || !root["clips"].contains(name)) return reject("Select a clip.");
@@ -692,17 +402,6 @@ void AnimationEdit::copyOrigins(const std::string& clip,const std::string& next)
 {
     if (const auto it=origins.find(clip); it!=origins.end()) origins[next]=std::vector(it->second);
     else origins.erase(next);
-}
-Status AnimationEdit::checkSheet(const std::string& sheet) const
-{
-    if (!store->find(*owner,sheet)) return reject("Choose a spritesheet of this project.");
-    return {};
-}
-Status AnimationEdit::checkImage(const std::string& image) const
-{
-    if (!imageEntry(*owner,image)) return reject("Choose a PNG image of this project.");
-    if (imageSize(*owner,image).isEmpty()) return reject("This image cannot be read. Repair or replace the file first.");
-    return {};
 }
 Status AnimationEdit::addClip(const std::string& name,int fps,bool loop)
 {
@@ -913,103 +612,6 @@ Status AnimationEdit::settleEvents(EventFix fix)
     return {};
 }
 
-Result<std::string> AnimationEdit::alias(const std::string& sheet,const std::string& preferred)
-{
-    const Json* table=member(root,"spritesheets");
-    if (table && !table->is_object()) return reject("Repair the spritesheets in JSON first.");
-    if (table) {
-        const auto names=[&](const Json& value) { return value.is_string() && assetPath(value.get<std::string>())==sheet; };
-        if (!preferred.empty() && table->contains(preferred) && names(table->at(preferred))) return preferred;
-        for (const auto& [name,value] : table->items()) if (names(value)) return name;
-    }
-    const auto base=json::isValidIdentifier(preferred) ? preferred : aliasFrom(sheet);
-    const auto name=freeName(base,[&](const auto& n){return table && table->contains(n);});
-    if (auto done=addAlias(name,sheet); !done) return std::unexpected(done.error());
-    return name;
-}
-Status AnimationEdit::addAlias(const std::string& name,const std::string& sheet)
-{
-    if (!root.is_object()) return reject("Repair the JSON first.");
-    if (member(root,"spritesheets") && !root["spritesheets"].is_object()) return reject("Repair the spritesheets in JSON first.");
-    if (!json::isValidIdentifier(name)) return reject(std::string("Choose a spritesheet name. ")+identifierHint);
-    if (const Json* table=member(root,"spritesheets"); table && table->contains(name)) return reject("This animation already has a spritesheet named '"+name+"'.");
-    if (auto known=checkSheet(sheet); !known) return known;
-    if (!member(root,"spritesheets")) root["spritesheets"]=Json::object();
-    root["spritesheets"][name]=sheet;
-    return {};
-}
-Status AnimationEdit::renameAlias(const std::string& name,const std::string& next)
-{
-    const Json* table=member(root,"spritesheets");
-    if (!table || !table->is_object() || !table->contains(name)) return reject("Select a spritesheet of this animation.");
-    if (name==next) return {};
-    if (!json::isValidIdentifier(next)) return reject(std::string("Choose a spritesheet name. ")+identifierHint);
-    if (table->contains(next)) return reject("This animation already has a spritesheet named '"+next+"'.");
-    for (const auto& changed : {name,next}) if (const auto place=hiddenUse(root,changed); !place.empty()) return hidden(place,changed);
-    for (Json* value : {&root,&expected}) {
-        if (!member(*value,"spritesheets") || !(*value)["spritesheets"].is_object() || !(*value)["spritesheets"].contains(name)) continue;
-        // A reference to the new name had no spritesheet. It would silently get this one.
-        bool clash=false;
-        eachFrame(*value,[&](Json& frame){clash=clash || usesAlias(frame,next);});
-        if (clash) return reject("Exposures already refer to '"+next+"', which does not exist. Choose another name, or repair them first.");
-        auto sheet=(*value)["spritesheets"][name];
-        (*value)["spritesheets"].erase(name);
-        (*value)["spritesheets"][next]=std::move(sheet);
-        eachFrame(*value,[&](Json& frame){if (usesAlias(frame,name)) frame["sheet"]=next;});
-    }
-    return {};
-}
-Status AnimationEdit::setAlias(const std::string& name,const std::string& sheet)
-{
-    const Json* table=member(root,"spritesheets");
-    if (!table || !table->is_object() || !table->contains(name)) return reject("Select a spritesheet of this animation.");
-    if (auto known=checkSheet(sheet); !known) return known;
-    // A name without an existing spritesheet has nothing to lose: this repairs it. Otherwise nobody
-    // would see that exposures which cannot be read get other artwork.
-    const Json& old=table->at(name);
-    const auto current=old.is_string() ? assetPath(old.get<std::string>()) : std::string{};
-    if (current!=assetPath(sheet) && store->find(*owner,current))
-        if (const auto place=hiddenUse(root,name); !place.empty()) return hidden(place,name);
-    root["spritesheets"][name]=sheet;
-    return {};
-}
-Status AnimationEdit::removeAlias(const std::string& name,const std::string& replacement)
-{
-    const Json* table=member(root,"spritesheets");
-    if (!table || !table->is_object() || !table->contains(name)) return reject("Select a spritesheet of this animation.");
-    if (!replacement.empty() && (replacement==name || !table->contains(replacement))) return reject("Choose another spritesheet of this animation.");
-    if (const auto place=hiddenUse(root,name); !place.empty()) return hidden(place,name);
-    std::size_t uses=0;
-    eachFrame(root,[&](Json& frame) {
-        if (!usesAlias(frame,name)) return;
-        ++uses;
-        if (!replacement.empty()) frame["sheet"]=replacement;
-    });
-    if (uses && replacement.empty()) return reject(std::to_string(uses)+" exposures use '"+name+"'. Choose a replacement first.");
-    root["spritesheets"].erase(name);
-    if (root["spritesheets"].empty()) root.erase("spritesheets");
-    return {};
-}
-
-Status AnimationEdit::writeArtwork(Json& entry,const Artwork2D& art)
-{
-    const auto old=entry.is_object() ? stringAt(entry,"sheet") : std::string{};
-    if (!entry.is_object()) entry=Json::object();
-    std::string name;
-    if (art.image.empty()) {
-        auto found=alias(art.sheet,old);
-        if (!found) return std::unexpected(found.error());
-        name=std::move(*found);
-        const auto sheet=store->find(*owner,art.sheet);
-        if (!sheet || !sheet->named(art.sprite)) return reject("Choose a sprite of "+art.sheet+".");
-    } else if (auto known=checkImage(art.image); !known) return known;
-    for (const char* field : {"sheet","sprite","image","source","pivot"}) entry.erase(field);
-    if (art.image.empty()) { entry["sheet"]=name; entry["sprite"]=art.sprite; return {}; }
-    entry["image"]=art.image;
-    if (art.source) entry["source"]=rectOf(*art.source);
-    if (!(art.pivot==Vec2{})) return setPoint(entry["pivot"],art.pivot.x,art.pivot.y);
-    return {};
-}
 namespace {
 Result<Indices> insertAt(Json& list,int at,std::vector<Json> items)
 {
@@ -1198,16 +800,7 @@ Status AnimationEdit::setSource(const std::string& clip,int index,std::optional<
 Status AnimationEdit::setComponent(const std::string& clip,int index,std::size_t i,int value)
 {
     auto entry=standalone(clip,index);
-    if (!entry) return std::unexpected(entry.error());
-    if (i>=sourceValue.size || value<sourceValue.minimum[i] || value>Image::maxDimension)
-        return reject("Enter a whole number of pixels from "+std::to_string(i<sourceValue.size ? sourceValue.minimum[i] : 0)+" to "+std::to_string(Image::maxDimension)+".");
-    if (!member(**entry,"source")) {
-        const auto size=imageSize(*owner,stringAt(**entry,"image"));
-        if (size.isEmpty()) return reject("Choose a readable image first.");
-        (**entry)["source"]=rectOf({0,0,size.width,size.height});
-    }
-    patch((**entry)["source"],sourceValue.size,i,value);
-    return {};
+    return entry ? writeComponent(**entry,i,value) : Status(std::unexpected(entry.error()));
 }
 Status AnimationEdit::setPivot(const std::string& clip,const Indices& chosen,std::optional<float> x,std::optional<float> y)
 {
@@ -1215,8 +808,7 @@ Status AnimationEdit::setPivot(const std::string& clip,const Indices& chosen,std
     for (int i : chosen) {
         auto entry=standalone(clip,i);
         if (!entry) return std::unexpected(entry.error());
-        if (!member(**entry,"pivot")) (**entry)["pivot"]=Json::array({0,0});
-        if (auto done=setPoint((**entry)["pivot"],x,y); !done) return done;
+        if (auto done=visual::setPivot(**entry,x,y); !done) return done;
     }
     return {};
 }
@@ -1226,14 +818,7 @@ Status AnimationEdit::presetPivot(const std::string& clip,const Indices& chosen,
     for (int i : chosen) {
         auto entry=standalone(clip,i);
         if (!entry) return std::unexpected(entry.error());
-        auto size=imageSize(*owner,stringAt(**entry,"image"));
-        if (const Json* source=member(**entry,"source")) {
-            const auto area=rectangle(source);
-            if (!area) return reject("Repair the rectangle first.");
-            size={area->width,area->height};
-        }
-        if (size.isEmpty()) return reject("Choose a readable image first.");
-        if (auto done=setPivot(clip,{i},float(size.width)*fraction.x,float(size.height)*fraction.y); !done) return done;
+        if (auto done=ArtworkEdit::presetPivot(**entry,fraction); !done) return done;
     }
     return {};
 }
@@ -1279,16 +864,14 @@ NameUses AnimationEdit::affected(const Session& s) const
 }
 Status AnimationEdit::commit(Session& s,const NameResolution& how) const
 {
-    if (revision!=s.revision() || doc->path!=path || !s.documents().contains(path) || s.documents().at(path)!=doc ||
-        !doc->model.supported || doc->missing || doc->conflict || !root.is_object() || roomSource(doc->text)!=before)
-        return reject("The animation changed. Refresh and retry.");
+    if (!current(s)) return reject("The animation changed. Refresh and retry.");
     if (!displaced_.empty()) {
         const auto& event=displaced_.front();
         return reject("The event '"+event.name+"' at frame "+std::to_string(event.from)+" "+event.reason+". Move or remove it first.");
     }
     Trace was,is;
-    (void)Projector{s,*store,was}.read(expected);
-    const auto view=Projector{s,*store,is}.read(root);
+    (void)Projector(s,*store,was).read(expected);
+    const auto view=Projector(s,*store,is).read(root);
     for (const auto& issue : is.issues) {
         auto old=issue;
         if (const auto* exposure=view.exposure(issue.key)) {
@@ -1296,8 +879,7 @@ Status AnimationEdit::commit(Session& s,const NameResolution& how) const
             if (const auto it=origins.find(clip->name); it!=origins.end()) {
                 const int from=it->second[std::size_t(exposure->index)];
                 if (from<0) return reject(issue.message); // It is new.
-                old.key=at(clip->key+"/frames",std::size_t(from));
-                for (auto* text : {&old.id,&old.slot}) text->replace(0,issue.key.size(),old.key);
+                old=issue.under(at(clip->key+"/frames",std::size_t(from)));
             }
         }
         if (!tolerated(was,old,is,issue)) return reject(issue.message);

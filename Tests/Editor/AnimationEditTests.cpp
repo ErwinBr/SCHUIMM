@@ -1783,3 +1783,14 @@ SCHUIMM_TEST(Animations_BuildPlaysWhatTheEditorShows)
     CHECK(std::ranges::any_of(stroll.frames,[](const auto& f){return f.sprite.pivot==Vec2{-4.5f,11} && f.sprite.source==RectI{2,3,20,11};}));
 }
 #endif
+
+SCHUIMM_TEST(Animations_AnExposureAlwaysHasATitle)
+{
+    Exposure e;
+    e.index=3;
+    CHECK_EQ(e.title(),std::string("Exposure 4"));
+    e.image="Art/prop.png";
+    CHECK_EQ(e.title(),std::string("prop.png"));
+    e.sprite="arm";
+    CHECK_EQ(e.title(),std::string("arm"));
+}

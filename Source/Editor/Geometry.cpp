@@ -330,9 +330,11 @@ Result<std::string> editedSource(const Document& current,const Json& next)
             std::size_t j=0;
             for (const auto& entry : b) {
                 if (body.size()>1) body+=", ";
-                while (j<a.size() && a[j]!=entry) ++j;
-                if (j<a.size()) {
-                    auto& original=fields[children[i][j++]];
+                auto k=j;
+                while (k<a.size() && a[k]!=entry) ++k;
+                if (k<a.size()) {
+                    j=k+1;
+                    auto& original=fields[children[i][k]];
                     body+=doc->text.substr(original.begin,original.end-original.begin);
                 } else body+=entry.dump();
             }

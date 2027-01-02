@@ -256,9 +256,9 @@ void AnimationPanel::layoutRows()
 }
 
 // --- Selection ------------------------------------------------------------------------------
-const AnimationAlias* AnimationPanel::alias(const std::string& key) const
+const ArtworkAlias* AnimationPanel::alias(const std::string& key) const
 {
-    const auto it=std::ranges::find(view_.aliases,key,&AnimationAlias::key);
+    const auto it=std::ranges::find(view_.aliases,key,&ArtworkAlias::key);
     return it==view_.aliases.end() ? nullptr : &*it;
 }
 std::string AnimationPanel::nodeKey() const
@@ -1207,7 +1207,7 @@ void AnimationPanel::addSheet(std::string sheet)
         if (!picked) return;
         sheet=*picked;
     }
-    const auto used=std::ranges::find(view_.aliases,sheet,&AnimationAlias::path);
+    const auto used=std::ranges::find(view_.aliases,sheet,&ArtworkAlias::path);
     if (used!=view_.aliases.end() && wxMessageBox("This animation already uses this spritesheet as "+text(used->name)+
             ". Add it again under another name?",clipWords.title,wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION,this)!=wxYES) {
         choose({used->key});

@@ -1,0 +1,558 @@
+// Rig editing in the editor core: the projection of unfinished and broken rigs, its agreement with the
+// runtime, and every RigEdit operation.
+#include "Editor/Rigs.h"
+#include "Core/Image/Image.h"
+#include "Platform/FileSystem/FileSystem.h"
+#include "Platform/FileSystem/Path.h"
+#include "Resource/Image/ImageEncoder.h"
+#include "TestFramework.h"
+
+#include <chrono>
+#include <random>
+
+using namespace schuimm;
+using namespace schuimm::editor;
+using namespace schuimm::editor::visual;
+using animation::NodeProperty;
+using json::Json;
+
+namespace {
+const std::string rigPath="Actors/Puppet/puppet.rig.json";
+const std::string sheetPath="Actors/Puppet/puppet.sprites.json";
+// The arm comes before its parent. 0 root, 1 arm, 2 torso, 3 head, 4 hat, 5 leg
+const std::string typical=R"({
+  "version": 1,
+  "spritesheets": { "p": "Actors/Puppet/puppet.sprites.json" },
+  "nodes": [
+    { "name": "root" },
+    { "name": "arm", "parent": "torso", "position": [-8, -23], "rotation": 8, "draw_order": -1, "sprite": { "sheet": "p", "sprite": "arm" } },
+    { "name": "torso", "parent": "root", "position": [0, -14.50], "scale": [2, -1], "sprite": { "sheet": "p", "sprite": "torso" } },
+    { "name": "head", "parent": "torso", "position": [0, -25], "rotation": 450, "opacity": 0.5, "tint": "#ff8000", "sprite": { "image": "Art/prop.png", "pivot": [4, 2] } },
+    { "name": "hat", "parent": "head", "flip_x": true, "visible": false, "sprite": { "image": "Art/prop.png", "source": [1, 2, 10, 8] } },
+    { "name": "leg", "scale": [0, 1], "sprite": { "sheet": "p", "sprite": "turn" } }
+  ]
+})";
+struct Puppet {
+    std::string base=path::join(EDITOR_TEST_ROOT,"rig-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::optional<Project> project;
+    std::optional<Session> session;
+    std::shared_ptr<Document> doc;
+    std::shared_ptr<SheetStore> store=std::make_shared<SheetStore>();
+
+    explicit Puppet(const std::string& text=typical)
+    {
+        REQUIRE(fs::createDirectory(base,true));
+        project=*createProject({base,"Adventure","game"});
+        for (const auto& [file,size] : std::map<std::string,Extent2D>{{"Art/body.png",{64,32}},{"Art/extra.png",{40,40}},{"Art/prop.png",{30,20}},{"Art/small.png",{6,6}}}) {
+            const auto bytes=encodePng(*Image::create(size));
+            REQUIRE(bytes.has_value());
+            put(file,*bytes);
+        }
+        // Two texture pages, and a cell with a pivot of its own.
+        put(sheetPath,R"({"version":1,"pages":{"a":"Art/body.png","b":"Art/extra.png"},
+            "grids":[{"page":"a","origin":[0,0],"cell_size":[16,16],"columns":2,"rows":1,"pivot":[8,16],"names":["arm","torso"],"pivots":{"arm":[-3.5,15]}}],
+            "sprites":{"turn":{"page":"b","source":[4,4,30,36],"pivot":[15,40]}}})");
+        put("Actors/Puppet/other.sprites.json",R"({"version":1,"pages":{"a":"Art/body.png"},"sprites":{"arm":{"page":"a","source":[0,0,8,8]},"wing":{"page":"a","source":[8,0,8,8]}}})");
+        put(rigPath,text);
+        session.emplace(*project,path::join(base,"Recovery"));
+        REQUIRE(session->refresh());
+        doc=*session->open(rigPath);
+    }
+    void put(const std::string& file,std::span<const std::byte> bytes)
+    {
+        const auto disk=path::join(project->assetRoot(),file);
+        REQUIRE(fs::createDirectories(std::string(path::parent(disk))));
+        REQUIRE(fs::writeFileAtomically(disk,bytes));
+    }
+    void put(const std::string& file,std::string_view text) { put(file,std::as_bytes(std::span(text))); }
+    Session& s() { return *session; }
+    RigView view() { return readRig(*session,rigPath,*store); }
+    RigEdit edit() { return {*session,doc,store}; }
+    Json json() { return roomSource(doc->text); }
+    Json node(int i) { return json()["nodes"][std::size_t(i)]; }
+    Result<animation::Rig> runtime() { return decodeRigSource(*session,rigPath,doc->text); }
+    void set(const std::string& text) { REQUIRE(session->edit(rigPath,text)); }
+    // One change, committed. Returns the message of the first failure.
+    std::string apply(const std::function<Status(RigEdit&)>& change)
+    {
+        auto next=edit();
+        if (auto done=change(next); !done) return done.error().message;
+        const auto done=next.commit(*session);
+        return done ? "" : done.error().message;
+    }
+    // Accepts a change, and takes it back.
+    std::string tried(const std::function<Status(RigEdit&)>& change)
+    {
+        const auto before=doc->text;
+        const auto failure=apply(change);
+        if (failure.empty() && doc->text!=before) REQUIRE(session->undo());
+        REQUIRE(doc->text==before);
+        return failure;
+    }
+    std::vector<std::string> drawn() // By the runtime.
+    {
+        const auto rig=runtime();
+        REQUIRE(rig.has_value());
+        animation::Pose pose;
+        pose.evaluate(*rig,{});
+        std::vector<std::string> out;
+        for (const auto i : pose.drawOrder()) out.push_back(rig->nodes[i].name);
+        return out;
+    }
+};
+template<class T> Status done(const Result<T>& result) { return result ? Status{} : Status(std::unexpected(result.error())); }
+using List=std::vector<std::string>;
+List names(const RigView& view)
+{
+    List out;
+    for (const auto& node : view.nodes) out.push_back(node.name+(node.above ? "<"+view.nodes[std::size_t(*node.above)].name : ""));
+    return out;
+}
+std::string chain(int nodes)
+{
+    Json root={{"version",1},{"nodes",Json::array()}};
+    for (int i=0;i<nodes;++i) {
+        root["nodes"].push_back({{"name","n"+std::to_string(i)}});
+        if (i) root["nodes"].back()["parent"]="n"+std::to_string(i-1);
+    }
+    return root.dump();
+}
+} // namespace
+
+SCHUIMM_TEST(Rigs_FromNothingToAFinishedRig)
+{
+    Puppet t(initialSource(Kind::Rig,""));
+    auto view=t.view();
+    CHECK(view.readable && view.nodes.empty() && view.issues.empty() && view.incomplete.contains("node"));
+    CHECK(!t.apply([](auto& e){return done(e.add({},"1st"));}).empty());
+    CHECK_EQ(t.apply([](auto& e){return done(e.add({},"root"));}),std::string{});
+    CHECK(!t.apply([](auto& e){return done(e.add({},"root"));}).empty());
+    CHECK(t.runtime().has_value()); // No artwork is needed.
+    CHECK(t.node(0)==(Json{{"name","root"}}));
+    // The name comes from the artwork, and the spritesheet gets one too.
+    CHECK_EQ(t.apply([](auto& e){return done(e.add(0,"",Artwork2D{sheetPath,"arm",{},{},{}}));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return done(e.add(1,"",Artwork2D{sheetPath,"arm",{},{},{}}));}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return done(e.add({},"",Artwork2D{{},{},"Art/prop.png",RectI{1,1,4,4},{2,2}}));}),std::string{});
+    CHECK(names(t.view())==(List{"root","arm<root","arm_2<arm","prop"}));
+    CHECK(t.json()["spritesheets"]==(Json{{"puppet",sheetPath}}));
+    CHECK(t.node(3)["sprite"]==(Json{{"image","Art/prop.png"},{"source",{1,1,4,4}},{"pivot",{2,2}}}));
+    REQUIRE(t.runtime().has_value());
+    // A missing list is an empty one.
+    t.set(R"({"version":1})");
+    CHECK(t.view().issues.empty() && !t.view().incomplete.empty());
+    CHECK_EQ(t.apply([](auto& e){return done(e.add({}));}),std::string{});
+    CHECK(names(t.view())==List{"node"});
+}
+
+SCHUIMM_TEST(Rigs_ShowWhatTheGameShows)
+{
+    // Every kind of value, many shapes of hierarchy, in any order of declaration.
+    std::mt19937 random(11);
+    auto below=[&](int n) { return int(random()%std::uint32_t(n)); };
+    const std::vector<double> angles{0,90,-90,180,270,450,-720,33.5,12345.25},scales{1,-1,0,2,0.5,-3.25,1000,0.001};
+    Puppet t;
+    auto agree=[&] {
+        const auto view=t.view();
+        const auto rig=t.runtime();
+        REQUIRE(rig.has_value());
+        REQUIRE(view.issues.empty() && view.incomplete.empty());
+        const auto preview=previewRig(view);
+        CHECK(preview.rig.nodes==rig->nodes && preview.rig.evaluationOrder==rig->evaluationOrder);
+        animation::Pose mine,game;
+        mine.evaluate(preview.rig,{});
+        game.evaluate(*rig,{});
+        CHECK(std::ranges::equal(mine.drawOrder(),game.drawOrder()) && mine.bounds()==game.bounds());
+        for (std::size_t i=0;i<rig->nodes.size();++i) CHECK(preview.nodes[i]==int(i) && mine.nodes()[i].world==game.nodes()[i].world && mine.nodes()[i].valid==game.nodes()[i].valid);
+    };
+    agree();
+    CHECK(t.view().nodes[1].drawing->pivot==(Vec2{-3.5f,15}) && t.view().nodes[5].drawing->image.string()=="Art/extra.png");
+    for (int round=0;round<60;++round) {
+        const int n=1+below(40);
+        std::vector<int> place(static_cast<std::size_t>(n));
+        for (int i=0;i<n;++i) place[std::size_t(i)]=i;
+        std::ranges::shuffle(place,random);
+        auto nodes=Json::array();
+        for (int i=0;i<n;++i) nodes.push_back(Json::object());
+        for (int i=0;i<n;++i) {
+            auto& node=nodes[std::size_t(place[std::size_t(i)])];
+            node["name"]="n"+std::to_string(i);
+            if (i && below(5)) node["parent"]="n"+std::to_string(below(i));
+            if (below(2)) node["position"]={below(400)-200,below(99)/4.0};
+            if (below(2)) node["rotation"]=angles[std::size_t(below(int(angles.size())))];
+            if (below(3)==0) node["scale"]={scales[std::size_t(below(int(scales.size())))],scales[std::size_t(below(int(scales.size())))]};
+            if (below(3)==0) node["opacity"]=below(5)/4.0;
+            if (below(3)==0) node["tint"]="#40A0ff";
+            if (below(5)==0) node["visible"]=false;
+            if (below(3)==0) node["flip_x"]=true;
+            if (below(3)==0) node["flip_y"]=true;
+            if (below(2)) node["draw_order"]=below(5)-2;
+            if (below(4)) node["sprite"]=below(2) ? Json{{"sheet","p"},{"sprite",below(2) ? "arm" : "turn"}} : Json{{"image","Art/prop.png"},{"pivot",{below(30),-2.5}}};
+        }
+        t.set(Json{{"version",1},{"spritesheets",{{"p",sheetPath}}},{"nodes",nodes}}.dump());
+        agree();
+    }
+}
+
+// The rig of the demo, which has many clips, in the DevKit and in the game.
+SCHUIMM_TEST(Rigs_TheDemo)
+{
+    auto demo=loadProject(path::join(ACTOR_ROOT,"ActorDemo.schuimm-project.json"));
+    REQUIRE(demo);
+    Session s(*demo);
+    REQUIRE(s.refresh());
+    const auto doc=*s.open(rigPath);
+    SheetStore sheets;
+    const auto view=readRig(s,rigPath,sheets);
+    const auto rig=decodeRigSource(s,rigPath,doc->text);
+    REQUIRE(rig.has_value());
+    CHECK(view.issues.empty() && view.incomplete.empty() && view.nodes.size()>5);
+    const auto preview=previewRig(view);
+    CHECK(preview.rig.nodes==rig->nodes && preview.rig.evaluationOrder==rig->evaluationOrder);
+}
+
+SCHUIMM_TEST(Rigs_NamesAndParents)
+{
+    Puppet t;
+    CHECK(names(t.view())==(List{"root","arm<torso","torso<root","head<torso","hat<head","leg"}));
+    CHECK(t.view().children({})==(std::vector<int>{0,5}) && t.view().children(2)==(std::vector<int>{1,3}));
+    CHECK(branchOf(t.view(),{2})==(Indices{1,2,3,4}));
+    // The children follow a rename, and nothing else changes.
+    auto edit=t.edit();
+    REQUIRE(edit.rename(2,"body"));
+    CHECK(edit.renamed()==(std::map<std::string,std::string>{{"torso","body"}}) && edit.removed().empty());
+    REQUIRE(edit.commit(t.s()));
+    CHECK(names(t.view())==(List{"root","arm<body","body<root","head<body","hat<head","leg"}));
+    CHECK(t.doc->text.contains("[0, -14.50]"));
+    REQUIRE(t.runtime().has_value());
+    REQUIRE(t.s().undo());
+    CHECK(t.doc->text==typical);
+    for (const auto* name : {"head","","2nd","a b"}) CHECK(!t.tried([&](auto& e){return e.rename(2,name);}).empty());
+
+    // Only the parent changes, whatever it does to the place of the node.
+    const auto head=t.node(3);
+    CHECK_EQ(t.apply([](auto& e){return e.reparent({3},5);}),std::string{});
+    auto moved=head;
+    moved["parent"]="leg";
+    CHECK(t.node(3)==moved && names(t.view())==(List{"root","arm<torso","torso<root","head<leg","hat<head","leg"}));
+    CHECK_EQ(t.apply([](auto& e){return e.reparent({3},{});}),std::string{});
+    moved.erase("parent");
+    CHECK(t.node(3)==moved);
+    REQUIRE(t.s().undo());
+    REQUIRE(t.s().undo());
+    CHECK(t.doc->text==typical);
+    CHECK_EQ(t.apply([](auto& e){return e.reparent({2},0);}),std::string{}); // Where it is.
+    CHECK(t.doc->text==typical);
+    // No cycles.
+    CHECK(t.tried([](auto& e){return e.reparent({2},2);}).contains("itself"));
+    CHECK(t.tried([](auto& e){return e.reparent({0},4);}).contains("below"));
+    CHECK(t.tried([](auto& e){return e.reparent({1,0},3);}).contains("below"));
+    CHECK(!t.tried([](auto& e){return e.reparent({9},3);}).empty());
+    // A node stays on a parent that moves along.
+    CHECK_EQ(t.apply([](auto& e){return e.reparent({2,3,4},5);}),std::string{});
+    CHECK(names(t.view())==(List{"root","arm<torso","torso<leg","head<torso","hat<head","leg"}));
+}
+
+SCHUIMM_TEST(Rigs_Duplicates)
+{
+    Puppet t;
+    auto edit=t.edit();
+    REQUIRE(edit.duplicate({2},true)==(Indices{6,7,8,9}));
+    CHECK(edit.renamed().empty() && edit.removed().empty());
+    REQUIRE(edit.commit(t.s()));
+    CHECK(names(t.view())==(List{"root","arm<torso","torso<root","head<torso","hat<head","leg","arm_2<torso_2","torso_2<root","head_2<torso_2","hat_2<head_2"}));
+    for (int i=0;i<4;++i) {
+        auto copy=t.node(6+i),original=t.node(1+i);
+        for (auto* node : {&copy,&original}) { node->erase("name"); node->erase("parent"); }
+        CHECK(copy==original);
+    }
+    REQUIRE(t.runtime().has_value());
+    CHECK_EQ(t.apply([](auto& e){return done(e.duplicate({8},false));}),std::string{}); // head_3, without its hat.
+    CHECK(names(t.view()).back()=="head_3<torso_2" && t.view().nodes.size()==11);
+    CHECK_EQ(t.apply([](auto& e){return done(e.duplicate({2,3},false));}),std::string{});
+    CHECK(names(t.view())[12]=="head_4<torso_3");
+    REQUIRE(t.s().undo()); REQUIRE(t.s().undo()); REQUIRE(t.s().undo());
+    CHECK(t.doc->text==typical);
+    // A new name never belongs to somebody's missing parent.
+    auto root=t.json();
+    root["nodes"][5]["parent"]="arm_2";
+    t.set(root.dump());
+    CHECK_EQ(t.apply([](auto& e){return done(e.duplicate({1},false));}),std::string{});
+    CHECK(names(t.view()).back()=="arm_3<torso");
+}
+
+SCHUIMM_TEST(Rigs_RemovedNodesAndTheirChildren)
+{
+    Puppet t;
+    CHECK(t.tried([](auto& e){return e.remove({2},Children::Refuse);}).contains("torso"));
+    auto edit=t.edit();
+    REQUIRE(edit.remove({2},Children::Delete));
+    CHECK(edit.removed()==(List{"arm","hat","head","torso"}) && edit.renamed().empty());
+    REQUIRE(edit.commit(t.s()));
+    CHECK(names(t.view())==(List{"root","leg"}));
+    REQUIRE(t.s().undo());
+    CHECK_EQ(t.apply([](auto& e){return e.remove({2,3},Children::Attach);}),std::string{});
+    CHECK(names(t.view())==(List{"root","arm<root","hat<root","leg"}));
+    REQUIRE(t.s().undo());
+    CHECK_EQ(t.apply([](auto& e){return e.remove({0},Children::Attach);}),std::string{});
+    CHECK(names(t.view())==(List{"arm<torso","torso","head<torso","hat<head","leg"}));
+    REQUIRE(t.runtime().has_value());
+    REQUIRE(t.s().undo());
+    CHECK_EQ(t.apply([](auto& e){return e.remove({1,4},Children::Refuse);}),std::string{}); // No children.
+    CHECK(t.doc->text.contains("[0, -14.50]")); // The others stay as they were written.
+    // Without nodes it is unfinished again.
+    CHECK_EQ(t.apply([](auto& e){return e.remove({0},Children::Delete);}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.remove({0},Children::Refuse);}),std::string{});
+    CHECK(t.view().nodes.empty() && !t.view().incomplete.empty());
+    // A new node under an old name is another one.
+    auto again=Puppet();
+    auto next=again.edit();
+    REQUIRE(next.remove({5},Children::Refuse) && next.add({},"leg") && next.rename(1,"wing"));
+    CHECK(next.removed()==List{"leg"} && next.renamed()==(std::map<std::string,std::string>{{"arm","wing"}}));
+}
+
+SCHUIMM_TEST(Rigs_RestValues)
+{
+    Puppet t;
+    // A default is not written when it is not there.
+    CHECK_EQ(t.apply([](auto& e)->Status {
+        for (const auto& [p,v] : std::vector<std::pair<NodeProperty,Json>>{{NodeProperty::Position,{0,0}},{NodeProperty::Scale,{1,1}},{NodeProperty::Rotation,0},
+            {NodeProperty::Opacity,1},{NodeProperty::Tint,"#FFFFFF"},{NodeProperty::Visible,true},{NodeProperty::FlipX,false},{NodeProperty::FlipY,false},{NodeProperty::DrawOrder,0}})
+            if (auto good=e.set({0},p,v); !good) return good;
+        return e.set({0},NodeProperty::Position,0,1);
+    }),std::string{});
+    CHECK(t.doc->text==typical);
+    CHECK_EQ(t.apply([](auto& e){return e.set({0,1},NodeProperty::Position,2.5,0);}),std::string{});
+    CHECK(t.node(0)["position"]==(Json{2.5,0}) && t.node(1)["position"]==(Json{2.5,-23}));
+    CHECK_EQ(t.apply([](auto& e){return e.set({2},NodeProperty::Scale,-3,0);}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.set({2},NodeProperty::Rotation,-1080.5);}),std::string{}); // Turns stay turns.
+    CHECK_EQ(t.apply([](auto& e){return e.set({2},NodeProperty::FlipY,true);}),std::string{});
+    CHECK(t.node(2)["scale"]==(Json{-3,-1}) && t.node(2)["rotation"]==-1080.5 && t.node(2)["flip_y"]==true);
+    CHECK_EQ(t.apply([](auto& e){return e.reset({1,2},NodeProperty::Rotation);}),std::string{});
+    CHECK(!t.node(1).contains("rotation") && !t.node(2).contains("rotation"));
+    CHECK_EQ(t.apply([](auto& e){return e.set({3},NodeProperty::Opacity,1);}),std::string{});
+    CHECK(t.node(3)["opacity"]==1); // It was there, so it stays there.
+    REQUIRE(t.runtime().has_value());
+    for (const auto& [p,v] : std::vector<std::pair<NodeProperty,Json>>{{NodeProperty::Position,{1,2e6}},{NodeProperty::Position,3},{NodeProperty::Scale,{1001,1}},
+        {NodeProperty::Scale,{1,2,3}},{NodeProperty::Rotation,1000001},{NodeProperty::Rotation,"9"},{NodeProperty::Opacity,1.01},{NodeProperty::Opacity,-1},
+        {NodeProperty::Opacity,std::nan("")},{NodeProperty::Position,{0,HUGE_VAL}},{NodeProperty::Tint,"#FFFFFF80"},{NodeProperty::Tint,"red"},{NodeProperty::Visible,1},
+        {NodeProperty::DrawOrder,1.5},{NodeProperty::DrawOrder,1000001},{NodeProperty::Sprite,Json::object()}})
+        CHECK(!t.tried([&](auto& e){return e.set({2},p,v);}).empty());
+    CHECK(!t.tried([](auto& e){return e.set({2},NodeProperty::Scale,1001,1);}).empty());
+    CHECK(!t.tried([](auto& e){return e.set({2},NodeProperty::Rotation,1,0);}).empty());
+    CHECK(!t.tried([](auto& e){return e.set({},NodeProperty::Rotation,1);}).empty());
+}
+
+SCHUIMM_TEST(Rigs_Artwork)
+{
+    Puppet t;
+    // Everything else about the node stays.
+    auto head=t.node(3);
+    CHECK_EQ(t.apply([](auto& e){return e.setArtwork({3},{sheetPath,"turn",{},{},{}});}),std::string{});
+    head["sprite"]={{"sheet","p"},{"sprite","turn"}};
+    CHECK(t.node(3)==head && t.json()["spritesheets"].size()==1);
+    CHECK_EQ(t.apply([](auto& e){return e.setArtwork({0,3},{{},{},"Art/prop.png",{},{}});}),std::string{});
+    CHECK(t.node(0)["sprite"]==(Json{{"image","Art/prop.png"}}));
+    CHECK_EQ(t.apply([](auto& e){return e.clearArtwork({0,3});}),std::string{});
+    head.erase("sprite");
+    CHECK(t.node(3)==head);
+    CHECK(!t.tried([](auto& e){return e.setArtwork({3},{sheetPath,"nose",{},{},{}});}).empty());
+    CHECK(!t.tried([](auto& e){return e.setArtwork({3},{{},{},"Art/gone.png",{},{}});}).empty());
+
+    // The pivot of a sprite belongs to its spritesheet.
+    for (const auto& change : std::vector<std::function<Status(RigEdit&)>>{[](auto& e){return e.setPivot({1},1.f,1.f);},[](auto& e){return e.setSource(1,RectI{0,0,1,1});},
+        [](auto& e){return e.presetPivot({1},{0,0});},[](auto& e){return e.setImage({1},"Art/prop.png");},[](auto& e){return e.setComponent(1,0,0);}})
+        CHECK(t.tried(change).contains("spritesheet"));
+    CHECK_EQ(t.apply([](auto& e){return e.presetPivot({4},{.5f,1});}),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.setPivot({4},{},7.25f);}),std::string{});
+    CHECK(t.node(4)["sprite"]["pivot"]==(Json{5,7.25}));
+    CHECK(t.tried([](auto& e){return e.setComponent(4,2,30);}).contains("outside"));
+    CHECK_EQ(t.apply([](auto& e){return e.setImage({4},"Art/small.png");}),std::string{}); // To be repaired.
+    CHECK(t.view().issues.size()==2 && !t.view().nodes[4].drawing);
+    CHECK_EQ(t.apply([](auto& e){return e.setSource(4,{});}),std::string{});
+    CHECK(t.view().issues.empty() && t.runtime().has_value());
+
+    // Names of spritesheets, as in animations.
+    CHECK_EQ(t.apply([](auto& e){return e.renameAlias("p","parts");}),std::string{});
+    CHECK(t.node(1)["sprite"]["sheet"]=="parts" && t.node(5)["sprite"]["sheet"]=="parts");
+    CHECK(t.tried([](auto& e){return e.removeAlias("parts");}).contains("3 nodes"));
+    CHECK(t.tried([](auto& e){return e.setAlias("parts","Actors/Puppet/other.sprites.json");}).contains("torso"));
+    auto root=t.json();
+    root["nodes"][0]["sprite"]=Json::array({{{"sheet","parts"}}});
+    t.set(root.dump());
+    for (const auto& change : std::vector<std::function<Status(RigEdit&)>>{[](auto& e){return e.renameAlias("parts","q");},[](auto& e){return e.removeAlias("parts");},
+        [](auto& e){return e.setAlias("parts","Actors/Puppet/other.sprites.json");}})
+        CHECK(t.tried(change).contains("/nodes/0"));
+}
+
+// Draw order is independent of the hierarchy, and equal values follow the declaration.
+SCHUIMM_TEST(Rigs_DrawOrder)
+{
+    Puppet t(R"({"version":1,"nodes":[
+        {"name":"a","sprite":{"image":"Art/prop.png"}},{"name":"b","parent":"a","sprite":{"image":"Art/prop.png"}},
+        {"name":"none"},{"name":"c","sprite":{"image":"Art/prop.png"}},{"name":"d","draw_order":4,"sprite":{"image":"Art/prop.png"}}]})");
+    REQUIRE(t.drawn()==(List{"a","b","c","d"}));
+    CHECK_EQ(t.apply([](auto& e){return done(e.sendBackward(1));}),std::string{}); // A child behind its parent.
+    CHECK(t.drawn()==(List{"b","a","c","d"}) && t.node(1)["draw_order"]==-1 && t.node(1)["parent"]=="a" && !t.node(0).contains("draw_order"));
+    REQUIRE(t.s().undo());
+    CHECK(t.edit().bringForward(4)==0 && t.edit().sendBackward(0)==0 && !t.edit().bringForward(2));
+
+    std::mt19937 random(3);
+    for (int round=0;round<300;++round) {
+        auto nodes=Json::array();
+        const int n=2+int(random()%9);
+        for (int i=0;i<n;++i) nodes.push_back({{"name","n"+std::to_string(i)},{"draw_order",int(random()%4)},{"sprite",{{"image","Art/prop.png"}}}});
+        t.set(Json{{"version",1},{"nodes",nodes}}.dump());
+        auto wanted=t.drawn();
+        const int node=int(random()%std::uint32_t(n));
+        const bool forward=random()%2;
+        const auto at=std::ranges::find(wanted,"n"+std::to_string(node))-wanted.begin();
+        const auto to=forward ? at+1 : at-1;
+        const bool moves=to>=0 && to<n;
+        if (moves) std::swap(wanted[std::size_t(at)],wanted[std::size_t(to)]);
+        int changed=0;
+        CHECK_EQ(t.apply([&](auto& e)->Status { auto r=forward ? e.bringForward(node) : e.sendBackward(node); if (r) changed=*r; return done(r); }),std::string{});
+        CHECK(t.drawn()==wanted);
+        int differ=0;
+        for (int i=0;i<n;++i) {
+            differ+=t.node(i)!=nodes[std::size_t(i)];
+            CHECK(t.node(i)["name"]==nodes[std::size_t(i)]["name"]); // Nobody moves in the file.
+        }
+        CHECK(differ==changed && moves==(changed>0));
+    }
+}
+
+SCHUIMM_TEST(Rigs_Limits)
+{
+    Puppet t(chain(64));
+    REQUIRE(t.runtime().has_value());
+    CHECK(t.view().nodes.back().depth==64);
+    CHECK(t.tried([](auto& e){return done(e.add(63));}).contains("64"));
+    CHECK_EQ(t.apply([](auto& e){return done(e.add({},"top"));}),std::string{});
+    CHECK(t.tried([](auto& e){return e.reparent({0},64);}).contains("65 levels"));
+    CHECK_EQ(t.apply([](auto& e){return e.reparent({1},64);}),std::string{}); // 64 again.
+    // Too deep: it may become less deep, never deeper.
+    t.set(chain(70));
+    CHECK(!t.runtime() && t.view().issues.size()==6);
+    CHECK_EQ(t.tried([](auto& e){return e.reparent({60},50);}),std::string{});
+    CHECK(!t.tried([](auto& e){return done(e.add(69));}).empty());
+    CHECK_EQ(t.tried([](auto& e){return e.set({69},NodeProperty::Rotation,4);}),std::string{});
+
+    Json root={{"version",1},{"nodes",Json::array()}};
+    for (int i=0;i<1024;++i) root["nodes"].push_back({{"name","n"+std::to_string(i)}});
+    t.set(root.dump());
+    REQUIRE(t.runtime().has_value());
+    CHECK(t.tried([](auto& e){return done(e.add({}));}).contains("1024"));
+    CHECK(t.tried([](auto& e){return done(e.duplicate({5},false));}).contains("1024"));
+    CHECK_EQ(t.tried([](auto& e){return e.remove({5},Children::Refuse);}),std::string{});
+}
+
+SCHUIMM_TEST(Rigs_BrokenHierarchiesStayEditable)
+{
+    // a and b lead to each other, c hangs below them, d is its own parent, e and f share a name.
+    const std::string broken=R"({"version":1,"nodes":[{"name":"a","parent":"b"},{"name":"b","parent":"a"},{"name":"c","parent":"b"},{"name":"d","parent":"d"},
+        {"name":"e"},{"name":"e"},{"name":"g","parent":"e"},{"name":"h","parent":"gone"},{"name":"i","parent":"h"},{"parent":"e"},7]})";
+    Puppet t(broken);
+    const auto view=t.view();
+    CHECK(names(view)==(List{"a","b","c<b","d","e","e","g<e","h","i<h","<e",""}));
+    CHECK(*view.nodes[6].above==4); // The first one.
+    for (int i : {0,1,2,3,7,8}) CHECK(!view.nodes[std::size_t(i)].rooted);
+    List wrong;
+    for (const auto& issue : view.issues) wrong.push_back(issue.key);
+    CHECK(wrong==(List{"/nodes/0","/nodes/1","/nodes/3","/nodes/5","/nodes/7","/nodes/9","/nodes/10"}));
+    CHECK(previewRig(view).nodes==(std::vector<int>{4,5,6,9}));
+    CHECK(branchOf(view,{1})==(Indices{1,2}));
+
+    using Change=std::function<Status(RigEdit&)>;
+    for (const Change& repair : std::vector<Change>{
+        [](auto& e){return e.reparent({0},{});},[](auto& e){return e.reparent({1},4);},[](auto& e){return e.reparent({3},0);},[](auto& e){return e.rename(5,"f");},
+        [](auto& e){return e.rename(4,"f");},[](auto& e){return e.rename(7,"gone_2");},[](auto& e){return e.reparent({7},6);},[](auto& e){return e.rename(9,"j");},
+        [](auto& e){return e.rename(4,"gone");},[](auto& e){return e.remove({10},Children::Refuse);},[](auto& e){return e.remove({0},Children::Delete);},
+        [](auto& e){return e.remove({0},Children::Attach);},[](auto& e){return e.remove({3},Children::Delete);},[](auto& e){return done(e.duplicate({0},true));},
+        [](auto& e){return done(e.add(2,"k"));},[](auto& e){return done(e.add({},"gone"));},[](auto& e){return e.set({0,1,2,3},NodeProperty::Rotation,5);}}) {
+        const auto failure=t.tried(repair);
+        if (!failure.empty()) CHECK_EQ(failure,std::string{});
+    }
+    // Nothing new may go wrong.
+    CHECK(!t.tried([](auto& e){return e.reparent({4},6);}).empty());
+    CHECK(!t.tried([](auto& e){return e.reparent({0},5);}).empty()); // That name means another node.
+    CHECK(!t.tried([](auto& e){return e.reparent({0},9);}).empty()); // It has no name.
+    CHECK(!t.tried([](auto& e){return e.rename(8,"gone");}).empty()); // h would be below i, and i is below h.
+    CHECK(t.tried([](auto& e){return e.remove({4},Children::Refuse);}).contains("attached"));
+    // All of it, step by step.
+    for (const Change& repair : std::vector<Change>{[](auto& e){return e.remove({10},Children::Refuse);},[](auto& e){return e.rename(9,"j");},[](auto& e){return e.rename(5,"f");},
+        [](auto& e){return e.reparent({7},{});},[](auto& e){return e.reparent({3},2);},[](auto& e){return e.reparent({0},{});}}) CHECK_EQ(t.apply(repair),std::string{});
+    CHECK(t.view().issues.empty() && t.runtime().has_value());
+}
+
+// Every value can be repaired while the others are wrong, in any order, and stays as it was written until
+// then. The same mistake in another node is a new one.
+SCHUIMM_TEST(Rigs_RepairInAnyOrder)
+{
+    using Change=std::function<Status(RigEdit&)>;
+    struct Defect { std::string pointer; Json value; Change repair; };
+    const auto set=[](NodeProperty p,const Json& v,std::optional<std::size_t> part={})->Change { return [=](RigEdit& e) { return e.set({4},p,v,part); }; };
+    const auto source=[](std::size_t i,int n)->Change { return [=](RigEdit& e) { return e.setComponent(4,i,n); }; };
+    const std::vector<Defect> defects{
+        {"/spritesheets/p","Actors/Puppet/gone.sprites.json",[](auto& e){return e.setAlias("p",sheetPath);}},
+        {"/nodes/2/name","1st",[](auto& e){return e.rename(2,"torso");}},
+        {"/nodes/4/name",5,[](auto& e){return e.rename(4,"hat");}},
+        {"/nodes/4/parent","nobody",[](auto& e){return e.reparent({4},3);}},
+        {"/nodes/4/parent",Json::array(),[](auto& e){return e.reparent({4},3);}},
+        {"/nodes/4/position",Json{"left",2},set(NodeProperty::Position,3,0)},
+        {"/nodes/4/position",Json{1,nullptr},set(NodeProperty::Position,3,1)},
+        {"/nodes/4/scale",Json{2000,1},set(NodeProperty::Scale,2,0)},
+        {"/nodes/4/scale","big",set(NodeProperty::Scale,{2,2})},
+        {"/nodes/4/rotation","much",set(NodeProperty::Rotation,2)},
+        {"/nodes/4/opacity",7,set(NodeProperty::Opacity,1)},
+        {"/nodes/4/tint","#12",set(NodeProperty::Tint,"#123456")},
+        {"/nodes/4/visible","no",set(NodeProperty::Visible,false)},
+        {"/nodes/4/flip_y",2,set(NodeProperty::FlipY,false)},
+        {"/nodes/4/draw_order",0.5,set(NodeProperty::DrawOrder,1)},
+        {"/nodes/4/sprite/source/0",900,source(0,1)},
+        {"/nodes/4/sprite/source/2",nullptr,source(2,10)},
+        {"/nodes/4/sprite/pivot",Json{"a",1},[](auto& e){return e.setPivot({4},1.f,{});}},
+        {"/nodes/4/sprite/image","Art/gone.png",[](auto& e){return e.setImage({4},"Art/prop.png");}},
+        {"/nodes/1/sprite/sprite","nose",[](auto& e){return e.setArtwork({1},{sheetPath,"arm",{},{},{}});}},
+        {"/nodes/1/sprite",12,[](auto& e){return e.clearArtwork({1});}}};
+    Puppet t;
+    for (const auto& first : defects) for (const auto& second : defects) {
+        if (first.pointer.starts_with(second.pointer) || second.pointer.starts_with(first.pointer)) continue;
+        auto root=roomSource(typical);
+        root[Json::json_pointer(first.pointer)]=first.value;
+        root[Json::json_pointer(second.pointer)]=second.value;
+        t.set(root.dump(1));
+        CHECK(!t.view().issues.empty());
+        const auto pair=first.pointer+" then "+second.pointer+": ";
+        for (const auto* defect : {&first,&second}) {
+            if (const auto failure=t.apply(defect->repair); !failure.empty()) CHECK_EQ(pair+failure,std::string{});
+            if (defect==&first && second.pointer!="/nodes/2/name") CHECK(t.json()[Json::json_pointer(second.pointer)]==second.value);
+        }
+        // The children of a node with a bad name are only found again when they are below it.
+        if (!t.view().issues.empty()) CHECK_EQ(pair+t.view().issues.front().message,std::string{});
+        CHECK(t.runtime().has_value());
+    }
+    // The problem of one node is no excuse for another one.
+    auto root=roomSource(typical);
+    root["nodes"][3]["sprite"]["source"]={0,0,40,20};
+    root["nodes"][4]["sprite"]["source"]={0,0,30,20};
+    t.set(root.dump());
+    REQUIRE(t.view().issues.size()==1);
+    CHECK(t.tried([](auto& e){return e.setComponent(4,2,40);}).contains("outside"));
+    CHECK(t.tried([](auto& e)->Status { if (auto gone=e.remove({2},Children::Attach); !gone) return gone; return e.setComponent(3,2,40); }).contains("outside"));
+    CHECK_EQ(t.tried([](auto& e){return done(e.duplicate({3},false));}),std::string{});
+    CHECK_EQ(t.tried([](auto& e){return e.setComponent(3,2,35);}),std::string{}); // Better, not good yet.
+}
+
+SCHUIMM_TEST(Rigs_StaleEditsAreRefused)
+{
+    Puppet t;
+    auto old=t.edit();
+    REQUIRE(old.set({0},NodeProperty::Rotation,5));
+    REQUIRE(t.apply([](auto& e){return e.set({0},NodeProperty::Rotation,6);}).empty());
+    CHECK(!old.commit(t.s()));
+    CHECK(t.node(0)["rotation"]==6);
+    t.put(rigPath,initialSource(Kind::Rig,""));
+    REQUIRE(t.s().refresh());
+    REQUIRE(t.doc->conflict);
+    CHECK(!t.apply([](auto& e){return e.set({0},NodeProperty::Rotation,7);}).empty());
+}

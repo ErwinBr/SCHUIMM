@@ -10,7 +10,7 @@ struct NewClip { std::string name; int fps = 12; bool loop = true; };
 std::optional<NewClip> askClip(wxWindow* parent, const schuimm::editor::visual::Animation& view);
 // The alias that takes the place of `name`. Empty when cancelled or when there is none.
 std::optional<std::string> askReplacement(wxWindow* parent, const schuimm::editor::visual::Animation& view,
-                                          const schuimm::editor::visual::AnimationAlias& alias);
+                                          const schuimm::editor::visual::ArtworkAlias& alias);
 struct NewEvent { std::string name; std::uint64_t frame = 0; };
 // Asks for an event of a clip, and suggests names that the animation uses already. A rename
 // does not ask for the frame.
