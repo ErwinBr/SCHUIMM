@@ -65,10 +65,15 @@ private:
 // file's document may still be restored. `read` is called for each readable one.
 ReferenceReport findReferences(const Session&,const std::string& target,const Names&,std::initializer_list<Kind> kinds,
                                const std::function<void(ReferenceReader&)>& read);
+// The same for references without a path: only resources with one of `words` in their text are of interest.
+ReferenceReport inspectResources(const Session&,const std::vector<std::string>& words,const Names&,std::initializer_list<Kind> kinds,
+                                 const std::function<void(ReferenceReader&)>& read,const std::string& target={});
 // Scripts with a string literal that spells one of the names.
 std::vector<NamedUse> spelledInScripts(const Session&,const Names&);
 // Refuses an edit whose effects on other resources cannot be known.
 Status checkReferences(const ReferenceReport&,bool ignoreUnreadable);
+// The text of a resource, or of its open document, with this value.
+Result<std::string> editedResource(const Session&,const std::string& path,const json::Json& value);
 // Publishes `text` as the resource at `path` and changes the member `key` of every use to its new
 // name, as one undo step. A use without a new name refuses the edit.
 Status publishRenamed(Session&,const std::string& path,std::string text,const ReferenceReport&,

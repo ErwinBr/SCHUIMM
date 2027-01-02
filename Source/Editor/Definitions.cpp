@@ -399,7 +399,7 @@ Status DefinitionEdit::script(Session& owner,const std::string& file,const std::
     auto updated=editedSource(*doc,next);
     if (!updated) return std::unexpected(updated.error());
     if (owner.index().contains(file)) return owner.editTogether({{path,*updated},{file,source}});
-    return owner.editTogether({{path,*updated}},file,source);
+    return owner.editTogether({{path,*updated}},{{file,source}});
 }
 
 Scene DefinitionView::read(const Session& owner,const std::string& path) const

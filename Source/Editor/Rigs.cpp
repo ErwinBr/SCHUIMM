@@ -659,7 +659,14 @@ std::vector<std::string> RigEdit::removed() const
     for (const auto& [name,index] : links.byName) if (!stays.contains(index)) out.push_back(name);
     return out;
 }
-Status RigEdit::commit(Session& s) const
+ClipReport RigEdit::affected(const Session& s) const
+{
+    Names names;
+    for (auto& name : removed()) names.insert(name);
+    for (const auto& entry : renamed()) names.insert(entry.first);
+    return affectedClips(s,path,names);
+}
+Status RigEdit::commit(Session& s,const ClipResolution& how) const
 {
     if (!current(s)) return reject("The rig changed. Refresh and retry.");
     Trace was,is;
@@ -679,6 +686,8 @@ Status RigEdit::commit(Session& s) const
     // Nothing is known to be wrong, so the runtime has to agree once the resource is finished.
     if (view.issues.empty() && view.incomplete.empty())
         if (auto decoded=decodeRigSource(s,path,*edited); !decoded) return std::unexpected(decoded.error());
-    return s.edit(path,std::move(*edited));
+    Names nodes;
+    for (const auto& node : view.nodes) if (!node.name.empty()) nodes.insert(node.name);
+    return publishRig(s,path,std::move(*edited),nodes,renamed(),removed(),how);
 }
 } // namespace schuimm::editor::visual

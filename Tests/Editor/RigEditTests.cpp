@@ -556,3 +556,344 @@ SCHUIMM_TEST(Rigs_StaleEditsAreRefused)
     REQUIRE(t.doc->conflict);
     CHECK(!t.apply([](auto& e){return e.set({0},NodeProperty::Rotation,7);}).empty());
 }
+
+// --- Keyframe clips -------------------------------------------------------------------------
+namespace {
+const std::string nod="Actors/Puppet/Nod.clip.json",turn="Actors/Puppet/Turn.clip.json",loose="Actors/Puppet/Loose.clip.json";
+const std::string actorA="Actors/A/a.actor.json",actorA2="Actors/A/a2.actor.json",actorB="Actors/B/b.actor.json",rigB="Actors/B/b.rig.json";
+std::string clipOf(const std::vector<std::pair<std::string,std::string>>& tracks)
+{
+    std::string out="{\n  \"version\": 1, \"fps\": 12, \"length\": 8, \"loop\": true,\n  \"tracks\": [";
+    for (const auto& [node,property] : tracks) out+=std::string(out.ends_with('[') ? "" : ",")+"\n    { \"node\": \""+node+"\", \"property\": \""+property+
+        "\", \"keyframes\": [ { \"frame\": 0, \"value\": "+(property=="position" ? "[1.50, 2]" : "1")+" } ] }";
+    return out+"\n  ],\n  \"events\": [ { \"frame\": 2, \"event\": \"head\" } ]\n}\n";
+}
+std::string actorOf(const std::string& id,const std::string& rig,const std::string& animations)
+{
+    return "{ \"version\": 1, \"id\": \""+id+"\", \"rig\": \""+rig+"\",\n  \"animations\": "+animations+",\n  \"default_animation\": \"idle\", \"default_facing\": \"east\" }\n";
+}
+std::string played(const std::string& clip) { return "{ \"clip\": \""+clip+"\" }"; }
+// Nod is shared by A, with the edited rig, and B, with another rig that also has a head. Turn is A's own
+// and A2's, which has the same rig. Nobody plays Loose.
+struct Cast : Puppet {
+    Cast()
+    {
+        put(nod,clipOf({{"head","rotation"},{"torso","position"},{"head","opacity"}}));
+        put(turn,clipOf({{"head","rotation"},{"arm","rotation"}}));
+        put(loose,clipOf({{"head","rotation"}}));
+        put(rigB,R"({"version":1,"nodes":[{"name":"torso"},{"name":"head"},{"name":"face"}]})");
+        // Three directions and another animation, one of them with an unusual spelling of the path.
+        put(actorA,actorOf("a",rigPath,"{ \"idle\": { \"east\": "+played(nod)+", \"west\": { \"clip\": \"./Actors//Puppet/Nod.clip.json\", \"flip_x\": true }, \"fallback\": \"east\" },"
+            " \"turn\": { \"any\": "+played(turn)+" }, \"nod\": { \"any\": "+played(nod)+" } }"));
+        put(actorA2,actorOf("a2","./"+rigPath,"{ \"idle\": { \"any\": "+played(turn)+" } }"));
+        put(actorB,actorOf("b",rigB,"{ \"idle\": { \"any\": "+played(nod)+" } }"));
+        REQUIRE(s().refresh());
+        REQUIRE(wrong().empty());
+    }
+    Status write(const std::string& path,const std::string& next)
+    {
+        if (auto open=s().open(path); !open) return std::unexpected(open.error());
+        return s().edit(path,next);
+    }
+    std::string text(const std::string& path) { return s().source(path); }
+    Json at(const std::string& path) { return roomSource(text(path)); }
+    // Everything that the game refuses among these resources.
+    List wrong()
+    {
+        List out;
+        s().validate();
+        for (const auto& problem : s().problems()) if (problem.origin==editor::Origin::Resource && problem.severity==Severity::Error && problem.path.starts_with("Actors/"))
+            out.push_back(problem.path+": "+problem.message);
+        return out;
+    }
+    std::map<std::string,std::string> all()
+    {
+        std::map<std::string,std::string> out;
+        for (const auto& [path,entry] : s().index()) if (entry.kind<=Kind::Clip) out[path]=text(path);
+        return out;
+    }
+    std::string commit(const RigEdit& edit,const ClipResolution& how={})
+    {
+        const auto done=edit.commit(s(),how);
+        return done ? "" : done.error().message;
+    }
+    // Refuses, and leaves everything as it was.
+    std::string refused(const RigEdit& edit,const ClipResolution& how={})
+    {
+        const auto before=all();
+        const auto message=commit(edit,how);
+        REQUIRE(!message.empty() && all()==before);
+        return message;
+    }
+    List nodesOf(const std::string& path)
+    {
+        List out;
+        const auto clip=at(path);
+        for (const auto& track : clip["tracks"]) out.push_back(track["node"].get<std::string>());
+        return out;
+    }
+};
+} // namespace
+
+SCHUIMM_TEST(RigClips_WhoMeansTheNode)
+{
+    Cast t;
+    auto edit=t.edit();
+    REQUIRE(edit.rename(3,"face"));
+    const auto report=edit.affected(t.s());
+    REQUIRE(report.clips.size()==3 && report.unreadable.empty() && report.conflicts.empty());
+    const auto *shared=report.find(nod),*own=report.find(turn),*unbound=report.find(loose);
+    REQUIRE(shared && own && unbound);
+    CHECK(shared->standing==AffectedClip::Shared && shared->tracks.size()==2 && shared->tracks[1].index==2 && shared->tracks[1].property=="opacity");
+    REQUIRE(shared->users.size()==1 && shared->others.size()==1);
+    CHECK(shared->users[0].actor==actorA && shared->users[0].mappings.size()==3 && shared->others[0].actor==actorB && shared->others[0].rig==rigB);
+    CHECK(own->standing==AffectedClip::Own && own->users.size()==2 && own->others.empty());
+    CHECK(unbound->standing==AffectedClip::Unbound && unbound->users.empty() && unbound->others.empty());
+    // A rig that no actor has: what others play is theirs.
+    CHECK(affectedClips(t.s(),"Actors/Puppet/new.rig.json",{"arm"}).clips.empty());
+    CHECK(affectedClips(t.s(),"Actors/Puppet/new.rig.json",{"head"}).clips.size()==1);
+    // Unsaved documents count.
+    REQUIRE(t.write(actorB,actorOf("b",rigB,"{ \"idle\": { \"any\": "+played(loose)+" } }")));
+    const auto later=edit.affected(t.s());
+    CHECK(later.find(nod)->standing==AffectedClip::Own && !later.find(loose));
+    // An edit that leaves the names alone has nothing to do with clips.
+    auto turned=t.edit();
+    REQUIRE(turned.set({3},NodeProperty::Rotation,5));
+    CHECK(turned.affected(t.s()).clips.empty() && t.commit(turned).empty());
+}
+
+SCHUIMM_TEST(RigClips_ASharedClipIsCopiedForTheEditedRig)
+{
+    Cast t;
+    const auto before=t.all();
+    auto edit=t.edit();
+    REQUIRE(edit.rename(3,"face"));
+    CHECK(t.refused(edit).contains("Loose"));
+    CHECK(t.refused(edit,{.unbound={{loose,false}}}).contains(actorB));
+    // The other rig has a node `face`, which makes no difference.
+    const auto copy=copyOfClip(t.s(),nod,rigPath);
+    CHECK_EQ(copy,std::string("Actors/Puppet/Nod_puppet.clip.json"));
+    CHECK_EQ(t.commit(edit,{.copies={{nod,copy}},.unbound={{loose,false}}}),std::string{});
+    CHECK(t.text(nod)==before.at(nod) && t.text(actorB)==before.at(actorB) && t.text(loose)==before.at(loose) && t.text(rigB)==before.at(rigB) && t.text(actorA2)==before.at(actorA2));
+    CHECK(t.nodesOf(copy)==(List{"face","torso","face"}) && t.nodesOf(turn)==(List{"face","arm"}));
+    // Nothing else in the clips changes: not the event with that name, nor how the numbers are written.
+    auto expected=before.at(nod);
+    for (auto at=expected.find("\"node\": \"head\"");at!=expected.npos;at=expected.find("\"node\": \"head\"")) expected.replace(at,14,"\"node\": \"face\"");
+    CHECK_EQ(t.text(copy),expected);
+    const auto animations=t.at(actorA)["animations"];
+    CHECK(animations["idle"]["east"]["clip"]==copy && animations["idle"]["west"]["clip"]==copy && animations["idle"]["west"]["flip_x"]==true &&
+          animations["nod"]["any"]["clip"]==copy && animations["turn"]["any"]["clip"]==turn);
+    CHECK(t.wrong().empty());
+    CHECK(t.view().named("face") && t.view().nodes[4].parent=="face");
+    // One step back and forth, with the new file.
+    const auto after=t.all();
+    REQUIRE(t.s().undo());
+    CHECK(t.all()==before && !fs::linkInfo(path::join(t.project->assetRoot(),copy)) && t.wrong().empty());
+    REQUIRE(t.s().redo());
+    CHECK(t.all()==after && fs::linkInfo(path::join(t.project->assetRoot(),copy)) && t.wrong().empty());
+    REQUIRE(t.s().saveAll());
+    REQUIRE(t.s().refresh());
+    CHECK(t.all()==after && t.wrong().empty());
+    // The next copy needs another name.
+    CHECK_EQ(copyOfClip(t.s(),nod,rigPath),std::string("Actors/Puppet/Nod_puppet_2.clip.json"));
+}
+
+SCHUIMM_TEST(RigClips_DecisionsAreCheckedAgain)
+{
+    Cast t;
+    auto edit=t.edit();
+    REQUIRE(edit.rename(3,"face"));
+    const ClipResolution good{.copies={{nod,"Actors/Puppet/New.clip.json"}},.unbound={{loose,true}}};
+    for (const auto* name : {"Actors/Puppet/Turn.clip.json","Actors/Puppet/turn.CLIP.json","Actors/Puppet/New.rig.json","Actors/None/New.clip.json","../New.clip.json",nod.c_str()})
+        CHECK(!t.refused(edit,{.copies={{nod,name}},.unbound={{loose,true}}}).contains("changed"));
+    // For a clip that is not shared, or that somebody plays.
+    CHECK(t.refused(edit,{.copies={{nod,"Actors/Puppet/New.clip.json"},{turn,"Actors/Puppet/T.clip.json"}},.unbound={{loose,true}}}).contains("Turn"));
+    CHECK(t.refused(edit,{.copies=good.copies,.unbound={{loose,true},{turn,false}}}).contains("Turn"));
+    const auto again=[&] { auto next=t.edit(); REQUIRE(next.rename(3,"face")); return next; };
+    // The project changes while the question is open: the clip gets another user, or loses it.
+    REQUIRE(t.write(actorB,actorOf("b",rigB,"{ \"idle\": { \"any\": "+played(loose)+" } }")));
+    CHECK(t.refused(again(),good).contains("changed"));
+    REQUIRE(t.s().undo());
+    REQUIRE(t.write(actorB,actorOf("b",rigB,"{ \"idle\": { \"any\": "+played(nod)+" }, \"turn\": { \"any\": "+played(turn)+" } }")));
+    CHECK(t.refused(again(),good).contains(actorB));
+    REQUIRE(t.s().undo());
+    // Nothing is left behind when the files cannot be published.
+    t.s().failStep=[](std::size_t) { return true; };
+    (void)t.refused(again(),good);
+    t.s().failStep={};
+    CHECK(!fs::linkInfo(path::join(t.project->assetRoot(),"Actors/Puppet/New.clip.json")));
+    edit=again();
+    CHECK_EQ(t.commit(edit,good),std::string{});
+    CHECK(t.nodesOf(loose)==List{"face"} && t.wrong().empty());
+    // It was made for a rig that has changed since.
+    CHECK(!t.commit(edit,good).empty());
+}
+
+SCHUIMM_TEST(RigClips_ATakenNameIsRefused)
+{
+    Cast t;
+    // A track that fits nothing yet would meet the renamed one.
+    REQUIRE(t.write(turn,clipOf({{"head","rotation"},{"face","rotation"}})));
+    auto edit=t.edit();
+    REQUIRE(edit.rename(3,"face"));
+    const ClipResolution how{.copies={{nod,"Actors/Puppet/New.clip.json"}},.unbound={{loose,false}}};
+    const auto why=t.refused(edit,how);
+    CHECK(why.contains("Turn.clip.json") && why.contains("rotation") && why.contains("face"));
+    REQUIRE(t.write(turn,clipOf({{"head","rotation"},{"face","position"}})));
+    auto later=t.edit();
+    REQUIRE(later.rename(3,"face"));
+    CHECK_EQ(t.commit(later,how),std::string{});
+    // Two nodes that change names keep their own tracks.
+    Cast u;
+    auto swap=u.edit();
+    REQUIRE(swap.rename(3,"x") && swap.rename(1,"head") && swap.rename(3,"arm"));
+    CHECK_EQ(u.commit(swap,how),std::string{});
+    CHECK(u.nodesOf(turn)==(List{"arm","head"}) && u.wrong().empty());
+}
+
+SCHUIMM_TEST(RigClips_DeletedNodes)
+{
+    Cast t;
+    const auto before=t.all();
+    const ClipResolution base{.copies={{nod,"Actors/Puppet/New.clip.json"}},.unbound={{loose,false}}};
+    auto edit=t.edit();
+    REQUIRE(edit.remove({3},Children::Delete));
+    CHECK(edit.removed()==(List{"hat","head"}));
+    CHECK(t.refused(edit,base).contains("'head'"));
+    // Another node takes over, if it has no such track and stays in the rig.
+    auto how=base;
+    how.replace={{"head","hat"}};
+    CHECK(t.refused(edit,how).contains("stays"));
+    how.replace={{"head","arm"}};
+    CHECK(t.refused(edit,how).contains("rotation"));
+    how.replace={{"head","leg"}};
+    how.discard={"head"};
+    CHECK(!t.refused(edit,how).empty());
+    how.discard.clear();
+    CHECK_EQ(t.commit(edit,how),std::string{});
+    CHECK(t.nodesOf(turn)==(List{"leg","arm"}) && t.nodesOf("Actors/Puppet/New.clip.json")==(List{"leg","torso","leg"}) && t.text(nod)==before.at(nod) && t.wrong().empty());
+    REQUIRE(t.s().undo());
+    CHECK(t.all()==before);
+    // Or the tracks go too, which has to be said.
+    edit=t.edit();
+    REQUIRE(edit.remove({3},Children::Delete));
+    how.replace.clear();
+    how.discard={"head"};
+    CHECK_EQ(t.commit(edit,how),std::string{});
+    CHECK(t.nodesOf(turn)==List{"arm"} && t.nodesOf("Actors/Puppet/New.clip.json")==List{"torso"} && t.wrong().empty());
+    REQUIRE(t.s().undo());
+    CHECK(t.all()==before);
+    edit=t.edit();
+    REQUIRE(edit.remove({3},Children::Delete));
+    how.unbound={{loose,true}};
+    CHECK(t.refused(edit,how).contains("no tracks left"));
+    // Nodes without tracks need no decision.
+    auto hat=t.edit();
+    REQUIRE(hat.remove({4},Children::Refuse));
+    CHECK(hat.affected(t.s()).clips.empty());
+    CHECK_EQ(t.commit(hat),std::string{});
+    // A new node with the old name is another one.
+    auto again=t.edit();
+    REQUIRE(again.remove({3},Children::Refuse) && again.add({},"head"));
+    CHECK(t.refused(again,base).contains("'head'"));
+    how=base;
+    how.replace={{"head","head"}};
+    CHECK_EQ(t.commit(again,how),std::string{});
+    CHECK(t.nodesOf(turn)==(List{"head","arm"}) && t.wrong().empty());
+}
+
+SCHUIMM_TEST(RigClips_WhatCannotBeReadIsNotIgnored)
+{
+    const ClipResolution base{.copies={{nod,"Actors/Puppet/New.clip.json"}},.unbound={{loose,false}}};
+    // Resource, its content, and what may still be said about it.
+    struct Case { std::string path, text; bool matters; };
+    const auto track=clipOf({{"head","rotation"}});
+    for (const auto& c : std::vector<Case>{
+        {loose,"{ \"tracks\": [ { \"node\": \"head\" ",true},
+        {loose,"{ \"tracks\": [ { \"node\": \"tail\" ",false},
+        {loose,R"({"version":1,"tracks":{"node":"head"}})",true},
+        {loose,R"({"version":1,"tracks":[{"node":["head"]}]})",true},
+        {loose,R"({"version":1,"tracks":["head"]})",true},
+        {loose,R"({"version":1,"tracks":[{"node":3},null],"events":[{"frame":0,"event":"head"}]})",false},
+        {actorB,"{ \"rig\": \"x\", \"a\": \"Nod.clip.json",true},
+        {actorB,"{ \"rig\": ",false},
+        {actorB,actorOf("b",rigB,"[ { \"any\": "+played(nod)+" } ]"),true},
+        {actorB,R"({"version":1,"rig":["r"],"animations":{"idle":{"any":{"clip":"Actors/Puppet/Nod.clip.json"}}}})",true}}) {
+        Cast t;
+        t.put(c.path,c.text);
+        REQUIRE(t.s().refresh());
+        auto edit=t.edit();
+        REQUIRE(edit.rename(3,"face"));
+        const auto report=edit.affected(t.s());
+        if (c.matters!=!report.unreadable.empty()) CHECK_EQ(c.text,std::string{});
+        auto how=base;
+        if (!report.find(loose)) how.unbound.clear();
+        if (report.find(nod)->standing!=AffectedClip::Shared) how.copies.clear();
+        if (c.matters) CHECK(t.refused(edit,how).contains(c.path));
+        how.ignoreUnreadable=c.matters;
+        const auto failure=t.commit(edit,how);
+        if (!failure.empty()) CHECK_EQ(c.text+failure,std::string{});
+        CHECK(t.text(c.path)==c.text);
+    }
+    // An actor without a rig is a user that keeps its clip.
+    Cast u;
+    REQUIRE(u.write(actorB,R"({"version":1,"animations":{"idle":{"any":{"clip":"Actors/Puppet/Nod.clip.json"}}}})"));
+    auto edit=u.edit();
+    REQUIRE(edit.rename(3,"face"));
+    CHECK(edit.affected(u.s()).find(nod)->standing==AffectedClip::Shared);
+    // Changes on disk are resolved first, whatever else is accepted.
+    for (const auto& path : {turn,actorA}) {
+        Cast t;
+        REQUIRE(t.write(path,t.text(path)+"\n"));
+        t.put(path,t.text(path)+"\n\n");
+        REQUIRE(t.s().refresh());
+        auto next=t.edit();
+        REQUIRE(next.rename(3,"face"));
+        auto how=base;
+        how.ignoreUnreadable=true;
+        CHECK(t.refused(next,how).contains(path));
+    }
+}
+
+// Renames and deletions while the rig itself is not finished.
+SCHUIMM_TEST(RigClips_WithABrokenRig)
+{
+    Cast t;
+    auto root=t.json();
+    root["nodes"][5]["rotation"]="much";
+    t.set(root.dump(1));
+    auto edit=t.edit();
+    REQUIRE(edit.rename(3,"face"));
+    const ClipResolution how{.copies={{nod,"Actors/Puppet/New.clip.json"}},.unbound={{loose,false}}};
+    CHECK_EQ(t.commit(edit,how),std::string{});
+    CHECK_EQ(t.apply([](auto& e){return e.set({5},NodeProperty::Rotation,2);}),std::string{});
+    CHECK(t.wrong().empty());
+}
+
+SCHUIMM_TEST(RigClips_TheDemo)
+{
+    auto demo=loadProject(path::join(ACTOR_ROOT,"ActorDemo.schuimm-project.json"));
+    REQUIRE(demo);
+    Session s(*demo); // Nothing is saved.
+    REQUIRE(s.refresh());
+    const auto doc=*s.open(rigPath);
+    const auto before=s.problems().size();
+    std::map<std::string,std::string> texts;
+    for (const auto& [path,entry] : s.index()) if (entry.kind<=Kind::Clip) texts[path]=s.source(path);
+    SheetStore sheets;
+    const auto view=readRig(s,rigPath,sheets);
+    std::size_t clips=0;
+    for (const auto& node : view.nodes) {
+        RigEdit edit(s,doc);
+        REQUIRE(edit.rename(node.index,"renamed_"+node.name));
+        const auto report=edit.affected(s);
+        clips+=report.clips.size();
+        for (const auto& clip : report.clips) CHECK(clip.standing==AffectedClip::Own);
+        const auto done=edit.commit(s);
+        if (!done) CHECK_EQ(done.error().message,std::string{});
+        CHECK(s.problems().size()==before);
+        REQUIRE(s.undo());
+        for (const auto& [path,text] : texts) CHECK(s.source(path)==text);
+    }
+    CHECK(clips>10);
+}

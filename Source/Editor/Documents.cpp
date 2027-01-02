@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <set>
 
 namespace schuimm::editor {
 namespace {
@@ -253,10 +254,18 @@ Status Session::applyBuffers(Command& c,bool forward)
 }
 
 Status Session::editTogether(const std::map<std::string,std::string>& changes,
-                             const std::string& scriptPath,const std::string& scriptText)
+                             const std::map<std::string,std::string>& created)
 {
     Command command;
     command.label="Edit related resources";
+    // Checked before a document is opened or a file is staged.
+    std::set<std::string> names;
+    for (const auto& [path,value] : created) {
+        const auto kind=classify(path);
+        if ((kind!=Kind::Script && kind!=Kind::Clip) || value.size()>textLimit || !utf8::isValid(value) || !names.insert(fold(path)).second)
+            return makeError(ErrorCode::InvalidArgument,"Choose a new name for "+path+".");
+        if (auto result=destination(path); !result) return result;
+    }
     for (const auto& [path,value] : changes) {
         const auto& original=source(path);
         if (value==original) continue;
@@ -268,12 +277,9 @@ Status Session::editTogether(const std::map<std::string,std::string>& changes,
             return makeError(ErrorCode::InvalidState,"Refresh or resolve changes to "+path);
         command.buffers.push_back({*doc,original,value});
     }
-    if (!scriptPath.empty()) {
-        if (classify(scriptPath)!=Kind::Script || scriptText.size()>textLimit || !utf8::isValid(scriptText))
-            return makeError(ErrorCode::InvalidArgument,"Choose a new .sch source.");
-        if (auto result=destination(scriptPath); !result) return result;
+    for (const auto& [path,value] : created) {
         if (auto result=prepare(); !result) return result;
-        if (auto result=stage(command,scriptPath,scriptText); !result) return result;
+        if (auto result=stage(command,path,value); !result) return result;
     }
     if (command.buffers.empty()) return command.steps.empty() ? Status{} : commit(std::move(command));
     if (auto result=applyBuffers(command,true); !result) return result;

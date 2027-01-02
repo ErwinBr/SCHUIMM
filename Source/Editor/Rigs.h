@@ -2,6 +2,7 @@
 #include "Animation/Pose.h"
 #include "Editor/Artwork.h"
 #include "Editor/ClipEvents.h"
+#include "Editor/RigClips.h"
 
 namespace schuimm::editor::visual {
 // The design projection of a rig. Like Sheet and Animation, it reads whatever is usable and its keys are
@@ -90,8 +91,11 @@ public:
     // Old name -> new name, and names that no node has any more. Keyframe clips may use them.
     std::map<std::string,std::string> renamed() const;
     std::vector<std::string> removed() const;
-    // Changes this document only.
-    Status commit(Session&) const;
+    // The keyframe clips that have tracks for those names.
+    ClipReport affected(const Session&) const;
+    // Also changes the clips that mean a renamed or deleted node, in the same undo step. Refuses while a
+    // decision about one of them is missing.
+    Status commit(Session&,const ClipResolution& = {}) const;
 private:
     // Where a node comes from: its index in `expected`, or -1 when it is new. A problem may stay with its
     // own node and its copies, and never comes to another one.

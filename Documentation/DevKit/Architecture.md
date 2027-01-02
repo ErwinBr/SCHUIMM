@@ -154,7 +154,22 @@ VisualPanel owns the temporary sample and playback options. The existing texture
 
 `previewRig` turns the projection into a runtime `Rig` for `Pose::evaluate`. For a correct rig it equals the result of the decoder. Otherwise it leaves out the nodes whose place is unknown, with everything below them. The editor has no transformation mathematics of its own.
 
-`RigEdit` holds one authored change. Nodes never change places in the file, because their order decides between equal draw orders. New nodes and copies come at the end. Reparenting writes the parent and nothing else. `bringForward` and `sendBackward` move a node past its neighbour in the drawing order and change as few draw orders as possible. Deleting a node with children needs a decision about them. `renamed()` and `removed()` tell which names keyframe clips may miss. The commit changes only the rig. It does not check clips yet, so no command in the DevKit uses it.
+`RigEdit` holds one authored change. Nodes never change places in the file, because their order decides between equal draw orders. New nodes and copies come at the end. Reparenting writes the parent and nothing else. `bringForward` and `sendBackward` move a node past its neighbour in the drawing order and change as few draw orders as possible. Deleting a node with children needs a decision about them. `renamed()` and `removed()` tell which names keyframe clips may miss. No command in the DevKit uses it yet.
+
+### Keyframe clips of a rig
+
+A clip names nodes but no rig, so the same name in a clip proves nothing. Only actors connect clips to rigs. [RigClips](../../Source/Editor/RigClips.h) looks for the clips with tracks for a renamed or deleted node, and for the actors that play them. Unsaved documents count. Paths are compared as the project index writes them.
+
+| Clip | Played by | When a node is renamed or deleted |
+|---|---|---|
+| Own | Only actors with this rig | Changes in place |
+| Shared | Also actors with another rig, or without one | Needs a path for a changed copy. Every mapping of this rig's actors moves to the copy. The clip itself and its other actors stay as they are |
+| Unbound | No actor | Needs a decision: change it too, or leave it |
+| Not reported | Only actors with another rig | Stays as it is |
+
+Tracks of a deleted node need another node or an explicit deletion. `ClipResolution` has these decisions. `RigEdit::commit` finds the clips again, and refuses when a decision is missing or was made for another situation. It also refuses a second track for the same property of a node, a clip without tracks, and clips or actors that it cannot read when they may be involved. What the runtime could read and bind before, it must be able to read and bind afterwards.
+
+The rig, the clips, the copies and the actors are one undo step. A copy is written to disk at once, like a new script, and Undo removes it. The other resources are changed as open documents and still have to be saved. Names of events and text in scripts never change.
 
 ## Sprite animation editing
 

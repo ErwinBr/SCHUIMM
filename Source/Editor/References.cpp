@@ -60,17 +60,24 @@ void ReferenceReader::walk(const Json& part,const std::string& pointer,const cha
 ReferenceReport findReferences(const Session& owner,const std::string& target,const Names& names,std::initializer_list<Kind> kinds,
                                const std::function<void(ReferenceReader&)>& read)
 {
+    if (names.empty()) return {};
+    // JSON may escape the slashes of a path, so a text is searched for the filename only.
+    const auto slash=target.rfind('/');
+    return inspectResources(owner,{slash==target.npos ? target : target.substr(slash+1)},names,kinds,read,target);
+}
+ReferenceReport inspectResources(const Session& owner,const std::vector<std::string>& words,const Names& names,std::initializer_list<Kind> kinds,
+                                 const std::function<void(ReferenceReader&)>& read,const std::string& target)
+{
     ReferenceReport out;
-    if (names.empty()) return out;
+    if (words.empty()) return out;
     std::map<std::string,Kind> resources;
     for (const auto& [path,entry] : owner.index()) resources.emplace(path,entry.kind);
     for (const auto& [path,doc] : owner.documents()) resources.emplace(path,classify(path));
-    // JSON may escape the slashes of a path, so a text is searched for the filename only.
-    const auto slash=target.rfind('/');
-    const auto file=slash==target.npos ? target : target.substr(slash+1);
-    // Some tools escape every letter outside ASCII, so such a name may be there unseen.
-    const bool plain=std::ranges::all_of(file,[](char c) { return static_cast<unsigned char>(c)<0x80; });
-    const auto mentions=[&](const std::string& text) { return text.contains(file) || (!plain && text.contains("\\u")); };
+    // Some tools escape every letter outside ASCII, so such a word may be there unseen.
+    const bool plain=std::ranges::all_of(words,[](const auto& word) { return std::ranges::all_of(word,[](char c) { return static_cast<unsigned char>(c)<0x80; }); });
+    const auto mentions=[&](const std::string& text) {
+        return (!plain && text.contains("\\u")) || std::ranges::any_of(words,[&](const auto& word) { return text.contains(word); });
+    };
     for (const auto& [path,kind] : resources) {
         if (std::ranges::find(kinds,kind)==kinds.end()) continue;
         const auto& text=owner.source(path);
@@ -81,6 +88,7 @@ ReferenceReport findReferences(const Session& owner,const std::string& target,co
             out.conflicts.push_back(path);
             continue;
         }
+        if (target.empty() && !mentions(text) && !text.contains("\\u") && !text.empty()) continue; // Not worth parsing.
         const auto root=roomSource(text);
         if (!root.is_object()) {
             if (mentions(text) || (text.empty() && entry!=owner.index().end() && !entry->second.issue.empty()))
@@ -126,6 +134,16 @@ Status checkReferences(const ReferenceReport& uses,bool ignoreUnreadable)
         return values::reject("References in "+describe(uses.unreadable)+" cannot be checked. Repair them first.");
     return {};
 }
+Result<std::string> editedResource(const Session& owner,const std::string& path,const Json& value)
+{
+    Document snapshot;
+    snapshot.path=path;
+    snapshot.text=owner.source(path);
+    snapshot.model=owner.model(path);
+    auto result=editedSource(snapshot,value);
+    if (!result) return makeError(result.error().code,path+": "+result.error().message);
+    return result;
+}
 Status publishRenamed(Session& owner,const std::string& path,std::string text,const ReferenceReport& uses,
                       const std::map<std::string,std::string>& next,const char* key)
 {
@@ -140,12 +158,8 @@ Status publishRenamed(Session& owner,const std::string& path,std::string text,co
     if (related.empty()) return owner.edit(path,std::move(text));
     std::map<std::string,std::string> changes{{path,std::move(text)}};
     for (const auto& [file,value] : related) {
-        Document snapshot;
-        snapshot.path=file;
-        snapshot.text=owner.source(file);
-        snapshot.model=owner.model(file);
-        auto result=editedSource(snapshot,value);
-        if (!result) return makeError(result.error().code,file+": "+result.error().message);
+        auto result=editedResource(owner,file,value);
+        if (!result) return std::unexpected(result.error());
         changes[file]=std::move(*result);
     }
     return owner.editTogether(changes);

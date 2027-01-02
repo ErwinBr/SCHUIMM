@@ -150,9 +150,9 @@ public:
     Status replaceAll(const std::string& path, std::string_view term, std::string_view replacement);
     void endTyping() { typed_ = 0; }
     Status edit(const std::string& path, std::string text, bool typing = false);
-    // Publish related buffer edits together, optionally creating a new script.
+    // Publish related buffer edits together, optionally creating new scripts and keyframe clips.
     Status editTogether(const std::map<std::string,std::string>& changes,
-                        const std::string& scriptPath={},const std::string& scriptText={});
+                        const std::map<std::string,std::string>& created={});
     Status property(const std::string& path, std::size_t field, Change action,
                     const std::string& json = {}, const std::string& key = {});
     Status save(const std::string& path);
