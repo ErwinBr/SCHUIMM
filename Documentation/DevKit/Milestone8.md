@@ -2,6 +2,8 @@
 
 Milestone 8 adds visual authoring of spritesheets, frame animations, rigs and keyframe clips to the [DevKit](Architecture.md). It is an authoring milestone. The runtime keeps its formats and playback, apart from the individual grid pivots of Part I.
 
+This page is a summary with the status of each part. The [complete specification](Milestone8-Specification.md) has the detailed requirements and decides where the two differ.
+
 | Part | Scope | Status |
 | --- | --- | --- |
 | I | Animation Foundations and Spritesheet Editor | Complete ([guide](Spritesheets.md)) |
@@ -59,7 +61,7 @@ Agreed terms and behaviour for Part II:
 - Temporary pose editing.
 - Onion skinning and animation events.
 - No automatic closing-pose or loop generation.
-- To decide: how the preview shows the exact pose at the end of a clip. The shared playhead stops at the last timeline frame, which is right for exposures.
+- Inspection of the pose at the very end of a clip. The shared playhead still stops at the last timeline frame, which is right for exposures only.
 
 ## Part V — Integration and Advanced Workflows
 
